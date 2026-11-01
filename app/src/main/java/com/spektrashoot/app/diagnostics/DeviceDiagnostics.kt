@@ -1,0 +1,303 @@
+package com.spektrashoot.app.diagnostics
+
+import android.app.ActivityManager
+import android.content.Context
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import android.util.Size
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/**
+ * 裝置診斷：蒐集系統、相機、Vulkan(檔案層級)、記憶體、溫度資訊，
+ * 全部僅在本機產生，不會自動上傳。匯出為 JSON 供分享或除錯。
+ *
+ * 注意：沒有實體裝置時，此報告只能反映「執行環境」；
+ * 所有 vivo X200 Pro 相關欄位必須標記為裝置端執行後才準確。
+ */
+object DeviceDiagnostics {
+
+    fun collect(context: Context): JSONObject {
+        val root = JSONObject()
+        root.put("reportVersion", 1)
+        root.put("generatedAtMs", System.currentTimeMillis())
+        root.put("generatedAtIso", java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString())
+        root.put("appPackage", context.packageName)
+        root.put("appVersionCode", try { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode } catch (e: Exception) { -1 })
+        root.put("appVersionName", try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { "?" })
+        root.put("note", "本報告僅在本機產生，未自動上傳。Vulkan 欄位為檔案層級探測，完整 Vulkan 能力需 native 探測（本建置未內建）。")
+
+        root.put("system", collectSystem(context))
+        root.put("soc", collectSoc())
+        root.put("memory", collectMemory(context))
+        root.put("storage", collectStorage(context))
+        root.put("battery", collectBattery(context))
+        root.put("thermal", collectThermal())
+        root.put("vulkanFileProbe", collectVulkanFiles())
+        root.put("cameras", collectCameras(context))
+        return root
+    }
+
+    private fun collectSystem(context: Context): JSONObject {
+        val o = JSONObject()
+        o.put("androidVersion", Build.VERSION.RELEASE)
+        o.put("sdkInt", Build.VERSION.SDK_INT)
+        o.put("manufacturer", Build.MANUFACTURER)
+        o.put("brand", Build.BRAND)
+        o.put("model", Build.MODEL)
+        o.put("device", Build.DEVICE)
+        o.put("product", Build.PRODUCT)
+        o.put("hardware", Build.HARDWARE)
+        o.put("fingerprint", Build.FINGERPRINT)
+        o.put("supportedAbis", JSONArray(Build.SUPPORTED_ABIS.toList()))
+        // 嘗試讀取系統屬性（部分屬性可能需要權限，失敗則略過）
+        val props = JSONObject()
+        listOf(
+            "ro.build.version.overlay", "ro.vendor.build.version.security_patch",
+            "ro.build.display.id", "ro.product.vendor.manufacturer",
+            "ro.origin.version", "ro.vivo.os.name", "ro.vivo.os.version",
+            "ro.build.version.full"
+        ).forEach { key ->
+            val v = readProp(key)
+            if (v != null) props.put(key, v)
+        }
+        o.put("systemProperties", props)
+        return o
+    }
+
+    private fun readProp(key: String): String? {
+        return try {
+            val p = Runtime.getRuntime().exec(arrayOf("getprop", key))
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor()
+            if (out.isEmpty()) null else out
+        } catch (e: Exception) { null }
+    }
+
+    private fun collectSoc(): JSONObject {
+        val o = JSONObject()
+        try {
+            val cpuinfo = File("/proc/cpuinfo").readText()
+            val hardware = Regex("Hardware\\s*:\\s*(.+)").find(cpuinfo)?.groupValues?.get(1)?.trim()
+            val model = Regex("Model\\s*:\\s*(.+)").find(cpuinfo)?.groupValues?.get(1)?.trim()
+            val soc = Regex("Qualcomm Technologies, Inc\\s+(.+)").find(cpuinfo)?.groupValues?.get(1)?.trim()
+            o.put("cpuHardware", hardware)
+            o.put("cpuModel", model)
+            o.put("qualcommChip", soc)
+            o.put("cpuCores", Runtime.getRuntime().availableProcessors())
+        } catch (e: Exception) {
+            o.put("error", e.message)
+        }
+        // SoC ID
+        try {
+            File("/sys/devices/soc0/family").takeIf { it.exists() }?.let { o.put("socFamily", it.readText().trim()) }
+            File("/sys/devices/soc0/machine").takeIf { it.exists() }?.let { o.put("socMachine", it.readText().trim()) }
+            File("/sys/devices/soc0/revision").takeIf { it.exists() }?.let { o.put("socRevision", it.readText().trim()) }
+        } catch (e: Exception) { /* ignore */ }
+        // GPU: kgsl (Adreno) sysfs
+        try {
+            val kgsl = File("/sys/class/kgsl/kgsl-3d0")
+            if (kgsl.exists()) {
+                o.put("gpuAdrenoModel", kgsl.resolve("gpu_model").takeIf { it.exists() }?.readText()?.trim())
+                o.put("gpuAdrenoRev", kgsl.resolve("rev").takeIf { it.exists() }?.readText()?.trim())
+            }
+        } catch (e: Exception) { /* ignore */ }
+        return o
+    }
+
+    private fun collectMemory(context: Context): JSONObject {
+        val o = JSONObject()
+        try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mi = ActivityManager.MemoryInfo()
+            am.getMemoryInfo(mi)
+            o.put("totalRamBytes", mi.totalMem)
+            o.put("availRamBytes", mi.availMem)
+            o.put("lowMemory", mi.lowMemory)
+            o.put("thresholdBytes", mi.threshold)
+            val runtime = Runtime.getRuntime()
+            o.put("javaMaxHeapBytes", runtime.maxMemory())
+            o.put("javaUsedBytes", runtime.totalMemory() - runtime.freeMemory())
+        } catch (e: Exception) {
+            o.put("error", e.message)
+        }
+        try {
+            val meminfo = File("/proc/meminfo").readText()
+            Regex("MemTotal:\\s*(\\d+)").find(meminfo)?.let { o.put("meminfoMemTotalKb", it.groupValues[1].toLong()) }
+        } catch (e: Exception) { /* ignore */ }
+        return o
+    }
+
+    private fun collectStorage(context: Context): JSONObject {
+        val o = JSONObject()
+        try {
+            val dataDir = context.filesDir.absolutePath
+            val stat = StatFs(dataDir)
+            o.put("dataTotalBytes", stat.totalBytes)
+            o.put("dataAvailableBytes", stat.availableBytes)
+            val pics = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES)
+            val stat2 = StatFs(pics.absolutePath)
+            o.put("picturesTotalBytes", stat2.totalBytes)
+            o.put("picturesAvailableBytes", stat2.availableBytes)
+        } catch (e: Exception) {
+            o.put("error", e.message)
+        }
+        return o
+    }
+
+    private fun collectBattery(context: Context): JSONObject {
+        val o = JSONObject()
+        try {
+            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            o.put("levelPercent", bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+            o.put("isCharging", bm.isCharging)
+            o.put("chargeCounterUa", bm.getLongProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER))
+        } catch (e: Exception) {
+            o.put("error", e.message)
+        }
+        return o
+    }
+
+    private fun collectThermal(): JSONObject {
+        val o = JSONObject()
+        val zones = JSONArray()
+        try {
+            File("/sys/class/thermal").listFiles()?.filter { it.name.startsWith("thermal_zone") }?.sortedBy { it.name }?.forEach { z ->
+                val zone = JSONObject()
+                zone.put("zone", z.name)
+                try { zone.put("type", z.resolve("type").takeIf { it.exists() }?.readText()?.trim()) } catch (_: Exception) {}
+                try { zone.put("tempMilliC", z.resolve("temp").takeIf { it.exists() }?.readText()?.trim()?.toLongOrNull()) } catch (_: Exception) {}
+                zones.put(zone)
+            }
+        } catch (e: Exception) {
+            o.put("error", e.message)
+        }
+        o.put("thermalZones", zones)
+        return o
+    }
+
+    private fun collectVulkanFiles(): JSONObject {
+        val o = JSONObject()
+        o.put("note", "檔案層級探測 libvulkan 是否存在；完整 Vulkan instance/device/extension 能力需 native (JNI libvulkan) 探測，本建置尚未內建，標記為 NOT_PROBED_NATIVE。")
+        val candidates = listOf(
+            "/system/lib64/libvulkan.so",
+            "/system/lib/libvulkan.so",
+            "/vendor/lib64/libvulkan.so",
+            "/vendor/lib/libvulkan.so",
+            "/system/lib64/libvulkan.so.1",
+            "/vendor/lib64/libvulkan.so.1"
+        )
+        val found = JSONArray()
+        candidates.forEach { p -> if (File(p).exists()) found.put(p) }
+        o.put("vulkanDriverFilesFound", found)
+        o.put("nativeVulkanProbe", "NOT_PROBED_NATIVE")
+        return o
+    }
+
+    private fun collectCameras(context: Context): JSONArray {
+        val arr = JSONArray()
+        try {
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            cm.cameraIdList.forEach { id ->
+                val c = cm.getCameraCharacteristics(id)
+                val cam = JSONObject()
+                cam.put("cameraId", id)
+                cam.put("lensFacing", when (c.get(CameraCharacteristics.LENS_FACING)) {
+                    CameraCharacteristics.LENS_FACING_BACK -> "BACK"
+                    CameraCharacteristics.LENS_FACING_FRONT -> "FRONT"
+                    CameraCharacteristics.LENS_FACING_EXTERNAL -> "EXTERNAL"
+                    else -> "UNKNOWN"
+                })
+                cam.put("hardwareLevel", when (c.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "LEGACY"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "LIMITED"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "FULL"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "LEVEL_3"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "EXTERNAL"
+                    else -> "UNKNOWN"
+                })
+                val caps = c.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
+                val capNames = mutableListOf<String>()
+                val capMap = linkedMapOf(
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE to "BACKWARD_COMPATIBLE",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR to "MANUAL_SENSOR",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING to "MANUAL_POST_PROCESSING",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW to "RAW",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_PRIVATE_REPROCESSING to "PRIVATE_REPROCESSING",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_READ_SENSOR_SETTINGS to "READ_SENSOR_SETTINGS",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE to "BURST_CAPTURE",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_YUV_REPROCESSING to "YUV_REPROCESSING",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT to "DEPTH_OUTPUT",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO to "CONSTRAINED_HIGH_SPEED_VIDEO"
+                )
+                caps.forEach { cap -> capMap[cap]?.let { capNames.add(it) } }
+                cam.put("capabilities", JSONArray(capNames))
+                cam.put("supportsRawSensor", caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW))
+
+                // 解析度
+                val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                if (map != null) {
+                    val jpegSizes = map.getOutputSizes(android.graphics.ImageFormat.JPEG).map { Size(it.width, it.height).toString() }
+                    val rawSizes = try { map.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR).map { Size(it.width, it.height).toString() } } catch (e: Exception) { emptyList<String>() }
+                    cam.put("jpegSizes", JSONArray(jpegSizes))
+                    cam.put("rawSensorSizes", JSONArray(rawSizes))
+                    cam.put("rawSensorMaxSize", rawSizes.maxByOrNull { it } ?: "none")
+                }
+                // 鏡頭資訊
+                cam.put("focalLengthsMm", JSONArray((c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: floatArrayOf()).toList()))
+                cam.put("sensorPhysicalSizeMm", c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.let { "${it.width}x${it.height}" })
+                // 手動控制
+                cam.put("maxAnalogIso", c.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY))
+                val sensRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+                cam.put("sensorIsoRange", sensRange?.let { "${it.lower}-${it.upper}" })
+                val expRange = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+                cam.put("exposureTimeRangeNs", expRange?.let { "${it.lower}-${it.upper}" })
+                cam.put("maxFocusRegions", c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF))
+                cam.put("supportsManualFocus", (c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0)
+                cam.put("lensStateStabilization", c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.let { arr -> JSONArray(arr.toList()) })
+                // 顏色
+                cam.put("blackLevelPattern", c.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { "present" })
+                cam.put("colorFilterArrangement", c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT))
+                // 相機擴充
+                try {
+                    val exts = mutableListOf<String>()
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        try {
+                            cm.getCameraExtensionCharacteristics(id)?.let { ec ->
+                                exts.add("supportedExtensionCount=${ec.supportedExtensions.size}")
+                                ec.supportedExtensions.forEach { ext ->
+                                    exts.add("EXTENSION_${ext}")
+                                }
+                            }
+                        } catch (e: Exception) {
+                            exts.add("extensionQueryError=${e.message}")
+                        }
+                    }
+                    cam.put("extensions", JSONArray(exts))
+                } catch (e: Exception) {
+                    cam.put("extensionsError", e.message)
+                }
+                arr.put(cam)
+            }
+        } catch (e: Exception) {
+            arr.put(JSONObject().put("error", e.message))
+        }
+        return arr
+    }
+
+    fun exportToJsonFile(context: Context): File {
+        val json = collect(context).toString(2)
+        val dir = File(context.cacheDir, "diagnostics")
+        dir.mkdirs()
+        val f = File(dir, "spektrashoot_diagnostics_${System.currentTimeMillis()}.json")
+        f.writeText(json)
+        return f
+    }
+}
+

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SpektraShot</string>
+    <string name="capture">快門</string>
+    <string name="switch_camera">切換鏡頭</string>
+    <string name="gallery">相簿</string>
+    <string name="save">儲存</string>
+    <string name="retake">重拍</string>
+    <string name="import_photo">從相簿匯入</string>
+    <string name="film_style">底片風格</string>
+    <string name="strength">強度</string>
+    <string name="original">原圖</string>
+    <string name="processing">處理中…</string>
+    <string name="saved_to_gallery">已儲存至相簿</string>
+    <string name="save_failed">儲存失敗</string>
+    <string name="camera_unavailable">相機不可用</string>
+    <string name="permission_camera">需要相機權限才能拍照</string>
+    <string name="permission_storage">需要儲存權限才能儲存照片</string>
+    <string name="error_render">渲染失敗，已保留原圖</string>
+    <string name="retry">重試</string>
+</resources>

@@ -115,8 +115,11 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.WindowSizeClass
-import androidx.compose.material3.calculateWindowSizeClass
+import androidx.compose.material3.windowsizeclass.WindowHeightSizeClass
+import androidx.compose.material3.windowsizeclass.WindowSizeClass
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
 import kotlinx.coroutines.delay
@@ -141,6 +144,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             SpektraShotTheme {
                 val context = LocalContext.current
+                @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
                 val windowSizeClass = calculateWindowSizeClass(this@MainActivity)
 
                 // 權限請求 Launcher
@@ -346,7 +350,7 @@ fun CameraScreen(
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
 
     // 根據視窗寬度調整間距：小螢幕較緊湊，大螢幕較寬敞
-    val isCompactWidth = windowSizeClass.widthSizeClass == androidx.compose.material3.WindowWidthSizeClass.Compact
+    val isCompactWidth = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Compact
     val horizontalPadding = if (isCompactWidth) 12.dp else 20.dp
     val verticalPadding = if (isCompactWidth) 4.dp else 8.dp
 
@@ -1333,3 +1337,4 @@ fun DiagnosticsDialog(
         }
     )
 }
+

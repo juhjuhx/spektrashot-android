@@ -45,6 +45,19 @@ class SpectralSession(
     }
 
     /**
+     * 回傳上一次渲染的 Trace JSON (trace_id, stage timing, output dimensions, status)。
+     */
+    fun lastTraceJson(): String? {
+        check(!isClosed) { "Session 已關閉" }
+        return try {
+            nativeSession.getLastTrace()
+        } catch (e: Throwable) {
+            Log.w(TAG, "lastTraceJson 失敗: ${e.message}")
+            null
+        }
+    }
+
+    /**
      * 渲染 "live" 快速預覽 tier (預設長邊約 1600px)。
      * 回傳 ARGB_8888 Bitmap。
      */

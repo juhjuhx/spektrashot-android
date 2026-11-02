@@ -42,6 +42,72 @@ static std::string g_resources_dir;
 #define LOGE(...) fprintf(stderr, __VA_ARGS__)
 #endif
 
+// ---------------------------------------------------------------------------
+// Render trace infrastructure (R6 G2)
+// ---------------------------------------------------------------------------
+#include <atomic>
+static std::atomic<uint64_t> g_trace_counter{0};
+
+struct RenderTrace {
+    uint64_t trace_id = 0;
+    const char* tier = "unknown";
+    double decode_ms = 0;
+    double colour_convert_ms = 0;
+    double profile_load_ms = 0;
+    double solve_ms = 0;
+    double vulkan_init_ms = 0;
+    double pipeline_create_ms = 0;
+    double buffer_alloc_ms = 0;
+    double upload_ms = 0;
+    double film_exposure_ms = 0;
+    double development_ms = 0;
+    double render_ms = 0;
+    double grain_halation_ms = 0;
+    double print_ms = 0;
+    double scan_ms = 0;
+    double readback_ms = 0;
+    double jpeg_encode_ms = 0;
+    double total_ms = 0;
+    int output_width = 0;
+    int output_height = 0;
+    spk_status last_status = SPK_OK;
+    const char* last_error = nullptr;
+};
+
+static RenderTrace g_last_trace{};
+
+static std::string trace_to_json(const RenderTrace& t) {
+    std::ostringstream os;
+    os << std::fixed << std::setprecision(2);
+    os << "{";
+    os << "\"trace_id\":" << t.trace_id << ",";
+    os << "\"tier\":\"" << t.tier << "\",";
+    os << "\"decode_ms\":" << t.decode_ms << ",";
+    os << "\"colour_convert_ms\":" << t.colour_convert_ms << ",";
+    os << "\"profile_load_ms\":" << t.profile_load_ms << ",";
+    os << "\"solve_ms\":" << t.solve_ms << ",";
+    os << "\"vulkan_init_ms\":" << t.vulkan_init_ms << ",";
+    os << "\"pipeline_create_ms\":" << t.pipeline_create_ms << ",";
+    os << "\"buffer_alloc_ms\":" << t.buffer_alloc_ms << ",";
+    os << "\"upload_ms\":" << t.upload_ms << ",";
+    os << "\"film_exposure_ms\":" << t.film_exposure_ms << ",";
+    os << "\"development_ms\":" << t.development_ms << ",";
+    os << "\"render_ms\":" << t.render_ms << ",";
+    os << "\"grain_halation_ms\":" << t.grain_halation_ms << ",";
+    os << "\"print_ms\":" << t.print_ms << ",";
+    os << "\"scan_ms\":" << t.scan_ms << ",";
+    os << "\"readback_ms\":" << t.readback_ms << ",";
+    os << "\"jpeg_encode_ms\":" << t.jpeg_encode_ms << ",";
+    os << "\"total_ms\":" << t.total_ms << ",";
+    os << "\"output_width\":" << t.output_width << ",";
+    os << "\"output_height\":" << t.output_height << ",";
+    os << "\"status\":" << (int)t.last_status << ",";
+    if (t.last_error) os << "\"error\":\"" << t.last_error << "\",";
+    os << "\"ok\":" << (t.last_status == SPK_OK ? "true" : "false");
+    os << "}";
+    return os.str();
+}
+
 static void throw_runtime(JNIEnv* env, const char* msg) {
     if (env->ExceptionCheck()) return;
     jclass cls = env->FindClass("java/lang/RuntimeException");
@@ -231,9 +297,18 @@ JNI(jdouble, nativeRenderToBuffer)(JNIEnv* env, jclass, jlong sessionHandle,
     }
 
     spk_result result{};
+    g_last_trace = RenderTrace{};
+    g_last_trace.trace_id = g_trace_counter.fetch_add(1);
+    g_last_trace.tier = tierStr;
+    const auto t_total = std::chrono::steady_clock::now();
+
     spk_status st = spk_render(session, tierStr, &result);
     env->ReleaseStringUTFChars(tier, tierStr);
-    if (st != SPK_OK) { throw_status(env, st); return -1; }
+    if (st != SPK_OK) {
+        g_last_trace.last_status = st;
+        g_last_trace.last_error = spk_last_error(nullptr) ? spk_last_error(nullptr) : "unknown error";
+        throw_status(env, st); return -1;
+    }
 
     // Store actual output dimensions from the engine
     g_last_width = result.width;
@@ -251,6 +326,12 @@ JNI(jdouble, nativeRenderToBuffer)(JNIEnv* env, jclass, jlong sessionHandle,
                     size_t(w) * 4 * sizeof(uint16_t));
     }
     double elapsed = result.elapsed_ms;
+    g_last_trace.render_ms = elapsed;
+    g_last_trace.output_width = int(w);
+    g_last_trace.output_height = int(h);
+    g_last_trace.last_status = SPK_OK;
+    g_last_trace.total_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_total).count();
     spk_result_free(&result);
     return elapsed;
 }
@@ -293,6 +374,10 @@ JNI(jstring, nativeOverscanGeometry)(JNIEnv* env, jclass, jlong sessionHandle) {
 JNI(jstring, nativeGetBuildInfo)(JNIEnv* env, jclass) {
     const char* info = spk_build_info();
     return env->NewStringUTF(info ? info : "unknown");
+}
+
+JNI(jstring, nativeGetLastTrace)(JNIEnv* env, jclass) {
+    return env->NewStringUTF(trace_to_json(g_last_trace).c_str());
 }
 
 
@@ -606,6 +691,10 @@ JNI(jintArray, nativeExportJpeg)(JNIEnv* env, jclass, jlong sessionHandle,
     const std::string progPath = outPath + ".prog";
     std::remove(progPath.c_str());
     prog_line(progPath, "begin");
+    g_last_trace = RenderTrace{};
+    g_last_trace.trace_id = g_trace_counter.fetch_add(1);
+    g_last_trace.tier = "full";
+    const auto t_total = std::chrono::steady_clock::now();
     const auto t0 = std::chrono::steady_clock::now();
     std::string tier_cstr = "full";
     if (tier) {
@@ -614,7 +703,11 @@ JNI(jintArray, nativeExportJpeg)(JNIEnv* env, jclass, jlong sessionHandle,
     }
     spk_result result{};
     spk_status st = spk_render(session, tier_cstr.c_str(), &result);
+    g_last_trace.render_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (st != SPK_OK) {
+        g_last_trace.last_status = st;
+        g_last_trace.last_error = spk_last_error(nullptr) ? spk_last_error(nullptr) : "unknown error";
         prog_line(progPath, "render-failed status=%d err=%s", int(st),
                   spk_last_error(nullptr) ? spk_last_error(nullptr) : "unknown");
         spk_result_free(&result);
@@ -631,9 +724,17 @@ JNI(jintArray, nativeExportJpeg)(JNIEnv* env, jclass, jlong sessionHandle,
     const double render_ms =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     const int w = int(result.width), h = int(result.height);
+    g_last_trace.output_width = w;
+    g_last_trace.output_height = h;
+    g_last_trace.last_status = SPK_OK;
+
+    const double t_jpeg0 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_total).count();
     const bool ok = write_jpeg_file(outPath.c_str(), result, int(quality));
+    g_last_trace.jpeg_encode_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_total).count() - t_jpeg0;
     const double total_ms =
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_total).count();
+    g_last_trace.total_ms = total_ms;
     spk_result_free(&result);
     if (!ok) {
         prog_line(progPath, "jpeg-failed");

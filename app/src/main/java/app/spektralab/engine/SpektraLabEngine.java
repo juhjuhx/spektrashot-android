@@ -197,6 +197,15 @@ public class SpektraLabEngine implements AutoCloseable {
             }
         }
 
+        /**
+         * 回傳上一次渲染的 Trace JSON (trace_id, stage timing, output dimensions, status)。
+         */
+        public String getLastTrace() {
+            synchronized (RENDER_LOCK) {
+                return nativeGetLastTrace();
+            }
+        }
+
         public void renderEnd() {
             synchronized (RENDER_LOCK) {
                 nativeRenderEnd();
@@ -240,6 +249,7 @@ public class SpektraLabEngine implements AutoCloseable {
     private static native String nativeCapabilities(long engineHandle);
     private static native String nativeOverscanGeometry(long sessionHandle);
     private static native String nativeGetBuildInfo();
+    private static native String nativeGetLastTrace();
     private static native int[] nativeRenderBegin(long sessionHandle, String tier);
     private static native int[] nativeExportSource(long sessionHandle, String tier);
     private static native int nativeCopyArgbRange(int[] dst, int rowOffset, int rowCount);

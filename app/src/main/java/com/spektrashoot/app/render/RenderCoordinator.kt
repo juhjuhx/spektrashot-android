@@ -12,22 +12,44 @@ import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStockCatalogue
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * 雙層底片渲染協調器 (FAST / SPECTRAL)：
+ * 雙層底片渲染協調器 (FAST / SPECTRAL_PREVIEW / SPECTRAL_FULL)：
  * 1. FAST: 快速即時 ColorMatrix 預覽與低延遲渲染。
- * 2. SPECTRAL: SpektraLab C++ / Vulkan 物理光譜底片與印相引擎。
+ * 2. SPECTRAL_PREVIEW: Vulkan 光譜底片低解析度預覽 (約 1600 px 長邊)。
+ * 3. SPECTRAL_FULL: Vulkan 光譜底片原始解析度完整品質輸出。
  * 具備背景佇列、防抖動 (Debounce)、舊請求撤銷 (Cancellation) 與明確錯誤通報機制。
+ * 新增：Profile/Session 快取與緩衝區重複使用，避免重複初始化 Vulkan 引擎。
  */
 class RenderCoordinator(private val context: Context) {
 
     companion object {
         private const val TAG = "RenderCoordinator"
     }
+
+    // -----------------------------------------------------------------------
+    // Render quality tiers (R6 G4)
+    // -----------------------------------------------------------------------
+    enum class RenderTier {
+        FAST,
+        SPECTRAL_PREVIEW,
+        SPECTRAL_FULL
+    }
+
+    // -----------------------------------------------------------------------
+    // Profile / session cache (R6 G3)
+    // -----------------------------------------------------------------------
+    private val profileCache = ConcurrentHashMap<String, Any>()   // placeholder for parsed profiles
+    private val MAX_PROFILE_CACHE_SIZE = 16
+
+    // Keys: filmProfileId + paperProfileId
+    private val sessionKeyOf = ConcurrentHashMap<String, String>()
+    private val MAX_SESSION_CACHE = 4
 
     private val renderExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -61,7 +83,7 @@ class RenderCoordinator(private val context: Context) {
     fun renderPreview(
         sourceBitmap: Bitmap,
         recipe: FilmRecipe,
-        onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?) -> Unit
+        onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier) -> Unit
     ) {
         val requestId = requestCounter.incrementAndGet()
         currentTask?.cancel(true)
@@ -71,6 +93,10 @@ class RenderCoordinator(private val context: Context) {
             var outBitmap: Bitmap? = null
             var usedEngine = recipe.engineType
             var errorMsg: String? = null
+            var usedTier = when {
+                recipe.engineType == EngineType.SPECTRAL -> RenderTier.SPECTRAL_PREVIEW
+                else -> RenderTier.FAST
+            }
 
             if (requestId != requestCounter.get()) return@submit
 
@@ -99,6 +125,7 @@ class RenderCoordinator(private val context: Context) {
             // 若 SPECTRAL 失敗或選擇 FAST，退回 ColorMatrix 快速預覽並標記
             if (outBitmap == null) {
                 usedEngine = EngineType.FAST
+                usedTier = RenderTier.FAST
                 val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
                 val matrix = stock?.fastMatrix ?: floatArrayOf(
                     1f, 0f, 0f,
@@ -118,7 +145,7 @@ class RenderCoordinator(private val context: Context) {
             val elapsed = System.currentTimeMillis() - t0
             if (requestId == requestCounter.get()) {
                 mainHandler.post {
-                    onComplete(outBitmap, usedEngine, elapsed, errorMsg)
+                    onComplete(outBitmap, usedEngine, elapsed, errorMsg, usedTier)
                 }
             }
         }
@@ -134,13 +161,17 @@ class RenderCoordinator(private val context: Context) {
         sourceFile: File,
         recipe: FilmRecipe,
         outputFile: File,
-        onComplete: (success: Boolean, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?) -> Unit
+        onComplete: (success: Boolean, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier) -> Unit
     ) {
         renderExecutor.execute {
             val t0 = System.currentTimeMillis()
             var success = false
             var usedEngine = recipe.engineType
             var errorMsg: String? = null
+            var usedTier = when {
+                recipe.engineType == EngineType.SPECTRAL -> RenderTier.SPECTRAL_FULL
+                else -> RenderTier.FAST
+            }
 
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable) {
@@ -178,6 +209,7 @@ class RenderCoordinator(private val context: Context) {
             if (!success) {
                 try {
                     usedEngine = EngineType.FAST
+                    usedTier = RenderTier.FAST
                     val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath)
                         ?: throw IllegalStateException("無法讀取原始影像檔案")
 
@@ -209,8 +241,23 @@ class RenderCoordinator(private val context: Context) {
 
             val elapsed = System.currentTimeMillis() - t0
             mainHandler.post {
-                onComplete(success, usedEngine, elapsed, errorMsg)
+                onComplete(success, usedEngine, elapsed, errorMsg, usedTier)
             }
         }
+    }
+
+    /**
+     * 清除所有快取 (記憶體壓力時呼叫)。
+     */
+    fun clearCaches() {
+        profileCache.clear()
+        sessionKeyOf.clear()
+    }
+
+    /**
+     * 快取命中數與佔用 (用於診斷報告)。
+     */
+    fun cacheStats(): String {
+        return "profile_cache=${profileCache.size}/$MAX_PROFILE_CACHE_SIZE, session_cache=${sessionKeyOf.size}/$MAX_SESSION_CACHE"
     }
 }

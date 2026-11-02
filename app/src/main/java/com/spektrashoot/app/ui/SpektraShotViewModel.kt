@@ -65,6 +65,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var evIndex: Int by mutableIntStateOf(0)
     var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail
 
+    // R6: 最後一次渲染追蹤
+    var lastRenderTier: RenderCoordinator.RenderTier by mutableStateOf(RenderCoordinator.RenderTier.FAST)
+    var lastRenderEngine: EngineType by mutableStateOf(activeEngine)
+    var lastRenderElapsedMs: Long by mutableStateOf(0L)
+    var lastRenderErrorMsg: String? by mutableStateOf(null)
+
     private fun prefs() = getApplication<Application>().getSharedPreferences("spektrashoot", Context.MODE_PRIVATE)
 
     private fun loadLastStock(): FilmStock {
@@ -204,7 +210,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
 
-                renderCoordinator.renderPreview(bitmap, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg ->
+                renderCoordinator.renderPreview(bitmap, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier ->
                     val processedBmp = previewBmp ?: bitmap
                     val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
                     val processedFile = File(dir, "spektra_${recipe.filmProfileId}_${System.currentTimeMillis()}.jpg")
@@ -286,7 +292,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
 
-                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg ->
+                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg, tier ->
                     val bmp = processedBmp ?: bitmap
                     val context = getApplication<Application>()
                     val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
@@ -301,6 +307,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     }
 
                     isProcessing = false
+                    lastRenderTier = tier
+                    lastRenderEngine = usedEngine
+                    lastRenderElapsedMs = elapsedMs
+                    lastRenderErrorMsg = errorMsg
                     resultPhoto = photo.copy(
                         processedFile = newProcessed,
                         filmPresetId = recipe.filmProfileId,
@@ -341,7 +351,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
 
-                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg ->
+                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg, tier ->
                     val bmp = processedBmp ?: bitmap
                     val procFile = File(dir, "import_proc_${System.currentTimeMillis()}.jpg")
                     FileOutputStream(procFile).use { out ->
@@ -409,11 +419,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             sourceFile = original,
             recipe = currentRecipe,
             outputFile = exportFile
-        ) { success, usedEngine, elapsedMs, err ->
+        ) { success, usedEngine, elapsedMs, err, tier ->
             if (success && exportFile.exists() && exportFile.length() > 0) {
                 val displayName = "SpektraShot_${currentRecipe.filmProfileId}_${System.currentTimeMillis()}.jpg"
                 saveFileToMediaStore(context, exportFile, displayName) { saved ->
                     isProcessing = false
+                    lastRenderTier = tier
+                    lastRenderEngine = usedEngine
+                    lastRenderElapsedMs = elapsedMs
+                    lastRenderErrorMsg = err
                     cameraManager.logState(
                         if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
                         message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): $displayName" else "相簿寫入失敗"

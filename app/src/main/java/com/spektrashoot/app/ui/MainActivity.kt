@@ -115,6 +115,8 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.WindowSizeClass
+import androidx.compose.material3.calculateWindowSizeClass
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
 import kotlinx.coroutines.delay
@@ -139,6 +141,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             SpektraShotTheme {
                 val context = LocalContext.current
+                val windowSizeClass = calculateWindowSizeClass(this@MainActivity)
 
                 // 權限請求 Launcher
                 val permissionLauncher = rememberLauncherForActivityResult(
@@ -202,6 +205,7 @@ class MainActivity : ComponentActivity() {
                         CameraScreen(
                             viewModel = viewModel,
                             cameraManager = cameraManager,
+                            windowSizeClass = windowSizeClass,
                             onPickGallery = { pickGalleryLauncher.launch("image/*") },
                             onLaunchOem = {
                                 try {
@@ -331,6 +335,7 @@ class MainActivity : ComponentActivity() {
 fun CameraScreen(
     viewModel: SpektraShotViewModel,
     cameraManager: CameraManager,
+    windowSizeClass: WindowSizeClass,
     onPickGallery: () -> Unit,
     onLaunchOem: () -> Unit,
     onRequestPermission: () -> Unit
@@ -339,6 +344,11 @@ fun CameraScreen(
     val skin = DefaultMaterial3Skin
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
+
+    // 根據視窗寬度調整間距：小螢幕較緊湊，大螢幕較寬敞
+    val isCompactWidth = windowSizeClass.widthSizeClass == androidx.compose.material3.WindowWidthSizeClass.Compact
+    val horizontalPadding = if (isCompactWidth) 12.dp else 20.dp
+    val verticalPadding = if (isCompactWidth) 4.dp else 8.dp
 
     // 點擊對焦框 1.5 秒後淡出
     LaunchedEffect(tapFocusOffset) {
@@ -359,7 +369,7 @@ fun CameraScreen(
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {

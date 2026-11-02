@@ -113,7 +113,11 @@ VkResult volkInitialize(void)
 #elif defined(SPK_ANDROID_SYSTEM_VULKAN)
 	// Android probe/APK: use only the system loader. Loading Termux's
 	// libvulkan.so.1 in the same process mixes independent loader states.
-	void* module = dlopen("/system/lib64/libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+	void* module = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+	if (!module)
+		module = dlopen("/system/lib64/libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+	if (!module)
+		module = dlopen("/system/lib/libvulkan.so", RTLD_NOW | RTLD_LOCAL);
 	if (!module)
 		return VK_ERROR_INITIALIZATION_FAILED;
 	VOLK_DISABLE_GCC_PEDANTIC_WARNINGS

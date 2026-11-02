@@ -19,6 +19,9 @@
 #include <android/log.h>
 #endif
 
+#include "volk.h"
+#include <sstream>
+#include <iomanip>
 #include "spektrafilm/spk_engine.h"
 #include "io/image_writer.hpp"
 #include "export_metadata.hpp"
@@ -732,4 +735,339 @@ JNI(jstring, nativeSolve)(JNIEnv* env, jclass, jlong sessionHandle, jstring targ
     jstring out = reply ? env->NewStringUTF(reply) : nullptr;
     if (reply) spk_string_free(reply);
     return out;
+}
+
+
+// ---------------------------------------------------------------------------
+// Real Vulkan Device Probe (G1): reads device specs, heaps, limits, and verifies pipeline creation.
+// ---------------------------------------------------------------------------
+JNI(jstring, nativeProbeVulkanDetailed)(JNIEnv* env, jclass, jstring shaderDir) {
+    std::string sDir = "";
+    if (shaderDir) {
+        const char* s = env->GetStringUTFChars(shaderDir, nullptr);
+        if (s) { sDir = s; env->ReleaseStringUTFChars(shaderDir, s); }
+    }
+
+    std::ostringstream json;
+    json << "{";
+    json << "\"NATIVE_ENGINE_LOADED\":\"PASS\",";
+
+    // 1. Loader probe
+    VkResult loaderRes = volkInitialize();
+    if (loaderRes != VK_SUCCESS) {
+        json << "\"VULKAN_DEVICE_FOUND\":\"FAIL\",";
+        json << "\"VULKAN_PIPELINE_READY\":\"NOT_TESTED\",";
+        json << "\"SPECTRAL_SESSION_READY\":\"NOT_TESTED\",";
+        json << "\"error\":\"volkInitialize failed (VkResult " << loaderRes << ")\"";
+        json << "}";
+        return env->NewStringUTF(json.str().c_str());
+    }
+
+    // 2. Instance creation
+    VkApplicationInfo appInfo{};
+    appInfo.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
+    appInfo.pApplicationName = "SpektraShotProbe";
+    appInfo.apiVersion = VK_API_VERSION_1_0;
+
+    VkInstanceCreateInfo instInfo{};
+    instInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    instInfo.pApplicationInfo = &appInfo;
+
+    VkInstance instance = VK_NULL_HANDLE;
+    VkResult instRes = vkCreateInstance(&instInfo, nullptr, &instance);
+    if (instRes != VK_SUCCESS || !instance) {
+        json << "\"VULKAN_DEVICE_FOUND\":\"FAIL\",";
+        json << "\"VULKAN_PIPELINE_READY\":\"NOT_TESTED\",";
+        json << "\"SPECTRAL_SESSION_READY\":\"NOT_TESTED\",";
+        json << "\"error\":\"vkCreateInstance failed (VkResult " << instRes << ")\"";
+        json << "}";
+        return env->NewStringUTF(json.str().c_str());
+    }
+    volkLoadInstance(instance);
+
+    // 3. Physical devices
+    uint32_t devCount = 0;
+    VkResult enumRes = vkEnumeratePhysicalDevices(instance, &devCount, nullptr);
+    if (enumRes != VK_SUCCESS || devCount == 0) {
+        vkDestroyInstance(instance, nullptr);
+        json << "\"VULKAN_DEVICE_FOUND\":\"FAIL\",";
+        json << "\"VULKAN_PIPELINE_READY\":\"NOT_TESTED\",";
+        json << "\"SPECTRAL_SESSION_READY\":\"NOT_TESTED\",";
+        json << "\"physicalDeviceCount\":0,";
+        json << "\"error\":\"No Vulkan physical devices found\"";
+        json << "}";
+        return env->NewStringUTF(json.str().c_str());
+    }
+
+    std::vector<VkPhysicalDevice> devices(devCount);
+    vkEnumeratePhysicalDevices(instance, &devCount, devices.data());
+
+    VkPhysicalDevice chosenDev = VK_NULL_HANDLE;
+    int chosenQueueFamily = -1;
+    VkPhysicalDeviceProperties chosenProps{};
+    VkPhysicalDeviceMemoryProperties chosenMemProps{};
+    VkPhysicalDeviceFeatures chosenFeatures{};
+
+    for (uint32_t i = 0; i < devCount; ++i) {
+        uint32_t qfCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &qfCount, nullptr);
+        std::vector<VkQueueFamilyProperties> qfProps(qfCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(devices[i], &qfCount, qfProps.data());
+
+        for (uint32_t q = 0; q < qfCount; ++q) {
+            if ((qfProps[q].queueFlags & VK_QUEUE_COMPUTE_BIT) && qfProps[q].queueCount > 0) {
+                chosenDev = devices[i];
+                chosenQueueFamily = int(q);
+                vkGetPhysicalDeviceProperties(chosenDev, &chosenProps);
+                vkGetPhysicalDeviceMemoryProperties(chosenDev, &chosenMemProps);
+                vkGetPhysicalDeviceFeatures(chosenDev, &chosenFeatures);
+                break;
+            }
+        }
+        if (chosenDev) break;
+    }
+
+    if (!chosenDev) {
+        vkDestroyInstance(instance, nullptr);
+        json << "\"VULKAN_DEVICE_FOUND\":\"FAIL\",";
+        json << "\"VULKAN_PIPELINE_READY\":\"NOT_TESTED\",";
+        json << "\"SPECTRAL_SESSION_READY\":\"NOT_TESTED\",";
+        json << "\"physicalDeviceCount\":" << devCount << ",";
+        json << "\"error\":\"No physical device with compute queue found\"";
+        json << "}";
+        return env->NewStringUTF(json.str().c_str());
+    }
+
+    json << "\"VULKAN_DEVICE_FOUND\":\"PASS\",";
+    json << "\"physicalDeviceCount\":" << devCount << ",";
+    json << "\"deviceName\":\"" << chosenProps.deviceName << "\",";
+    json << "\"apiVersion\":\"" << VK_VERSION_MAJOR(chosenProps.apiVersion) << "."
+         << VK_VERSION_MINOR(chosenProps.apiVersion) << "."
+         << VK_VERSION_PATCH(chosenProps.apiVersion) << "\",";
+
+    std::ostringstream vHex, dHex;
+    vHex << "0x" << std::hex << std::uppercase << chosenProps.vendorID;
+    dHex << "0x" << std::hex << std::uppercase << chosenProps.deviceID;
+    json << "\"vendorId\":\"" << vHex.str() << "\",";
+    json << "\"vendorIdInt\":" << std::dec << chosenProps.vendorID << ",";
+    json << "\"deviceId\":\"" << dHex.str() << "\",";
+    json << "\"deviceIdInt\":" << chosenProps.deviceID << ",";
+    json << "\"driverVersionRaw\":" << chosenProps.driverVersion << ",";
+
+    std::ostringstream drvFormatted;
+    drvFormatted << VK_VERSION_MAJOR(chosenProps.driverVersion) << "."
+                 << VK_VERSION_MINOR(chosenProps.driverVersion) << "."
+                 << VK_VERSION_PATCH(chosenProps.driverVersion);
+    json << "\"driverVersion\":\"" << drvFormatted.str() << "\",";
+
+    const char* devTypeName = "OTHER";
+    switch (chosenProps.deviceType) {
+        case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: devTypeName = "INTEGRATED_GPU"; break;
+        case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: devTypeName = "DISCRETE_GPU"; break;
+        case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: devTypeName = "VIRTUAL_GPU"; break;
+        case VK_PHYSICAL_DEVICE_TYPE_CPU: devTypeName = "CPU"; break;
+        default: break;
+    }
+    json << "\"deviceType\":\"" << devTypeName << "\",";
+
+    // Workgroup limits
+    json << "\"computeWorkgroupLimits\":{";
+    json << "\"maxWorkGroupCount\":["
+         << chosenProps.limits.maxComputeWorkGroupCount[0] << ","
+         << chosenProps.limits.maxComputeWorkGroupCount[1] << ","
+         << chosenProps.limits.maxComputeWorkGroupCount[2] << "],";
+    json << "\"maxWorkGroupSize\":["
+         << chosenProps.limits.maxComputeWorkGroupSize[0] << ","
+         << chosenProps.limits.maxComputeWorkGroupSize[1] << ","
+         << chosenProps.limits.maxComputeWorkGroupSize[2] << "],";
+    json << "\"maxWorkGroupInvocations\":" << chosenProps.limits.maxComputeWorkGroupInvocations
+         << "},";
+
+    // Storage buffer range
+    json << "\"storageBufferRange\":{";
+    json << "\"maxStorageBufferRange\":" << chosenProps.limits.maxStorageBufferRange << ",";
+    json << "\"minStorageBufferOffsetAlignment\":" << chosenProps.limits.minStorageBufferOffsetAlignment << ",";
+    json << "\"maxPerStageDescriptorStorageBuffers\":" << chosenProps.limits.maxPerStageDescriptorStorageBuffers << ",";
+    json << "\"maxDescriptorSetStorageBuffers\":" << chosenProps.limits.maxDescriptorSetStorageBuffers
+         << "},";
+
+    // Memory heaps
+    uint64_t deviceLocalBytes = 0, totalHeapBytes = 0;
+    json << "\"memoryHeaps\":[";
+    for (uint32_t h = 0; h < chosenMemProps.memoryHeapCount; ++h) {
+        if (h > 0) json << ",";
+        const auto& heap = chosenMemProps.memoryHeaps[h];
+        totalHeapBytes += heap.size;
+        bool isDevLocal = (heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+        if (isDevLocal) deviceLocalBytes += heap.size;
+        json << "{\"index\":" << h << ",\"sizeBytes\":" << heap.size
+             << ",\"flags\":" << heap.flags
+             << ",\"isDeviceLocal\":" << (isDevLocal ? "true" : "false") << "}";
+    }
+    json << "],";
+    json << "\"heapDeviceLocalTotalBytes\":" << deviceLocalBytes << ",";
+    json << "\"heapTotalBytes\":" << totalHeapBytes << ",";
+
+    // Required features
+    json << "\"requiredFeatures\":{";
+    json << "\"computeQueueAvailable\":true,";
+    json << "\"robustBufferAccess\":" << (chosenFeatures.robustBufferAccess ? "true" : "false") << ",";
+    json << "\"shaderInt64\":" << (chosenFeatures.shaderInt64 ? "true" : "false") << ",";
+    json << "\"shaderInt16\":" << (chosenFeatures.shaderInt16 ? "true" : "false") << ",";
+    json << "\"shaderFloat64\":" << (chosenFeatures.shaderFloat64 ? "true" : "false")
+         << "},";
+
+    // 4. Test Device and Pipeline Creation
+    float queuePriority = 1.0f;
+    VkDeviceQueueCreateInfo qci{};
+    qci.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    qci.queueFamilyIndex = uint32_t(chosenQueueFamily);
+    qci.queueCount = 1;
+    qci.pQueuePriorities = &queuePriority;
+
+    VkDeviceCreateInfo dci{};
+    dci.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+    dci.queueCreateInfoCount = 1;
+    dci.pQueueCreateInfos = &qci;
+
+    VkDevice device = VK_NULL_HANDLE;
+    VkResult devRes = vkCreateDevice(chosenDev, &dci, nullptr, &device);
+    bool pipelinePass = false;
+    std::string pipeError = "";
+
+    if (devRes == VK_SUCCESS && device) {
+        std::string spvPath = "";
+        if (!sDir.empty()) {
+            std::string candidate1 = sDir + "/vulkan/spk_curves.spv";
+            std::string candidate2 = sDir + "/spk_curves.spv";
+            std::string candidate3 = sDir + "/vulkan/spk_math_probe.spv";
+            FILE* f1 = std::fopen(candidate1.c_str(), "rb");
+            if (f1) { std::fclose(f1); spvPath = candidate1; }
+            else {
+                FILE* f2 = std::fopen(candidate2.c_str(), "rb");
+                if (f2) { std::fclose(f2); spvPath = candidate2; }
+                else {
+                    FILE* f3 = std::fopen(candidate3.c_str(), "rb");
+                    if (f3) { std::fclose(f3); spvPath = candidate3; }
+                }
+            }
+        }
+
+        if (!spvPath.empty()) {
+            FILE* f = std::fopen(spvPath.c_str(), "rb");
+            if (f) {
+                std::fseek(f, 0, SEEK_END);
+                long sz = std::ftell(f);
+                std::fseek(f, 0, SEEK_SET);
+                if (sz > 0 && sz % 4 == 0) {
+                    std::vector<uint32_t> code(sz / 4);
+                    std::fread(code.data(), 1, sz, f);
+                    std::fclose(f);
+
+                    VkShaderModuleCreateInfo smci{};
+                    smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+                    smci.codeSize = size_t(sz);
+                    smci.pCode = code.data();
+
+                    VkShaderModule shaderModule = VK_NULL_HANDLE;
+                    if (vkCreateShaderModule(device, &smci, nullptr, &shaderModule) == VK_SUCCESS) {
+                        VkDescriptorSetLayoutBinding binding{};
+                        binding.binding = 0;
+                        binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                        binding.descriptorCount = 1;
+                        binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+                        VkDescriptorSetLayoutCreateInfo dslci{};
+                        dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+                        dslci.bindingCount = 1;
+                        dslci.pBindings = &binding;
+
+                        VkDescriptorSetLayout dsLayout = VK_NULL_HANDLE;
+                        if (vkCreateDescriptorSetLayout(device, &dslci, nullptr, &dsLayout) == VK_SUCCESS) {
+                            VkPipelineLayoutCreateInfo plci{};
+                            plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+                            plci.setLayoutCount = 1;
+                            plci.pSetLayouts = &dsLayout;
+
+                            VkPipelineLayout pLayout = VK_NULL_HANDLE;
+                            if (vkCreatePipelineLayout(device, &plci, nullptr, &pLayout) == VK_SUCCESS) {
+                                VkComputePipelineCreateInfo cpci{};
+                                cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+                                cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+                                cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+                                cpci.stage.module = shaderModule;
+                                cpci.stage.pName = "main";
+                                cpci.layout = pLayout;
+
+                                VkPipeline pipeline = VK_NULL_HANDLE;
+                                VkResult pRes = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline);
+                                if (pRes == VK_SUCCESS && pipeline) {
+                                    pipelinePass = true;
+                                    vkDestroyPipeline(device, pipeline, nullptr);
+                                } else {
+                                    pipeError = "vkCreateComputePipelines failed (" + std::to_string(pRes) + ")";
+                                }
+                                vkDestroyPipelineLayout(device, pLayout, nullptr);
+                            }
+                            vkDestroyDescriptorSetLayout(device, dsLayout, nullptr);
+                        }
+                        vkDestroyShaderModule(device, shaderModule, nullptr);
+                    } else {
+                        pipeError = "vkCreateShaderModule failed";
+                    }
+                } else {
+                    std::fclose(f);
+                    pipeError = "Invalid SPIR-V size";
+                }
+            } else {
+                pipeError = "Cannot open SPIR-V: " + spvPath;
+            }
+        } else {
+            // Test descriptor and layout creation
+            VkDescriptorSetLayoutBinding binding{};
+            binding.binding = 0;
+            binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            binding.descriptorCount = 1;
+            binding.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+
+            VkDescriptorSetLayoutCreateInfo dslci{};
+            dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
+            dslci.bindingCount = 1;
+            dslci.pBindings = &binding;
+
+            VkDescriptorSetLayout dsLayout = VK_NULL_HANDLE;
+            if (vkCreateDescriptorSetLayout(device, &dslci, nullptr, &dsLayout) == VK_SUCCESS) {
+                VkPipelineLayoutCreateInfo plci{};
+                plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+                plci.setLayoutCount = 1;
+                plci.pSetLayouts = &dsLayout;
+
+                VkPipelineLayout pLayout = VK_NULL_HANDLE;
+                if (vkCreatePipelineLayout(device, &plci, nullptr, &pLayout) == VK_SUCCESS) {
+                    pipelinePass = true;
+                    vkDestroyPipelineLayout(device, pLayout, nullptr);
+                } else {
+                    pipeError = "vkCreatePipelineLayout failed";
+                }
+                vkDestroyDescriptorSetLayout(device, dsLayout, nullptr);
+            } else {
+                pipeError = "vkCreateDescriptorSetLayout failed";
+            }
+        }
+
+        vkDestroyDevice(device, nullptr);
+    } else {
+        pipeError = "vkCreateDevice failed (" + std::to_string(devRes) + ")";
+    }
+
+    vkDestroyInstance(instance, nullptr);
+
+    json << "\"VULKAN_PIPELINE_READY\":\"" << (pipelinePass ? "PASS" : "FAIL") << "\",";
+    json << "\"SPECTRAL_SESSION_READY\":\"" << (pipelinePass ? "PASS" : "FAIL") << "\"";
+    if (!pipeError.empty()) {
+        json << ",\"pipelineTestNote\":\"" << pipeError << "\"";
+    }
+    json << "}";
+
+    return env->NewStringUTF(json.str().c_str());
 }

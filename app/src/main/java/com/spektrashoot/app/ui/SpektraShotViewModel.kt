@@ -58,6 +58,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var resultPhoto: PhotoResult? by mutableStateOf(null)
     var isProcessing: Boolean by mutableStateOf(false)
     var errorMessage: String? by mutableStateOf(null)
+    var vulkanWarningDialog: String? by mutableStateOf(null)
     var showOriginal: Boolean by mutableStateOf(false)
     var recentPhotoFile: File? by mutableStateOf(loadLastCapturedPhoto())
     var showSettingsDialog: Boolean by mutableStateOf(false)
@@ -152,15 +153,30 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 切換 FAST 與 SPECTRAL 模式
      */
     fun toggleEngineType() {
-        activeEngine = if (activeEngine == EngineType.FAST) {
-            if (SpectralEngine.isVulkanAvailable) EngineType.SPECTRAL else EngineType.FAST
+        if (activeEngine == EngineType.FAST) {
+            if (SpectralEngine.isVulkanAvailable) {
+                activeEngine = EngineType.SPECTRAL
+            } else {
+                val err = SpectralEngine.initError ?: "未找到支援的 Vulkan 物理設備或 Compute Queue"
+                vulkanWarningDialog = "無法啟用 SPECTRAL 模式：\n$err\n\n系統已保持 FAST (ColorMatrix) 渲染，相機預覽與拍照功能完全正常。"
+                return
+            }
         } else {
-            EngineType.FAST
+            activeEngine = EngineType.FAST
         }
         currentRecipe = currentRecipe.copy(engineType = activeEngine)
         if (resultPhoto != null) {
             reprocessCurrentPhoto()
         }
+    }
+
+    /**
+     * 撤銷當前背景渲染任務
+     */
+    fun cancelCurrentRender() {
+        renderCoordinator.cancel()
+        isProcessing = false
+        errorMessage = "渲染已取消"
     }
 
     /**
@@ -188,13 +204,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
 
-                renderCoordinator.renderPreview(bitmap, recipe) { previewBmp, usedEngine, elapsedMs ->
+                renderCoordinator.renderPreview(bitmap, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg ->
                     val processedBmp = previewBmp ?: bitmap
                     val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
                     val processedFile = File(dir, "spektra_${recipe.filmProfileId}_${System.currentTimeMillis()}.jpg")
 
                     FileOutputStream(processedFile).use { out ->
                         processedBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+
+                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
+                        errorMessage = errorMsg
                     }
 
                     PerfLog.recordImage(
@@ -266,7 +286,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
 
-                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs ->
+                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg ->
                     val bmp = processedBmp ?: bitmap
                     val context = getApplication<Application>()
                     val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
@@ -274,6 +294,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
                     FileOutputStream(newProcessed).use { out ->
                         bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+
+                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
+                        errorMessage = errorMsg
                     }
 
                     isProcessing = false
@@ -317,11 +341,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
 
-                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs ->
+                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg ->
                     val bmp = processedBmp ?: bitmap
                     val procFile = File(dir, "import_proc_${System.currentTimeMillis()}.jpg")
                     FileOutputStream(procFile).use { out ->
                         bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+
+                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
+                        errorMessage = errorMsg
                     }
 
                     isProcessing = false

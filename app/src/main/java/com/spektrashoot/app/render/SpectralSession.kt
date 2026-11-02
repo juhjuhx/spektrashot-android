@@ -32,6 +32,19 @@ class SpectralSession(
     }
 
     /**
+     * 執行沖印放大機曝光與濾鏡計算 (spk_solve)。
+     */
+    fun solve(target: String = "both"): String? {
+        check(!isClosed) { "Session 已關閉" }
+        return try {
+            nativeSession.solve(target)
+        } catch (e: Throwable) {
+            Log.w(TAG, "solve 失敗: ${e.message}")
+            null
+        }
+    }
+
+    /**
      * 渲染 "live" 快速預覽 tier (預設長邊約 1600px)。
      * 回傳 ARGB_8888 Bitmap。
      */

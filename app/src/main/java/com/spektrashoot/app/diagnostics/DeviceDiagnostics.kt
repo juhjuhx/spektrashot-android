@@ -44,8 +44,15 @@ object DeviceDiagnostics {
         root.put("storage", collectStorage(context))
         root.put("battery", collectBattery(context))
         root.put("thermal", collectThermal())
-        root.put("vulkanFileProbe", collectVulkanFiles())
+        root.put("vulkanProbe", collectVulkan(context))
         root.put("spektraLabVulkanEngine", com.spektrashoot.app.render.SpectralEngine.getDiagnostics())
+        root.put("profileManifest", com.spektrashoot.app.model.ProfileManifestCatalogue.toJson(context))
+        val selfTestFile = File(context.filesDir, "spectral_selftest/selftest_report.json")
+        if (selfTestFile.exists()) {
+            try {
+                root.put("lastSelfTestReport", JSONObject(selfTestFile.readText()))
+            } catch (_: Exception) {}
+        }
         root.put("cameras", collectCameras(context))
         return root
     }
@@ -264,9 +271,8 @@ object DeviceDiagnostics {
         return o
     }
 
-    private fun collectVulkanFiles(): JSONObject {
+    private fun collectVulkan(context: Context): JSONObject {
         val o = JSONObject()
-        o.put("note", "檔案層級探測 libvulkan 是否存在；完整 Vulkan instance/device/extension 能力需 native (JNI libvulkan) 探測，本建置尚未內建，標記為 NOT_PROBED_NATIVE。")
         val candidates = listOf(
             "/system/lib64/libvulkan.so",
             "/system/lib/libvulkan.so",
@@ -278,7 +284,14 @@ object DeviceDiagnostics {
         val found = JSONArray()
         candidates.forEach { p -> if (File(p).exists()) found.put(p) }
         o.put("vulkanDriverFilesFound", found)
-        o.put("nativeVulkanProbe", "NOT_PROBED_NATIVE")
+
+        // 執行或讀取真實 JNI Native Vulkan 探測 (G1)
+        val spectralDiag = com.spektrashoot.app.render.SpectralEngine.getDiagnostics()
+        o.put("NATIVE_ENGINE_LOADED", spectralDiag.optString("NATIVE_ENGINE_LOADED", "NOT_TESTED"))
+        o.put("VULKAN_DEVICE_FOUND", spectralDiag.optString("VULKAN_DEVICE_FOUND", "NOT_TESTED"))
+        o.put("VULKAN_PIPELINE_READY", spectralDiag.optString("VULKAN_PIPELINE_READY", "NOT_TESTED"))
+        o.put("SPECTRAL_SESSION_READY", spectralDiag.optString("SPECTRAL_SESSION_READY", "NOT_TESTED"))
+        o.put("nativeVulkanProbe", spectralDiag.opt("vulkanProbeDetailed") ?: "NOT_PROBED")
         return o
     }
 

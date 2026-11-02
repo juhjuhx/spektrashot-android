@@ -7,7 +7,6 @@ import app.spektralab.engine.SpektraLabEngine
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
-import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -16,7 +15,7 @@ import java.nio.ByteOrder
  * 負責：
  * 1. 釋放與驗證 APK 內建的 profiles / shaders / LUTs 資產。
  * 2. 初始化 Android arm64-v8a Native Vulkan Compute 核心。
- * 3. 探測 GPU 能力、Vulkan 版本與 maxStorageBufferRange。
+ * 3. 探測 GPU 能力、Vulkan 版本、Physical device、Workgroup limits 與 Storage buffer range (G1)。
  * 4. 提供安全的 Session 開啟與生命週期管理。
  * 5. 當 Vulkan 不可用時安全標記，無縫降級至 FAST 引擎。
  */
@@ -40,6 +39,26 @@ object SpectralEngine {
     var initError: String? = null
         private set
 
+    // G1 狀態徽章：PASS / FAIL / NOT_TESTED
+    @Volatile
+    var nativeEngineLoadedStatus: String = "NOT_TESTED"
+        private set
+
+    @Volatile
+    var vulkanDeviceFoundStatus: String = "NOT_TESTED"
+        private set
+
+    @Volatile
+    var vulkanPipelineReadyStatus: String = "NOT_TESTED"
+        private set
+
+    @Volatile
+    var spectralSessionReadyStatus: String = "NOT_TESTED"
+        private set
+
+    var vulkanProbeJson: JSONObject? = null
+        private set
+
     var deviceProfileJson: String? = null
         private set
 
@@ -48,6 +67,63 @@ object SpectralEngine {
 
     var buildInfo: String? = null
         private set
+
+    /**
+     * 執行深度 Native Vulkan 探測 (G1)
+     */
+    fun probeVulkan(context: Context): JSONObject {
+        synchronized(LOCK) {
+            val appContext = context.applicationContext
+            try {
+                val nativeLibDir = appContext.applicationInfo.nativeLibraryDir
+                SpektraLabEngine.prepare(nativeLibDir)
+                nativeEngineLoadedStatus = "PASS"
+            } catch (t: Throwable) {
+                nativeEngineLoadedStatus = "FAIL"
+                vulkanDeviceFoundStatus = "NOT_TESTED"
+                vulkanPipelineReadyStatus = "NOT_TESTED"
+                spectralSessionReadyStatus = "NOT_TESTED"
+                val errObj = JSONObject().apply {
+                    put("NATIVE_ENGINE_LOADED", "FAIL")
+                    put("VULKAN_DEVICE_FOUND", "NOT_TESTED")
+                    put("VULKAN_PIPELINE_READY", "NOT_TESTED")
+                    put("SPECTRAL_SESSION_READY", "NOT_TESTED")
+                    put("error", "Native library 載入失敗: ${t.message}")
+                }
+                vulkanProbeJson = errObj
+                return errObj
+            }
+
+            return try {
+                val resourcesDir = ensureResourcesExtracted(appContext)
+                val probeStr = SpektraLabEngine.probeVulkan(resourcesDir.absolutePath)
+                val obj = JSONObject(probeStr)
+                vulkanProbeJson = obj
+
+                nativeEngineLoadedStatus = obj.optString("NATIVE_ENGINE_LOADED", "PASS")
+                vulkanDeviceFoundStatus = obj.optString("VULKAN_DEVICE_FOUND", "FAIL")
+                vulkanPipelineReadyStatus = obj.optString("VULKAN_PIPELINE_READY", "FAIL")
+                val sessionReady = obj.optString("SPECTRAL_SESSION_READY", "NOT_TESTED")
+                if (engine != null && isVulkanAvailable) {
+                    spectralSessionReadyStatus = "PASS"
+                } else {
+                    spectralSessionReadyStatus = sessionReady
+                }
+                obj
+            } catch (t: Throwable) {
+                Log.e(TAG, "Vulkan 探測執行異常: ${t.message}", t)
+                val errObj = JSONObject().apply {
+                    put("NATIVE_ENGINE_LOADED", nativeEngineLoadedStatus)
+                    put("VULKAN_DEVICE_FOUND", "FAIL")
+                    put("VULKAN_PIPELINE_READY", "FAIL")
+                    put("SPECTRAL_SESSION_READY", "NOT_TESTED")
+                    put("error", t.message ?: t.toString())
+                }
+                vulkanProbeJson = errObj
+                errObj
+            }
+        }
+    }
 
     fun initialize(context: Context): Boolean {
         if (isInitialized) return isVulkanAvailable
@@ -60,15 +136,24 @@ object SpectralEngine {
                 // 1. 準備 Native 函式庫路徑
                 val nativeLibDir = appContext.applicationInfo.nativeLibraryDir
                 SpektraLabEngine.prepare(nativeLibDir)
+                nativeEngineLoadedStatus = "PASS"
 
                 // 2. 解開資產至應用程式內部目錄
                 val resourcesDir = ensureResourcesExtracted(appContext)
 
-                // 3. 嘗試初始化 Vulkan 光譜引擎
+                // 3. 執行 Vulkan 探測記錄硬體能力
+                try {
+                    probeVulkan(appContext)
+                } catch (pe: Throwable) {
+                    Log.w(TAG, "預探測失敗: ${pe.message}")
+                }
+
+                // 4. 嘗試初始化 Vulkan 光譜引擎
                 val logFile = File(appContext.cacheDir, "spektralab_vk.log")
                 val inst = SpektraLabEngine.create(resourcesDir.absolutePath, logFile.absolutePath)
                 engine = inst
                 isVulkanAvailable = true
+                spectralSessionReadyStatus = "PASS"
                 buildInfo = SpektraLabEngine.buildInfo()
 
                 try {
@@ -81,6 +166,7 @@ object SpectralEngine {
                 Log.i(TAG, "SpektraLab Engine 初始化成功 (Vulkan 可用)")
             } catch (t: Throwable) {
                 isVulkanAvailable = false
+                spectralSessionReadyStatus = "FAIL"
                 initError = t.message ?: t.toString()
                 Log.e(TAG, "SpektraLab Engine 初始化失敗，退回 FAST 模式: $initError", t)
             } finally {
@@ -103,7 +189,6 @@ object SpectralEngine {
         val h = bitmap.height
         val channels = 3
 
-        // 配置 Direct ByteBuffer: w * h * 3 * 4 bytes
         val byteBuffer = ByteBuffer.allocateDirect(w * h * channels * 4).order(ByteOrder.nativeOrder())
         val floatBuffer = byteBuffer.asFloatBuffer()
 
@@ -122,11 +207,16 @@ object SpectralEngine {
         }
         byteBuffer.rewind()
 
-        val nativeSession = eng.openSession(byteBuffer, w, h, channels)
-        return SpectralSession(nativeSession, w, h)
+        return try {
+            val nativeSession = eng.openSession(byteBuffer, w, h, channels)
+            SpectralSession(nativeSession, w, h)
+        } catch (t: Throwable) {
+            Log.e(TAG, "eng.openSession 失敗: ${t.message}", t)
+            null
+        }
     }
 
-    private fun ensureResourcesExtracted(context: Context): File {
+    fun ensureResourcesExtracted(context: Context): File {
         val targetDir = File(context.filesDir, "spektralab_resources")
         val marker = File(targetDir, ".bundle_version")
 
@@ -147,7 +237,6 @@ object SpectralEngine {
         val list = assets.list(assetPath) ?: return
 
         if (list.isEmpty()) {
-            // 是檔案，直接複製
             val parent = targetDir.parentFile
             if (parent != null && !parent.exists()) parent.mkdirs()
 
@@ -157,7 +246,6 @@ object SpectralEngine {
                 }
             }
         } else {
-            // 是目錄，遞迴巡查
             if (!targetDir.exists()) targetDir.mkdirs()
             for (child in list) {
                 val childAssetPath = if (assetPath.isEmpty()) child else "$assetPath/$child"
@@ -173,6 +261,16 @@ object SpectralEngine {
         obj.put("vulkanAvailable", isVulkanAvailable)
         obj.put("buildInfo", buildInfo ?: "N/A")
         obj.put("initError", initError ?: "None")
+
+        // 4 個狀態指標
+        obj.put("NATIVE_ENGINE_LOADED", nativeEngineLoadedStatus)
+        obj.put("VULKAN_DEVICE_FOUND", vulkanDeviceFoundStatus)
+        obj.put("VULKAN_PIPELINE_READY", vulkanPipelineReadyStatus)
+        obj.put("SPECTRAL_SESSION_READY", spectralSessionReadyStatus)
+
+        if (vulkanProbeJson != null) {
+            obj.put("vulkanProbeDetailed", vulkanProbeJson)
+        }
         if (deviceProfileJson != null) {
             try {
                 obj.put("deviceProfile", JSONObject(deviceProfileJson!!))

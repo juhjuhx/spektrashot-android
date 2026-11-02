@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicLong
  * 雙層底片渲染協調器 (FAST / SPECTRAL)：
  * 1. FAST: 快速即時 ColorMatrix 預覽與低延遲渲染。
  * 2. SPECTRAL: SpektraLab C++ / Vulkan 物理光譜底片與印相引擎。
- * 具備背景佇列、防抖動 (Debounce)、舊請求撤銷 (Cancellation) 與自動安全降級功能。
+ * 具備背景佇列、防抖動 (Debounce)、舊請求撤銷 (Cancellation) 與明確錯誤通報機制。
  */
 class RenderCoordinator(private val context: Context) {
 
@@ -47,13 +47,21 @@ class RenderCoordinator(private val context: Context) {
     }
 
     /**
+     * 撤銷當前渲染任務
+     */
+    fun cancel() {
+        requestCounter.incrementAndGet()
+        currentTask?.cancel(true)
+    }
+
+    /**
      * 預覽渲染：
      * 支援防抖動與取消機制。如果當前有新請求進來，舊的渲染會被忽略。
      */
     fun renderPreview(
         sourceBitmap: Bitmap,
         recipe: FilmRecipe,
-        onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long) -> Unit
+        onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?) -> Unit
     ) {
         val requestId = requestCounter.incrementAndGet()
         currentTask?.cancel(true)
@@ -62,25 +70,33 @@ class RenderCoordinator(private val context: Context) {
             val t0 = System.currentTimeMillis()
             var outBitmap: Bitmap? = null
             var usedEngine = recipe.engineType
+            var errorMsg: String? = null
 
             if (requestId != requestCounter.get()) return@submit
 
-            if (recipe.engineType == EngineType.SPECTRAL && SpectralEngine.isVulkanAvailable) {
-                try {
-                    val session = SpectralEngine.openSession(sourceBitmap)
-                    if (session != null) {
-                        session.use { s ->
-                            s.applyRecipe(recipe)
-                            outBitmap = s.renderLive()
+            if (recipe.engineType == EngineType.SPECTRAL) {
+                if (SpectralEngine.isVulkanAvailable) {
+                    try {
+                        val session = SpectralEngine.openSession(sourceBitmap)
+                        if (session != null) {
+                            session.use { s ->
+                                s.applyRecipe(recipe)
+                                outBitmap = s.renderLive()
+                            }
+                        } else {
+                            errorMsg = "SpectralEngine.openSession 回傳空會話"
                         }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "SPECTRAL 預覽渲染失敗: ${t.message}")
+                        errorMsg = "SPECTRAL 異常: ${t.message}"
+                        outBitmap = null
                     }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "SPECTRAL 預覽渲染失敗，降級為 FAST: ${t.message}")
-                    outBitmap = null
+                } else {
+                    errorMsg = "Vulkan 核心未就緒 (${SpectralEngine.initError ?: "無可用 Vulkan Compute 設備"})"
                 }
             }
 
-            // 若 SPECTRAL 失敗或選擇 FAST，退回 ColorMatrix 快速預覽
+            // 若 SPECTRAL 失敗或選擇 FAST，退回 ColorMatrix 快速預覽並標記
             if (outBitmap == null) {
                 usedEngine = EngineType.FAST
                 val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
@@ -102,7 +118,7 @@ class RenderCoordinator(private val context: Context) {
             val elapsed = System.currentTimeMillis() - t0
             if (requestId == requestCounter.get()) {
                 mainHandler.post {
-                    onComplete(outBitmap, usedEngine, elapsed)
+                    onComplete(outBitmap, usedEngine, elapsed, errorMsg)
                 }
             }
         }
@@ -126,25 +142,35 @@ class RenderCoordinator(private val context: Context) {
             var usedEngine = recipe.engineType
             var errorMsg: String? = null
 
-            if (recipe.engineType == EngineType.SPECTRAL && SpectralEngine.isVulkanAvailable) {
-                try {
-                    val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath)
-                    if (bitmap != null) {
-                        val session = SpectralEngine.openSession(bitmap)
-                        if (session != null) {
-                            session.use { s ->
-                                s.applyRecipe(recipe)
-                                val stats = s.exportJpeg(outputFile, quality = 95, tier = "full")
-                                if (stats != null && outputFile.exists() && outputFile.length() > 0) {
-                                    success = true
-                                    Log.i(TAG, "Native 4:4:4 JPEG 輸出成功: ${outputFile.name} (${stats[0]}x${stats[1]}, ${stats[3]}ms)")
+            if (recipe.engineType == EngineType.SPECTRAL) {
+                if (SpectralEngine.isVulkanAvailable) {
+                    try {
+                        val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                        if (bitmap != null) {
+                            val session = SpectralEngine.openSession(bitmap)
+                            if (session != null) {
+                                session.use { s ->
+                                    s.applyRecipe(recipe)
+                                    val stats = s.exportJpeg(outputFile, quality = 95, tier = "full")
+                                    if (stats != null && outputFile.exists() && outputFile.length() > 0) {
+                                        success = true
+                                        Log.i(TAG, "Native 4:4:4 JPEG 輸出成功: ${outputFile.name} (${stats[0]}x${stats[1]}, ${stats[3]}ms)")
+                                    } else {
+                                        errorMsg = "Native exportJpeg 輸出失敗或輸出檔長度為 0"
+                                    }
                                 }
+                            } else {
+                                errorMsg = "SpectralEngine.openSession 失敗"
                             }
+                        } else {
+                            errorMsg = "無法解碼來源檔案: ${sourceFile.name}"
                         }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "SPECTRAL 原生導出失敗: ${t.message}", t)
+                        errorMsg = "SPECTRAL 導出異常: ${t.message}"
                     }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "SPECTRAL 原生導出失敗，退回 FAST: ${t.message}", t)
-                    errorMsg = t.message
+                } else {
+                    errorMsg = "Vulkan 核心未就緒 (${SpectralEngine.initError ?: "無可用 Vulkan 設備"})"
                 }
             }
 
@@ -177,7 +203,7 @@ class RenderCoordinator(private val context: Context) {
                     success = outputFile.exists() && outputFile.length() > 0
                 } catch (t: Throwable) {
                     Log.e(TAG, "FAST 輸出亦發生錯誤: ${t.message}", t)
-                    errorMsg = t.message
+                    errorMsg = (errorMsg?.let { "$it; " } ?: "") + "FAST 輸出錯誤: ${t.message}"
                 }
             }
 

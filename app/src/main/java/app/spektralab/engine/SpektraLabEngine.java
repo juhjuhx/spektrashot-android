@@ -90,6 +90,11 @@ public class SpektraLabEngine implements AutoCloseable {
         return nativeGetBuildInfo();
     }
 
+    public static String probeVulkan(String shaderDir) {
+        ensureLoaded();
+        return nativeProbeVulkanDetailed(shaderDir);
+    }
+
     public String capabilities() {
         return nativeCapabilities(handle);
     }
@@ -182,6 +187,16 @@ public class SpektraLabEngine implements AutoCloseable {
             }
         }
 
+        /**
+         * 執行沖印曝光與濾鏡計算 (spk_solve)。
+         * target: "exposure", "filter_pack", "both"
+         */
+        public String solve(String target) {
+            synchronized (RENDER_LOCK) {
+                return nativeSolve(handle, target);
+            }
+        }
+
         public void renderEnd() {
             synchronized (RENDER_LOCK) {
                 nativeRenderEnd();
@@ -233,4 +248,5 @@ public class SpektraLabEngine implements AutoCloseable {
     private static native int[] nativeExportTiff(long handle, String path, String tier);
     private static native int[] nativeExportDng(long handle, String path, String tier);
     private static native String nativeSolve(long handle, String target);
+    private static native String nativeProbeVulkanDetailed(String shaderDir);
 }

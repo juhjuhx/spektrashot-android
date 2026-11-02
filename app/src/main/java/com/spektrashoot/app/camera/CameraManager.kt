@@ -1,163 +1,293 @@
 package com.spektrashoot.app.camera
 
 import android.content.Context
-import android.hardware.camera2.*
 import android.os.Handler
-import android.os.HandlerThread
-import android.view.Surface
-import androidx.lifecycle.MutableLiveData
-import com.spektrashoot.app.ui.SpektraShotViewModel
+import android.os.Looper
+import android.util.Log
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraControl
+import androidx.camera.core.CameraInfo
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
-class CameraManager(
-    private val context: Context,
-    private val viewModel: SpektraShotViewModel
-) {
+enum class CameraState {
+    INITIALIZING,
+    CAMERA_PERMISSION_REQUESTED,
+    CAMERA_OPENED,
+    SESSION_CONFIGURED,
+    PREVIEW_STREAMING,
+    FRAME_RECEIVED,
+    CAPTURE_STARTED,
+    CAPTURE_SUCCEEDED,
+    RENDER_SUCCEEDED,
+    SAVE_SUCCEEDED,
+    ERROR
+}
 
-    private val cameraManager: android.hardware.camera2.CameraManager =
-        context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
-    private val backgroundThread = HandlerThread("CameraBackground")
-    private val executor: ExecutorService = Executors.newFixedThreadPool(2)
+data class CameraStateRecord(
+    val state: CameraState,
+    val timestampMs: Long = System.currentTimeMillis(),
+    val cameraId: String? = null,
+    val surfaceSize: String? = null,
+    val errorCode: String? = null,
+    val message: String? = null
+)
 
-    var cameraDevice: android.hardware.camera2.CameraDevice? = null
-    var captureSession: android.hardware.camera2.CameraCaptureSession? = null
-    var imageReader: android.media.ImageReader? = null
+class CameraManager(private val context: Context) {
 
-    var currentCameraId: String? = null
+    companion object {
+        private const val TAG = "SpektraCameraManager"
+        private const val SHUTTER_DEBOUNCE_MS = 600L
+    }
+
+    val previewView: PreviewView by lazy {
+        PreviewView(context).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FIT_CENTER
+        }
+    }
+
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var camera: Camera? = null
+    private var preview: Preview? = null
+    private var imageCapture: ImageCapture? = null
+
+    var currentLensFacing: Int = CameraSelector.LENS_FACING_BACK
         private set
 
-    private val backgroundHandler: Handler by lazy {
-        backgroundThread.start()
-        Handler(backgroundThread.looper)
+    var currentFlashMode: Int = ImageCapture.FLASH_MODE_AUTO
+        private set
+
+    var currentState: CameraState = CameraState.INITIALIZING
+        private set
+
+    val stateHistory = mutableListOf<CameraStateRecord>()
+    var onStateChanged: ((CameraState) -> Unit)? = null
+
+    private var lastShutterMs: Long = 0L
+    private var frameReceivedEmitted = false
+
+    init {
+        logState(CameraState.INITIALIZING, message = "CameraManager 初始化")
     }
 
-    fun start() {
-        backgroundThread.start()
-        listCameras()
-        val id = currentCameraId ?: cameraManager.cameraIdList.firstOrNull()
-        if (id != null) openCamera(id)
-    }
-
-    fun listCameras() {
-        val ids = cameraManager.cameraIdList.toList()
-        viewModel.availableCameras = (ids)
-        if (ids.isNotEmpty() && currentCameraId == null) {
-            currentCameraId = ids.first()
+    fun logState(
+        state: CameraState,
+        cameraId: String? = if (currentLensFacing == CameraSelector.LENS_FACING_BACK) "BACK_0" else "FRONT_1",
+        surfaceSize: String? = "${previewView.width}x${previewView.height}",
+        errorCode: String? = null,
+        message: String? = null
+    ) {
+        currentState = state
+        val rec = CameraStateRecord(
+            state = state,
+            timestampMs = System.currentTimeMillis(),
+            cameraId = cameraId,
+            surfaceSize = surfaceSize,
+            errorCode = errorCode,
+            message = message
+        )
+        synchronized(stateHistory) {
+            stateHistory.add(rec)
+            if (stateHistory.size > 100) stateHistory.removeAt(0)
         }
+        mainHandler.post {
+            onStateChanged?.invoke(state)
+        }
+        Log.i(TAG, "State -> $state | id=$cameraId | size=$surfaceSize | err=$errorCode | msg=$message")
     }
 
-    @android.annotation.SuppressLint("MissingPermission")
-    fun openCamera(cameraId: String) {
-        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            viewModel.errorMessage = "相機權限未授權"
+    fun startCamera(lifecycleOwner: LifecycleOwner, onReady: (() -> Unit)? = null) {
+        val hasPermission = ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+
+        if (!hasPermission) {
+            logState(CameraState.CAMERA_PERMISSION_REQUESTED, message = "需要相機權限")
             return
         }
-        currentCameraId = cameraId
-        viewModel.currentCameraId = (cameraId)
+
+        val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
+        cameraProviderFuture.addListener({
+            try {
+                cameraProvider = cameraProviderFuture.get()
+                logState(CameraState.CAMERA_OPENED, message = "CameraProvider 就緒")
+                bindPreviewAndCapture(lifecycleOwner)
+                onReady?.invoke()
+            } catch (e: Exception) {
+                logState(CameraState.ERROR, errorCode = "PROVIDER_INIT_FAIL", message = e.message)
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner) {
+        val provider = cameraProvider ?: return
         try {
-            cameraManager.openCamera(cameraId, stateCallback, backgroundHandler)
-        } catch (e: Exception) {
-            viewModel.errorMessage = ("開啟相機失敗：${e.message}")
-        }
-    }
+            provider.unbindAll()
 
-    private val stateCallback = object : android.hardware.camera2.CameraDevice.StateCallback() {
-        override fun onOpened(device: android.hardware.camera2.CameraDevice) {
-            cameraDevice = device
-            createCaptureSession()
-        }
+            val cameraSelector = CameraSelector.Builder()
+                .requireLensFacing(currentLensFacing)
+                .build()
 
-        override fun onDisconnected(device: android.hardware.camera2.CameraDevice) {
-            device.close()
-            cameraDevice = null
-        }
-
-        override fun onError(device: android.hardware.camera2.CameraDevice, error: Int) {
-            device.close()
-            cameraDevice = null
-            viewModel.errorMessage = ("相機錯誤：$error")
-        }
-    }
-
-    private fun createCaptureSession() {
-        val texture = android.graphics.SurfaceTexture(0)
-        val previewSurface = Surface(texture)
-        imageReader = android.media.ImageReader.newInstance(1280, 720, android.graphics.ImageFormat.JPEG, 2)
-
-        val surfaces = listOf(previewSurface, imageReader!!.surface)
-
-        cameraDevice!!.createCaptureSession(surfaces, object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
-            override fun onConfigured(session: android.hardware.camera2.CameraCaptureSession) {
-                captureSession = session
-                updatePreview()
+            preview = Preview.Builder().build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
-            override fun onConfigureFailed(session: android.hardware.camera2.CameraCaptureSession) {
-                viewModel.errorMessage = ("相機會話設定失敗")
-            }
-        }, backgroundHandler)
-    }
+            imageCapture = ImageCapture.Builder()
+                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setFlashMode(currentFlashMode)
+                .build()
 
-    private fun updatePreview() {
-        val builder = cameraDevice!!.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_PREVIEW)
-        builder.addTarget(imageReader!!.surface)
-        builder.set(android.hardware.camera2.CaptureRequest.CONTROL_MODE, android.hardware.camera2.CameraMetadata.CONTROL_MODE_AUTO)
+            camera = provider.bindToLifecycle(
+                lifecycleOwner,
+                cameraSelector,
+                preview,
+                imageCapture
+            )
 
-        captureSession!!.setRepeatingRequest(builder.build(), null, backgroundHandler)
-    }
+            logState(CameraState.SESSION_CONFIGURED, message = "預覽與捕獲會話已綁定")
 
-    fun takePhoto(callback: (ByteArray) -> Unit) {
-        if (cameraDevice == null || captureSession == null) return
-        try {
-            val builder = cameraDevice!!.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_STILL_CAPTURE)
-            builder.addTarget(imageReader!!.surface)
-            builder.set(android.hardware.camera2.CaptureRequest.CONTROL_MODE, android.hardware.camera2.CameraMetadata.CONTROL_MODE_AUTO)
-
-            val reader = this.imageReader
-            captureSession!!.capture(builder.build(), object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
-                override fun onCaptureCompleted(
-                    session: android.hardware.camera2.CameraCaptureSession,
-                    request: android.hardware.camera2.CaptureRequest,
-                    result: android.hardware.camera2.TotalCaptureResult
-                ) {
-                    val image = reader?.acquireNextImage() ?: return
-                    val buffer = image.planes[0].buffer
-                    val bytes = ByteArray(buffer.remaining())
-                    buffer.get(bytes)
-                    image.close()
-                    callback(bytes)
+            // 監聽預覽畫面實時狀態
+            previewView.previewStreamState.observe(lifecycleOwner) { streamState ->
+                if (streamState == PreviewView.StreamState.STREAMING) {
+                    logState(CameraState.PREVIEW_STREAMING, message = "即時預覽影格流暢傳輸中")
+                    if (!frameReceivedEmitted) {
+                        frameReceivedEmitted = true
+                        logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收並顯示")
+                    }
                 }
-            }, backgroundHandler)
+            }
         } catch (e: Exception) {
-            viewModel.errorMessage = ("拍照失敗：${e.message}")
+            logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
         }
     }
 
-    fun switchCamera() {
-        val ids = cameraManager.cameraIdList.toList()
-        val current = currentCameraId ?: ids.firstOrNull() ?: return
-        val currentIndex = ids.indexOf(current)
-        val nextIndex = (currentIndex + 1) % ids.size
-        close()
-        openCamera(ids[nextIndex])
+    fun switchCamera(lifecycleOwner: LifecycleOwner) {
+        currentLensFacing = if (currentLensFacing == CameraSelector.LENS_FACING_BACK) {
+            CameraSelector.LENS_FACING_FRONT
+        } else {
+            CameraSelector.LENS_FACING_BACK
+        }
+        frameReceivedEmitted = false
+        bindPreviewAndCapture(lifecycleOwner)
     }
 
-    fun close() {
+    fun cycleFlashMode(): Int {
+        currentFlashMode = when (currentFlashMode) {
+            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
+            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
+            else -> ImageCapture.FLASH_MODE_AUTO
+        }
+        imageCapture?.flashMode = currentFlashMode
+        return currentFlashMode
+    }
+
+    fun focusAndMeter(normX: Float, normY: Float) {
+        val cam = camera ?: return
         try {
-            captureSession?.close()
-            captureSession = null
-            cameraDevice?.close()
-            cameraDevice = null
-            imageReader?.close()
-            imageReader = null
-        } catch (e: Exception) { /* ignore */ }
+            val width = previewView.width.coerceAtLeast(1)
+            val height = previewView.height.coerceAtLeast(1)
+            val factory = previewView.meteringPointFactory
+            val point = factory.createPoint(normX * width, normY * height)
+            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                .build()
+            cam.cameraControl.startFocusAndMetering(action)
+        } catch (e: Exception) {
+            Log.w(TAG, "對焦失敗: ${e.message}")
+        }
+    }
+
+    fun setExposureCompensation(index: Int) {
+        try {
+            camera?.cameraControl?.setExposureCompensationIndex(index)
+        } catch (e: Exception) {
+            Log.w(TAG, "設定曝光補償失敗: ${e.message}")
+        }
+    }
+
+    fun getExposureCompensationRange(): android.util.Range<Int>? {
+        return try {
+            camera?.cameraInfo?.exposureState?.exposureCompensationRange
+        } catch (_: Exception) { null }
+    }
+
+    fun takePhoto(
+        onSuccess: (File) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val now = System.currentTimeMillis()
+        if (now - lastShutterMs < SHUTTER_DEBOUNCE_MS) {
+            return
+        }
+        lastShutterMs = now
+
+        val capture = imageCapture
+        if (capture == null) {
+            val msg = "相機尚未就緒"
+            logState(CameraState.ERROR, errorCode = "CAPTURE_NOT_READY", message = msg)
+            onError(msg)
+            return
+        }
+
+        logState(CameraState.CAPTURE_STARTED, message = "快門觸發")
+
+        val targetDir = File(context.cacheDir, "camera_captures")
+        targetDir.mkdirs()
+        val outputFile = File(targetDir, "spektra_raw_${System.currentTimeMillis()}.jpg")
+        val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
+
+        capture.takePicture(
+            outputOptions,
+            executor,
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    mainHandler.post {
+                        logState(
+                            CameraState.CAPTURE_SUCCEEDED,
+                            message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)"
+                        )
+                        onSuccess(outputFile)
+                    }
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    mainHandler.post {
+                        val errMsg = "快門拍攝失敗: ${exception.message}"
+                        logState(
+                            CameraState.ERROR,
+                            errorCode = "CAPTURE_ERR_${exception.imageCaptureError}",
+                            message = errMsg
+                        )
+                        onError(errMsg)
+                    }
+                }
+            }
+        )
     }
 
     fun release() {
-        close()
-        backgroundThread.quitSafely()
-        executor.shutdown()
+        try {
+            cameraProvider?.unbindAll()
+            camera = null
+            preview = null
+            imageCapture = null
+            executor.shutdown()
+        } catch (_: Exception) {}
     }
 }
-

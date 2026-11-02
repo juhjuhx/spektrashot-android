@@ -1,38 +1,43 @@
 package com.spektrashoot.app.diagnostics
 
+import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
+import android.content.res.Configuration
 import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager
-import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CameraManager as SysCameraManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.util.Size
+import android.view.WindowInsets
+import android.view.WindowManager
+import androidx.camera.core.CameraSelector
+import com.spektrashoot.app.camera.CameraManager
+import com.spektrashoot.app.camera.CameraState
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 /**
- * 裝置診斷：蒐集系統、相機、Vulkan(檔案層級)、記憶體、溫度資訊，
+ * 裝置診斷：蒐集系統、相機、DPI/視窗配置、Vulkan、記憶體、溫度資訊，
  * 全部僅在本機產生，不會自動上傳。匯出為 JSON 供分享或除錯。
- *
- * 注意：沒有實體裝置時，此報告只能反映「執行環境」；
- * 所有 vivo X200 Pro 相關欄位必須標記為裝置端執行後才準確。
  */
 object DeviceDiagnostics {
 
-    fun collect(context: Context): JSONObject {
+    fun collect(context: Context, cameraManager: CameraManager? = null): JSONObject {
         val root = JSONObject()
-        root.put("reportVersion", 1)
+        root.put("reportVersion", 2)
         root.put("generatedAtMs", System.currentTimeMillis())
         root.put("generatedAtIso", java.time.Instant.ofEpochMilli(System.currentTimeMillis()).toString())
         root.put("appPackage", context.packageName)
         root.put("appVersionCode", try { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode } catch (e: Exception) { -1 })
         root.put("appVersionName", try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { "?" })
-        root.put("note", "本報告僅在本機產生，未自動上傳。Vulkan 欄位為檔案層級探測，完整 Vulkan 能力需 native 探測（本建置未內建）。")
+        root.put("note", "本報告僅在本機產生，未自動上傳。包含硬體規格、DPI/視窗配置與即時相機狀態。")
 
+        root.put("displayAndInsets", collectDisplayAndInsets(context))
+        root.put("cameraRuntimeState", collectCameraRuntimeState(cameraManager))
         root.put("system", collectSystem(context))
         root.put("soc", collectSoc())
         root.put("memory", collectMemory(context))
@@ -42,6 +47,85 @@ object DeviceDiagnostics {
         root.put("vulkanFileProbe", collectVulkanFiles())
         root.put("cameras", collectCameras(context))
         return root
+    }
+
+    private fun collectDisplayAndInsets(context: Context): JSONObject {
+        val o = JSONObject()
+        try {
+            val dm = context.resources.displayMetrics
+            val cfg = context.resources.configuration
+            o.put("displayWidthPx", dm.widthPixels)
+            o.put("displayHeightPx", dm.heightPixels)
+            o.put("density", dm.density)
+            o.put("densityDpi", dm.densityDpi)
+            o.put("scaledDensity", dm.scaledDensity)
+            o.put("fontScale", cfg.fontScale)
+            o.put("uiOrientation", if (cfg.orientation == Configuration.ORIENTATION_LANDSCAPE) "LANDSCAPE" else "PORTRAIT")
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                val currentMetrics = wm?.currentWindowMetrics
+                if (currentMetrics != null) {
+                    val bounds = currentMetrics.bounds
+                    o.put("windowBoundsPx", "${bounds.width()}x${bounds.height()}")
+                    o.put("availableWidthDp", bounds.width() / dm.density)
+                    o.put("availableHeightDp", bounds.height() / dm.density)
+
+                    val insets = currentMetrics.windowInsets
+                    val statusInsets = insets.getInsets(WindowInsets.Type.statusBars())
+                    o.put("statusBarInsetPx", "top=${statusInsets.top}, bottom=${statusInsets.bottom}")
+                    val navInsets = insets.getInsets(WindowInsets.Type.navigationBars())
+                    o.put("navigationBarInsetPx", "bottom=${navInsets.bottom}, left=${navInsets.left}, right=${navInsets.right}")
+
+                    val cutout = insets.displayCutout
+                    if (cutout != null) {
+                        o.put("displayCutoutSafeInsets", "top=${cutout.safeInsetTop}, bottom=${cutout.safeInsetBottom}, left=${cutout.safeInsetLeft}, right=${cutout.safeInsetRight}")
+                        o.put("displayCutoutBoundingRects", cutout.boundingRects.joinToString("; ") { it.toString() })
+                    } else {
+                        o.put("displayCutout", "NONE")
+                    }
+                }
+            }
+            o.put("appWindowMode", if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (context as? Activity)?.isInMultiWindowMode == true) "MULTI_WINDOW" else "FULLSCREEN")
+        } catch (e: Exception) {
+            o.put("error", e.message)
+        }
+        return o
+    }
+
+    private fun collectCameraRuntimeState(cameraManager: CameraManager?): JSONObject {
+        val o = JSONObject()
+        if (cameraManager != null) {
+            o.put("currentCameraState", cameraManager.currentState.name)
+            o.put("currentLensFacing", if (cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK) "BACK" else "FRONT")
+            o.put("previewSurfaceSize", "${cameraManager.previewView.width}x${cameraManager.previewView.height}")
+            val history = synchronized(cameraManager.stateHistory) { cameraManager.stateHistory.toList() }
+            val arr = JSONArray()
+            history.takeLast(25).forEach { rec ->
+                arr.put(JSONObject().apply {
+                    put("state", rec.state.name)
+                    put("timestampMs", rec.timestampMs)
+                    put("cameraId", rec.cameraId ?: "unknown")
+                    put("surfaceSize", rec.surfaceSize ?: "unknown")
+                    put("errorCode", rec.errorCode ?: "NONE")
+                    put("message", rec.message ?: "")
+                })
+            }
+            o.put("stateHistory", arr)
+            val lastError = history.lastOrNull { it.state == CameraState.ERROR }
+            if (lastError != null) {
+                o.put("lastCameraError", JSONObject().apply {
+                    put("timestampMs", lastError.timestampMs)
+                    put("errorCode", lastError.errorCode)
+                    put("message", lastError.message)
+                })
+            } else {
+                o.put("lastCameraError", "NONE")
+            }
+        } else {
+            o.put("status", "NOT_ATTACHED")
+        }
+        return o
     }
 
     private fun collectSystem(context: Context): JSONObject {
@@ -56,7 +140,6 @@ object DeviceDiagnostics {
         o.put("hardware", Build.HARDWARE)
         o.put("fingerprint", Build.FINGERPRINT)
         o.put("supportedAbis", JSONArray(Build.SUPPORTED_ABIS.toList()))
-        // 嘗試讀取系統屬性（部分屬性可能需要權限，失敗則略過）
         val props = JSONObject()
         listOf(
             "ro.build.version.overlay", "ro.vendor.build.version.security_patch",
@@ -94,20 +177,18 @@ object DeviceDiagnostics {
         } catch (e: Exception) {
             o.put("error", e.message)
         }
-        // SoC ID
         try {
             File("/sys/devices/soc0/family").takeIf { it.exists() }?.let { o.put("socFamily", it.readText().trim()) }
             File("/sys/devices/soc0/machine").takeIf { it.exists() }?.let { o.put("socMachine", it.readText().trim()) }
             File("/sys/devices/soc0/revision").takeIf { it.exists() }?.let { o.put("socRevision", it.readText().trim()) }
-        } catch (e: Exception) { /* ignore */ }
-        // GPU: kgsl (Adreno) sysfs
+        } catch (_: Exception) {}
         try {
             val kgsl = File("/sys/class/kgsl/kgsl-3d0")
             if (kgsl.exists()) {
                 o.put("gpuAdrenoModel", kgsl.resolve("gpu_model").takeIf { it.exists() }?.readText()?.trim())
                 o.put("gpuAdrenoRev", kgsl.resolve("rev").takeIf { it.exists() }?.readText()?.trim())
             }
-        } catch (e: Exception) { /* ignore */ }
+        } catch (_: Exception) {}
         return o
     }
 
@@ -130,7 +211,7 @@ object DeviceDiagnostics {
         try {
             val meminfo = File("/proc/meminfo").readText()
             Regex("MemTotal:\\s*(\\d+)").find(meminfo)?.let { o.put("meminfoMemTotalKb", it.groupValues[1].toLong()) }
-        } catch (e: Exception) { /* ignore */ }
+        } catch (_: Exception) {}
         return o
     }
 
@@ -203,7 +284,7 @@ object DeviceDiagnostics {
     private fun collectCameras(context: Context): JSONArray {
         val arr = JSONArray()
         try {
-            val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val cm = context.getSystemService(Context.CAMERA_SERVICE) as SysCameraManager
             cm.cameraIdList.forEach { id ->
                 val c = cm.getCameraCharacteristics(id)
                 val cam = JSONObject()
@@ -240,19 +321,16 @@ object DeviceDiagnostics {
                 cam.put("capabilities", JSONArray(capNames))
                 cam.put("supportsRawSensor", caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW))
 
-                // 解析度
                 val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
                 if (map != null) {
                     val jpegSizes = map.getOutputSizes(android.graphics.ImageFormat.JPEG).map { Size(it.width, it.height).toString() }
-                    val rawSizes = try { map.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR).map { Size(it.width, it.height).toString() } } catch (e: Exception) { emptyList<String>() }
+                    val rawSizes = try { map.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR).map { Size(it.width, it.height).toString() } } catch (_: Exception) { emptyList<String>() }
                     cam.put("jpegSizes", JSONArray(jpegSizes))
                     cam.put("rawSensorSizes", JSONArray(rawSizes))
                     cam.put("rawSensorMaxSize", rawSizes.maxByOrNull { it } ?: "none")
                 }
-                // 鏡頭資訊
                 cam.put("focalLengthsMm", JSONArray((c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: floatArrayOf()).toList()))
                 cam.put("sensorPhysicalSizeMm", c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.let { "${it.width}x${it.height}" })
-                // 手動控制
                 cam.put("maxAnalogIso", c.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY))
                 val sensRange = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
                 cam.put("sensorIsoRange", sensRange?.let { "${it.lower}-${it.upper}" })
@@ -261,10 +339,8 @@ object DeviceDiagnostics {
                 cam.put("maxFocusRegions", c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF))
                 cam.put("supportsManualFocus", (c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0)
                 cam.put("lensStateStabilization", c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION)?.let { arr -> JSONArray(arr.toList()) })
-                // 顏色
                 cam.put("blackLevelPattern", c.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)?.let { "present" })
                 cam.put("colorFilterArrangement", c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT))
-                // 相機擴充
                 try {
                     val exts = mutableListOf<String>()
                     if (Build.VERSION.SDK_INT >= 31) {
@@ -291,8 +367,8 @@ object DeviceDiagnostics {
         return arr
     }
 
-    fun exportToJsonFile(context: Context): File {
-        val json = collect(context).toString(2)
+    fun exportToJsonFile(context: Context, cameraManager: CameraManager? = null): File {
+        val json = collect(context, cameraManager).toString(2)
         val dir = File(context.cacheDir, "diagnostics")
         dir.mkdirs()
         val f = File(dir, "spektrashoot_diagnostics_${System.currentTimeMillis()}.json")
@@ -300,4 +376,3 @@ object DeviceDiagnostics {
         return f
     }
 }
-

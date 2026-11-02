@@ -47,7 +47,12 @@ class CameraManager(
         }
     }
 
+    @android.annotation.SuppressLint("MissingPermission")
     fun openCamera(cameraId: String) {
+        if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            viewModel.errorMessage = "相機權限未授權"
+            return
+        }
         currentCameraId = cameraId
         viewModel.currentCameraId = (cameraId)
         try {

@@ -102,6 +102,19 @@ import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.diagnostics.DeviceDiagnostics
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
+import com.spektrashoot.app.model.FilmStock
+import com.spektrashoot.app.model.FilmStockCatalogue
+import com.spektrashoot.app.model.PaperCatalogue
+import com.spektrashoot.app.model.PaperProfile
+import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.model.FilmCategory
+import com.spektrashoot.app.render.SpectralEngine
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.TabRowDefaults
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
 import kotlinx.coroutines.delay
@@ -667,8 +680,116 @@ fun FilmPresetBadge(
     }
 }
 
+@Composable
+fun FilmStockBadge(
+    stock: FilmStock,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val skin = DefaultMaterial3Skin
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) skin.primaryColor else skin.surfaceColor,
+        border = BorderStroke(1.dp, if (isSelected) skin.primaryColor else skin.surfaceHighlightColor),
+        modifier = Modifier.height(36.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = stock.displayName,
+                color = if (isSelected) skin.backgroundColor else skin.onSurfaceColor,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "${stock.boxIso}",
+                color = if (isSelected) skin.backgroundColor.copy(alpha = 0.75f) else skin.accentColor,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun PaperStockBadge(
+    paper: PaperProfile,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    val skin = DefaultMaterial3Skin
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = if (isSelected) skin.accentColor else skin.surfaceColor,
+        border = BorderStroke(1.dp, if (isSelected) skin.accentColor else skin.surfaceHighlightColor),
+        modifier = Modifier.height(32.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = paper.name,
+                color = if (isSelected) Color.Black else skin.onSurfaceColor,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun DarkroomSliderRow(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    valueDisplay: String,
+    onValueChange: (Float) -> Unit
+) {
+    val skin = DefaultMaterial3Skin
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = skin.secondaryTextColor,
+            modifier = Modifier.width(68.dp),
+            maxLines = 1
+        )
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = skin.primaryColor,
+                activeTrackColor = skin.primaryColor
+            ),
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = valueDisplay,
+            style = MaterialTheme.typography.labelSmall,
+            color = skin.onSurfaceColor,
+            modifier = Modifier.width(58.dp),
+            textAlign = TextAlign.End,
+            maxLines = 1
+        )
+    }
+}
+
 /**
- * 成片檢視與底片調整頁面（G3 ResultScreen）
+ * 成片檢視與底片暗房調整頁面（R5 Material 3 數位暗房）
  */
 @Composable
 fun ResultScreen(
@@ -687,13 +808,13 @@ fun ResultScreen(
             .fillMaxSize()
             .background(skin.backgroundColor)
     ) {
-        // 頂部列
+        // 頂部列：乾淨暗房標題與 SPECTRAL/FAST 引擎切換
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -704,12 +825,47 @@ fun ResultScreen(
                     tint = skin.onSurfaceColor
                 )
             }
+
             Text(
-                text = "${viewModel.currentPreset.name} 模擬結果",
+                text = "暗房 (Darkroom)",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = skin.onSurfaceColor
             )
+
+            // 引擎切換鈕 [ FAST | SPECTRAL ]
+            Surface(
+                onClick = {
+                    if (SpectralEngine.isVulkanAvailable) {
+                        viewModel.toggleEngineType()
+                    } else {
+                        Toast.makeText(context, "Vulkan 核心未初始化，僅支援 FAST 模式", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                shape = RoundedCornerShape(14.dp),
+                color = if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF1B5E20) else Color(0xFF424242),
+                border = BorderStroke(1.dp, if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF4CAF50) else Color(0xFF757575))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF69F0AE) else skin.accentColor)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (viewModel.activeEngine == EngineType.SPECTRAL) "SPECTRAL" else "FAST",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
             IconButton(onClick = onShare) {
                 Icon(
                     imageVector = Icons.Default.Share,
@@ -719,12 +875,12 @@ fun ResultScreen(
             }
         }
 
-        // 成片預覽圖
+        // 成片預覽圖區塊
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 8.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center
         ) {
             if (displayFile != null && displayFile.exists()) {
@@ -740,11 +896,47 @@ fun ResultScreen(
                 CircularProgressIndicator(color = skin.primaryColor)
             }
 
-            // 長按查看原圖提示與按鈕
+            // 狀態浮層標籤 (左上角)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xBB000000)
+            ) {
+                Text(
+                    text = "${photo.engineUsed.name} • ${photo.renderMs}ms",
+                    color = if (photo.engineUsed == EngineType.SPECTRAL) Color(0xFF81C784) else skin.accentColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+
+            // 處理中遮罩
+            if (viewModel.isProcessing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0x66000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        CircularProgressIndicator(color = skin.primaryColor, modifier = Modifier.size(36.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "物理底片模擬中…",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
+
+            // 長按查看原圖按鈕 (底中央)
             Surface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 16.dp)
+                    .padding(bottom = 10.dp)
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
@@ -754,22 +946,22 @@ fun ResultScreen(
                             }
                         )
                     },
-                color = Color(0xAA000000),
-                shape = RoundedCornerShape(20.dp)
+                color = Color(0xCC000000),
+                shape = RoundedCornerShape(18.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.Compare,
                         contentDescription = "比較",
                         tint = if (viewModel.showOriginal) skin.accentColor else Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (viewModel.showOriginal) "正在檢視原始照片" else "按住查看原圖",
+                        text = if (viewModel.showOriginal) "正在檢視原始影像" else "按住查看原圖",
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall
                     )
@@ -777,63 +969,185 @@ fun ResultScreen(
             }
         }
 
-        // 底部微調與儲存列
+        // 底部暗房控制面板 (Material 3 Tab 結構)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
-                .background(skin.surfaceColor)
-                .padding(16.dp)
+                .background(skin.surfaceColor, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
-            // 底片強度微調 Slider
+            // 目前底片標題列
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "底片強度",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = skin.secondaryTextColor,
-                    modifier = Modifier.width(64.dp)
-                )
-                Slider(
-                    value = viewModel.customStrength,
-                    onValueChange = { viewModel.updateStrength(it) },
-                    valueRange = 0f..1f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = skin.primaryColor,
-                        activeTrackColor = skin.primaryColor
-                    ),
-                    modifier = Modifier.weight(1f)
+                    text = "${viewModel.currentStock.displayName} • ISO ${viewModel.currentStock.boxIso}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = skin.primaryColor
                 )
                 Text(
-                    text = "${(viewModel.customStrength * 100).toInt()}%",
+                    text = viewModel.currentStock.category.label,
                     style = MaterialTheme.typography.labelSmall,
-                    color = skin.onSurfaceColor,
-                    modifier = Modifier.width(42.dp),
-                    textAlign = TextAlign.End
+                    color = skin.secondaryTextColor
                 )
             }
 
-            // 切換其他底片預設
+            // 底片膠捲選擇 LazyRow
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(FilmPresets.all) { preset ->
-                    FilmPresetBadge(
-                        preset = preset,
-                        isSelected = preset.id == viewModel.currentPreset.id,
-                        onClick = { viewModel.selectPreset(preset) }
+                items(FilmStockCatalogue.all) { stock ->
+                    FilmStockBadge(
+                        stock = stock,
+                        isSelected = stock.id == viewModel.currentStock.id,
+                        onClick = { viewModel.selectFilmStock(stock) }
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // 分頁切換 (Film / Print / Detail)
+            val tabs = listOf("底片 (Film)", "沖印 (Print)", "細節 (Detail)")
+            TabRow(
+                selectedTabIndex = viewModel.currentDarkroomTab,
+                containerColor = skin.surfaceColor,
+                contentColor = skin.primaryColor,
+                modifier = Modifier.fillMaxWidth().height(36.dp)
+            ) {
+                tabs.forEachIndexed { index, title ->
+                    Tab(
+                        selected = viewModel.currentDarkroomTab == index,
+                        onClick = { viewModel.currentDarkroomTab = index },
+                        text = {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (viewModel.currentDarkroomTab == index) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    )
+                }
+            }
 
-            // 儲存至相簿按鈕
+            Spacer(modifier = Modifier.height(4.dp))
+
+            // 依據目前 Tab 顯示專屬控制項目
+            when (viewModel.currentDarkroomTab) {
+                0 -> {
+                    // --- 底片控制 Tab ---
+                    DarkroomSliderRow(
+                        label = "底片曝光",
+                        value = viewModel.currentRecipe.filmExposureEV,
+                        valueRange = -2.0f..2.0f,
+                        valueDisplay = "%+.1f EV".format(viewModel.currentRecipe.filmExposureEV),
+                        onValueChange = { ev ->
+                            viewModel.updateRecipe(viewModel.currentRecipe.copy(filmExposureEV = ev))
+                        }
+                    )
+
+                    DarkroomSliderRow(
+                        label = "增感 / 減感",
+                        value = viewModel.currentRecipe.pushPullStops,
+                        valueRange = -2.0f..2.0f,
+                        valueDisplay = "%+.1f Stop".format(viewModel.currentRecipe.pushPullStops),
+                        onValueChange = { stops ->
+                            viewModel.updateRecipe(viewModel.currentRecipe.copy(pushPullStops = stops))
+                        }
+                    )
+                }
+                1 -> {
+                    // --- 沖印控制 Tab ---
+                    val papers = PaperCatalogue.papersForCategory(viewModel.currentStock.category)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "相紙介質",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = skin.secondaryTextColor,
+                            modifier = Modifier.width(68.dp)
+                        )
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            items(papers) { paper ->
+                                PaperStockBadge(
+                                    paper = paper,
+                                    isSelected = paper.id == viewModel.currentRecipe.paperProfileId,
+                                    onClick = {
+                                        viewModel.updateRecipe(viewModel.currentRecipe.copy(paperProfileId = paper.id))
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    DarkroomSliderRow(
+                        label = "放大機曝光",
+                        value = viewModel.currentRecipe.printExposure,
+                        valueRange = 0.2f..3.0f,
+                        valueDisplay = "%.2fx".format(viewModel.currentRecipe.printExposure),
+                        onValueChange = { exp ->
+                            viewModel.updateRecipe(viewModel.currentRecipe.copy(printExposure = exp))
+                        }
+                    )
+                }
+                2 -> {
+                    // --- 細節效果 Tab (顆粒 / 光暈 / 眩光) ---
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(32.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "物理銀鹽顆粒", style = MaterialTheme.typography.labelSmall, color = skin.onSurfaceColor)
+                        Switch(
+                            checked = viewModel.currentRecipe.grainActive,
+                            onCheckedChange = { chk ->
+                                viewModel.updateRecipe(viewModel.currentRecipe.copy(grainActive = chk))
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+                        )
+                    }
+                    if (viewModel.currentRecipe.grainActive) {
+                        DarkroomSliderRow(
+                            label = "顆粒強度",
+                            value = viewModel.currentRecipe.grainStrength,
+                            valueRange = 0.0f..2.0f,
+                            valueDisplay = "%.2f".format(viewModel.currentRecipe.grainStrength),
+                            onValueChange = { v ->
+                                viewModel.updateRecipe(viewModel.currentRecipe.copy(grainStrength = v))
+                            }
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(32.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(text = "高光暈染 (Halation)", style = MaterialTheme.typography.labelSmall, color = skin.onSurfaceColor)
+                        Switch(
+                            checked = viewModel.currentRecipe.halationActive,
+                            onCheckedChange = { chk ->
+                                viewModel.updateRecipe(viewModel.currentRecipe.copy(halationActive = chk))
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            // 儲存至相簿按鈕 (精簡高度 46dp)
             Button(
                 onClick = {
                     viewModel.savePhotoToGallery(context, cameraManager) { success ->
@@ -846,20 +1160,31 @@ fun ResultScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = skin.primaryColor)
+                    .height(46.dp),
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = skin.primaryColor),
+                enabled = !viewModel.isProcessing
             ) {
-                Icon(
-                    imageVector = Icons.Default.SaveAlt,
-                    contentDescription = null,
-                    tint = skin.backgroundColor
-                )
-                Spacer(modifier = Modifier.width(8.dp))
+                if (viewModel.isProcessing) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = skin.backgroundColor,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.SaveAlt,
+                        contentDescription = null,
+                        tint = skin.backgroundColor,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 Text(
-                    text = "儲存至相簿",
+                    text = if (viewModel.activeEngine == EngineType.SPECTRAL) "儲存至相簿 (JPEG 4:4:4)" else "儲存至相簿 (標準 JPEG)",
                     color = skin.backgroundColor,
-                    style = MaterialTheme.typography.labelLarge,
+                    style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold
                 )
             }

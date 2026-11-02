@@ -45,6 +45,7 @@ object DeviceDiagnostics {
         root.put("battery", collectBattery(context))
         root.put("thermal", collectThermal())
         root.put("vulkanFileProbe", collectVulkanFiles())
+        root.put("spektraLabVulkanEngine", com.spektrashoot.app.render.SpectralEngine.getDiagnostics())
         root.put("cameras", collectCameras(context))
         return root
     }

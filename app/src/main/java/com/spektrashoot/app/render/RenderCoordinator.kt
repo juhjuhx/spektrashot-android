@@ -1,0 +1,190 @@
+package com.spektrashoot.app.render
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.model.FilmPreset
+import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.FilmStockCatalogue
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * 雙層底片渲染協調器 (FAST / SPECTRAL)：
+ * 1. FAST: 快速即時 ColorMatrix 預覽與低延遲渲染。
+ * 2. SPECTRAL: SpektraLab C++ / Vulkan 物理光譜底片與印相引擎。
+ * 具備背景佇列、防抖動 (Debounce)、舊請求撤銷 (Cancellation) 與自動安全降級功能。
+ */
+class RenderCoordinator(private val context: Context) {
+
+    companion object {
+        private const val TAG = "RenderCoordinator"
+    }
+
+    private val renderExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val requestCounter = AtomicLong(0L)
+    private var currentTask: Future<*>? = null
+
+    init {
+        // 在背景非同步初始化 SpektraLab 光譜 Native 引擎
+        renderExecutor.execute {
+            try {
+                SpectralEngine.initialize(context)
+            } catch (t: Throwable) {
+                Log.w(TAG, "SpectralEngine 背景預載入異常: ${t.message}")
+            }
+        }
+    }
+
+    /**
+     * 預覽渲染：
+     * 支援防抖動與取消機制。如果當前有新請求進來，舊的渲染會被忽略。
+     */
+    fun renderPreview(
+        sourceBitmap: Bitmap,
+        recipe: FilmRecipe,
+        onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long) -> Unit
+    ) {
+        val requestId = requestCounter.incrementAndGet()
+        currentTask?.cancel(true)
+
+        val task = renderExecutor.submit {
+            val t0 = System.currentTimeMillis()
+            var outBitmap: Bitmap? = null
+            var usedEngine = recipe.engineType
+
+            if (requestId != requestCounter.get()) return@submit
+
+            if (recipe.engineType == EngineType.SPECTRAL && SpectralEngine.isVulkanAvailable) {
+                try {
+                    val session = SpectralEngine.openSession(sourceBitmap)
+                    if (session != null) {
+                        session.use { s ->
+                            s.applyRecipe(recipe)
+                            outBitmap = s.renderLive()
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "SPECTRAL 預覽渲染失敗，降級為 FAST: ${t.message}")
+                    outBitmap = null
+                }
+            }
+
+            // 若 SPECTRAL 失敗或選擇 FAST，退回 ColorMatrix 快速預覽
+            if (outBitmap == null) {
+                usedEngine = EngineType.FAST
+                val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
+                val matrix = stock?.fastMatrix ?: floatArrayOf(
+                    1f, 0f, 0f,
+                    0f, 1f, 0f,
+                    0f, 0f, 1f
+                )
+                val preset = FilmPreset(
+                    id = recipe.filmProfileId,
+                    name = stock?.displayName ?: recipe.filmProfileId,
+                    matrix = matrix,
+                    strength = 1.0f,
+                    iso = stock?.boxIso ?: 400
+                )
+                outBitmap = GlesFilmRenderer.applyFilm(sourceBitmap, preset, 1.0f)
+            }
+
+            val elapsed = System.currentTimeMillis() - t0
+            if (requestId == requestCounter.get()) {
+                mainHandler.post {
+                    onComplete(outBitmap, usedEngine, elapsed)
+                }
+            }
+        }
+        currentTask = task
+    }
+
+    /**
+     * 完整品質成片輸出：
+     * 若在 SPECTRAL 模式，直接調用 Native 引擎輸出 4:4:4 JPEG (帶 EXIF 與 ICC)。
+     * 若失敗或在 FAST 模式，由 CPU/GLES 解碼原圖並套用色彩轉換儲存為高品質 JPEG。
+     */
+    fun renderExport(
+        sourceFile: File,
+        recipe: FilmRecipe,
+        outputFile: File,
+        onComplete: (success: Boolean, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?) -> Unit
+    ) {
+        renderExecutor.execute {
+            val t0 = System.currentTimeMillis()
+            var success = false
+            var usedEngine = recipe.engineType
+            var errorMsg: String? = null
+
+            if (recipe.engineType == EngineType.SPECTRAL && SpectralEngine.isVulkanAvailable) {
+                try {
+                    val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                    if (bitmap != null) {
+                        val session = SpectralEngine.openSession(bitmap)
+                        if (session != null) {
+                            session.use { s ->
+                                s.applyRecipe(recipe)
+                                val stats = s.exportJpeg(outputFile, quality = 95, tier = "full")
+                                if (stats != null && outputFile.exists() && outputFile.length() > 0) {
+                                    success = true
+                                    Log.i(TAG, "Native 4:4:4 JPEG 輸出成功: ${outputFile.name} (${stats[0]}x${stats[1]}, ${stats[3]}ms)")
+                                }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "SPECTRAL 原生導出失敗，退回 FAST: ${t.message}", t)
+                    errorMsg = t.message
+                }
+            }
+
+            // FAST 模式或 SPECTRAL 退回路徑
+            if (!success) {
+                try {
+                    usedEngine = EngineType.FAST
+                    val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                        ?: throw IllegalStateException("無法讀取原始影像檔案")
+
+                    val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
+                    val preset = FilmPreset(
+                        id = recipe.filmProfileId,
+                        name = stock?.displayName ?: recipe.filmProfileId,
+                        matrix = stock?.fastMatrix ?: floatArrayOf(
+                            1f, 0f, 0f,
+                            0f, 1f, 0f,
+                            0f, 0f, 1f
+                        ),
+                        strength = 1.0f,
+                        iso = stock?.boxIso ?: 400
+                    )
+                    val processed = GlesFilmRenderer.applyFilm(bitmap, preset, 1.0f)
+                    val parent = outputFile.parentFile
+                    if (parent != null && !parent.exists()) parent.mkdirs()
+
+                    FileOutputStream(outputFile).use { out ->
+                        processed.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+                    success = outputFile.exists() && outputFile.length() > 0
+                } catch (t: Throwable) {
+                    Log.e(TAG, "FAST 輸出亦發生錯誤: ${t.message}", t)
+                    errorMsg = t.message
+                }
+            }
+
+            val elapsed = System.currentTimeMillis() - t0
+            mainHandler.post {
+                onComplete(success, usedEngine, elapsed, errorMsg)
+            }
+        }
+    }
+}

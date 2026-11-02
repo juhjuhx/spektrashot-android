@@ -197,6 +197,27 @@ class CameraManager(private val context: Context) {
         return currentFlashMode
     }
 
+    /**
+     * 查詢 CameraX RAW+JPEG 輸出能力 (G5 探索)
+     */
+    fun getRawJpegCapabilityStatus(): String {
+        val info = camera?.cameraInfo ?: return "CAMERA_INFO_NOT_BOUND"
+        return try {
+            val method = ImageCapture::class.java.getMethod("getImageCaptureCapabilities", CameraInfo::class.java)
+            val caps = method.invoke(null, info)
+            val supportedFormatsMethod = caps.javaClass.getMethod("getSupportedOutputFormats")
+            val formats = supportedFormatsMethod.invoke(caps) as? Collection<*>
+            val field = try { ImageCapture::class.java.getField("OUTPUT_FORMAT_RAW_JPEG").get(null) } catch (_: Throwable) { null }
+            if (field != null && formats != null && formats.contains(field)) {
+                "SUPPORTED"
+            } else {
+                "UNSUPPORTED_ON_CURRENT_PIPELINE"
+            }
+        } catch (_: Throwable) {
+            "UNSUPPORTED_ON_CURRENT_PIPELINE"
+        }
+    }
+
     fun focusAndMeter(normX: Float, normY: Float) {
         val cam = camera ?: return
         try {

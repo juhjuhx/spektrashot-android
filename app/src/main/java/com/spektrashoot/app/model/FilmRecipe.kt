@@ -7,8 +7,16 @@ enum class EngineType(val label: String) {
     SPECTRAL("SPECTRAL (SpektraLab Vulkan)")
 }
 
+/**
+ * 底片與暗房配方。
+ *
+ * 所有欄位都會寫入 Native `spk_set_params()` JSON（見 [toSpektraLabParamsJson]），
+ * 也會被 [toJsonString] 保存成本地 Recipe。新增欄位時請提升 [SCHEMA_VERSION]
+ * 並在 [fromJsonString] 補上向後相容的預設值。
+ */
 data class FilmRecipe(
     val recipeId: String = "recipe_${System.currentTimeMillis()}",
+    val recipeName: String = "Untitled",
     val engineType: EngineType = EngineType.SPECTRAL,
     val engineVersion: String = "1.0.0",
     val filmProfileId: String = "kodak_portra_400",
@@ -37,6 +45,10 @@ data class FilmRecipe(
     val outputColorSpace: String = "sRGB"
 ) {
 
+    /**
+     * 送給 Native 引擎的參數 JSON。
+     * 每個值都在 Native schema 宣告的合法範圍內。
+     */
     fun toSpektraLabParamsJson(): String {
         val root = JSONObject()
 
@@ -52,6 +64,7 @@ data class FilmRecipe(
         root.put("exposure_compensation_ev", filmExposureEV.coerceIn(-8.0f, 8.0f).toDouble())
         root.put("auto_exposure", false)
 
+        // Push/pull 走顯影曲線 gamma（Development Emulation），與曝光補償互相獨立。
         val gamma = (densityCurveGamma + pushPullStops * 0.3f).coerceIn(0.2f, 4.0f)
         root.put("density_curve_gamma", gamma.toDouble())
 
@@ -60,6 +73,7 @@ data class FilmRecipe(
         root.put("halation_active", halationActive)
         root.put("halation_amount", halationStrength.coerceIn(0.0f, 4.0f).toDouble())
         root.put("halation_boost_ev", halationBoostEv.coerceIn(0.0f, 8.0f).toDouble())
+        // Native schema: halation_scatter_amount 合法範圍 0.0 - 1.0
         root.put("halation_scatter_amount", halationScatter.coerceIn(0.0f, 1.0f).toDouble())
 
         root.put("grain_active", grainActive)
@@ -75,7 +89,8 @@ data class FilmRecipe(
         root.put("print_exposure", printExposure.coerceIn(0.05f, 20.0f).toDouble())
         root.put("m_filter_shift", mFilterShift.coerceIn(-1.0f, 1.0f).toDouble())
         root.put("y_filter_shift", yFilterShift.coerceIn(-1.0f, 1.0f).toDouble())
-        root.put("preflash_exposure", preflashExposure.toDouble())
+        // Native schema: preflash_exposure 合法範圍 0.0 - 1.0
+        root.put("preflash_exposure", preflashExposure.coerceIn(0.0f, 1.0f).toDouble())
 
         root.put("input_color_space", "sRGB")
         root.put("input_cctf_decoding", true)
@@ -92,9 +107,14 @@ data class FilmRecipe(
         return root.toString()
     }
 
+    /**
+     * 本地保存格式（含 schemaVersion，可載入舊配方）。
+     */
     fun toJsonString(): String {
         val obj = JSONObject()
+        obj.put("schemaVersion", SCHEMA_VERSION)
         obj.put("recipeId", recipeId)
+        obj.put("recipeName", recipeName)
         obj.put("engineType", engineType.name)
         obj.put("engineVersion", engineVersion)
         obj.put("filmProfileId", filmProfileId)
@@ -124,11 +144,115 @@ data class FilmRecipe(
         return obj.toString()
     }
 
+    /**
+     * 影響最終成像的參數集合（用於判斷是否需要重新渲染）。
+     * 不含 recipeId / recipeName 等純識別欄位。
+     */
+    fun imagingFingerprint(): Int {
+        var h = 17
+        fun mix(v: Int) { h = h * 31 + v }
+        mix(engineType.ordinal)
+        mix(filmProfileId.hashCode())
+        mix(paperProfileId.hashCode())
+        mix(filmFormatMm.toRawBits())
+        mix(filmExposureEV.toRawBits())
+        mix(pushPullStops.toRawBits())
+        mix(densityCurveGamma.toRawBits())
+        mix(printExposure.toRawBits())
+        mix(mFilterShift.toRawBits())
+        mix(yFilterShift.toRawBits())
+        mix(preflashExposure.toRawBits())
+        mix(grainActive.hashCode())
+        mix(grainStrength.toRawBits())
+        mix(halationActive.hashCode())
+        mix(halationStrength.toRawBits())
+        mix(halationBoostEv.toRawBits())
+        mix(halationScatter.toRawBits())
+        mix(glareActive.hashCode())
+        mix(glareStrength.toRawBits())
+        mix(dirCouplersActive.hashCode())
+        mix(dirCouplersAmount.toRawBits())
+        return h
+    }
+
+    /**
+     * 影響底片（負片）的參數集合。這些改變必須重跑 Film Development。
+     * 若只有印相側參數改變，則可以走 `spk_reprint()`。
+     */
+    fun filmFingerprint(): Int {
+        var h = 31
+        fun mix(v: Int) { h = h * 37 + v }
+        mix(filmProfileId.hashCode())
+        mix(filmFormatMm.toRawBits())
+        mix(filmExposureEV.toRawBits())
+        mix(pushPullStops.toRawBits())
+        mix(densityCurveGamma.toRawBits())
+        mix(grainActive.hashCode())
+        mix(grainStrength.toRawBits())
+        mix(halationActive.hashCode())
+        mix(halationStrength.toRawBits())
+        mix(halationBoostEv.toRawBits())
+        mix(halationScatter.toRawBits())
+        mix(dirCouplersActive.hashCode())
+        mix(dirCouplersAmount.toRawBits())
+        return h
+    }
+
     companion object {
+        const val SCHEMA_VERSION = 2
+
+        fun fromJsonString(json: String): FilmRecipe {
+            val obj = JSONObject(json)
+            // 舊版（schemaVersion 1）沒有以下欄位，全部給預設值。
+            val default = defaultFor(FilmStockCatalogue.byId("kodak_portra_400") ?: FilmStockCatalogue.all.first())
+            return FilmRecipe(
+                recipeId = obj.optString("recipeId", "recipe_${System.currentTimeMillis()}"),
+                recipeName = obj.optString("recipeName", obj.optString("name", "Untitled")),
+                engineType = runCatching {
+                    EngineType.valueOf(obj.optString("engineType", EngineType.SPECTRAL.name))
+                }.getOrDefault(EngineType.SPECTRAL),
+                engineVersion = obj.optString("engineVersion", "1.0.0"),
+                filmProfileId = obj.optString("filmProfileId", default.filmProfileId),
+                paperProfileId = obj.optString("paperProfileId", default.paperProfileId),
+                filmFormat = obj.optString("filmFormat", default.filmFormat),
+                filmFormatMm = obj.optDouble("filmFormatMm", default.filmFormatMm.toDouble()).toFloat(),
+                filmExposureEV = obj.optDouble("filmExposureEV", 0.0).toFloat(),
+                pushPullStops = obj.optDouble("pushPullStops", 0.0).toFloat(),
+                densityCurveGamma = obj.optDouble("densityCurveGamma", 1.0).toFloat(),
+                printExposure = obj.optDouble("printExposure", 1.0).toFloat(),
+                mFilterShift = obj.optDouble("mFilterShift", 0.0).toFloat(),
+                yFilterShift = obj.optDouble("yFilterShift", 0.0).toFloat(),
+                preflashExposure = obj.optDouble("preflashExposure", 0.0).toFloat(),
+                grainActive = obj.optBoolean("grainActive", true),
+                grainStrength = obj.optDouble("grainStrength", 0.8).toFloat(),
+                grainScale = obj.optDouble("grainScale", 1.0).toFloat(),
+                halationActive = obj.optBoolean("halationActive", true),
+                halationStrength = obj.optDouble("halationStrength", 1.0).toFloat(),
+                halationBoostEv = obj.optDouble("halationBoostEv", 1.5).toFloat(),
+                halationScatter = obj.optDouble("halationScatter", 0.5).toFloat(),
+                glareActive = obj.optBoolean("glareActive", true),
+                glareStrength = obj.optDouble("glareStrength", 1.0).toFloat(),
+                dirCouplersActive = obj.optBoolean("dirCouplersActive", false),
+                dirCouplersAmount = obj.optDouble("dirCouplersAmount", 0.5).toFloat(),
+                renderQuality = obj.optString("renderQuality", "full"),
+                outputColorSpace = obj.optString("outputColorSpace", "sRGB")
+            )
+        }
+
         fun defaultFor(stock: FilmStock): FilmRecipe {
             return FilmRecipe(
                 filmProfileId = stock.id,
+                recipeName = stock.displayName,
                 paperProfileId = stock.defaultPrintMedium,
+                filmFormat = stock.defaultFilmFormat,
+                filmFormatMm = when (stock.defaultFilmFormat) {
+                    "half" -> 17.5f
+                    "35mm" -> 35.0f
+                    "645" -> 56.0f
+                    "6x6" -> 56.0f
+                    "6x7" -> 70.0f
+                    else -> 35.0f
+                },
                 grainActive = true,
                 grainStrength = when (stock.category) {
                     FilmCategory.BW_NEGATIVE -> 1.0f
@@ -141,5 +265,14 @@ data class FilmRecipe(
                 glareStrength = 0.8f
             )
         }
+
+        /** 可選底片格式（UI 用）。 */
+        val filmFormats: List<Pair<String, Float>> = listOf(
+            "half" to 17.5f,
+            "35mm" to 35.0f,
+            "645" to 56.0f,
+            "6x6" to 56.0f,
+            "6x7" to 70.0f
+        )
     }
 }

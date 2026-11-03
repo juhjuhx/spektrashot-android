@@ -3,6 +3,7 @@ package com.spektrashoot.app.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Toast
@@ -199,10 +200,14 @@ class MainActivity : ComponentActivity() {
                         .background(DefaultMaterial3Skin.backgroundColor)
                 ) {
                     if (viewModel.resultPhoto != null) {
-                        ResultScreen(
+                        DarkroomScreen(
                             viewModel = viewModel,
                             cameraManager = cameraManager,
-                            onRetake = { viewModel.resultPhoto = null },
+                            onRetake = {
+                                viewModel.resultPhoto = null
+                                viewModel.previewBitmap = null
+                                viewModel.renderCoordinator.releaseSession()
+                            },
                             onShare = { shareCurrentPhoto() }
                         )
                     } else {
@@ -283,7 +288,26 @@ class MainActivity : ComponentActivity() {
 
     private fun shareCurrentPhoto() {
         val photo = viewModel.resultPhoto ?: return
-        val file = photo.processedFile ?: photo.originalFile ?: return
+        // 分享目前暗房看到的最新預覽（slider 調整後 processedFile 可能已過時）
+        val preview = viewModel.previewBitmap
+        val file: File? = if (preview != null) {
+            try {
+                val dir = File(cacheDir, "share").apply { mkdirs() }
+                val f = File(dir, "share_${System.currentTimeMillis()}.jpg")
+                java.io.FileOutputStream(f).use { out ->
+                    preview.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                }
+                f
+            } catch (_: Throwable) {
+                photo.processedFile ?: photo.originalFile
+            }
+        } else {
+            photo.processedFile ?: photo.originalFile
+        }
+        if (file == null) {
+            Toast.makeText(this, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
+            return
+        }
         try {
             val uri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_SEND).apply {
@@ -806,7 +830,7 @@ fun DarkroomSliderRow(
  * 成片檢視與底片暗房調整頁面（R5 Material 3 數位暗房）
  */
 @Composable
-fun ResultScreen(
+fun LegacyResultScreen(
     viewModel: SpektraShotViewModel,
     cameraManager: CameraManager,
     onRetake: () -> Unit,

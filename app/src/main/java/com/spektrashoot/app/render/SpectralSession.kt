@@ -69,15 +69,24 @@ class SpectralSession(
     /**
      * 使用 reprint 路徑 (重用已快取的負片，僅重新沖印)。
      * nativeReprint 將結果存入 global result slot，此處直接複製，不重跑 spk_render。
+     * 若該 Session 尚無有效負片，Native 會拋出例外，回傳 null 讓呼叫端改走完整 render。
      */
     fun reprint(tier: String = "live"): Bitmap? {
         check(!isClosed) { "Session 已關閉" }
-        val dims = nativeSession.reprint(tier)
-        if (dims == null || dims.size < 2) return null
-        val w = dims[0]
-        val h = dims[1]
-        if (w <= 0 || h <= 0) return null
-        return copyCurrentResultToBitmap(w, h)
+        return try {
+            val dims = nativeSession.reprint(tier) ?: return null
+            if (dims.size < 2) return null
+            val w = dims[0]
+            val h = dims[1]
+            if (w <= 0 || h <= 0) {
+                nativeSession.renderEnd()
+                return null
+            }
+            copyCurrentResultToBitmap(w, h)
+        } catch (t: Throwable) {
+            Log.w(TAG, "reprint 失敗，改用完整 render: ${t.message}")
+            null
+        }
     }
 
     /**
@@ -125,42 +134,20 @@ class SpectralSession(
 
     private fun renderTierToBitmap(tier: String): Bitmap? {
         check(!isClosed) { "Session 已關閉" }
-        val dims = nativeSession.renderBegin(tier) ?: return null
-        val w = dims[0]
-        val h = dims[1]
-        if (w <= 0 || h <= 0) {
-            nativeSession.renderEnd()
-            return null
-        }
-
-        try {
-            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val chunkRows = 256.coerceAtMost(h)
-            val buffer = IntArray(w * chunkRows)
-
-            var row = 0
-            while (row < h) {
-                val currentChunk = chunkRows.coerceAtMost(h - row)
-                val expectedPixels = currentChunk * w
-                val copiedCount = nativeSession.copyArgbRange(buffer, row, currentChunk)
-                if (copiedCount <= 0) {
-                    Log.e(TAG, "renderTierToBitmap: copyArgbRange failed at row $row (expected $expectedPixels px, got $copiedCount)")
-                    return null
-                }
-                if (copiedCount < expectedPixels) {
-                    Log.e(TAG, "renderTierToBitmap: partial copy at row $row (expected $expectedPixels px, got $copiedCount)")
-                    return null
-                }
-
-                bitmap.setPixels(buffer, 0, w, 0, row, w, currentChunk)
-                row += currentChunk
+        return try {
+            val dims = nativeSession.renderBegin(tier) ?: return null
+            val w = dims[0]
+            val h = dims[1]
+            if (w <= 0 || h <= 0) {
+                nativeSession.renderEnd()
+                return null
             }
-            return bitmap
+            copyCurrentResultToBitmap(w, h)
         } catch (e: Throwable) {
             Log.e(TAG, "renderTierToBitmap 異常: ${e.message}", e)
-            return null
-        } finally {
-            nativeSession.renderEnd()
+            // 若 renderBegin 成功但複製階段拋出，仍需釋放 result slot
+            try { nativeSession.renderEnd() } catch (_: Throwable) {}
+            null
         }
     }
 

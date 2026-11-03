@@ -27,6 +27,7 @@ import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStock
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
+import com.spektrashoot.app.model.RecipeRepository
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.RenderCoordinator
@@ -42,6 +43,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
     val renderCoordinator = RenderCoordinator(application)
+    val recipeRepository = RecipeRepository(application)
 
     // 底片風格與配方狀態
     var currentStock: FilmStock by mutableStateOf(loadLastStock())
@@ -56,6 +58,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     // 成片與暗房 UI 狀態
     var resultPhoto: PhotoResult? by mutableStateOf(null)
+    /**
+     * 目前暗房預覽 Bitmap。slider 變動時只更新這張圖，
+     * 不寫出新的 JPEG 暫存檔。
+     */
+    var previewBitmap: Bitmap? by mutableStateOf(null)
     var isProcessing: Boolean by mutableStateOf(false)
     var errorMessage: String? by mutableStateOf(null)
     var vulkanWarningDialog: String? by mutableStateOf(null)
@@ -65,11 +72,22 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var evIndex: Int by mutableIntStateOf(0)
     var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail
 
-    // R6: 最後一次渲染追蹤
+    // R6/R7: 最後一次渲染追蹤
     var lastRenderTier: RenderCoordinator.RenderTier by mutableStateOf(RenderCoordinator.RenderTier.FAST)
     var lastRenderEngine: EngineType by mutableStateOf(activeEngine)
     var lastRenderElapsedMs: Long by mutableStateOf(0L)
     var lastRenderErrorMsg: String? by mutableStateOf(null)
+    var lastRenderRoute: RenderCoordinator.RenderRoute by mutableStateOf(RenderCoordinator.RenderRoute.FAST)
+
+    // Recipe persistence
+    var savedRecipes: List<RecipeRepository.SavedRecipe> by mutableStateOf(emptyList())
+        private set
+    var recipeDialogOpen: Boolean by mutableStateOf(false)
+    var recipeToast: String? by mutableStateOf(null)
+
+    init {
+        refreshRecipes()
+    }
 
     private fun prefs() = getApplication<Application>().getSharedPreferences("spektrashoot", Context.MODE_PRIVATE)
 
@@ -101,21 +119,84 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         prefs().edit().putString("last_photo_path", path).apply()
     }
 
-    /**
-     * 切換底片風格 (Film Stock)
-     */
+    // -----------------------------------------------------------------------
+    // Recipe persistence
+    // -----------------------------------------------------------------------
+
+    fun refreshRecipes() {
+        savedRecipes = runCatching { recipeRepository.list() }.getOrDefault(emptyList())
+    }
+
+    fun saveCurrentRecipe(name: String? = null) {
+        val finalName = (name ?: currentRecipe.recipeName).ifBlank { currentStock.displayName }
+        val saved = recipeRepository.save(currentRecipe.copy(recipeName = finalName), finalName)
+        currentRecipe = currentRecipe.copy(recipeId = saved.id, recipeName = saved.name)
+        refreshRecipes()
+        recipeToast = "已儲存配方：${saved.name}"
+    }
+
+    fun loadRecipe(recipe: FilmRecipe) {
+        currentRecipe = recipe
+        FilmStockCatalogue.byId(recipe.filmProfileId)?.let { stock ->
+            currentStock = stock
+            saveLastStock(stock.id)
+        }
+        activeEngine = recipe.engineType
+        previewBitmap = null
+        if (resultPhoto != null) {
+            // 新配方可能換底片/相紙，Native 負片失效 → 由 coordinator 重新渲染
+            reprocessCurrentPhoto()
+        }
+        recipeToast = "已套用配方：${recipe.recipeName}"
+    }
+
+    fun renameRecipe(id: String, newName: String) {
+        recipeRepository.rename(id, newName)
+        if (currentRecipe.recipeId == id) {
+            currentRecipe = currentRecipe.copy(recipeName = newName)
+        }
+        refreshRecipes()
+    }
+
+    fun duplicateRecipe(id: String) {
+        recipeRepository.duplicate(id)
+        refreshRecipes()
+        recipeToast = "已複製配方"
+    }
+
+    fun deleteRecipe(id: String) {
+        recipeRepository.delete(id)
+        refreshRecipes()
+        recipeToast = "已刪除配方"
+    }
+
+    fun resetRecipeToFilmDefaults() {
+        val stock = currentStock
+        currentRecipe = FilmRecipe.defaultFor(stock).copy(
+            engineType = activeEngine,
+            recipeId = currentRecipe.recipeId,
+            recipeName = currentRecipe.recipeName
+        )
+        if (resultPhoto != null) reprocessCurrentPhoto()
+        recipeToast = "已回復底片預設"
+    }
+
+    // -----------------------------------------------------------------------
+    // Camera / film stock
+    // -----------------------------------------------------------------------
+
     fun selectFilmStock(stock: FilmStock) {
         currentStock = stock
         saveLastStock(stock.id)
 
-        // 同步更新 Recipe
         currentRecipe = currentRecipe.copy(
             filmProfileId = stock.id,
+            filmFormat = stock.defaultFilmFormat,
+            filmFormatMm = FilmRecipe.filmFormats.firstOrNull { it.first == stock.defaultFilmFormat }?.second ?: 35.0f,
             paperProfileId = stock.defaultPrintMedium,
             engineType = activeEngine
         )
 
-        // 同步相容 FilmPreset
         val preset = FilmPresets.byId(stock.id) ?: FilmPreset(
             id = stock.id,
             name = stock.displayName,
@@ -131,9 +212,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    /**
-     * 相容舊版 selectPreset 介面
-     */
     fun selectPreset(preset: FilmPreset) {
         val stock = FilmStockCatalogue.byId(preset.id)
         if (stock != null) {
@@ -142,22 +220,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             currentPreset = preset
             customStrength = preset.strength
             saveLastPreset(preset.id)
-            if (resultPhoto != null) {
-                reprocessCurrentPhoto()
-            }
+            if (resultPhoto != null) reprocessCurrentPhoto()
         }
     }
 
     fun updateStrength(strength: Float) {
         customStrength = strength.coerceIn(0f, 1f)
-        if (resultPhoto != null) {
-            reprocessCurrentPhoto()
-        }
+        if (resultPhoto != null) reprocessCurrentPhoto()
     }
 
-    /**
-     * 切換 FAST 與 SPECTRAL 模式
-     */
     fun toggleEngineType() {
         if (activeEngine == EngineType.FAST) {
             if (SpectralEngine.isVulkanAvailable) {
@@ -171,23 +242,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             activeEngine = EngineType.FAST
         }
         currentRecipe = currentRecipe.copy(engineType = activeEngine)
-        if (resultPhoto != null) {
-            reprocessCurrentPhoto()
-        }
+        if (resultPhoto != null) reprocessCurrentPhoto()
     }
 
-    /**
-     * 撤銷當前背景渲染任務
-     */
     fun cancelCurrentRender() {
         renderCoordinator.cancel()
         isProcessing = false
         errorMessage = "渲染已取消"
     }
 
-    /**
-     * 更新配方並觸發重新渲染
-     */
+    /** 更新配方並觸發重新渲染。 */
     fun updateRecipe(recipe: FilmRecipe) {
         currentRecipe = recipe
         if (resultPhoto != null) {
@@ -195,143 +259,78 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    /**
-     * 處理相機拍攝照片 (R4/R5 管道)
-     */
+    // -----------------------------------------------------------------------
+    // Capture / import
+    // -----------------------------------------------------------------------
+
     fun processCapturedFile(rawFile: File, context: Context, cameraManager: CameraManager) {
         isProcessing = true
         PerfLog.mark("process_capture_start", rawFile.name)
+        val photoId = "capture_${System.currentTimeMillis()}"
+        val sourceKey = PhotoResult.sourceKeyFor(photoId, rawFile)
 
-        ioExecutor.execute {
-            try {
-                val bitmap = BitmapFactory.decodeFile(rawFile.absolutePath)
-                    ?: throw IllegalStateException("無法解碼拍攝照片")
+        val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
+        val recipe = currentRecipe.copy(engineType = targetEngine)
+        currentRecipe = recipe
 
-                val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
-                val recipe = currentRecipe.copy(engineType = targetEngine)
+        renderCoordinator.renderPreviewFromFile(rawFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
+            isProcessing = false
+            if (previewBmp != null) previewBitmap = previewBmp
+            if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
-                renderCoordinator.renderPreview(bitmap, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier ->
-                    val processedBmp = previewBmp ?: bitmap
+            lastRenderTier = tier
+            lastRenderEngine = usedEngine
+            lastRenderElapsedMs = elapsedMs
+            lastRenderErrorMsg = errorMsg
+            lastRenderRoute = route
+
+            PerfLog.recordImage(
+                width = previewBmp?.width ?: 0,
+                height = previewBmp?.height ?: 0,
+                format = "JPEG_capture",
+                preset = recipe.filmProfileId,
+                renderMs = elapsedMs,
+                peakMemBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory(),
+                gpuError = null,
+                integrityOk = previewBmp != null
+            )
+
+            cameraManager.logState(
+                CameraState.RENDER_SUCCEEDED,
+                message = "底片模擬渲染成功 ($usedEngine, ${elapsedMs}ms)"
+            )
+
+            // 首次進入暗房寫一張代表圖（僅一次，不是每個 slider 都寫）
+            val processedFile = previewBmp?.let { bmp ->
+                try {
                     val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
-                    val processedFile = File(dir, "spektra_${recipe.filmProfileId}_${System.currentTimeMillis()}.jpg")
-
-                    FileOutputStream(processedFile).use { out ->
-                        processedBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                    }
-
-                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
-                        errorMessage = errorMsg
-                    }
-
-                    PerfLog.recordImage(
-                        width = bitmap.width,
-                        height = bitmap.height,
-                        format = "JPEG_capture",
-                        preset = recipe.filmProfileId,
-                        renderMs = elapsedMs,
-                        peakMemBytes = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory(),
-                        gpuError = null,
-                        integrityOk = processedFile.exists() && processedFile.length() > 0
-                    )
-
-                    isProcessing = false
-                    cameraManager.logState(
-                        CameraState.RENDER_SUCCEEDED,
-                        message = "底片模擬渲染成功 ($usedEngine, ${elapsedMs}ms): ${processedFile.name}"
-                    )
-                    val photo = PhotoResult(
-                        id = "capture_${System.currentTimeMillis()}",
-                        originalUri = null,
-                        originalFile = rawFile,
-                        processedUri = null,
-                        processedFile = processedFile,
-                        filmPresetId = recipe.filmProfileId,
-                        timestampMs = System.currentTimeMillis(),
-                        recipe = recipe,
-                        engineUsed = usedEngine,
-                        renderMs = elapsedMs
-                    )
-                    resultPhoto = photo
-                    showOriginal = false
-                    recentPhotoFile = processedFile
-                    saveLastCapturedPhoto(processedFile.absolutePath)
+                    val f = File(dir, "spektra_${recipe.filmProfileId}_${System.currentTimeMillis()}.jpg")
+                    FileOutputStream(f).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
+                    f
+                } catch (_: Throwable) {
+                    rawFile
                 }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    isProcessing = false
-                    errorMessage = "底片處理異常，保留原圖：${e.message}"
-                    val photo = PhotoResult(
-                        id = "capture_${System.currentTimeMillis()}",
-                        originalUri = null,
-                        originalFile = rawFile,
-                        processedUri = null,
-                        processedFile = rawFile,
-                        filmPresetId = currentStock.id,
-                        timestampMs = System.currentTimeMillis(),
-                        recipe = currentRecipe,
-                        engineUsed = EngineType.FAST
-                    )
-                    resultPhoto = photo
-                    recentPhotoFile = rawFile
-                }
-            }
+            } ?: rawFile
+
+            resultPhoto = PhotoResult(
+                id = photoId,
+                sourceKey = sourceKey,
+                originalUri = null,
+                originalFile = rawFile,
+                processedUri = null,
+                processedFile = processedFile,
+                filmPresetId = recipe.filmProfileId,
+                timestampMs = System.currentTimeMillis(),
+                recipe = recipe,
+                engineUsed = usedEngine,
+                renderMs = elapsedMs
+            )
+            showOriginal = false
+            recentPhotoFile = processedFile
+            saveLastCapturedPhoto(processedFile.absolutePath)
         }
     }
 
-    /**
-     * 依據目前配方重新渲染成片預覽
-     */
-    fun reprocessCurrentPhoto() {
-        val photo = resultPhoto ?: return
-        val originalFile = photo.originalFile ?: return
-        isProcessing = true
-
-        ioExecutor.execute {
-            try {
-                val bitmap = BitmapFactory.decodeFile(originalFile.absolutePath) ?: return@execute
-                val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
-                val recipe = currentRecipe.copy(engineType = targetEngine)
-
-                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg, tier ->
-                    val bmp = processedBmp ?: bitmap
-                    val context = getApplication<Application>()
-                    val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
-                    val newProcessed = File(dir, "spektra_${recipe.filmProfileId}_${System.currentTimeMillis()}.jpg")
-
-                    FileOutputStream(newProcessed).use { out ->
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                    }
-
-                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
-                        errorMessage = errorMsg
-                    }
-
-                    isProcessing = false
-                    lastRenderTier = tier
-                    lastRenderEngine = usedEngine
-                    lastRenderElapsedMs = elapsedMs
-                    lastRenderErrorMsg = errorMsg
-                    resultPhoto = photo.copy(
-                        processedFile = newProcessed,
-                        filmPresetId = recipe.filmProfileId,
-                        recipe = recipe,
-                        engineUsed = usedEngine,
-                        renderMs = elapsedMs
-                    )
-                    recentPhotoFile = newProcessed
-                }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    isProcessing = false
-                    errorMessage = "重新渲染失敗: ${e.message}"
-                }
-            }
-        }
-    }
-
-    /**
-     * 從相簿匯入照片
-     */
     fun importPhotoFromGallery(uri: Uri, context: Context, cameraManager: CameraManager) {
         isProcessing = true
         ioExecutor.execute {
@@ -343,28 +342,42 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
                 }
                 val dir = File(context.cacheDir, "imported").apply { mkdirs() }
-                val origFile = File(dir, "import_orig_${System.currentTimeMillis()}.jpg")
+                val photoId = "import_${System.currentTimeMillis()}"
+                val origFile = File(dir, "import_orig_$photoId.jpg")
                 FileOutputStream(origFile).use { out ->
                     bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
+                val sourceKey = PhotoResult.sourceKeyFor(photoId, origFile)
+                renderCoordinator.putCachedSource(sourceKey, bitmap)
 
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
+                currentRecipe = recipe
 
-                renderCoordinator.renderPreview(bitmap, recipe) { processedBmp, usedEngine, elapsedMs, errorMsg, tier ->
-                    val bmp = processedBmp ?: bitmap
-                    val procFile = File(dir, "import_proc_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(procFile).use { out ->
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                    }
-
-                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
-                        errorMessage = errorMsg
-                    }
-
+                renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
                     isProcessing = false
-                    val photo = PhotoResult(
-                        id = "import_${System.currentTimeMillis()}",
+                    if (previewBmp != null) previewBitmap = previewBmp
+                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
+
+                    lastRenderTier = tier
+                    lastRenderEngine = usedEngine
+                    lastRenderElapsedMs = elapsedMs
+                    lastRenderErrorMsg = errorMsg
+                    lastRenderRoute = route
+
+                    var procFile: File = origFile
+                    if (previewBmp != null) {
+                        try {
+                            val f = File(dir, "import_proc_$photoId.jpg")
+                            FileOutputStream(f).use { out -> previewBmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
+                            procFile = f
+                        } catch (_: Throwable) {
+                        }
+                    }
+
+                    resultPhoto = PhotoResult(
+                        id = photoId,
+                        sourceKey = sourceKey,
                         originalUri = uri,
                         originalFile = origFile,
                         processedUri = null,
@@ -375,7 +388,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         engineUsed = usedEngine,
                         renderMs = elapsedMs
                     )
-                    resultPhoto = photo
                     showOriginal = false
                     recentPhotoFile = procFile
                     saveLastCapturedPhoto(procFile.absolutePath)
@@ -389,10 +401,51 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Reprocess (darkroom parameter changes)
+    // -----------------------------------------------------------------------
+
     /**
-     * 儲存至相簿 (Pictures/SpektraShot)
-     * 若為 SPECTRAL 模式，透過 Native 引擎執行 4:4:4 JPEG 輸出
+     * 依目前配方重新渲染預覽。
+     *
+     * 只更新 [previewBitmap]，不寫出新的 JPEG。若底片側參數沒變，
+     * RenderCoordinator 會走 Native reprint，重用已快取的負片。
      */
+    fun reprocessCurrentPhoto() {
+        val photo = resultPhoto ?: return
+        val originalFile = photo.originalFile ?: return
+        isProcessing = true
+
+        val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
+        val recipe = currentRecipe.copy(engineType = targetEngine)
+        currentRecipe = recipe
+
+        renderCoordinator.renderPreviewFromFile(originalFile, photo.sourceKey, recipe) { bmp, usedEngine, elapsedMs, errorMsg, tier, route ->
+            isProcessing = false
+            if (bmp != null) previewBitmap = bmp
+            lastRenderTier = tier
+            lastRenderEngine = usedEngine
+            lastRenderElapsedMs = elapsedMs
+            lastRenderErrorMsg = errorMsg
+            lastRenderRoute = route
+
+            if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
+                errorMessage = errorMsg
+            }
+
+            resultPhoto = photo.copy(
+                filmPresetId = recipe.filmProfileId,
+                recipe = recipe,
+                engineUsed = usedEngine,
+                renderMs = elapsedMs
+            )
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Save to gallery
+    // -----------------------------------------------------------------------
+
     fun savePhotoToGallery(context: Context, cameraManager: CameraManager, onDone: (Boolean) -> Unit) {
         val photo = resultPhoto ?: run { onDone(false); return }
         val original = photo.originalFile ?: run { onDone(false); return }
@@ -400,7 +453,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         isProcessing = true
 
         if (showOriginal) {
-            // 使用者要求保存原圖
             saveFileToMediaStore(context, original, "SpektraShot_orig_${System.currentTimeMillis()}.jpg") { success ->
                 isProcessing = false
                 cameraManager.logState(
@@ -474,4 +526,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             mainHandler.post { onDone(success) }
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Lifecycle
+    // -----------------------------------------------------------------------
+
+    override fun onCleared() {
+        super.onCleared()
+        renderCoordinator.clearCaches()
+        ioExecutor.shutdownNow()
+    }
+
+    fun renderStatsText(): String = renderCoordinator.cacheStats()
 }

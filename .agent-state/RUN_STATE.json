@@ -2,7 +2,7 @@
   "mission": "SPEKTRASHOT_R8_FULL_ENGINEERING",
   "schemaVersion": 2,
   "updatedAt": "2026-11-03T17:05:00+08:00",
-  "currentHeadSha": "e8c1c046083df444365ce8fc7202f5d72940d12b",
+  "currentHeadSha": "246135825214a8abe4c2b02952309f054fe65036",
 
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
@@ -126,5 +126,5 @@
     ]
   },
 
-  "nextAction": "Film Roll + Contact Sheet navigation wired into MainActivity and type-check gate PASSed. Next: call OutputComposition from the export path, add JVM/instrumented tests for RawInputModule + ContactSheetCompositor, then R8.5 Adaptive UI / CameraSkins."
+  "nextAction": "Build/construction report delivered (BUILD_CONSTRUCTION_REPORT.md, pushed). Next: call OutputComposition from the export path, add tests for RawInputModule + ContactSheetCompositor, then R8.5 Adaptive UI / CameraSkins."
 }

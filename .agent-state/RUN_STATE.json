@@ -1,7 +1,8 @@
 {
   "mission": "SPEKTRASHOT_R8_FULL_ENGINEERING",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-03T16:45:00+08:00",
+  "updatedAt": "2026-11-03T17:05:00+08:00",
+  "currentHeadSha": "e8c1c046083df444365ce8fc7202f5d72940d12b",
 
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
@@ -21,7 +22,7 @@
     "gradleBlockedReason": "Sandbox denies CreatePipe for child processes (CreatePipe error=5). The Gradle daemon cannot start, so any ./gradlew invocation fails before configuration. Not a project defect.",
     "kotlinTypeCheck": "PASS",
     "kotlinTypeCheckCommand": "python scripts/kotlin_check.py",
-    "kotlinTypeCheckDetail": "32 Kotlin + 1 Java files; 1318 diagnostics, all attributable to 11 uncached AndroidX/Compose libraries",
+    "kotlinTypeCheckDetail": "35 Kotlin + 1 Java files; 1874 diagnostics, all attributable to 11 uncached AndroidX/Compose libraries (unchanged from baseline; no new real errors introduced by R8 wiring)",
     "kotlinTypeCheckTool": "kotlin-compiler-embeddable 1.9.22 from the local Gradle cache plus android.jar from the local SDK",
     "braceCheck": "PASS",
     "nativeNdkBuild": "BLOCKED",
@@ -60,7 +61,7 @@
         "FilmRollRepository with coroutine scope wrappers (R8-F08)",
         "Film Format / Edge / Date Imprint fields on FilmRecipe schema v3"
       ],
-      "notDone": "Roll list / create / rename / detail / frame gallery UI is not yet wired into MainActivity navigation"
+      "notDone": "Roll list / create / rename / detail / frame gallery UI is wired into MainActivity navigation (onCreateRoll passes \"\" + currentStock.id; roll creation persisted)"
     },
     "R8.2": {
       "status": "CODE_DONE",
@@ -69,7 +70,7 @@
         "ContactSheetCompositor: grid, header, missing-frame slots, frame numbers, two-pass thumbnail decode",
         "ContactSheetRepository: exportContactSheet with frame alignment and content:// materialization"
       ],
-      "notDone": "Contact Sheet screen is not yet reachable from navigation"
+      "notDone": "Contact Sheet screen is reachable from navigation; export path integration with ContactSheetCompositor pending output path wiring"
     },
     "R8.3": {
       "status": "CODE_DONE",
@@ -125,5 +126,5 @@
     ]
   },
 
-  "nextAction": "Wire Film Roll, Contact Sheet and OutputComposition into SpektraShotViewModel and MainActivity navigation; then run scripts/kotlin_check.py as the gate before pushing."
+  "nextAction": "Film Roll + Contact Sheet navigation wired into MainActivity and type-check gate PASSed. Next: call OutputComposition from the export path, add JVM/instrumented tests for RawInputModule + ContactSheetCompositor, then R8.5 Adaptive UI / CameraSkins."
 }

@@ -418,8 +418,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 filmRollUseCase.captureWithoutDevelopment(
                     originalFile = rawFile,
                     recipe = recipe,
-                    cameraId = cameraManager.currentLensFacing.toString(),
-                    lensId = null // R8.5 多鏡頭時填入實際鏡頭 ID
+                    cameraId = cameraManager.activeLens?.cameraId,
+                    lensId = cameraManager.activeLens?.cameraId
                 )
             } catch (e: Throwable) {
                 Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)

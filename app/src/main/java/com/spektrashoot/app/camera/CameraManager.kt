@@ -58,6 +58,88 @@ class CameraManager(private val context: Context) {
         }
     }
 
+    // ------------------------------------------------------------------
+    // R8 多鏡頭引擎
+    // ------------------------------------------------------------------
+
+    /** 掃描產出的鏡頭目錄；null = 尚未掃描（權限尚未授予或掃描失敗）。 */
+    var catalog: CameraCatalog? = null
+        private set
+
+    /** 目前綁定的鏡頭（來自查目錄或退階結果）。 */
+    var activeLens: LensDescriptor? = null
+        private set
+
+    /** 使用者要求的品質模式。 */
+    var qualityMode: QualityMode = QualityMode.AUTO
+
+    private val selectionPolicyFor: (CameraCatalog) -> CameraSelectionPolicy =
+        { CameraSelectionPolicy(it) }
+    private val qualityPolicy = CaptureQualityPolicy()
+
+    /** 目前品質決策（供 UI 顯示降級原因）。 */
+    var qualityDecision: CaptureQualityDecision? = null
+        private set
+
+    private var lastLifecycleOwner: LifecycleOwner? = null
+
+    /**
+     * 掃描所有鏡頭能力。必須在背景執行緒呼叫（同步阻塞讀 characteristics）。
+     * 由 startCamera 在首次取得權限後排進 executor。
+     */
+    private fun scanCapabilities() {
+        val result = CameraCapabilityScanner.scan(context)
+        catalog = result
+        mainHandler.post {
+            if (!result.isEmpty()) {
+                logState(
+                    currentState,
+                    message = "鏡頭目錄就緒：${result.lenses.size} 顆" +
+                        "（後置可綁 ${result.backLensOptions.size}）"
+                )
+            } else {
+                logState(currentState, message = "鏡頭掃描無結果：${result.diagnostic}")
+            }
+        }
+    }
+
+    /**
+     * 依 Camera ID 選擇鏡頭並重新綁定。
+     *
+     * 選擇由 [CameraSelectionPolicy] 決定（含退階）；綁定失敗時退回
+     * 純 lensFacing selector 並記錄 fellBack，不讓預覽黑畫面。
+     */
+    fun selectLens(cameraId: String?) {
+        val catalog = catalog ?: run {
+            logState(currentState, message = "鏡頭目錄尚未就緒，選擇忽略")
+            return
+        }
+        val result = selectionPolicyFor(catalog).select(cameraId)
+        if (result == null) {
+            logState(CameraState.ERROR, errorCode = "LENS_UNAVAILABLE", message = "無可綁定鏡頭")
+            return
+        }
+        pendingLensSelection = result
+        if (result.fellBack) {
+            logState(currentState, message = "鏡頭退階：${result.reason}")
+        }
+        val owner = lastLifecycleOwner
+        if (owner != null) {
+            bindPreviewAndCapture(owner)
+        }
+    }
+
+    /** 套用品質模式並重新綁定（captureMode 需在 build 時指定）。 */
+    fun applyQualityMode(mode: QualityMode) {
+        qualityMode = mode
+        val owner = lastLifecycleOwner
+        if (owner != null) {
+            bindPreviewAndCapture(owner)
+        }
+    }
+
+    private var pendingLensSelection: CameraSelectionPolicy.SelectionResult? = null
+
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -112,6 +194,7 @@ class CameraManager(private val context: Context) {
     }
 
     fun startCamera(lifecycleOwner: LifecycleOwner, onReady: (() -> Unit)? = null) {
+        lastLifecycleOwner = lifecycleOwner
         val hasPermission = ContextCompat.checkSelfPermission(
             context,
             android.Manifest.permission.CAMERA
@@ -120,6 +203,11 @@ class CameraManager(private val context: Context) {
         if (!hasPermission) {
             logState(CameraState.CAMERA_PERMISSION_REQUESTED, message = "需要相機權限")
             return
+        }
+
+        // 權限到手後掃描一次鏡頭目錄（背景執行緒；重入安全）。
+        if (catalog == null) {
+            executor.execute { scanCapabilities() }
         }
 
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
@@ -135,21 +223,59 @@ class CameraManager(private val context: Context) {
         }, ContextCompat.getMainExecutor(context))
     }
 
-    private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner) {
+    private fun buildCameraSelector(): Pair<CameraSelector, LensDescriptor?> {
+        val catalog = catalog
+        val pending = pendingLensSelection
+        // 有掃描目錄時，用策略選出的鏡頭；綁不上（例如該 CameraX 版本
+        // 不支援此 id）時 capture() 的 catch 會清掉 pending 並退 facing。
+        if (catalog != null && pending != null) {
+            val lens = pending.boundLens
+            val selector = try {
+                CameraSelector.Builder()
+                    .requireLensFacing(lens.lensFacing)
+                    .addCameraFilter { cameras ->
+                        // 優先保留 cameraId 相符的那顆；找不到就交回全集
+                        // （由後續 facing selector 決定），避免空清單造成黑畫面。
+                        val match = cameras.filter { info ->
+                            try {
+                                info.cameraId().toString() == lens.cameraId
+                            } catch (_: Throwable) {
+                                false
+                            }
+                        }
+                        if (match.isNotEmpty()) match else cameras
+                    }
+                    .build()
+            } catch (_: Throwable) {
+                CameraSelector.Builder().requireLensFacing(lens.lensFacing).build()
+            }
+            return Pair(selector, lens)
+        }
+        return Pair(
+            CameraSelector.Builder().requireLensFacing(currentLensFacing).build(),
+            catalog?.let { c ->
+                if (currentLensFacing == CameraSelector.LENS_FACING_BACK) c.mainBackLens
+                else c.frontLensOptions.firstOrNull()
+            }
+        )
+    }
+
+    private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner, retryAfterFallback: Boolean = true) {
         val provider = cameraProvider ?: return
         try {
             provider.unbindAll()
 
-            val cameraSelector = CameraSelector.Builder()
-                .requireLensFacing(currentLensFacing)
-                .build()
+            val (cameraSelector, lens) = buildCameraSelector()
 
             preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
+            val decision = qualityPolicy.decide(lens, qualityMode)
+            qualityDecision = decision
+
             imageCapture = ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                .setCaptureMode(decision.captureMode)
                 .setFlashMode(currentFlashMode)
                 .build()
 
@@ -160,7 +286,19 @@ class CameraManager(private val context: Context) {
                 imageCapture
             )
 
-            logState(CameraState.SESSION_CONFIGURED, message = "預覽與捕獲會話已綁定")
+            activeLens = lens
+            if (decision.downgradeReason != null) {
+                logState(
+                    CameraState.SESSION_CONFIGURED,
+                    message = "品質降級：${decision.downgradeReason}"
+                )
+            }
+            logState(
+                CameraState.SESSION_CONFIGURED,
+                cameraId = lens?.cameraId,
+                message = "預覽與捕獲會話已綁定（鏡頭=${lens?.displayName ?: lens?.cameraId ?: "default"} " +
+                    "格式=${decision.outputFormatLabel}）"
+            )
 
             // 監聽預覽畫面實時狀態
             previewView.previewStreamState.observe(lifecycleOwner) { streamState ->
@@ -174,6 +312,13 @@ class CameraManager(private val context: Context) {
             }
         } catch (e: Exception) {
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
+            // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
+            // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
+            if (retryAfterFallback && pendingLensSelection != null) {
+                pendingLensSelection = null
+                logState(currentState, message = "鏡頭綁定失敗，退回邏輯相機")
+                bindPreviewAndCapture(lifecycleOwner, retryAfterFallback = false)
+            }
         }
     }
 
@@ -183,6 +328,8 @@ class CameraManager(private val context: Context) {
         } else {
             CameraSelector.LENS_FACING_BACK
         }
+        // 前後切換重置鏡頭選擇（選擇是針對同向鏡頭的）
+        pendingLensSelection = null
         frameReceivedEmitted = false
         bindPreviewAndCapture(lifecycleOwner)
     }

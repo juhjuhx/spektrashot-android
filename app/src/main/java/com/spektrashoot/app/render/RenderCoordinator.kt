@@ -40,7 +40,24 @@ class RenderCoordinator(private val context: Context) {
 
     companion object {
         private const val TAG = "RenderCoordinator"
-        private const val MAX_SOURCE_CACHE = 2
+
+        /**
+         * 快取以「位元組」為主要預算，張數只是次要上限。
+         * R8-F04：只限 2 張時，一張 24MP ARGB_8888（約 96 MB）就可能讓
+         * 低記憶體機種在解第二張時 OOM。改成兩道閘門同時生效。
+         */
+        private const val MAX_SOURCE_CACHE_ENTRIES = 3
+        private const val DEFAULT_SOURCE_CACHE_BYTES = 128L * 1024 * 1024
+
+        /** 一次 Full Export 允許解碼的像素上限（0 = 不限制，見 policy）。 */
+        private const val ABSOLUTE_EXPORT_MAX_PIXELS = 200_000_000L
+
+        /**
+         * Vulkan storage buffer 的保守像素上限（R8-F06）。
+         * 真正的限制來自 `fitsStorageBuffer()`；這裡只是給降採樣迴圈一個
+         * 上限，避免在極端裝置上無限倍增 sample。
+         */
+        private const val MAX_STORAGE_BUFFER_SCAN_PIXELS = 64_000_000L
     }
 
     enum class RenderTier {
@@ -81,10 +98,34 @@ class RenderCoordinator(private val context: Context) {
     private var hasRenderedOnce: Boolean = false
 
     // 目前照片的原圖 bitmap 快取（避免每次 slider 變動重新解碼）
+    // R8-F04：以 LRU + 位元組預算淘汰。
     private val sourceCache = object : LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
-            return size > MAX_SOURCE_CACHE
+            if (size > MAX_SOURCE_CACHE_ENTRIES) return true
+            return sourceCacheBytes() > maxSourceCacheBytes()
         }
+    }
+
+    /** 目前在快取內的 bitmap 總位元組（依 Bitmap.byteCount，RGB_565 亦正確）。 */
+    @Synchronized
+    private fun sourceCacheBytes(): Long {
+        var total = 0L
+        for (b in sourceCache.values) {
+            if (!b.isRecycled) total += b.byteCount.toLong()
+        }
+        return total
+    }
+
+    /**
+     * 依裝置記憶體給出快取預算，最多佔 totalMem 的 15%。
+     * 尚未偵測到 totalMem 時保守用 64 MB，避免在 device profile 就緒前
+     * 就把整個 process 的記憶體吃光。
+     */
+    private fun maxSourceCacheBytes(): Long {
+        val totalMemMb = cachedPolicy?.profile?.totalMemMb ?: 0L
+        if (totalMemMb <= 0L) return 64L * 1024 * 1024
+        val fifteenPercent = totalMemMb * 1024L * 1024L * 15L / 100L
+        return fifteenPercent.coerceIn(32L * 1024 * 1024, 320L * 1024 * 1024)
     }
 
     private val renderExecutor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -124,6 +165,76 @@ class RenderCoordinator(private val context: Context) {
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return BitmapFactory.decodeFile(file.absolutePath, opts)
+    }
+
+    /**
+     * 依像素預算解碼「輸出用」的來源 bitmap（R8-F06 / P1-D）。
+     *
+     * 為什麼不能直接 `BitmapFactory.decodeFile`：50 MP 的來源解成 ARGB_8888
+     * 就是 200 MB，再加上 Native 端的上傳與輸出緩衝，低階機必定 OOM。
+     * 過去的 exportMaxPixels 只存在於 RenderBackendPolicy，從來沒有真的
+     * 被拿來限制解碼，等於只有文件上的保證。
+     *
+     * 策略：先用 inJustDecodeBounds 讀尺寸，再算 a. 裝置預算
+     * （policy().exportMaxPixels，0 = 不限制）與 b. Native storage buffer
+     * 上限（fitsStorageBuffer）兩者的交集；只有超過才降 sample。
+     * 沒有 Vulkan 可用時 storage buffer 不構成限制，FAST 路徑也要吃同一個
+     * 像素預算，否則「SPECTRAL 擋住、FAST 卻 OOM」這種不一致只會更難查。
+     *
+     * 回傳的 bitmap 一定 >= 1x1；解不出來回傳 null 由呼叫端報錯。
+     */
+    private fun decodeForExport(file: File): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        val policy = policy()
+        val budgetPixels = if (policy.exportMaxPixels > 0) policy.exportMaxPixels.toLong() else Long.MAX_VALUE
+        val pixels = bounds.outWidth.toLong() * bounds.outHeight.toLong()
+        val pixelBudget = minOf(budgetPixels, ABSOLUTE_EXPORT_MAX_PIXELS)
+
+        var sample = 1
+        if (pixels > pixelBudget) {
+            while (pixels / (sample.toLong() * sample) > pixelBudget) sample *= 2
+            Log.i(
+                TAG,
+                "Export 降採樣: ${bounds.outWidth}x${bounds.outHeight} (${pixels / 1_000_000}MP) " +
+                    "超出預算 ${pixelBudget / 1_000_000}MP → inSampleSize=$sample"
+            )
+        }
+
+        // Vulkan storage buffer 是第二道上限：預算是 200MP 但 GPU 只吃得下
+        // 32MP 時，sample 還是得再往上跳。
+        if (SpectralEngine.isVulkanAvailable && policy.canUseSpectral) {
+            val cap = MAX_STORAGE_BUFFER_SCAN_PIXELS
+            var guard = 0
+            while (guard++ < 16) {
+                val w = bounds.outWidth / sample
+                val h = bounds.outHeight / sample
+                if (w <= 0 || h <= 0) break
+                if (w.toLong() * h.toLong() <= cap && policy.fitsStorageBuffer(w, h)) break
+                sample *= 2
+            }
+        }
+
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return try {
+            BitmapFactory.decodeFile(file.absolutePath, opts)
+        } catch (t: Throwable) {
+            Log.w(TAG, "decodeForExport 失敗 (sample=$sample): ${t.message}")
+            null
+        }
+    }
+
+    /** 回傳輸出用 bitmap 實際會用到的像素預算描述，供診斷與 UI 顯示。 */
+    fun exportBudgetDescription(): String {
+        val p = policy()
+        val budget = if (p.exportMaxPixels > 0) p.exportMaxPixels.toLong() else ABSOLUTE_EXPORT_MAX_PIXELS
+        return "exportMaxPixels=${budget / 1_000_000}MP (policy=${p.exportMaxPixels / 1_000_000}MP, " +
+            "absolute=${ABSOLUTE_EXPORT_MAX_PIXELS / 1_000_000}MP)"
     }
 
     init {
@@ -167,7 +278,33 @@ class RenderCoordinator(private val context: Context) {
     }
 
     fun evictSource(sourceKey: String) {
-        synchronized(this) { sourceCache.remove(sourceKey) }
+        synchronized(this) {
+            val removed = sourceCache.remove(sourceKey)
+            if (removed != null && !removed.isRecycled) removed.recycle()
+        }
+    }
+
+    /**
+     * 記憶體壓力回呼（R8-F04）。
+     *
+     * 系統發出 TRIM_MEMORY 時，UI 端的 previewBitmap 與這裡的 source cache
+     * 是最大的兩塊。這裡先釋放非當前來源，再把預算砍半；
+     * **不** 關閉 persistentSession，因為那是下一次 reprint 的關鍵，
+     * 關掉會讓使用者下次拖 slider 直接掉回全光譜重算。
+     */
+    @Synchronized
+    fun trimSourceCache(keepKey: String? = null): Int {
+        var released = 0
+        val iterator = sourceCache.entries.iterator()
+        while (iterator.hasNext()) {
+            val e = iterator.next()
+            if (e.key == keepKey) continue
+            if (!e.value.isRecycled) e.value.recycle()
+            iterator.remove()
+            released++
+        }
+        Log.i(TAG, "trimSourceCache: 釋放 $released 張，剩餘 ${sourceCache.size} 張 / ${sourceCacheBytes()} bytes")
+        return released
     }
 
     // -----------------------------------------------------------------------
@@ -249,12 +386,21 @@ class RenderCoordinator(private val context: Context) {
                 try {
                     val session = getOrCreateSessionLocked(sourceBitmap, sourceKey, recipe)
                     if (session != null) {
-                        session.applyRecipe(recipe)
-
+                        // R8-F03 / P1-A：套用配方的同時問 Native「這批參數是否讓負片失效」。
+                        // 為什麼比 Kotlin 端的 filmFingerprint 可信：指紋只回答
+                        // 「數字有沒有變」，引擎回答「底片負片還能不能直接重印」。
+                        // 指紋判斷太低 → reprint 出一張跟上一次顯影的舊負片
+                        // （顏色與配方對不上）；判斷太高 → 只改了印相參數也要
+                        // 重跑整個光譜顯影。現在以 Native 為準，指紋只當備援。
+                        val nativeInvalidated = session.applyRecipeWithInvalidation(recipe)
                         val filmFp = recipe.filmFingerprint()
                         val canReprint = hasRenderedOnce &&
                             lastFilmFingerprint == filmFp &&
-                            persistentSourceKey == sourceKey
+                            persistentSourceKey == sourceKey &&
+                            !nativeInvalidated
+                        if (nativeInvalidated && hasRenderedOnce) {
+                            Log.i(TAG, "Native 回報負片已失效 → 走完整底片顯影")
+                        }
 
                         if (canReprint) {
                             outBitmap = session.reprint("live")
@@ -440,8 +586,8 @@ class RenderCoordinator(private val context: Context) {
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
                     try {
-                        // 完整品質輸出必須用原始解析度，不可用 preview bitmap。
-                        val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                        // 完整品質輸出走原始解析度，但受裝置像素預算限制（R8-F06）。
+                        val bitmap = decodeForExport(sourceFile)
                         if (bitmap != null) {
                             val fullSession = SpectralEngine.openSession(bitmap)
                             if (fullSession != null) {
@@ -479,7 +625,7 @@ class RenderCoordinator(private val context: Context) {
                 try {
                     usedEngine = EngineType.FAST
                     usedTier = RenderTier.FAST
-                    val bitmap = BitmapFactory.decodeFile(sourceFile.absolutePath)
+                    val bitmap = decodeForExport(sourceFile)
                         ?: throw IllegalStateException("無法讀取原始影像檔案")
 
                     val stock = FilmStockCatalogue.byId(recipe.filmProfileId)

@@ -145,6 +145,16 @@ public class SpektraLabEngine implements AutoCloseable {
             nativeSetParams(handle, paramsJson);
         }
 
+        /**
+         * Like {@link #setParams} but returns the engine's invalidation reply
+         * ({@code {"invalidated": ..., "params": {...}}}), or null when the
+         * native side has nothing to say. Used to decide between reprint and a
+         * full spectral render (R8-F03).
+         */
+        public String setParamsWithInvalidation(String paramsJson) {
+            return nativeSetParamsWithInvalidation(handle, paramsJson);
+        }
+
         public String getParams() {
             return nativeGetParams(handle);
         }
@@ -248,6 +258,7 @@ public class SpektraLabEngine implements AutoCloseable {
     private static native String nativeProgressJson(long sessionHandle);
     private static native void nativeCloseSession(long sessionHandle);
     private static native void nativeSetParams(long sessionHandle, String paramsJson);
+    private static native String nativeSetParamsWithInvalidation(long sessionHandle, String paramsJson);
     private static native String nativeGetParams(long sessionHandle);
     private static native int[] nativeGetLastRenderInfo();
     private static native double nativeRenderToBuffer(long sessionHandle, String tier, ByteBuffer outBuffer, int outWidth, int outHeight);

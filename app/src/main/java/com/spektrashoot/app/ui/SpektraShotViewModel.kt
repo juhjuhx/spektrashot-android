@@ -28,6 +28,13 @@ import com.spektrashoot.app.model.FilmStock
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
 import com.spektrashoot.app.model.RecipeRepository
+import com.spektrashoot.app.library.ContactSheetConfig
+import com.spektrashoot.app.library.ContactSheetRepository
+import com.spektrashoot.app.library.FilmRollDatabase
+import com.spektrashoot.app.library.FilmRollEntity
+import com.spektrashoot.app.library.FilmRollRepository
+import com.spektrashoot.app.library.FilmRollUseCase
+import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.RenderCoordinator
@@ -37,6 +44,12 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class SpektraShotViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -44,6 +57,21 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     private val mainHandler = Handler(Looper.getMainLooper())
     val renderCoordinator = RenderCoordinator(application)
     val recipeRepository = RecipeRepository(application)
+
+    // R8.1 / R8.2 — 底片卷與接觸印相
+    //
+    // 這裡刻意不用 androidx.lifecycle.viewModelScope：
+    // 本專案的 lifecycle 依賴版本未帶 viewmodel-ktx 的 extension，
+    // 且自持一個 scope 讓 onCleared() 能明確取消，生命週期更直觀。
+    private val rollScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val filmRollDatabase = FilmRollDatabase.getInstance(application)
+    val filmRollRepository = FilmRollRepository(filmRollDatabase)
+    val filmRollUseCase = FilmRollUseCase(application, filmRollRepository)
+    val contactSheetRepository = ContactSheetRepository(application, filmRollDatabase)
+
+    init {
+        refreshRolls()
+    }
 
     // 底片風格與配方狀態
     var currentStock: FilmStock by mutableStateOf(loadLastStock())
@@ -340,6 +368,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             showOriginal = false
             recentPhotoFile = processedFile
             saveLastCapturedPhoto(processedFile.absolutePath)
+            recordPhotoToRoll(resultPhoto!!)
         }
     }
 
@@ -403,6 +432,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     showOriginal = false
                     recentPhotoFile = procFile
                     saveLastCapturedPhoto(procFile.absolutePath)
+                    resultPhoto?.let { recordPhotoToRoll(it) }
                 }
             } catch (e: Exception) {
                 mainHandler.post {
@@ -530,26 +560,33 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 val resolver = context.contentResolver
                 savedUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                if (savedUri == null) {
+                // P0-A: insert() 或 openOutputStream() 任一步失敗都必須是「失敗」。
+                // 舊碼把 `?: run { ...; false }` 塞進 OutputStream 的位置，
+                // 那是一個 Boolean 偽裝成 stream —— 編譯器需要 Any 才過得去，
+                // 執行時則會把 false 當串流用。這裡改成提早 return，
+                // 讓「拿不到 stream」不可能走到寫入與發布。
+                val target = savedUri
+                if (target == null) {
                     false
                 } else {
-                    val out = resolver.openOutputStream(savedUri) ?: run {
-                        // P0-A: stream 為 null → 失敗，清理已建立的 MediaStore Entry
-                        cleanupMediaStoreEntry(resolver, savedUri)
+                    val out = resolver.openOutputStream(target)
+                    if (out == null) {
+                        cleanupMediaStoreEntry(resolver, target)
                         false
-                    }
-                    out.use {
-                        FileInputStream(sourceFile).use { inp ->
-                            inp.copyTo(out)
+                    } else {
+                        out.use {
+                            FileInputStream(sourceFile).use { inp ->
+                                inp.copyTo(out)
+                            }
+                            out.flush()
                         }
-                        out.flush()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                            val publish = ContentValues()
+                            publish.put(MediaStore.Images.Media.IS_PENDING, 0)
+                            resolver.update(target, publish, null, null)
+                        }
+                        true
                     }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        values.clear()
-                        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                        resolver.update(savedUri, values, null, null)
-                    }
-                    true
                 }
             } catch (e: Exception) {
                 savedUri?.let { cleanupMediaStoreEntry(context.contentResolver, it) }
@@ -574,9 +611,152 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     override fun onCleared() {
         super.onCleared()
+        rollScope.cancel()
         renderCoordinator.clearCaches()
         ioExecutor.shutdownNow()
+        try {
+            filmRollUseCase.close()
+        } catch (_: Throwable) {
+        }
     }
 
     fun renderStatsText(): String = renderCoordinator.cacheStats()
+
+    // -----------------------------------------------------------------------
+    // R8.1 — Film Roll
+    // -----------------------------------------------------------------------
+
+    /**
+     * 目前選取的底片卷（UI 導覽用）。null 表示還沒進入任何卷。
+     */
+    var activeRollId: String? by mutableStateOf(null)
+
+    /** Film Roll 列表快取，供 Roll List 畫面直接讀取。 */
+    var rollList: List<FilmRollEntity> by mutableStateOf(emptyList())
+
+    /** 目前卷的照片，供 Roll Detail / Frame Gallery 顯示。 */
+    var currentRollPhotos: List<PhotoEntity> by mutableStateOf(emptyList())
+
+    /** 目前卷的中繼資料。 */
+    var currentRoll: FilmRollEntity? by mutableStateOf(null)
+
+    /** Contact Sheet 匯出狀態訊息。 */
+    var contactSheetMessage: String? by mutableStateOf(null)
+
+    fun refreshRolls() {
+        filmRollUseCase.loadRolls { rolls ->
+            rollList = rolls
+            if (activeRollId == null) {
+                activeRollId = rolls.firstOrNull { it.status == "active" }?.rollId
+            }
+        }
+    }
+
+    fun openRoll(rollId: String) {
+        activeRollId = rollId
+        filmRollUseCase.loadRollDetail(rollId) { roll, photos ->
+            currentRoll = roll
+            currentRollPhotos = photos
+        }
+    }
+
+    fun createRoll(name: String, filmStockId: String, onDone: (String?) -> Unit) {
+        val stock = FilmStockCatalogue.byId(filmStockId)
+        val format = filmRollUseCase.formatLabelFor(currentRecipe.filmFormatMm)
+        filmRollUseCase.createRoll(
+            name = name.ifBlank { "新底片卷" },
+            filmStock = filmStockId,
+            iso = stock?.boxIso ?: 400,
+            filmFormat = format,
+            recipeId = currentRecipe.recipeId
+        ) { rollId ->
+            if (rollId != null) {
+                refreshRolls()
+                openRoll(rollId)
+            }
+            onDone(rollId)
+        }
+    }
+
+    fun renameRoll(rollId: String, newName: String, onDone: (Boolean) -> Unit) {
+        filmRollUseCase.renameRoll(rollId, newName) { ok ->
+            if (ok) {
+                refreshRolls()
+                if (activeRollId == rollId) openRoll(rollId)
+            }
+            onDone(ok)
+        }
+    }
+
+    /**
+     * 把 [photo] 寫進目前的底片卷。
+     *
+     * 這個方法刻意是「最好的努力」：底片卷寫入失敗不應該讓使用者
+     * 失去剛拍好的照片，所以失敗只記 log 與一個不阻斷的提示。
+     */
+    private fun recordPhotoToRoll(photo: PhotoResult) {
+        rollScope.launch {
+            val frame = filmRollUseCase.recordPhoto(photo)
+            if (frame != null) {
+                activeRollId = activeRollId ?: run {
+                    // recordPhoto 內部可能自動建了卷，重新讀一次
+                    val rolls = withContext(Dispatchers.IO) {
+                        try { filmRollRepository.getAllRolls() } catch (_: Throwable) { emptyList() }
+                    }
+                    rolls.firstOrNull { it.status == "active" }?.rollId
+                }
+                if (activeRollId != null) openRoll(activeRollId!!)
+            } else {
+                errorMessage = "照片已拍攝，但加入底片卷失敗（照片仍可保存）"
+            }
+        }
+    }
+
+    /** 產生目前卷的 Contact Sheet。 */
+    fun exportContactSheet(columns: Int = 4, rows: Int = 6, onDone: (File?) -> Unit) {
+        val rollId = activeRollId
+        val roll = currentRoll
+        if (rollId == null || roll == null) {
+            contactSheetMessage = "請先選擇一個底片卷"
+            onDone(null)
+            return
+        }
+        contactSheetMessage = "正在合成…"
+        rollScope.launch {
+            val config = ContactSheetConfig(
+                rollId = rollId,
+                sheetName = roll.rollName,
+                columns = columns,
+                rows = rows
+            )
+            val sheetId = try {
+                contactSheetRepository.createSheet(config)
+            } catch (e: Throwable) {
+                contactSheetMessage = "建立接觸印相失敗：${e.message}"
+                onDone(null)
+                return@launch
+            }
+            val file = try {
+                contactSheetRepository.exportContactSheet(
+                    sheetId = sheetId,
+                    rollId = rollId,
+                    config = config,
+                    sheetTitle = roll.rollName,
+                    filmLabel = roll.filmStock
+                ) { pct ->
+                    mainHandler.post { contactSheetMessage = "正在合成… $pct%" }
+                }
+            } catch (e: Throwable) {
+                contactSheetMessage = "合成失敗：${e.message}"
+                onDone(null)
+                return@launch
+            }
+            contactSheetMessage = if (file != null) {
+                "接觸印相已存到 ${file.absolutePath}"
+            } else {
+                "合成結束但沒有產出檔案（這一卷可能還沒有照片）"
+            }
+            onDone(file)
+        }
+    }
 }

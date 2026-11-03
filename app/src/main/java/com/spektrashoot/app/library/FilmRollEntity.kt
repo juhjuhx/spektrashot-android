@@ -2,6 +2,7 @@ package com.spektrashoot.app.library
 
 import androidx.room.Entity
 import androidx.room.ForeignKey
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -34,7 +35,8 @@ data class FilmRollEntity(
         parentColumns = ["rollId"],
         childColumns = ["rollId"],
         onDelete = ForeignKey.SET_NULL
-    )]
+    )],
+    indices = [Index("rollId"), Index("captureTimestamp")]
 )
 data class PhotoEntity(
     @PrimaryKey val photoId: String,
@@ -71,6 +73,11 @@ data class PhotoEntity(
             childColumns = ["photoId"],
             onDelete = ForeignKey.SET_NULL
         )
+    ],
+    // Room 會對外鍵子表建索引；沒有索引時 SQLite 每次刪除父列都要全表掃描。
+    indices = [
+        Index("rollId"),
+        Index("photoId")
     ]
 )
 data class RollFrameEntity(

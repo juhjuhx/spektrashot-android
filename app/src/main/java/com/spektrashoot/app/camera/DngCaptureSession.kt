@@ -1,0 +1,232 @@
+package com.spektrashoot.app.camera
+
+import android.content.Context
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager as SystemCameraManager
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.DngCreator
+import android.hardware.camera2.TotalCaptureResult
+import android.media.Image
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.util.Log
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * R8.4 真正的 RAW → DNG 擷取器。
+ *
+ * 為什麼不用 CameraX：CameraX 1.4 的 ImageCapture 尚未提供公開的 DNG 輸出 API，
+ * 只能靠反射碰運氣。DngCreator 是 Camera2 的正式 API，且必須拿到
+ * 同一張影像的 [TotalCaptureResult] 才能寫出正確的黑位、白平衡與色彩矩陣。
+ * 因此這裡走一次獨立的 Camera2 session，只在「使用者選了 RAW」時啟動，
+ * 完全不會干擾 CameraX 的預覽與 JPEG 快門（R8.4 硬性要求）。
+ *
+ * 不變式：
+ *  1. 絕不把 JPEG 重新包裝成 DNG。只有 ImageFormat.RAW_SENSOR 的 buffer 會被寫入。
+ *  2. CaptureResult 與 Image 必須來自同一次 capture；拿不到結果就失敗，不做猜測。
+ *  3. 所有 Camera2 資源（device / session / reader / thread）都在 finally 釋放。
+ *  4. 此類別的 public API 是阻塞式的，必須在背景執行緒呼叫。
+ */
+class DngCaptureSession(private val context: Context) {
+
+    companion object {
+        private const val TAG = "SpektraDng"
+        private const val TIMEOUT_SECONDS = 15L
+    }
+
+    /**
+     * 擷取一張 RAW 並寫成 DNG。
+     *
+     * @param outputFile 目標 .dng 檔
+     * @param lensFacing 預設後鏡頭
+     * @return DngCaptureOutcome，包含成功/失敗與診斷字串
+     */
+    fun capture(outputFile: File, lensFacing: Int = CameraCharacteristics.LENS_FACING_BACK): DngCaptureOutcome {
+        val manager = context.getSystemService(Context.CAMERA_SERVICE) as? SystemCameraManager
+            ?: return DngCaptureOutcome.Failure("NO_CAMERA_SERVICE")
+
+        val cameraId = try {
+            manager.cameraIdList.firstOrNull { id ->
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == lensFacing
+            }
+        } catch (e: Throwable) {
+            return DngCaptureOutcome.Failure("ENUMERATE_FAILED: ${e.message}")
+        } ?: return DngCaptureOutcome.Failure("NO_CAMERA_FOR_LENS")
+
+        val chars: CameraCharacteristics = try {
+            manager.getCameraCharacteristics(cameraId)
+        } catch (e: Throwable) {
+            return DngCaptureOutcome.Failure("CHARACTERISTICS_FAILED: ${e.message}")
+        }
+
+        val sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+            ?.sortedByDescending { it.width.toLong() * it.height.toLong() }
+            ?: emptyList()
+        val size = sizes.firstOrNull()
+            ?: return DngCaptureOutcome.Failure("NO_RAW_SENSOR_SIZE")
+
+        val thread = HandlerThread("SpektraDngCapture").apply { start() }
+        val handler = Handler(thread.looper)
+
+        var device: CameraDevice? = null
+        var session: CameraCaptureSession? = null
+        var reader: ImageReader? = null
+
+        try {
+            val openLatch = CountDownLatch(1)
+            val deviceRef = AtomicReference<CameraDevice?>(null)
+            val openError = AtomicReference<String?>(null)
+
+            manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    deviceRef.set(camera)
+                    openLatch.countDown()
+                }
+
+                override fun onDisconnected(camera: CameraDevice) {
+                    camera.close()
+                    openError.compareAndSet(null, "DEVICE_DISCONNECTED")
+                    openLatch.countDown()
+                }
+
+                override fun onError(camera: CameraDevice, error: Int) {
+                    camera.close()
+                    openError.compareAndSet(null, "DEVICE_ERROR_$error")
+                    openLatch.countDown()
+                }
+            }, handler)
+
+            if (!openLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                return DngCaptureOutcome.Failure("DEVICE_OPEN_TIMEOUT")
+            }
+            openError.get()?.let { return DngCaptureOutcome.Failure(it) }
+            device = deviceRef.get() ?: return DngCaptureOutcome.Failure("DEVICE_NULL")
+
+            val resultRef = AtomicReference<TotalCaptureResult?>(null)
+            val imageRef = AtomicReference<Image?>(null)
+            val captureLatch = CountDownLatch(1)
+
+            reader = ImageReader.newInstance(size.width, size.height, ImageFormat.RAW_SENSOR, 2)
+            reader.setOnImageAvailableListener({ r ->
+                val img = r.acquireNextImage()
+                if (img != null) imageRef.compareAndSet(null, img)
+                // 結果與影像都到齊才放行，避免 DngCreator 用錯 metadata。
+                if (resultRef.get() != null) captureLatch.countDown()
+            }, handler)
+
+            val sessionLatch = CountDownLatch(1)
+            val sessionError = AtomicReference<String?>(null)
+
+            device.createCaptureSession(
+                listOf(reader.surface),
+                object : CameraCaptureSession.StateCallback() {
+                    override fun onConfigured(configured: CameraCaptureSession) {
+                        session = configured
+                        sessionLatch.countDown()
+                    }
+
+                    override fun onConfigureFailed(failed: CameraCaptureSession) {
+                        sessionError.compareAndSet(null, "SESSION_CONFIGURE_FAILED")
+                        sessionLatch.countDown()
+                    }
+                },
+                handler
+            )
+
+            if (!sessionLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                return DngCaptureOutcome.Failure("SESSION_TIMEOUT")
+            }
+            sessionError.get()?.let { return DngCaptureOutcome.Failure(it) }
+            val activeSession = session ?: return DngCaptureOutcome.Failure("SESSION_NULL")
+
+            val request = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(reader.surface)
+                set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
+                set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE)
+            }.build()
+
+            activeSession.capture(request, object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    s: CameraCaptureSession,
+                    req: CaptureRequest,
+                    result: TotalCaptureResult
+                ) {
+                    resultRef.set(result)
+                    if (imageRef.get() != null) captureLatch.countDown()
+                }
+
+                override fun onCaptureFailed(
+                    s: CameraCaptureSession,
+                    req: CaptureRequest,
+                    failure: android.hardware.camera2.CaptureFailure
+                ) {
+                    captureLatch.countDown()
+                }
+            }, handler)
+
+            if (!captureLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                return DngCaptureOutcome.Failure("CAPTURE_TIMEOUT")
+            }
+
+            val result = resultRef.get() ?: return DngCaptureOutcome.Failure("NO_CAPTURE_RESULT")
+            val image = imageRef.get() ?: return DngCaptureOutcome.Failure("NO_RAW_IMAGE")
+
+            // 關鍵正確性檢查：影像格式必須真的是 RAW_SENSOR。
+            if (image.format != ImageFormat.RAW_SENSOR) {
+                return DngCaptureOutcome.Failure("NOT_RAW_FORMAT_${image.format}")
+            }
+
+            outputFile.parentFile?.mkdirs()
+            // DngCreator 只吃 (CameraCharacteristics, CaptureResult)。少了
+            // CaptureResult，黑位、白平衡增益、色彩矩阵全部退回默认值，
+            // 出来的 DNG 能打开但颜色与实拍不符 —— 这正是「看起来像 RAW
+            // 却不是这台相机拍的 RAW」。所以结果缺失就直接失败。
+            val captureResult = resultRef.get()
+                ?: return DngCaptureOutcome.Failure("NO_CAPTURE_RESULT")
+            FileOutputStream(outputFile).use { fos ->
+                DngCreator(chars, captureResult).use { creator ->
+                    creator.writeImage(fos, image)
+                }
+            }
+            Log.i(TAG, "DNG 已寫入: ${outputFile.absolutePath} (${outputFile.length()} bytes)")
+
+            return DngCaptureOutcome.Success(
+                file = outputFile,
+                width = size.width,
+                height = size.height,
+                bytes = outputFile.length()
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "RAW 擷取失敗", e)
+            return DngCaptureOutcome.Failure("${e.javaClass.simpleName}: ${e.message}")
+        } finally {
+            runCatching { session?.close() }
+            runCatching { device?.close() }
+            runCatching { reader?.close() }
+            thread.quitSafely()
+        }
+    }
+}
+
+sealed class DngCaptureOutcome {
+    data class Success(
+        val file: File,
+        val width: Int,
+        val height: Int,
+        val bytes: Long
+    ) : DngCaptureOutcome()
+
+    data class Failure(val reason: String) : DngCaptureOutcome()
+}

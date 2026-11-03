@@ -123,6 +123,8 @@ import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSiz
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
+import com.spektrashoot.app.library.FilmRollEntity
+import com.spektrashoot.app.library.PhotoEntity
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -137,6 +139,40 @@ class MainActivity : ComponentActivity() {
     }
 
     private var oemCaptureUri: Uri? = null
+
+    // R8 導航狀態：底片卷 / 接觸印相
+    private var showRollList by remember { mutableStateOf(false) }
+    private var selectedRollId by remember { mutableStateOf<String?>(null) }
+    private var showContactSheet by remember { mutableStateOf(false) }
+    private var contactSheetRollId by remember { mutableStateOf<String?>(null) }
+
+    private fun openRollList() {
+        showRollList = true
+        selectedRollId = null
+        showContactSheet = false
+        contactSheetRollId = null
+    }
+
+    private fun openRollDetail(rollId: String) {
+        showRollList = false
+        selectedRollId = rollId
+        showContactSheet = false
+        contactSheetRollId = null
+    }
+
+    private fun openContactSheet(rollId: String) {
+        showRollList = false
+        selectedRollId = null
+        showContactSheet = true
+        contactSheetRollId = rollId
+    }
+
+    private fun closeRollScreens() {
+        showRollList = false
+        selectedRollId = null
+        showContactSheet = false
+        contactSheetRollId = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -199,7 +235,47 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .background(DefaultMaterial3Skin.backgroundColor)
                 ) {
-                    if (viewModel.resultPhoto != null) {
+                    // R8 導航：底片卷清單 / 卷內容 / 接觸印相優先顯示
+                    if (showRollList) {
+                        FilmRollListScreen(
+                            viewModel = viewModel,
+                            onBack = { closeRollScreens() },
+                            onOpenRoll = { rollId -> openRollDetail(rollId) },
+                            onCreateRoll = {
+                                viewModel.createRoll(
+                                    name = "",
+                                    filmStockId = viewModel.currentStock.id,
+                                    onDone = { newRollId ->
+                                        if (newRollId != null) {
+                                            openRollDetail(newRollId)
+                                        } else {
+                                            closeRollScreens()
+                                            openRollList()
+                                        }
+                                    }
+                                )
+                            }
+                        )
+                    } else if (selectedRollId != null) {
+                        RollDetailScreen(
+                            viewModel = viewModel,
+                            rollId = selectedRollId ?: "",
+                            onBack = { openRollList() },
+                            onOpenFrame = { photo ->
+                                // 開啟既有照片進入暗房（後續接駁到 Darkroom 的現有照片編輯路徑）
+                                viewModel.resultPhoto = null
+                                viewModel.previewBitmap = null
+                                viewModel.errorMessage = "開啟相片 ${photo.photoId}（暗房接駁待 R8.5 完成）"
+                            },
+                            onContactSheet = { openContactSheet(selectedRollId ?: "") }
+                        )
+                    } else if (showContactSheet) {
+                        ContactSheetScreen(
+                            viewModel = viewModel,
+                            rollId = contactSheetRollId ?: "",
+                            onBack = { openRollList() }
+                        )
+                    } else if (viewModel.resultPhoto != null) {
                         DarkroomScreen(
                             viewModel = viewModel,
                             cameraManager = cameraManager,

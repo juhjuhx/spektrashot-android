@@ -2,6 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+    // Room 的 @Database / @Dao 產生器走 KAPT。缺少這行時
+    // FilmRollDatabase_Impl 不會被生成，執行期才 crash，且錯誤訊息遠離成因。
+    alias(libs.plugins.kotlin.kapt)
 }
 
 android {
@@ -56,7 +59,8 @@ android {
     }
 
     composeOptions {
-        kotlinCompilerExtensionVersion = "1.6.10"
+        // Kotlin 2.x 由 org.jetbrains.kotlin.plugin.compose 決定編譯器版本，
+        // 舊的 kotlinCompilerExtensionVersion 會與 Kotlin 2.3.0 衝突（AGP 直接報錯）。
     }
 
     packaging {
@@ -69,6 +73,11 @@ android {
 dependencies {
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
+    testImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.androidx.test.core)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.espresso.core)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
@@ -91,6 +100,7 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     kapt(libs.androidx.room.compiler)
+    implementation(libs.kotlinx.coroutines.android)
 }
 
 

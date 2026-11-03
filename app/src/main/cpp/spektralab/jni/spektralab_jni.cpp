@@ -250,6 +250,37 @@ JNI(void, nativeSetParams)(JNIEnv* env, jclass, jlong sessionHandle, jstring par
     if (st != SPK_OK) throw_status(env, st);
 }
 
+/*
+ * Same as nativeSetParams, but hands back what the engine said about which
+ * cached products the delta invalidated (spk_engine.h: out_json receives
+ * {"invalidated": ..., "params": {...}}).
+ *
+ * Why (R8-F03 / P1-A): the Kotlin side used to guess reprint-ability from a
+ * parameter hash of its own. A hash can only say "these numbers changed"; the
+ * engine knows "this change actually invalidates the negative". Guessing low
+ * reprints a stale negative (colour drifts off the recipe); guessing high
+ * re-runs a full spectral render for a print-only change. Passing nullptr here
+ * threw that answer away. Returning it keeps the ABI additive -- the old
+ * entry point still exists for callers that do not care.
+ */
+JNI(jstring, nativeSetParamsWithInvalidation)(JNIEnv* env, jclass, jlong sessionHandle, jstring paramsJson) {
+    spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
+    if (!session) { throw_runtime(env, "session is null"); return nullptr; }
+    const char* json = env->GetStringUTFChars(paramsJson, nullptr);
+    if (!json) { throw_runtime(env, "paramsJson is null"); return nullptr; }
+    char* outJson = nullptr;
+    spk_status st = spk_set_params(session, json, &outJson);
+    env->ReleaseStringUTFChars(paramsJson, json);
+    if (st != SPK_OK) {
+        if (outJson) spk_string_free(outJson);
+        throw_status(env, st);
+        return nullptr;
+    }
+    jstring result = outJson ? env->NewStringUTF(outJson) : nullptr;
+    if (outJson) spk_string_free(outJson);
+    return result;
+}
+
 JNI(jstring, nativeGetParams)(JNIEnv* env, jclass, jlong sessionHandle) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
     if (!session) { throw_runtime(env, "session is null"); return nullptr; }

@@ -30,6 +30,67 @@ class SpectralSession(
         check(!isClosed) { "Session 已關閉" }
         val json = recipe.toSpektraLabParamsJson()
         nativeSession.setParams(json)
+        lastInvalidationJson = null
+        lastInvalidationAsked = false
+    }
+
+    // --- R8-F03 / P1-A：Native 失效資訊 -------------------------------------
+
+    private var lastInvalidationJson: String? = null
+    private var lastInvalidationAsked = false
+
+    /**
+     * 重新套用配方，同時取得 Native 對「這批參數是否讓負片失效」的權威回答。
+     *
+     * `spk_set_params` 的 out_json 是 `{"invalidated": ..., "params": {...}}`，
+     * 這裡只取 `invalidated`。回傳 true 表示**不能**走 reprint，
+     * 必須重跑完整底片顯影。
+     */
+    fun applyRecipeWithInvalidation(recipe: FilmRecipe): Boolean {
+        check(!isClosed) { "Session 已關閉" }
+        val json = recipe.toSpektraLabParamsJson()
+        val reply = try {
+            nativeSession.setParamsWithInvalidation(json)
+        } catch (t: Throwable) {
+            Log.w(TAG, "setParamsWithInvalidation 失敗，改用 setParams: ${t.message}")
+            nativeSession.setParams(json)
+            null
+        }
+        lastInvalidationJson = reply
+        lastInvalidationAsked = true
+        return parseInvalidated(reply)
+    }
+
+    /**
+     * 取得「上一次 applyRecipe 之後，負片是否已失效」。
+     *
+     * 只有在已經問過 Native 的情況下才有答案；沒問過時回傳 false，
+     * 讓呼叫端退回舊的 Kotlin 指紋判斷，而不是誤判成「一定失效」。
+     */
+    fun checkNativeInvalidation(): Boolean {
+        if (isClosed) return true
+        if (!lastInvalidationAsked) return false
+        return parseInvalidated(lastInvalidationJson)
+    }
+
+    /** Native 回覆的原始 JSON，供診斷匯出使用。 */
+    fun lastNativeInvalidationJson(): String? = lastInvalidationJson
+
+    private fun parseInvalidated(json: String?): Boolean {
+        if (json.isNullOrBlank()) return false
+        return try {
+            // 回覆很小且只取一個布林值，不為此引入 JSON 相依。
+            val idx = json.indexOf("\"invalidated\"")
+            if (idx < 0) return false
+            val after = json.substring(idx)
+            val colon = after.indexOf(':')
+            if (colon < 0) return false
+            val value = after.substring(colon + 1).trimStart()
+            value.startsWith("true") || value.startsWith("1")
+        } catch (t: Throwable) {
+            Log.w(TAG, "invalidated 解析失敗: ${t.message}")
+            false
+        }
     }
 
     /**

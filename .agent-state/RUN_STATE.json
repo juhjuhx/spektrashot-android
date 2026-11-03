@@ -1,5 +1,5 @@
 {
-  "head": "c2ab313",
+  "head": "c377a71",
   "milestone": "R7.4-R7.5 Functional Alpha",
   "completed": [
     "R7.1 FilmRecipe native parameter mapping",
@@ -18,7 +18,7 @@
     "testDebugUnitTest": "PASS (15 tests)",
     "native": "PASS (arm64-v8a)",
     "apk": "dist/SpektraShot-R7-Functional-Alpha-debug.apk",
-    "apkSha256": "6ca932205f662424f7c1cd9c4793a0d58ce9254512ec2789f8d6038117d8a046"
+    "apkSha256": "cf9aa2aa0f8aaf3a7e83dc619c2207560e771bc274efbd05387a2528f362482c"
   },
   "knownBlockers": [
     "DEVICE_PENDING: no physical X200 Pro for on-device smoke test"

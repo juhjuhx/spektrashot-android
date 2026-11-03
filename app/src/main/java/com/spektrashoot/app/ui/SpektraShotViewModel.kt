@@ -251,12 +251,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         errorMessage = "渲染已取消"
     }
 
-    /** 更新配方並觸發重新渲染。 */
+    /** 更新配方並觸發重新渲染（80ms debounce，拖動 slider 時只渲染最後值）。 */
     fun updateRecipe(recipe: FilmRecipe) {
         currentRecipe = recipe
         if (resultPhoto != null) {
+            scheduleReprocess()
+        }
+    }
+
+    private var pendingReprocess: Runnable? = null
+
+    private fun scheduleReprocess() {
+        pendingReprocess?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            pendingReprocess = null
             reprocessCurrentPhoto()
         }
+        pendingReprocess = runnable
+        mainHandler.postDelayed(runnable, 80L)
     }
 
     // -----------------------------------------------------------------------

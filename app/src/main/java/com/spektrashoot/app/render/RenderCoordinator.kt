@@ -376,7 +376,7 @@ class RenderCoordinator(private val context: Context) {
         }
     }
 
-    /** 同步釋放（僅在確定沒有 render 在跑時使用，例如 ViewModel.onCleared）。 */
+    /** 同步釋放（僅在確定沒有 render 在跑時使用）。 */
     fun releaseSessionNow() {
         persistentSession?.close()
         persistentSession = null
@@ -385,10 +385,20 @@ class RenderCoordinator(private val context: Context) {
         hasRenderedOnce = false
     }
 
-    @Synchronized
+    /**
+     * 清除快取：先撤銷排隊中的渲染，再把 Session 關閉排到 render worker，
+     * 避免在 UI thread 關閉正在被渲染使用的 Native Session。
+     */
     fun clearCaches() {
+        cancel()
         synchronized(this) { sourceCache.clear() }
-        releaseSessionNow()
+        renderExecutor.execute {
+            persistentSession?.close()
+            persistentSession = null
+            persistentSourceKey = null
+            lastFilmFingerprint = 0
+            hasRenderedOnce = false
+        }
     }
 
     fun cacheStats(): String {

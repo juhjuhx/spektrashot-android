@@ -137,7 +137,7 @@ def walk(root):
             if ignored(rel, pats):
                 continue
             try:
-                if os.path.getsize(full) > 8 * 1024 * 1024:
+                if os.path.getsize(full) > 40 * 1024 * 1024:
                     print("  skip large:", rel)
                     continue
             except OSError:

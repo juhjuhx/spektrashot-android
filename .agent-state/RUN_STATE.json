@@ -1,0 +1,27 @@
+{
+  "head": "c2ab313",
+  "milestone": "R7.4-R7.5 Functional Alpha",
+  "completed": [
+    "R7.1 FilmRecipe native parameter mapping",
+    "R7.2 Spectral print darkroom params + paper catalogue wiring",
+    "R7.3 spk_reprint JNI + reprint without full render + persistent session",
+    "R7.4 FILM/PRINT/DETAIL darkroom UI wired to native",
+    "R7.4 before/after, render route badge, reset, film defaults, save recipe",
+    "R7.5 Recipe persistence (schemaVersion 2, save/load/rename/duplicate/delete/recent)",
+    "R7.5 stable PhotoResult.sourceKey (photoId + path + size + mtime)",
+    "R7.5 source bitmap LRU cache + scaled preview decode",
+    "R7.5 DeviceCapabilityProfile + RenderBackendPolicy used by RenderCoordinator",
+    "R7.5 SPECTRAL_FULL 4:4:4 JPEG export with ICC/EXIF + MediaStore"
+  ],
+  "build": {
+    "assembleDebug": "PASS",
+    "testDebugUnitTest": "PASS (15 tests)",
+    "native": "PASS (arm64-v8a)",
+    "apk": "dist/SpektraShot-R7-Functional-Alpha-debug.apk",
+    "apkSha256": "6ca932205f662424f7c1cd9c4793a0d58ce9254512ec2789f8d6038117d8a046"
+  },
+  "knownBlockers": [
+    "DEVICE_PENDING: no physical X200 Pro for on-device smoke test"
+  ],
+  "nextAction": "Push c2ab313, verify GitHub CI, then start R8 (Film Roll / Contact Sheet) if CI green."
+}

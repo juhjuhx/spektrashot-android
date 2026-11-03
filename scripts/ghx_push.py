@@ -76,7 +76,10 @@ def api(path, method="GET", payload=None, retries=4):
 
 SKIP_DIRS = {".git", "build", ".gradle", ".cxx", ".idea", "node_modules",
              "__pycache__", ".kotlin", ".spektrashot"}
-SKIP_EXT = {".apk", ".aab", ".zip", ".jar", ".class", ".so", ".o", ".a", ".bin"}
+SKIP_EXT = {".apk", ".aab"}
+# 只跳過「確定是產物」的副檔名。.jar / .so / .zip / .bin 可能是 repo 內容
+# （gradle-wrapper.jar、libjpeg-turbo 的 javadoc zip、spektrafilm_constants.bin
+#  都必須被追蹤），過去誤刪過一次，永遠不要只憑副檔名就排除。
 
 
 def gitignore_patterns(root):
@@ -108,11 +111,22 @@ def walk(root):
     pats = gitignore_patterns(root)
     out = []
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = [d for d in dirnames
-                       if d not in SKIP_DIRS and not d.startswith(".")]
-        for fn in filenames:
-            if fn.startswith(".") and fn not in (".gitignore",):
+        # 只跳過「頂層」的產物目錄；子目錄中的同名目錄可能是原始碼
+        # （例如 libjpeg-turbo/build 已被上游 commit）→ 這裡用相對深度判斷。
+        rel_dir = os.path.relpath(dirpath, root).replace("\\", "/")
+        depth = 0 if rel_dir == "." else rel_dir.count("/") + 1
+        keep = []
+        for d in dirnames:
+            if d == ".git":
                 continue
+            if d in (".spektrashot", ".kotlin", "__pycache__", ".idea"):
+                continue
+            # 頂層或第二層的 build/ 與 .gradle/ 視為產物；更深的保留
+            if d in ("build", ".gradle", ".cxx") and depth <= 1:
+                continue
+            keep.append(d)
+        dirnames[:] = keep
+        for fn in filenames:
             if fn.lower().endswith("gh_token"):
                 continue
             ext = os.path.splitext(fn)[1].lower()
@@ -200,6 +214,14 @@ def main():
     ops = list(changed)
     ops += [{"path": p, "mode": "100644", "type": "blob", "sha": None}
             for p in deleted]
+
+    if deleted:
+        # 安全閥：刪除超過 20 個檔案時停下來，避免又一次誤刪。
+        print("將刪除 %d 個遠端檔案：" % len(deleted))
+        for p in deleted[:30]:
+            print("   -", p)
+        if len(deleted) > 20 and os.environ.get("GHX_ALLOW_MASS_DELETE") != "1":
+            sys.exit("ABORT: 刪除數量異常，設定 GHX_ALLOW_MASS_DELETE=1 才能繼續")
 
     tree_sha = None
     if len(ops) <= BATCH_FILES:

@@ -1,6 +1,7 @@
 [versions]
 agp = "8.13.2"
 kotlin = "2.3.0"
+ksp = "2.3.0-1.0.29"
 coreKtx = "1.13.0"
 junit = "4.13.2"
 lifecycleRuntimeKtx = "2.8.2"
@@ -44,7 +45,8 @@ androidx-camera-lifecycle = { group = "androidx.camera", name = "camera-lifecycl
 androidx-camera-view = { group = "androidx.camera", name = "camera-view", version.ref = "camerax" }
 androidx-room-runtime = { group = "androidx.room", name = "room-runtime", version.ref = "room" }
 androidx-room-ktx = { group = "androidx.room", name = "room-ktx", version.ref = "room" }
-androidx-room-compiler = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+androidx-room-compiler-ksp = { group = "androidx.room", name = "room-compiler", version.ref = "room" }
+ksp = { group = "com.google.devtools.ksp", name = "symbol-processing", version.ref = "ksp" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 androidx-test-core = { group = "androidx.test", name = "core", version = "1.6.1" }
@@ -56,5 +58,5 @@ androidx-test-espresso-core = { group = "androidx.test.espresso", name = "espres
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-# kotlin-kapt 已直接在 app/build.gradle.kts 宣告（避免 version catalog 與 AGP 8.13/Kotlin 2.3 的
-# "Plugin already on classpath" 衝突）。此處移除 [plugins] 宣告。
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+

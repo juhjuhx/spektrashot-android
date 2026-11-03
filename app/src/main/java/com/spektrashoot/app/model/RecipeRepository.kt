@@ -107,7 +107,13 @@ class RecipeRepository(context: Context) {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             if (o.optString("id", "") == id) {
-                o.put("name", newName.ifBlank { "Untitled" })
+                val finalName = newName.ifBlank { "Untitled" }
+                // P1-C (R7-F05): Sync internal recipe name with external display name
+                val recipeJson = o.optString("recipeJson", null)
+                val storedRecipe = recipeJson?.let { FilmRecipe.fromJsonString(it) }
+                    ?.copy(recipeName = finalName)
+                o.put("name", finalName)
+                o.put("recipeJson", storedRecipe?.toJsonString() ?: o.optString("recipeJson"))
                 o.put("updatedAt", System.currentTimeMillis())
                 writeArray(arr)
                 return true

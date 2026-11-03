@@ -42,7 +42,15 @@ data class FilmRecipe(
     val dirCouplersActive: Boolean = false,
     val dirCouplersAmount: Float = 0.5f,
     val renderQuality: String = "full",
-    val outputColorSpace: String = "sRGB"
+    val outputColorSpace: String = "sRGB",
+    // R8.3: Film Format / Film Edge / Date Imprint — output composition fields,
+    // applied AFTER native spectral render (not in Vulkan kernel).
+    val filmEdge: Boolean = false,
+    val dateImprint: Boolean = false,
+    val dateFormat: String = "yyyy-MM-dd",
+    val borderStyle: String = "none", // none / white / black / film-grain
+    val borderWidthPx: Int = 0,
+    val frameNumberOverlay: Boolean = false
 ) {
 
     /**
@@ -141,6 +149,13 @@ data class FilmRecipe(
         obj.put("dirCouplersAmount", dirCouplersAmount.toDouble())
         obj.put("renderQuality", renderQuality)
         obj.put("outputColorSpace", outputColorSpace)
+        // R8.3 output composition fields
+        obj.put("filmEdge", filmEdge)
+        obj.put("dateImprint", dateImprint)
+        obj.put("dateFormat", dateFormat)
+        obj.put("borderStyle", borderStyle)
+        obj.put("borderWidthPx", borderWidthPx)
+        obj.put("frameNumberOverlay", frameNumberOverlay)
         return obj.toString()
     }
 
@@ -199,7 +214,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 2
+        const val SCHEMA_VERSION = 3
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)
@@ -235,7 +250,14 @@ data class FilmRecipe(
                 dirCouplersActive = obj.optBoolean("dirCouplersActive", false),
                 dirCouplersAmount = obj.optDouble("dirCouplersAmount", 0.5).toFloat(),
                 renderQuality = obj.optString("renderQuality", "full"),
-                outputColorSpace = obj.optString("outputColorSpace", "sRGB")
+                outputColorSpace = obj.optString("outputColorSpace", "sRGB"),
+                // R8.3 output composition fields (backward-compatible defaults)
+                filmEdge = obj.optBoolean("filmEdge", false),
+                dateImprint = obj.optBoolean("dateImprint", false),
+                dateFormat = obj.optString("dateFormat", "yyyy-MM-dd"),
+                borderStyle = obj.optString("borderStyle", "none"),
+                borderWidthPx = obj.optInt("borderWidthPx", 0),
+                frameNumberOverlay = obj.optBoolean("frameNumberOverlay", false)
             )
         }
 

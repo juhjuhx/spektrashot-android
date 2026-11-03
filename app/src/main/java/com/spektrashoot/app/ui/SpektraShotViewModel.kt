@@ -506,8 +506,19 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /**
+     * 儲存照片至 MediaStore (相簿)。
+     *
+     * P0-A (R7-F01) 修正：
+     * 1. openOutputStream() 必須非 null，否則直接判定失敗（不再偽成功）。
+     * 2. 寫入完成後 flush，確保資料真正落盤。
+     * 3. 僅在寫入成功後將 IS_PENDING 設為 0，發布 MediaStore 項目。
+     * 4. 失敗時清理未完成的 MediaStore Entry，避免相簿殘留無效項目。
+     * 5. 回傳真實的儲存結果，讓 UI 向使用者正確反饋。
+     */
     private fun saveFileToMediaStore(context: Context, sourceFile: File, displayName: String, onDone: (Boolean) -> Unit) {
         ioExecutor.execute {
+            var savedUri: Uri? = null
             val success = try {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
@@ -518,24 +529,42 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
                 val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                if (uri != null) {
-                    resolver.openOutputStream(uri)?.use { out ->
+                savedUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                if (savedUri == null) {
+                    false
+                } else {
+                    val out = resolver.openOutputStream(savedUri) ?: run {
+                        // P0-A: stream 為 null → 失敗，清理已建立的 MediaStore Entry
+                        cleanupMediaStoreEntry(resolver, savedUri)
+                        false
+                    }
+                    out.use {
                         FileInputStream(sourceFile).use { inp ->
                             inp.copyTo(out)
                         }
+                        out.flush()
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         values.clear()
                         values.put(MediaStore.Images.Media.IS_PENDING, 0)
-                        resolver.update(uri, values, null, null)
+                        resolver.update(savedUri, values, null, null)
                     }
                     true
-                } else false
+                }
             } catch (e: Exception) {
+                savedUri?.let { cleanupMediaStoreEntry(context.contentResolver, it) }
                 false
             }
             mainHandler.post { onDone(success) }
+        }
+    }
+
+    /** 刪除尚未完成的 MediaStore 項目，避免相簿中留下損壞/空白項目。 */
+    private fun cleanupMediaStoreEntry(resolver: ContentResolver, uri: Uri) {
+        try {
+            resolver.delete(uri, null, null)
+        } catch (_: Exception) {
+            // 忽略清理失敗，項目已無法復原
         }
     }
 

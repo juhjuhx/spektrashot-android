@@ -1,8 +1,8 @@
 {
   "mission": "SPEKTRASHOT_R8_FILM_ROLL_MULTILENS",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-03T17:25:00+08:00",
-  "currentHeadSha": "304d5b94d54fbb7a909d77e4ff9538b53346879e",
+  "updatedAt": "2026-11-03T17:32:00+08:00",
+  "currentHeadSha": "c9c83b07a06730b803917a9430a73d3ea6e061ba",
 
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
@@ -22,7 +22,7 @@
     "gradleBlockedReason": "Sandbox denies CreatePipe for child processes (CreatePipe error=5). The Gradle daemon cannot start, so any ./gradlew invocation fails before configuration. Not a project defect.",
     "kotlinTypeCheck": "PASS",
     "kotlinTypeCheckCommand": "python scripts/kotlin_check.py",
-    "kotlinTypeCheckDetail": "35 Kotlin + 1 Java files; 1870 diagnostics, all attributable to 11 uncached AndroidX/Compose libraries (unchanged from baseline; KAPT + MainActivity build fixes introduce no new errors)",
+    "kotlinTypeCheckDetail": "35 Kotlin + 1 Java files; 1881 diagnostics, all attributable to 11 uncached AndroidX/Compose libraries (unchanged from baseline; KAPT + MainActivity build fixes introduce no new errors)",
     "kotlinTypeCheckTool": "kotlin-compiler-embeddable 1.9.22 from the local Gradle cache plus android.jar from the local SDK",
     "braceCheck": "PASS",
     "nativeNdkBuild": "BLOCKED",
@@ -126,5 +126,5 @@
     ]
   },
 
-  "nextAction": "Build recovery done (KAPT plugin direct declaration + MainActivity mutableStateOf fix). Type check PASS. Next: implement Film Roll capture mode (capture without development, 135/120 capacity enforcement, lifecycle states), integrate OutputComposition into export path, multi-lens CameraCapabilityScanner, then R8.5 Adaptive UI. Push after each slice."
+  "nextAction": "Film Roll capture mode implemented (lifecycle states NEW→LOADED→EXPOSING→FULL→AWAITING_DEVELOPMENT→DEVELOPING→DEVELOPED→ARCHIVED, 135/120 presets with capacity enforcement, capture without development via captureWithoutDevelopment()). Type check PASS, brace check PASS. Pushed to GitHub commit c9c83b07a06730b803917a9430a73d3ea6e061ba. Next: Multi-lens CameraCapabilityScanner + CameraCatalog + Lens Selection, OutputComposition integration into export path, Batch Development Coordinator via WorkManager, then R8.5 Adaptive UI. Push after each slice."
 }

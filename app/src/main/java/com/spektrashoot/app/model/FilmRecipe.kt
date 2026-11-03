@@ -50,7 +50,10 @@ data class FilmRecipe(
     val dateFormat: String = "yyyy-MM-dd",
     val borderStyle: String = "none", // none / white / black / film-grain
     val borderWidthPx: Int = 0,
-    val frameNumberOverlay: Boolean = false
+    val frameNumberOverlay: Boolean = false,
+    // R8.4: Exposure metadata captured at shutter time (Film Roll mode records these per frame).
+    val iso: Int = 400,
+    val shutterSpeed: String = "1/125"
 ) {
 
     /**
@@ -156,6 +159,9 @@ data class FilmRecipe(
         obj.put("borderStyle", borderStyle)
         obj.put("borderWidthPx", borderWidthPx)
         obj.put("frameNumberOverlay", frameNumberOverlay)
+        // R8.4 exposure metadata
+        obj.put("iso", iso)
+        obj.put("shutterSpeed", shutterSpeed)
         return obj.toString()
     }
 
@@ -214,7 +220,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 3
+        const val SCHEMA_VERSION = 4
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)
@@ -257,7 +263,10 @@ data class FilmRecipe(
                 dateFormat = obj.optString("dateFormat", "yyyy-MM-dd"),
                 borderStyle = obj.optString("borderStyle", "none"),
                 borderWidthPx = obj.optInt("borderWidthPx", 0),
-                frameNumberOverlay = obj.optBoolean("frameNumberOverlay", false)
+                frameNumberOverlay = obj.optBoolean("frameNumberOverlay", false),
+                // R8.4 exposure metadata (backward-compatible defaults)
+                iso = obj.optInt("iso", 400),
+                shutterSpeed = obj.optString("shutterSpeed", "1/125")
             )
         }
 

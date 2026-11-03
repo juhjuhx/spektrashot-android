@@ -10,6 +10,18 @@ import androidx.room.PrimaryKey
  *
  * A roll is a virtual roll of film: frames (photos) captured under a specific
  * film stock and recipe, persisted across app restarts and cache trims.
+ *
+ * Lifecycle states (ADR-007):
+ *   NEW           — 剛建立，尚未載入相機
+ *   LOADED        — 已載入，可開始拍攝
+ *   EXPOSING      — 正在拍攝中（至少一格已曝光）
+ *   FULL          — 已達容量上限，自動完成
+ *   FINISHED_EARLY— 使用者提前收卷，未滿
+ *   AWAITING_DEVELOPMENT — 已收卷，等待批次顯影
+ *   DEVELOPING    — 批次顯影中
+ *   DEVELOPED     — 整卷已顯影完成
+ *   ARCHIVED      — 已封存，不再修改
+ *   ERROR         — 異常狀態
  */
 @Entity(tableName = "film_rolls")
 data class FilmRollEntity(
@@ -17,16 +29,27 @@ data class FilmRollEntity(
     val rollName: String,
     val filmStock: String,
     val iso: Int,
-    val filmFormat: String, // 35mm / half-frame / medium-format
+    val filmFormat: String, // 35mm / half-frame / medium-format label
     val recipeId: String?,
     val createdAt: Long,
-    val frameCount: Int = 0,
+    val capacity: Int = 36, // 預設容量（格數）
+    val exposedCount: Int = 0, // 已曝光格數
+    val remainingCount: Int = 36, // 剩餘可拍格數
     val coverImageUri: String? = null,
-    val status: String = "active" // active / closed / archived
+    val status: String = "NEW", // NEW / LOADED / EXPOSING / FULL / FINISHED_EARLY / AWAITING_DEVELOPMENT / DEVELOPING / DEVELOPED / ARCHIVED / ERROR
+    val loadedAt: Long? = null,
+    val finishedAt: Long? = null,
+    val developedAt: Long? = null,
+    val developmentRecipeId: String? = null,
+    val cameraId: String? = null, // 實際使用的相機 ID（多鏡頭支援）
+    val lensId: String? = null // 實際使用的鏡頭 ID
 )
 
 /**
  * Photo entity — references original and processed assets.
+ *
+ * 原始照片必須持久化，不得只留在 Android cacheDir。原始檔路徑應指向
+ * app 外部檔案目錄（getExternalFilesDir(PICTURES)）或 MediaStore。
  */
 @Entity(
     tableName = "photos",
@@ -46,12 +69,18 @@ data class PhotoEntity(
     val processedAssetUri: String?,
     val recipeSnapshotJson: String?,
     val captureTimestamp: Long,
-    val renderStatus: String = "pending",
+    val renderStatus: String = "pending", // pending / rendered / failed
     val width: Int = 0,
     val height: Int = 0,
     val mimeType: String = "image/jpeg",
     val fileSize: Long = 0,
-    val sha256: String?
+    val sha256: String?,
+    val cameraId: String? = null, // 拍攝時使用的相機
+    val lensId: String? = null, // 拍攝時使用的鏡頭
+    val focalLengthMm: Float? = null, // 實際焦距
+    val equivalentFocalLengthMm: Float? = null, // 35mm 等效焦距
+    val iso: Int? = null, // 曝光 ISO
+    val shutterSpeed: String? = null // 曝光時間標籤
 )
 
 /**
@@ -74,7 +103,6 @@ data class PhotoEntity(
             onDelete = ForeignKey.SET_NULL
         )
     ],
-    // Room 會對外鍵子表建索引；沒有索引時 SQLite 每次刪除父列都要全表掃描。
     indices = [
         Index("rollId"),
         Index("photoId")
@@ -101,3 +129,148 @@ data class RecipeSnapshotEntity(
     val recipeJson: String,
     val capturedAt: Long
 )
+
+/**
+ * Film Roll Preset — 135 / 120 虛擬底片卷預設。
+ *
+ * Frame Capacity 由 Roll 定義，不應散落在多個 UI / UseCase 的硬編碼邏輯中。
+ */
+data class FilmRollPreset(
+    val id: String,
+    val name: String,
+    val filmFormat: String, // "35mm" / "half-frame" / "645" / "6x6" / "6x7" / "6x9"
+    val filmFormatMm: Float,
+    val defaultCapacity: Int,
+    val description: String? = null
+)
+
+object FilmRollPresetCatalogue {
+
+    val all: List<FilmRollPreset> = listOf(
+        // 135 (35mm)
+        FilmRollPreset(
+            id = "135_36",
+            name = "135 (36 張)",
+            filmFormat = "35mm",
+            filmFormatMm = 35.0f,
+            defaultCapacity = 36,
+            description = "標準 135 底片卷，24×36mm，36 格"
+        ),
+        FilmRollPreset(
+            id = "135_24",
+            name = "135 Short Roll (24 張)",
+            filmFormat = "35mm",
+            filmFormatMm = 35.0f,
+            defaultCapacity = 24,
+            description = "短卷 135 底片，24×36mm，24 格"
+        ),
+        FilmRollPreset(
+            id = "135_half_72",
+            name = "135 Half Frame (72 張)",
+            filmFormat = "half-frame",
+            filmFormatMm = 18.0f,
+            defaultCapacity = 72,
+            description = "半格 135 底片，18×24mm，72 格"
+        ),
+        FilmRollPreset(
+            id = "135_half_48",
+            name = "135 Half Frame (48 張)",
+            filmFormat = "half-frame",
+            filmFormatMm = 18.0f,
+            defaultCapacity = 48,
+            description = "半格短卷 135 底片，18×24mm，48 格"
+        ),
+        // 120 (Medium Format)
+        FilmRollPreset(
+            id = "120_6x45_16",
+            name = "120 6×4.5 (16 張)",
+            filmFormat = "645",
+            filmFormatMm = 56.0f,
+            defaultCapacity = 16,
+            description = "120 底片卷，6×4.5cm，16 格"
+        ),
+        FilmRollPreset(
+            id = "120_6x45_15",
+            name = "120 6×4.5 (15 張)",
+            filmFormat = "645",
+            filmFormatMm = 56.0f,
+            defaultCapacity = 15,
+            description = "120 底片卷，6×4.5cm，15 格"
+        ),
+        FilmRollPreset(
+            id = "120_6x6_12",
+            name = "120 6×6 (12 張)",
+            filmFormat = "6x6",
+            filmFormatMm = 56.0f,
+            defaultCapacity = 12,
+            description = "120 底片卷，6×6cm，12 格"
+        ),
+        FilmRollPreset(
+            id = "120_6x7_10",
+            name = "120 6×7 (10 張)",
+            filmFormat = "6x7",
+            filmFormatMm = 56.0f,
+            defaultCapacity = 10,
+            description = "120 底片卷，6×7cm，10 格"
+        ),
+        FilmRollPreset(
+            id = "120_6x9_8",
+            name = "120 6×9 (8 張)",
+            filmFormat = "6x9",
+            filmFormatMm = 56.0f,
+            defaultCapacity = 8,
+            description = "120 底片卷，6×9cm，8 格"
+        )
+    )
+
+    fun byId(id: String): FilmRollPreset? = all.find { it.id == id }
+
+    fun byFormatAndCapacity(filmFormat: String, capacity: Int): FilmRollPreset? =
+        all.find { it.filmFormat == filmFormat && it.defaultCapacity == capacity }
+
+    /** 預設：135 → 36 張，120 → 6×6 12 張。 */
+    fun defaultFor(filmFormat: String): FilmRollPreset = when (filmFormat.lowercase()) {
+        "half-frame", "half_frame" -> byId("135_half_72") ?: all.first()
+        "6x6" -> byId("120_6x6_12") ?: all.first()
+        "6x7" -> byId("120_6x7_10") ?: all.first()
+        "6x9" -> byId("120_6x9_8") ?: all.first()
+        "645" -> byId("120_6x45_16") ?: all.first()
+        else -> byId("135_36") ?: all.first() // 35mm 標準 36 格
+    }
+
+    /** FilmFormatMm → label，與 UseCase.formatLabelFor 一致。 */
+    fun labelForFormatMm(filmFormatMm: Float): String = when {
+        filmFormatMm in 0.1f..20f -> "half-frame"
+        filmFormatMm in 20.1f..40f -> "35mm"
+        filmFormatMm in 40.1f..60f -> "6x6"
+        filmFormatMm in 60.1f..65f -> "645"
+        filmFormatMm > 65f -> "6x7"
+        else -> "35mm"
+    }
+}
+
+/** 底片卷狀態常數。 */
+object FilmRollStatus {
+    const val NEW = "NEW"
+    const val LOADED = "LOADED"
+    const val EXPOSING = "EXPOSING"
+    const val FULL = "FULL"
+    const val FINISHED_EARLY = "FINISHED_EARLY"
+    const val AWAITING_DEVELOPMENT = "AWAITING_DEVELOPMENT"
+    const val DEVELOPING = "DEVELOPING"
+    const val DEVELOPED = "DEVELOPED"
+    const val ARCHIVED = "ARCHIVED"
+    const val ERROR = "ERROR"
+
+    fun isActive(status: String): Boolean =
+        status == NEW || status == LOADED || status == EXPOSING
+
+    fun isComplete(status: String): Boolean =
+        status == DEVELOPED || status == ARCHIVED
+
+    fun canExpose(status: String): Boolean =
+        status == LOADED || status == EXPOSING
+
+    fun canDevelop(status: String): Boolean =
+        status == FULL || status == FINISHED_EARLY || status == AWAITING_DEVELOPMENT
+}

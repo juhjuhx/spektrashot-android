@@ -2,6 +2,15 @@ package com.spektrashoot.app.library
 
 import androidx.room.*
 
+/**
+ * Film Roll DAO — R8.1 core data access.
+ *
+ * 底片卷狀態機（見 FilmRollStatus）：
+ *   NEW / LOADED / EXPOSING / FULL / FINISHED_EARLY /
+ *   AWAITING_DEVELOPMENT / DEVELOPING / DEVELOPED / ARCHIVED / ERROR
+ *
+ * 舊的 'active' / 'closed' 字串已棄用，全部改用上述常數。
+ */
 @Dao
 interface FilmRollDao {
 
@@ -19,7 +28,12 @@ interface FilmRollDao {
     @Query("SELECT * FROM film_rolls WHERE rollId = :rollId")
     suspend fun getRoll(rollId: String): FilmRollEntity?
 
-    @Query("SELECT * FROM film_rolls WHERE status = 'active' ORDER BY createdAt DESC")
+    /** 可拍攝的卷：NEW / LOADED / EXPOSING。 */
+    @Query(
+        "SELECT * FROM film_rolls " +
+        "WHERE status IN ('NEW', 'LOADED', 'EXPOSING') " +
+        "ORDER BY createdAt DESC"
+    )
     suspend fun getActiveRolls(): List<FilmRollEntity>
 
     @Query("SELECT * FROM film_rolls ORDER BY createdAt DESC")
@@ -28,11 +42,73 @@ interface FilmRollDao {
     @Query("UPDATE film_rolls SET rollName = :newName WHERE rollId = :rollId")
     suspend fun renameRoll(rollId: String, newName: String)
 
-    @Query("UPDATE film_rolls SET status = 'closed' WHERE rollId = :rollId")
+    /** 舊 closeRoll 保留（相容），現代碼應使用 updateRollStatus 設定 ARCHIVED。 */
+    @Query("UPDATE film_rolls SET status = 'ARCHIVED' WHERE rollId = :rollId")
     suspend fun closeRoll(rollId: String)
 
     @Query("UPDATE film_rolls SET frameCount = :count, coverImageUri = :uri WHERE rollId = :rollId")
     suspend fun updateRollStats(rollId: String, count: Int, uri: String?)
+
+    /** 設定卷的狀態（狀態機轉換）。 */
+    @Query("UPDATE film_rolls SET status = :status WHERE rollId = :rollId")
+    suspend fun updateRollStatus(rollId: String, status: String)
+
+    /** 標記卷為載入中（NEW → LOADED）。 */
+    @Query(
+        "UPDATE film_rolls " +
+        "SET status = :status, loadedAt = :loadedAt, " +
+        "cameraId = COALESCE(:cameraId, cameraId), " +
+        "lensId = COALESCE(:lensId, lensId) " +
+        "WHERE rollId = :rollId"
+    )
+    suspend fun updateRollLoaded(
+        rollId: String,
+        status: String,
+        loadedAt: Long,
+        cameraId: String?,
+        lensId: String?
+    )
+
+    /** 標記卷為已完成（EXPOSING → FULL / FINISHED_EARLY → AWAITING_DEVELOPMENT）。 */
+    @Query(
+        "UPDATE film_rolls " +
+        "SET status = :status, finishedAt = :finishedAt " +
+        "WHERE rollId = :rollId"
+    )
+    suspend fun finishRoll(rollId: String, status: String, finishedAt: Long)
+
+    /** 將卷移入顯影中（AWAITING_DEVELOPMENT → DEVELOPING）。 */
+    @Query(
+        "UPDATE film_rolls " +
+        "SET status = :status, developmentRecipeId = :recipeId, developedAt = :developedAt " +
+        "WHERE rollId = :rollId"
+    )
+    suspend fun startDevelopment(
+        rollId: String,
+        status: String,
+        recipeId: String,
+        developedAt: Long
+    )
+
+    /** 顯影完成（DEVELOPING → DEVELOPED）。 */
+    @Query(
+        "UPDATE film_rolls SET status = :status, developedAt = :developedAt WHERE rollId = :rollId"
+    )
+    suspend fun completeDevelopment(rollId: String, status: String, developedAt: Long)
+
+    /** 原子增加 exposedCount 並減少 remainingCount；首次曝光時若為 NEW/LOADED 則設為 EXPOSING。 */
+    @Query(
+        "UPDATE film_rolls " +
+        "SET exposedCount = exposedCount + 1, " +
+        "    remainingCount = MAX(0, remainingCount - 1), " +
+        "    status = CASE " +
+        "        WHEN status = 'NEW' THEN 'EXPOSING' " +
+        "        WHEN status = 'LOADED' THEN 'EXPOSING' " +
+        "        ELSE status " +
+        "    END " +
+        "WHERE rollId = :rollId"
+    )
+    suspend fun incrementExposedCount(rollId: String)
 
     // ---- Photo ----
 

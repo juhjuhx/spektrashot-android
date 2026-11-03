@@ -12,6 +12,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,6 +34,7 @@ import com.spektrashoot.app.library.ContactSheetRepository
 import com.spektrashoot.app.library.FilmRollDatabase
 import com.spektrashoot.app.library.FilmRollEntity
 import com.spektrashoot.app.library.FilmRollRepository
+import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.perf.PerfLog
@@ -50,6 +52,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * R8 拍攝模式：
+ *   SingleShot — 原 R7 行為：拍完立即 SPECTRAL 顯影，進入暗房。
+ *   FilmRoll   — R8 新行為：只寫原始檔 + Frame 中繼資料，不顯影，快速回到相機。
+ */
+enum class CaptureMode { SingleShot, FilmRoll }
 
 class SpektraShotViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -99,6 +108,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var showSettingsDialog: Boolean by mutableStateOf(false)
     var evIndex: Int by mutableIntStateOf(0)
     var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail
+
+    // R8 Film Roll Capture Mode
+    var captureMode: CaptureMode by mutableStateOf(CaptureMode.SingleShot)
+    var rollExposedFrames: Int by mutableIntStateOf(0)
+    var rollRemainingFrames: Int by mutableIntStateOf(0)
 
     // R6/R7: 最後一次渲染追蹤
     var lastRenderTier: RenderCoordinator.RenderTier by mutableStateOf(RenderCoordinator.RenderTier.FAST)
@@ -304,6 +318,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // -----------------------------------------------------------------------
 
     fun processCapturedFile(rawFile: File, context: Context, cameraManager: CameraManager) {
+        // R8 Film Roll 模式：不執行 SPECTRAL 顯影，只寫原始檔 + Frame 中繼資料，
+        // 然後快速回到相機，讓使用者可連續完成一卷拍攝。
+        if (captureMode == CaptureMode.FilmRoll) {
+            captureWithFilmRollMode(rawFile, context, cameraManager)
+            return
+        }
+
         isProcessing = true
         PerfLog.mark("process_capture_start", rawFile.name)
         val photoId = "capture_${System.currentTimeMillis()}"
@@ -369,6 +390,60 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             recentPhotoFile = processedFile
             saveLastCapturedPhoto(processedFile.absolutePath)
             recordPhotoToRoll(resultPhoto!!)
+        }
+    }
+
+    /**
+     * R8 Film Roll Capture Mode：不執行 SPECTRAL 顯影。
+     *
+     * 流程：
+     *   1. 確認卷容量（剩餘格數 > 0）
+     *   2. 寫入原始 JPEG/DNG 到底片卷（原始檔永久化）
+     *   3. 寫入 Frame 中繼資料（配方快照、曝光參數、相機/鏡頭 ID）
+     *   4. 更新卷的 exposedCount / remainingCount / status
+     *   5. 回到相機，顯示快門回饋與剩餘格數
+     *
+     * 不等待 GPU 顯影，不進入 Darkroom，不強迫用戶逐張沖印。
+     */
+    private fun captureWithFilmRollMode(
+        rawFile: File,
+        context: Context,
+        cameraManager: CameraManager
+    ) {
+        val recipe = currentRecipe
+        val photoId = "capture_${System.currentTimeMillis()}"
+
+        rollScope.launch {
+            val frame = try {
+                filmRollUseCase.captureWithoutDevelopment(
+                    originalFile = rawFile,
+                    recipe = recipe,
+                    cameraId = cameraManager.currentLensFacing.toString(),
+                    lensId = null // R8.5 多鏡頭時填入實際鏡頭 ID
+                )
+            } catch (e: Throwable) {
+                Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)
+                null
+            }
+
+            withContext(Dispatchers.Main) {
+                isProcessing = false
+                if (frame != null) {
+                    // 更新 UI 顯示的卷資訊
+                    val roll = currentRoll
+                    if (roll != null) {
+                        rollExposedFrames = roll.exposedCount
+                        rollRemainingFrames = roll.remainingCount
+                    }
+                    cameraManager.logState(
+                        com.spektrashoot.app.camera.CameraState.CAPTURE_SUCCEEDED,
+                        message = "Film Roll 第 $frame 格已寫入（未顯影，剩餘 ${rollRemainingFrames}）"
+                    )
+                } else {
+                    errorMessage = "底片卷已滿或寫入失敗（原始照片仍已保存）"
+                }
+                refreshRolls()
+            }
         }
     }
 
@@ -647,16 +722,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         filmRollUseCase.loadRolls { rolls ->
             rollList = rolls
             if (activeRollId == null) {
-                activeRollId = rolls.firstOrNull { it.status == "active" }?.rollId
+                activeRollId = rolls.firstOrNull { FilmRollStatus.isActive(it.status) }?.rollId
+                if (activeRollId != null) openRoll(activeRollId!!)
             }
-        }
-    }
-
-    fun openRoll(rollId: String) {
-        activeRollId = rollId
-        filmRollUseCase.loadRollDetail(rollId) { roll, photos ->
-            currentRoll = roll
-            currentRollPhotos = photos
         }
     }
 
@@ -703,7 +771,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     val rolls = withContext(Dispatchers.IO) {
                         try { filmRollRepository.getAllRolls() } catch (_: Throwable) { emptyList() }
                     }
-                    rolls.firstOrNull { it.status == "active" }?.rollId
+                    rolls.firstOrNull { FilmRollStatus.isActive(it.status) }?.rollId
                 }
                 if (activeRollId != null) openRoll(activeRollId!!)
             } else {
@@ -757,6 +825,68 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 "合成結束但沒有產出檔案（這一卷可能還沒有照片）"
             }
             onDone(file)
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // R8 Film Roll Lifecycle (Single Shot / Film Roll Mode)
+    // -----------------------------------------------------------------------
+
+    /** 切換拍攝模式。切換時重新整理卷列表與幀資訊。 */
+    fun setCaptureMode(mode: CaptureMode) {
+        captureMode = mode
+        refreshRolls()
+        if (mode == CaptureMode.SingleShot) {
+            rollExposedFrames = 0
+            rollRemainingFrames = 0
+        }
+    }
+
+    /** 載入卷（NEW → LOADED），並更新 UI 幀資訊。 */
+    fun loadRoll(rollId: String, cameraId: String? = null, lensId: String? = null) {
+        filmRollUseCase.loadRoll(rollId, cameraId, lensId) { ok ->
+            if (ok) {
+                activeRollId = rollId
+                openRoll(rollId)
+            }
+        }
+    }
+
+    /** 開始曝光（LOADED → EXPOSING）。 */
+    fun startExposing(rollId: String) {
+        filmRollUseCase.startExposing(rollId) { ok ->
+            if (ok) {
+                refreshRolls()
+                openRoll(rollId)
+            }
+        }
+    }
+
+    /** 收卷（EXPOSING → FULL / FINISHED_EARLY → AWAITING_DEVELOPMENT）。 */
+    fun finishRoll(rollId: String, early: Boolean = false) {
+        filmRollUseCase.finishRoll(rollId, early) { ok ->
+            if (ok) {
+                refreshRolls()
+                openRoll(rollId)
+            }
+        }
+    }
+
+    /** 封存卷（DEVELOPED → ARCHIVED）。 */
+    fun archiveRoll(rollId: String) {
+        filmRollUseCase.archiveRoll(rollId) { ok ->
+            if (ok) refreshRolls()
+        }
+    }
+
+    /** 讀取指定卷的詳細資料（照片列表、幀計數等）。 */
+    fun openRoll(rollId: String) {
+        activeRollId = rollId
+        filmRollUseCase.loadRollDetail(rollId) { roll, photos ->
+            currentRoll = roll
+            currentRollPhotos = photos
+            rollExposedFrames = roll?.exposedCount ?: 0
+            rollRemainingFrames = roll?.remainingCount ?: 0
         }
     }
 }

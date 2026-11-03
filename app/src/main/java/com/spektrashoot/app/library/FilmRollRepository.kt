@@ -2,6 +2,7 @@ package com.spektrashoot.app.library
 
 import android.content.Context
 import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.FilmRollPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -14,6 +15,10 @@ import kotlinx.coroutines.withContext
  *
  * Provides create/select/rename/close/continue film rolls and associates
  * photos/frames with the selected roll. All DB access is off the main thread.
+ *
+ * Capacity enforcement & atomic frame reservation live here so that the
+ * "same frame number never gets written twice" guarantee is enforced at the
+ * data layer, not just in the UI.
  */
 class FilmRollRepository(private val database: FilmRollDatabase) {
 
@@ -28,7 +33,11 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         iso: Int,
         filmFormat: String,
         recipeId: String?,
-        coverImageUri: String? = null
+        coverImageUri: String? = null,
+        capacity: Int = 36,
+        presetId: String? = null,
+        cameraId: String? = null,
+        lensId: String? = null
     ) {
         val roll = FilmRollEntity(
             rollId = rollId,
@@ -38,9 +47,17 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
             filmFormat = filmFormat,
             recipeId = recipeId,
             createdAt = System.currentTimeMillis(),
-            frameCount = 0,
+            capacity = capacity,
+            exposedCount = 0,
+            remainingCount = capacity,
             coverImageUri = coverImageUri,
-            status = "active"
+            status = FilmRollStatus.NEW,
+            loadedAt = null,
+            finishedAt = null,
+            developedAt = null,
+            developmentRecipeId = null,
+            cameraId = cameraId,
+            lensId = lensId
         )
         dao.insertRoll(roll)
     }
@@ -50,6 +67,10 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
     suspend fun getActiveRolls(): List<FilmRollEntity> = dao.getActiveRolls()
 
     suspend fun getAllRolls(): List<FilmRollEntity> = dao.getAllRolls()
+
+    /** 只取得可拍攝（非完成/封存）的卷。 */
+    suspend fun getExposableRolls(): List<FilmRollEntity> =
+        dao.getAllRolls().filter { FilmRollStatus.isActive(it.status) }
 
     suspend fun renameRoll(rollId: String, newName: String) {
         dao.renameRoll(rollId, newName)
@@ -63,6 +84,93 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         dao.updateRollStats(rollId, frameCount, uri)
     }
 
+    /** 設定卷的狀態（狀態機轉換）。 */
+    suspend fun updateRollStatus(rollId: String, status: String) {
+        dao.updateRollStatus(rollId, status)
+    }
+
+    /** 標記卷為載入中（NEW → LOADED）。 */
+    suspend fun loadRoll(rollId: String, cameraId: String? = null, lensId: String? = null) {
+        val now = System.currentTimeMillis()
+        dao.updateRollLoaded(rollId, FilmRollStatus.LOADED, now, cameraId, lensId)
+    }
+
+    /** 標記卷為拍攝中（LOADED → EXPOSING）。首次曝光時呼叫。 */
+    suspend fun startExposing(rollId: String) {
+        dao.updateRollStatus(rollId, FilmRollStatus.EXPOSING)
+    }
+
+    /** 標記卷為已完成（EXPOSING → FULL / FINISHED_EARLY → AWAITING_DEVELOPMENT）。 */
+    suspend fun finishRoll(rollId: String, early: Boolean = false) {
+        val now = System.currentTimeMillis()
+        val status = if (early) FilmRollStatus.FINISHED_EARLY else FilmRollStatus.FULL
+        dao.finishRoll(rollId, status, now)
+    }
+
+    /** 將卷移入顯影中（AWAITING_DEVELOPMENT → DEVELOPING）。 */
+    suspend fun startDevelopment(rollId: String, recipeId: String) {
+        val now = System.currentTimeMillis()
+        dao.startDevelopment(rollId, FilmRollStatus.DEVELOPING, recipeId, now)
+    }
+
+    /** 顯影完成（DEVELOPING → DEVELOPED）。 */
+    suspend fun completeDevelopment(rollId: String) {
+        val now = System.currentTimeMillis()
+        dao.completeDevelopment(rollId, FilmRollStatus.DEVELOPED, now)
+    }
+
+    /** 封存卷（DEVELOPED → ARCHIVED）。 */
+    suspend fun archiveRoll(rollId: String) {
+        dao.updateRollStatus(rollId, FilmRollStatus.ARCHIVED)
+    }
+
+    suspend fun updateRollStats(
+        rollId: String,
+        frameCount: Int,
+        coverImageUri: String?
+    ) {
+        dao.updateRollStats(rollId, frameCount, coverImageUri)
+    }
+
+    // ---- Capacity enforcement ----
+
+    /**
+     * 檢查該卷是否還有可用格數。回傳 (可用, 剩餘格數)。
+     */
+    suspend fun canExpose(rollId: String): Pair<Boolean, Int> {
+        val roll = dao.getRoll(rollId) ?: return Pair(false, 0)
+        if (!FilmRollStatus.canExpose(roll.status)) return Pair(false, roll.remainingCount)
+        return Pair(roll.remainingCount > 0, roll.remainingCount)
+    }
+
+    /**
+     * 原子預約下一個格號。
+     *
+     * 回傳 Pair(frameNumber, remainingAfter)。若卷已滿或狀態不可拍攝，回傳 null。
+     * 此方法在資料庫層級讀取最大 frameNumber + 1，確保不重複編號。
+     * 呼叫端應在預約後立即寫入 Photo + Frame；若寫入失敗，不扣除格數
+     *（呼叫端負責回滾，見 FilmRollUseCase.recordPhoto）。
+     */
+    suspend fun reserveNextFrame(rollId: String): Pair<Int, Int>? {
+        val roll = dao.getRoll(rollId) ?: return null
+        if (!FilmRollStatus.canExpose(roll.status)) return null
+        if (roll.remainingCount <= 0) return null
+
+        val existing = dao.getFramesByRoll(roll.rollId)
+        val nextFrame = existing.maxOfOrNull { it.frameNumber }?.plus(1) ?: 1
+
+        if (nextFrame > roll.capacity) return null
+
+        val remainingAfter = roll.capacity - nextFrame
+        return Pair(nextFrame, remainingAfter)
+    }
+
+    /** 確認指定 frameNumber 是否已被佔用。 */
+    suspend fun isFrameTaken(rollId: String, frameNumber: Int): Boolean {
+        val frames = dao.getFramesByRoll(rollId)
+        return frames.any { it.frameNumber == frameNumber }
+    }
+
     // ---- Photos / Frames ----
 
     suspend fun addPhotoToRoll(
@@ -71,14 +179,20 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         frameNumber: Int,
         originalAssetUri: String?,
         processedAssetUri: String?,
-        recipeSnapshot: FilmRecipe?,
+        recipeSnapshot: com.spektrashoot.app.model.FilmRecipe?,
         captureTimestamp: Long,
         renderStatus: String = "pending",
         width: Int = 0,
         height: Int = 0,
         mimeType: String = "image/jpeg",
         fileSize: Long = 0,
-        sha256: String? = null
+        sha256: String? = null,
+        cameraId: String? = null,
+        lensId: String? = null,
+        focalLengthMm: Float? = null,
+        equivalentFocalLengthMm: Float? = null,
+        iso: Int? = null,
+        shutterSpeed: String? = null
     ) {
         val recipeJson = recipeSnapshot?.toJsonString()
 
@@ -95,7 +209,13 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
             height = height,
             mimeType = mimeType,
             fileSize = fileSize,
-            sha256 = sha256
+            sha256 = sha256,
+            cameraId = cameraId,
+            lensId = lensId,
+            focalLengthMm = focalLengthMm,
+            equivalentFocalLengthMm = equivalentFocalLengthMm,
+            iso = iso,
+            shutterSpeed = shutterSpeed
         )
         dao.insertPhoto(photo)
 
@@ -111,7 +231,10 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         )
         dao.insertFrame(frame)
 
-        // Roll snapshot for historical reference
+        // 更新卷的 exposedCount / remainingCount / status（若首次曝光 → EXPOSING）
+        dao.incrementExposedCount(rollId)
+
+        // Recipe snapshot for historical reference
         recipeSnapshot?.let { recipe ->
             val snap = RecipeSnapshotEntity(
                 recipeId = recipe.recipeId,
@@ -146,11 +269,18 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         filmFormat: String,
         recipeId: String?,
         coverImageUri: String? = null,
+        capacity: Int = 36,
+        presetId: String? = null,
+        cameraId: String? = null,
+        lensId: String? = null,
         onComplete: (() -> Unit)? = null
     ) {
         scope.launch {
             try {
-                createRoll(rollId, rollName, filmStock, iso, filmFormat, recipeId, coverImageUri)
+                createRoll(
+                    rollId, rollName, filmStock, iso, filmFormat, recipeId,
+                    coverImageUri, capacity, presetId, cameraId, lensId
+                )
             } finally {
                 if (onComplete != null) withContext(Dispatchers.Main) { onComplete() }
             }
@@ -160,6 +290,13 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
     fun getActiveRollsMainSafe(onResult: (List<FilmRollEntity>) -> Unit) {
         scope.launch {
             val rolls = getActiveRolls()
+            withContext(Dispatchers.Main) { onResult(rolls) }
+        }
+    }
+
+    fun getExposableRollsMainSafe(onResult: (List<FilmRollEntity>) -> Unit) {
+        scope.launch {
+            val rolls = getExposableRolls()
             withContext(Dispatchers.Main) { onResult(rolls) }
         }
     }

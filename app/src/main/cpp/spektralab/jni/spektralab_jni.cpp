@@ -825,6 +825,36 @@ JNI(jintArray, nativeExportDng)(JNIEnv* env, jclass, jlong, jstring, jstring) {
 // the frame. Without it the print runs on defaults and a bright subject blows
 // out -- which reads as a rendering bug but is an unsolved print.
 // ---------------------------------------------------------------------------
+JNI(jintArray, nativeReprint)(JNIEnv* env, jclass, jlong sessionHandle, jstring tier) {
+    spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
+    if (!session) { throw_runtime(env, "session is null"); return nullptr; }
+    const char* t = tier ? env->GetStringUTFChars(tier, nullptr) : nullptr;
+    const char* tierStr = t ? t : "live";
+    spk_result result{};
+    spk_status st = spk_reprint(session, tierStr, &result);
+    if (t) env->ReleaseStringUTFChars(tier, t);
+    if (st != SPK_OK) {
+        char msg[256]; snprintf(msg, sizeof msg, "spk_reprint failed (%d): %s", (int)st, spk_last_error(nullptr) ? spk_last_error(nullptr) : "unknown");
+        throw_runtime(env, msg);
+        spk_result_free(&result);
+        return nullptr;
+    }
+    if (!result.rgba16 || result.width == 0 || result.height == 0) {
+        spk_result_free(&result);
+        throw_runtime(env, "reprint produced no pixels");
+        return nullptr;
+    }
+    // store in global result slot so copyArgbRange can read it
+    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; }
+    g_result = result;
+    g_result_valid = true;
+    jintArray out = env->NewIntArray(2);
+    if (!out) return nullptr;
+    jint dims[2] = {(jint)result.width, (jint)result.height};
+    env->SetIntArrayRegion(out, 0, 2, dims);
+    return out;
+}
+
 JNI(jstring, nativeSolve)(JNIEnv* env, jclass, jlong sessionHandle, jstring target) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
     if (!session) { throw_runtime(env, "session is null"); return nullptr; }

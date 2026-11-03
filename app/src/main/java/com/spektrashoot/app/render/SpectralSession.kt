@@ -66,6 +66,20 @@ class SpectralSession(
     }
 
     /**
+     * 使用 reprint 路徑 (重用已快取的負片，僅重新沖印)。
+     */
+    fun reprint(tier: String = "live"): Bitmap? {
+        check(!isClosed) { "Session 已關閉" }
+        val dims = nativeSession.reprint(tier)
+        if (dims == null || dims.size < 2) return null
+        val w = dims[0]
+        val h = dims[1]
+        if (w <= 0 || h <= 0) return null
+        // reuse renderTierToBitmap path by resetting result slot
+        return renderTierToBitmap(tier)
+    }
+
+    /**
      * 渲染 "preview" 中等品質 tier (預設長邊約 3400px)。
      */
     fun renderPreview(): Bitmap? {

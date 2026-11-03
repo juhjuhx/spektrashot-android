@@ -60,7 +60,7 @@ data class FilmRecipe(
         root.put("halation_active", halationActive)
         root.put("halation_amount", halationStrength.coerceIn(0.0f, 4.0f).toDouble())
         root.put("halation_boost_ev", halationBoostEv.coerceIn(0.0f, 8.0f).toDouble())
-        root.put("halation_scatter_amount", halationScatter.coerceIn(0.0f, 4.0f).toDouble())
+        root.put("halation_scatter_amount", halationScatter.coerceIn(0.0f, 1.0f).toDouble())
 
         root.put("grain_active", grainActive)
         root.put("grain_amount", grainStrength.coerceIn(0.0f, 2.0f).toDouble())

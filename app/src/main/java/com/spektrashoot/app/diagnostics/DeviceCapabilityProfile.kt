@@ -2,7 +2,6 @@ package com.spektrashoot.app.diagnostics
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager as AndroidCameraManager
 import android.os.Build
@@ -88,11 +87,7 @@ data class DeviceCapabilityProfile(
                 // 某些裝置在沒有權限時會丟例外；能力探測失敗不影響拍照
             }
 
-            val pm = context.packageManager
             val lowRam = am?.isLowRamDevice ?: false
-            val supports64 = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                pm.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
-            } else true
 
             return DeviceCapabilityProfile(
                 apiLevel = Build.VERSION.SDK_INT,

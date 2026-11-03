@@ -88,8 +88,10 @@ class FilmRenderValidationHarnessTest {
 
         assertEquals("kodak_portra_400", json.getString("film_stock"))
         assertEquals("kodak_portra_endura", json.getString("print_stock"))
-        // exposure_compensation_ev 應為 0.5 + 1.0 = 1.5 EV
-        assertEquals(1.5, json.getDouble("exposure_compensation_ev"), 0.001)
+        // exposure_compensation_ev 現為獨立映射：0.5 EV
+        assertEquals(0.5, json.getDouble("exposure_compensation_ev"), 0.001)
+        // pushPullStops 映射為 density_curve_gamma 變化
+        assertTrue(json.has("density_curve_gamma"))
         assertEquals(35.0, json.getDouble("film_format_mm"), 0.001)
         assertTrue(json.getBoolean("grain_active"))
         assertEquals(0.9, json.getDouble("grain_amount"), 0.001)

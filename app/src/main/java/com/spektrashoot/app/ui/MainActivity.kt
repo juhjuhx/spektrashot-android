@@ -141,10 +141,13 @@ class MainActivity : ComponentActivity() {
     private var oemCaptureUri: Uri? = null
 
     // R8 導航狀態：底片卷 / 接觸印相
-    private var showRollList by remember { mutableStateOf(false) }
-    private var selectedRollId by remember { mutableStateOf<String?>(null) }
-    private var showContactSheet by remember { mutableStateOf(false) }
-    private var contactSheetRollId by remember { mutableStateOf<String?>(null) }
+    // 注意：採用 mutableStateOf() 而非 remember { mutableStateOf() }，因為這些是 Activity
+    // 類別屬性，remember 僅能在 Composable 範圍呼叫。類別層級的 mutableStateOf 會在
+    // Activity 建構時初始化一次，並在 Compose 讀取時正確觸發重組。
+    private var showRollList by mutableStateOf(false)
+    private var selectedRollId by mutableStateOf<String?>(null)
+    private var showContactSheet by mutableStateOf(false)
+    private var contactSheetRollId by mutableStateOf<String?>(null)
 
     private fun openRollList() {
         showRollList = true

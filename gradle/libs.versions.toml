@@ -56,4 +56,5 @@ androidx-test-espresso-core = { group = "androidx.test.espresso", name = "espres
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-kotlin-kapt = { id = "org.jetbrains.kotlin.kapt", version.ref = "kotlin" }
+# kotlin-kapt 已直接在 app/build.gradle.kts 宣告（避免 version catalog 與 AGP 8.13/Kotlin 2.3 的
+# "Plugin already on classpath" 衝突）。此處移除 [plugins] 宣告。

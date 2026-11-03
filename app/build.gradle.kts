@@ -4,7 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     // Room 的 @Database / @Dao 產生器走 KAPT。缺少這行時
     // FilmRollDatabase_Impl 不會被生成，執行期才 crash，且錯誤訊息遠離成因。
-    alias(libs.plugins.kotlin.kapt)
+    // 直接宣告（不經 version catalog [plugins]）避免與 AGP 8.13 + Kotlin 2.3 的
+    // "Plugin already on classpath with unknown version" 衝突。
+    id("org.jetbrains.kotlin.kapt") version "2.3.0"
 }
 
 android {

@@ -1,5 +1,5 @@
 {
-  "head": "35b4e4a",
+  "head": "cea60d2",
   "milestone": "R7 Functional Alpha",
   "completed": [
     "R7.1 FilmRecipe native parameter mapping (independent exposure/push-pull, format, grain, halation, DIR, M/Y, preflash)",
@@ -18,10 +18,10 @@
     "testDebugUnitTest": "PASS (15 tests)",
     "native": "PASS (arm64-v8a)",
     "apk": "dist/SpektraShot-R7-Functional-Alpha-debug.apk",
-    "apkSha256": "1ec26168b07b0810653658ac2f00ef19070f4abdaaaaf54a41f69132daceaee9"
+    "apkSha256": "062f6ccd696480c581a8b5790556012e62dde3a94e632cd9fb87a270318ca358"
   },
   "knownBlockers": [
     "DEVICE_PENDING: no physical X200 Pro for on-device smoke test"
   ],
-  "nextAction": "Verify GitHub CI for 35b4e4a; then start R8 (Film Roll / Contact Sheet)."
+  "nextAction": "Verify GitHub CI for cea60d2; then start R8 (Film Roll / Contact Sheet)."
 }

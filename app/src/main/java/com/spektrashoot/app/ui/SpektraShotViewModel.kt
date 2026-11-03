@@ -563,6 +563,52 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // Save to gallery
     // -----------------------------------------------------------------------
 
+    /**
+     * R8.3：把 OutputComposition 就地套用到已匯出的成片檔。
+     *
+     * 為什麼在檔案層做而不是在 Bitmap 管線中：
+     *  - Native exportJpeg 已在 render worker 上產出檔案；
+     *  - 合成只需要一次解碼→Canvas→重新編碼，不該占用 render worker 的
+     *    序列化時程（它保護的是 Native result slot，見 ADR-004）；
+     *  - 失敗時保留未合成的成片並記錄原因，不讓存檔整體失敗——
+     *    使用者寧可拿到沒有邊框的照片，也不要「存檔失敗」。
+     *
+     * 必須在背景執行緒呼叫（由 saveFileToMediaStore 的 transform 掛點保證）。
+     */
+    private fun composeFileInPlace(
+        file: File,
+        recipe: FilmRecipe,
+        frameNumber: Int
+    ) {
+        // 完全沒有合成需求時不碰檔案（零成本路徑）。
+        if (!recipe.filmEdge && !recipe.dateImprint &&
+            recipe.borderStyle == "none" && !recipe.frameNumberOverlay
+        ) {
+            return
+        }
+        try {
+            val src = BitmapFactory.decodeFile(file.absolutePath) ?: return
+            val composed = com.spektrashoot.app.finish.OutputComposition.compose(
+                source = src,
+                recipe = recipe,
+                captureTimeMs = System.currentTimeMillis(),
+                frameNumber = frameNumber
+            )
+            if (composed !== src) {
+                FileOutputStream(file).use { out ->
+                    composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                }
+                composed.recycle()
+            }
+            src.recycle()
+        } catch (e: Throwable) {
+            Log.e("SpektraShotVM", "輸出編排失敗（保留未合成成片）: ${e.message}", e)
+            mainHandler.post {
+                errorMessage = "邊框／日期合成失敗，已儲存未合成成片"
+            }
+        }
+    }
+
     fun savePhotoToGallery(context: Context, cameraManager: CameraManager, onDone: (Boolean) -> Unit) {
         val photo = resultPhoto ?: run { onDone(false); return }
         val original = photo.originalFile ?: run { onDone(false); return }
@@ -589,9 +635,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             recipe = currentRecipe,
             outputFile = exportFile
         ) { success, usedEngine, elapsedMs, err, tier ->
+            // 這個回呼在 main thread（RenderCoordinator 用 mainHandler post）。
+            // 合成是解碼+重編碼，絕不能在這裡做；交給 saveFileToMediaStore
+            // 的 transform 在同一條背景任務內、複製之前完成。
             if (success && exportFile.exists() && exportFile.length() > 0) {
+                val frameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
                 val displayName = "SpektraShot_${currentRecipe.filmProfileId}_${System.currentTimeMillis()}.jpg"
-                saveFileToMediaStore(context, exportFile, displayName) { saved ->
+                saveFileToMediaStore(
+                    context = context,
+                    sourceFile = exportFile,
+                    displayName = displayName,
+                    transform = { composeFileInPlace(exportFile, currentRecipe, frameNo) }
+                ) { saved ->
                     isProcessing = false
                     lastRenderTier = tier
                     lastRenderEngine = usedEngine
@@ -621,8 +676,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 4. 失敗時清理未完成的 MediaStore Entry，避免相簿殘留無效項目。
      * 5. 回傳真實的儲存結果，讓 UI 向使用者正確反饋。
      */
-    private fun saveFileToMediaStore(context: Context, sourceFile: File, displayName: String, onDone: (Boolean) -> Unit) {
+    private fun saveFileToMediaStore(
+        context: Context,
+        sourceFile: File,
+        displayName: String,
+        transform: (() -> Unit)? = null,
+        onDone: (Boolean) -> Unit
+    ) {
         ioExecutor.execute {
+            // R8.3：必要的最後加工（OutputComposition）在同一條背景任務、
+            // 複製進 MediaStore 之前完成。放這裡而不是呼叫端，是為了
+            // 保證「合成完成」與「讀檔複製」絕不會並行碰同一個檔案。
+            transform?.invoke()
             var savedUri: Uri? = null
             val success = try {
                 val values = ContentValues().apply {

@@ -67,6 +67,7 @@ class SpectralSession(
 
     /**
      * 使用 reprint 路徑 (重用已快取的負片，僅重新沖印)。
+     * nativeReprint 將結果存入 global result slot，此處直接複製，不重跑 spk_render。
      */
     fun reprint(tier: String = "live"): Bitmap? {
         check(!isClosed) { "Session 已關閉" }
@@ -75,8 +76,36 @@ class SpectralSession(
         val w = dims[0]
         val h = dims[1]
         if (w <= 0 || h <= 0) return null
-        // reuse renderTierToBitmap path by resetting result slot
-        return renderTierToBitmap(tier)
+        return copyCurrentResultToBitmap(w, h)
+    }
+
+    /**
+     * 共用的 Bitmap 複製 (不呼叫 renderBegin)。
+     */
+    private fun copyCurrentResultToBitmap(w: Int, h: Int): Bitmap? {
+        try {
+            val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val chunkRows = 256.coerceAtMost(h)
+            val buffer = IntArray(w * chunkRows)
+            var row = 0
+            while (row < h) {
+                val currentChunk = chunkRows.coerceAtMost(h - row)
+                val expectedPixels = currentChunk * w
+                val copiedCount = nativeSession.copyArgbRange(buffer, row, currentChunk)
+                if (copiedCount <= 0 || copiedCount < expectedPixels) {
+                    Log.e(TAG, "copyCurrentResultToBitmap: partial copy at row $row (expected $expectedPixels, got $copiedCount)")
+                    return null
+                }
+                bitmap.setPixels(buffer, 0, w, 0, row, w, currentChunk)
+                row += currentChunk
+            }
+            return bitmap
+        } catch (e: Throwable) {
+            Log.e(TAG, "copyCurrentResultToBitmap 異常: ${e.message}", e)
+            return null
+        } finally {
+            nativeSession.renderEnd()
+        }
     }
 
     /**

@@ -98,7 +98,14 @@ class SpectralSession(
             while (row < h) {
                 val currentChunk = chunkRows.coerceAtMost(h - row)
                 val copiedCount = nativeSession.copyArgbRange(buffer, row, currentChunk)
-                if (copiedCount <= 0) break
+                if (copiedCount <= 0) {
+                    Log.e(TAG, "renderTierToBitmap: copyArgbRange failed at row $row (expected $currentChunk, got $copiedCount)")
+                    return null
+                }
+                if (copiedCount < currentChunk) {
+                    Log.e(TAG, "renderTierToBitmap: partial copy at row $row (expected $currentChunk, got $copiedCount)")
+                    return null
+                }
 
                 bitmap.setPixels(buffer, 0, w, 0, row, w, currentChunk)
                 row += currentChunk

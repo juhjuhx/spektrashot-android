@@ -2,11 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    // Room 的 @Database / @Dao 產生器走 KAPT。
-    // 必須「不帶版本」宣告：Kotlin Gradle Plugin 已把 kapt 放進 buildscript
-    // classpath（版本未知），此時再請求 version "2.3.0" 會讓 Gradle 的
-    // plugin resolution 直接失敗（CI run 41611715851 實測）。
-    id("org.jetbrains.kotlin.kapt")
+    // Room 的 @Database / @Dao 產生器走 KSP（Kotlin 2.x 官方推薦，
+    // 取代 kapt；kapt 在 JDK 17 + --no-daemon CI 下常出現 KaptWithoutKotlincTask 錯誤）。
+    alias(libs.plugins.ksp)
 }
 
 android {
@@ -101,7 +99,7 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    kapt(libs.androidx.room.compiler)
+    ksp(libs.androidx.room.compiler.ksp)
     implementation(libs.kotlinx.coroutines.android)
 }
 

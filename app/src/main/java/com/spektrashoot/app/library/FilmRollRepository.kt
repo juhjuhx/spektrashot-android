@@ -252,6 +252,21 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
 
     suspend fun getUnassignedPhotos(): List<PhotoEntity> = dao.getUnassignedPhotos()
 
+    /** 批次顯影：更新單格 renderStatus（"developing" / "developed" / "failed" / "skipped"）。 */
+    suspend fun updateFrameRenderStatus(rollId: String, frameNumber: Int, status: String) {
+        dao.updateFrameRenderStatus(rollId, frameNumber, status)
+    }
+
+    /** 批次顯影全數失敗：標記卷為 ERROR。 */
+    suspend fun finishRollWithError(rollId: String) {
+        dao.finishRollWithError(rollId)
+    }
+
+    /** 將卷移入 AWAITING_DEVELOPMENT（收卷後、顯影前）。 */
+    suspend fun markAwaitingDevelopment(rollId: String) {
+        dao.updateRollStatus(rollId, FilmRollStatus.AWAITING_DEVELOPMENT)
+    }
+
     // ---- Main-thread safe wrappers ----
     //
     // 這些是給 UI 直接呼叫的。`withContext` 是 suspend 函式，不能出現在

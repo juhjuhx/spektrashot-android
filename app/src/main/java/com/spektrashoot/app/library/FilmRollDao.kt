@@ -162,4 +162,14 @@ interface FilmRollDao {
 
     @Query("SELECT * FROM recipe_snapshots WHERE rollId = :rollId")
     suspend fun getRecipeSnapshotsByRoll(rollId: String): List<RecipeSnapshotEntity>
+
+    /** 更新單格 renderStatus（批次顯影進度追蹤）。 */
+    @Query(
+        "UPDATE photos SET renderStatus = :status WHERE rollId = :rollId AND frameNumber = :frameNumber"
+    )
+    suspend fun updateFrameRenderStatus(rollId: String, frameNumber: Int, status: String)
+
+    /** 批次顯影全數失敗時，標記卷為 ERROR。 */
+    @Query("UPDATE film_rolls SET status = 'ERROR' WHERE rollId = :rollId")
+    suspend fun finishRollWithError(rollId: String)
 }

@@ -51,6 +51,11 @@ class RenderCoordinator(private val context: Context) {
     private val sessionKeyOf = ConcurrentHashMap<String, String>()
     private val MAX_SESSION_CACHE = 4
 
+    // Persistent SpectralSession per source photo (lifecycle bound to darkroom editing)
+    private var persistentSession: SpectralSession? = null
+    private var persistentSessionSourceHash: Int = 0
+    private var persistentSessionRecipeHash: Int = 0
+
     private val renderExecutor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -103,12 +108,10 @@ class RenderCoordinator(private val context: Context) {
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable) {
                     try {
-                        val session = SpectralEngine.openSession(sourceBitmap)
+                        val session = getOrCreateSession(sourceBitmap, recipe)
                         if (session != null) {
-                            session.use { s ->
-                                s.applyRecipe(recipe)
-                                outBitmap = s.renderLive()
-                            }
+                            session.applyRecipe(recipe)
+                            outBitmap = session.renderLive()
                         } else {
                             errorMsg = "SpectralEngine.openSession 回傳空會話"
                         }
@@ -247,11 +250,41 @@ class RenderCoordinator(private val context: Context) {
     }
 
     /**
+     * 開啟或取得目前照片的 Persistent SpectralSession。
+     * 不同來源照片不會共用 Session。
+     */
+    fun getOrCreateSession(sourceBitmap: Bitmap, recipe: FilmRecipe): SpectralSession? {
+        val srcHash = sourceBitmap.hashCode()
+        if (persistentSession != null && persistentSessionSourceHash == srcHash && persistentSession?.isClosed == false) {
+            return persistentSession
+        }
+        // close old session
+        persistentSession?.close()
+        persistentSession = SpectralEngine.openSession(sourceBitmap)
+        persistentSessionSourceHash = srcHash
+        if (persistentSession != null) {
+            try { persistentSession?.applyRecipe(recipe) } catch (_: Throwable) {}
+        }
+        return persistentSession
+    }
+
+    /**
+     * 釋放 Persistent Session (切換照片或離開暗房時呼叫)。
+     */
+    fun releaseSession() {
+        persistentSession?.close()
+        persistentSession = null
+        persistentSessionSourceHash = 0
+        persistentSessionRecipeHash = 0
+    }
+
+    /**
      * 清除所有快取 (記憶體壓力時呼叫)。
      */
     fun clearCaches() {
         profileCache.clear()
         sessionKeyOf.clear()
+        releaseSession()
     }
 
     /**

@@ -20,7 +20,8 @@ class SpectralSession(
         private const val TAG = "SpectralSession"
     }
 
-    private var isClosed = false
+    private var _closed = false
+    val isClosed: Boolean get() = _closed
 
     /**
      * 套用光譜底片配方參數至 C++ 核心。
@@ -186,7 +187,7 @@ class SpectralSession(
 
     override fun close() {
         if (!isClosed) {
-            isClosed = true
+            _closed = true
             try {
                 nativeSession.close()
             } catch (e: Throwable) {

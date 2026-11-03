@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -99,11 +100,14 @@ fun DarkroomScreen(
     var recipeDialog by remember { mutableStateOf(false) }
     var saveNameDialog by remember { mutableStateOf(false) }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(skin.backgroundColor)
     ) {
+        // 控制面板最多佔 55% 高度，確保小螢幕／橫向時影像仍保有可視區域
+        val panelMaxHeight = (maxHeight * 0.55f).coerceIn(160.dp, 340.dp)
+        Column(modifier = Modifier.fillMaxSize()) {
         // -------- 頂部列 --------
         Row(
             modifier = Modifier
@@ -248,7 +252,7 @@ fun DarkroomScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 340.dp)
+                .heightIn(max = panelMaxHeight)
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .background(skin.surfaceColor, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                 .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -369,6 +373,7 @@ fun DarkroomScreen(
                     )
                 }
             }
+        }
         }
     }
 

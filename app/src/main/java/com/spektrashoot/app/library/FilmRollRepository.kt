@@ -1,6 +1,7 @@
 package com.spektrashoot.app.library
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.spektrashoot.app.model.FilmRecipe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -252,9 +253,31 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
 
     suspend fun getUnassignedPhotos(): List<PhotoEntity> = dao.getUnassignedPhotos()
 
-    /** 批次顯影：更新單格 renderStatus（"developing" / "developed" / "failed" / "skipped"）。 */
+    /** 批次顯影：更新單格 renderStatus（"developing" / "developed" / "failed" / "developed_fast"）。 */
     suspend fun updateFrameRenderStatus(rollId: String, frameNumber: Int, status: String) {
         dao.updateFrameRenderStatus(rollId, frameNumber, status)
+        // 同步 roll_frames 端，避免 photo/frame 兩張表的 renderStatus 不一致
+        dao.updateFrameRowRenderStatus(rollId, frameNumber, status)
+    }
+
+    /**
+     * M1-B：原子提交單格顯影結果（photos + roll_frames 在同個 Room transaction）。
+     *
+     * 舊版在 worker 裡用三個獨立的 suspend DAO 呼叫（updateFrameRenderStatus /
+     * insertPhoto / insertFrame），process death 落在中間就會留下「狀態 developed
+     * 但 processedAssetUri 為 null」的孤兒列；而且每格都重新 getFramesByRoll 是
+     * O(n²) 讀取。這裡改成兩句精準 UPDATE 包在 withTransaction 裡，無需重新查詢。
+     */
+    suspend fun commitDevelopedFrame(
+        rollId: String,
+        frameNumber: Int,
+        processedUri: String,
+        renderStatus: String
+    ) {
+        database.withTransaction {
+            dao.updatePhotoDevelopment(rollId, frameNumber, processedUri, renderStatus)
+            dao.updateFrameDevelopment(rollId, frameNumber, processedUri, renderStatus)
+        }
     }
 
     /** 批次顯影全數失敗：標記卷為 ERROR。 */

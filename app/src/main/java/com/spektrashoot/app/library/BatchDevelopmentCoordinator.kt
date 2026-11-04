@@ -100,6 +100,18 @@ class BatchDevelopmentCoordinator(private val context: Context) {
     }
 
     /**
+     * M2：該卷是否有「尚未結束」的顯影 work。
+     * 供 UI 在進入 Roll Detail（或 process death 後重建 ViewModel）時判斷
+     * 是否需要重新掛上進度觀察，避免對沒有 work 的卷開啟無限輪詢 Flow。
+     * 呼叫端須在 Dispatchers.IO（內部對 ListenableFuture 用 .get()）。
+     */
+    fun hasActiveWork(rollId: String): Boolean {
+        val infos = WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(WORK_TAG_PREFIX + rollId).get()
+        return infos.any { it.state.isFinished.not() }
+    }
+
+    /**
      * Observe progress for a roll. Emits [BatchProgressState] every 500 ms
      * until the work reaches a terminal state.
      */
@@ -107,6 +119,9 @@ class BatchDevelopmentCoordinator(private val context: Context) {
         val wm = WorkManager.getInstance(context)
         val workName = WORK_TAG_PREFIX + rollId
         while (true) {
+            // getWorkInfosForUniqueWork(...).get() 是阻塞呼叫（WorkManager 無
+            // 對應 suspend）；flowOn(Dispatchers.IO) 讓輪詢跑在 IO，collect
+            // 端仍留在 Main 更新 Compose state。
             val infos = wm.getWorkInfosForUniqueWork(workName).get()
             val info = infos.firstOrNull()
             if (info != null) {
@@ -116,7 +131,7 @@ class BatchDevelopmentCoordinator(private val context: Context) {
             }
             delay(500)
         }
-    }
+    }.flowOn(Dispatchers.IO)
 
     fun close() { scope.cancel() }
 }
@@ -134,7 +149,11 @@ class CoroutineWorkerCompat(
         const val PROGRESS_DONE     = "dev_completed"
         const val PROGRESS_FAILED   = "dev_failed"
         const val PROGRESS_STATE    = "dev_state"
+        /** M1-C：至少一格降級為 FAST 時為 true，讓 UI 能誠實顯示品質差異。 */
+        const val PROGRESS_FAST     = "dev_fast_fallback"
     }
+
+    private enum class FrameOutcome { SUCCESS, SUCCESS_FAST, FAILED }
 
     override suspend fun doWork(): ListenableWorker.Result {
         val rollId = inputData.getString("rollId")
@@ -163,11 +182,13 @@ class CoroutineWorkerCompat(
             )
 
         val photos = repo.getPhotosByRoll(rollId)
+        // M1-A：recover 過濾必須把 developed_fast 也視為完成，否則已產出的
+        // FAST 成片會被當成 pending 重跑並覆蓋。開發中斷（developing）則需重試。
         val pending = photos.filter {
-            it.renderStatus != "developed"
+            !DevelopmentStatusPolicy.isTerminalDeveloped(it.renderStatus)
         }
         val total      = photos.size
-        val alreadyDone = total - pending.size
+        val alreadyDone = photos.count { DevelopmentStatusPolicy.isTerminalDeveloped(it.renderStatus) }
 
         Log.i(TAG, "doWork: total=$total alreadyDone=$alreadyDone pending=${pending.size}")
 
@@ -177,7 +198,8 @@ class CoroutineWorkerCompat(
                 .putInt(PROGRESS_TOTAL, total)
                 .putInt(PROGRESS_DONE, total)
                 .putInt(PROGRESS_FAILED, 0)
-                .putString(PROGRESS_STATE, "completed")
+                .putString(PROGRESS_STATE, DevelopmentStatusPolicy.finalWorkState(FilmRollStatus.DEVELOPED))
+                .putBoolean(PROGRESS_FAST, photos.any { it.renderStatus == DevelopmentStatusPolicy.FRAME_DEVELOPED_FAST })
                 .build()
             setProgress(out)
             return ListenableWorker.Result.success(out)
@@ -186,193 +208,75 @@ class CoroutineWorkerCompat(
         // Transition roll to DEVELOPING
         repo.startDevelopment(rollId, recipeId)
 
+        // M1-D：batch worker 自己 new 的 RenderCoordinator 有專屬 executor + native
+        // session，必須在結束時 shutdown，否則每次顯影都洩漏一條執行緒。
         val renderCoordinator = RenderCoordinator(applicationContext)
-
         var failed    = 0
         var completed = alreadyDone
-        var anyFastFallback = false
+        var newlySucceeded = 0
+        var anyFastFallback = photos.any { it.renderStatus == DevelopmentStatusPolicy.FRAME_DEVELOPED_FAST }
 
-        for (photo in pending) {
-            if (isStopped) {
-                Log.w(TAG, "doWork: isStopped=true, suspending at frame ${photo.frameNumber}; " +
-                    "completed frames preserved, remaining frames recoverable on restart")
-                return ListenableWorker.Result.retry()
-            }
+        try {
+            // M1-B：frames 一次性載入（舊版每格 getFramesByRoll = O(n²) DB 讀取）。
+            val framesByNumber = repo.getFramesByRoll(rollId).associateBy { it.frameNumber }
+            Log.d(TAG, "doWork: preloaded ${framesByNumber.size} frame rows")
 
-            val sourcePath = photo.originalAssetUri
-            if (sourcePath.isNullOrBlank()) {
-                Log.w(TAG, "frame ${photo.frameNumber}: no originalAssetUri; marking failed")
-                repo.updateFrameRenderStatus(rollId, photo.frameNumber, "failed")
-                failed++
-                continue
-            }
-
-            val sourceFile = File(sourcePath)
-            if (!sourceFile.exists() || !sourceFile.canRead()) {
-                Log.w(TAG, "frame ${photo.frameNumber}: source unreadable ($sourcePath); marking failed")
-                repo.updateFrameRenderStatus(rollId, photo.frameNumber, "failed")
-                failed++
-                continue
-            }
-
-            // Per-frame unique temp output path — never overwrite the original JPEG.
-            val tempOut = File(
-                developmentOutputDir(applicationContext),
-                "tmp_${rollId}_f${photo.frameNumber}_${UUID.randomUUID()}.jpg"
-            )
-
-            repo.updateFrameRenderStatus(rollId, photo.frameNumber, "developing")
-
-            setProgress(
-                Data.Builder()
-                    .putInt(PROGRESS_TOTAL, total)
-                    .putInt(PROGRESS_DONE, completed)
-                    .putInt(PROGRESS_FAILED, failed)
-                    .putString(PROGRESS_STATE, "developing_frame_${photo.frameNumber}")
-                    .build()
-            )
-
-            // ── Real Native spectral render per frame (TASK 2/3) ──
-            val result = renderCoordinator.renderExportAwait(sourceFile, recipe, tempOut)
-
-            // If the coroutine was cancelled during render, the adapter drops the result;
-            // suspendCancellableCoroutine will throw CancellationException here.
-            if (!result.success) {
-                Log.w(TAG, "frame ${photo.frameNumber}: native render failed: ${result.error ?: "unknown"}")
-                // SPECTRAL failure must NOT be silently marked as success.
-                repo.updateFrameRenderStatus(rollId, photo.frameNumber, "failed")
-                failed++
-                tempOut.deleteRecursively()
-                continue
-            }
-
-            // FAST fallback detection: SPECTRAL requested but engine/tier downgraded.
-            // Record different engine + status metadata; do NOT claim SPECTRAL_FULL success.
-            if (recipe.engineType == EngineType.SPECTRAL &&
-                (result.engine != EngineType.SPECTRAL || result.tier != RenderCoordinator.RenderTier.SPECTRAL_FULL)) {
-                anyFastFallback = true
-                Log.w(TAG, "frame ${photo.frameNumber}: FAST fallback used (engine=${result.engine} tier=${result.tier}); " +
-                    "NOT recorded as SPECTRAL_FULL")
-            }
-
-            // Verify JPEG non-empty and decodable.
-            if (tempOut.length() == 0L) {
-                Log.w(TAG, "frame ${photo.frameNumber}: output JPEG is empty; marking failed")
-                repo.updateFrameRenderStatus(rollId, photo.frameNumber, "failed")
-                failed++
-                tempOut.deleteRecursively()
-                continue
-            }
-
-            val decoded = BitmapFactory.decodeFile(tempOut.absolutePath)
-            if (decoded == null) {
-                Log.w(TAG, "frame ${photo.frameNumber}: output JPEG undecodable; marking failed")
-                repo.updateFrameRenderStatus(rollId, photo.frameNumber, "failed")
-                failed++
-                tempOut.deleteRecursively()
-                continue
-            }
-            decoded.recycle()
-
-            // ── Output Composition (border / date / edge / crop) ──
-            // Applied AFTER native spectral render, non-destructively on the result bitmap.
-            val finalOut = File(
-                developmentOutputDir(applicationContext),
-                "${rollId}_frame_${photo.frameNumber}.jpg"
-            )
-
-            var composedOk = true
-            if (recipe.filmEdge || recipe.dateImprint ||
-                recipe.borderStyle != "none" || recipe.frameNumberOverlay ||
-                OutputComposition.presetForRecipe(recipe) != OutputComposition.FilmFormatPreset.STOCK) {
-                try {
-                    val sourceBmp = BitmapFactory.decodeFile(tempOut.absolutePath)
-                    if (sourceBmp != null) {
-                        val composed = OutputComposition.compose(
-                            source = sourceBmp,
-                            recipe = recipe,
-                            captureTimeMs = photo.captureTimestamp,
-                            frameNumber = photo.frameNumber
-                        )
-                        FileOutputStream(finalOut).use { out ->
-                            composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                        }
-                        if (composed !== sourceBmp) sourceBmp.recycle()
-                        composed.recycle()
-                    } else {
-                        composedOk = false
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "frame ${photo.frameNumber}: output composition failed: ${e.message}", e)
-                    composedOk = false
+            for (photo in pending) {
+                if (isStopped) {
+                    Log.w(TAG, "doWork: isStopped=true, suspending at frame ${photo.frameNumber}; " +
+                        "completed frames preserved, remaining frames recoverable on restart")
+                    return ListenableWorker.Result.retry()
                 }
-            }
 
-            if (!composedOk) {
-                // Fallback: move the raw native output as-is.
-                tempOut.renameTo(finalOut)
-                tempOut.deleteRecursively()
-            } else {
-                tempOut.deleteRecursively()
-            }
-
-            if (!finalOut.exists() || finalOut.length() == 0L) {
-                Log.w(TAG, "frame ${photo.frameNumber}: final output missing/empty; marking failed")
-                repo.updateFrameRenderStatus(rollId, photo.frameNumber, "failed")
-                failed++
-                finalOut.deleteRecursively()
-                continue
-            }
-
-            // ── Room transaction: persist output URI + developed status ──
-            val relPath = finalOut.absolutePath
-            repo.updateFrameRenderStatus(rollId, photo.frameNumber, "developed")
-
-            // Update PhotoEntity.processedAssetUri (REPLACE via insertPhoto)
-            val updatedPhoto = photo.copy(
-                processedAssetUri = relPath,
-                renderStatus = "developed"
-            )
-            db.filmRollDao().insertPhoto(updatedPhoto)
-
-            // Update RollFrameEntity.processedAssetReference + renderStatus
-            val frames = repo.getFramesByRoll(rollId)
-            val matchingFrame = frames.find { it.frameNumber == photo.frameNumber }
-            matchingFrame?.let { frame ->
-                db.filmRollDao().insertFrame(
-                    frame.copy(
-                        processedAssetReference = relPath,
-                        renderStatus = "developed"
-                    )
+                val outcome = developFrame(
+                    rollId = rollId,
+                    photo = photo,
+                    recipe = recipe,
+                    framesByNumber = framesByNumber,
+                    repo = repo,
+                    renderCoordinator = renderCoordinator,
+                    total = total,
+                    completed = completed,
+                    failed = failed
                 )
+
+                when (outcome) {
+                    FrameOutcome.SUCCESS -> { newlySucceeded++; completed++ }
+                    FrameOutcome.SUCCESS_FAST -> {
+                        newlySucceeded++; completed++; anyFastFallback = true
+                    }
+                    FrameOutcome.FAILED -> failed++
+                }
+
+                setProgress(
+                    Data.Builder()
+                        .putInt(PROGRESS_TOTAL, total)
+                        .putInt(PROGRESS_DONE, completed)
+                        .putInt(PROGRESS_FAILED, failed)
+                        .putString(PROGRESS_STATE, "in_progress")
+                        .putBoolean(PROGRESS_FAST, anyFastFallback)
+                        .build()
+                )
+                Log.d(TAG, "frame ${photo.frameNumber} outcome=$outcome ($completed/$total)")
             }
-
-            completed++
-
-            setProgress(
-                Data.Builder()
-                    .putInt(PROGRESS_TOTAL, total)
-                    .putInt(PROGRESS_DONE, completed)
-                    .putInt(PROGRESS_FAILED, failed)
-                    .putString(PROGRESS_STATE, "in_progress")
-                    .build()
-            )
-            Log.d(TAG, "frame ${photo.frameNumber} developed ($completed/$total)")
+        } finally {
+            // 顯影結束（成功、失敗或 isStopped retry）都釋放 executor / native session。
+            renderCoordinator.shutdown()
         }
 
-        // ── Roll status: truthful, not fake-success ──
-        val newlyDeveloped = completed - alreadyDone
-        val newStatus = when {
-            failed == 0 && newlyDeveloped > 0 -> FilmRollStatus.DEVELOPED
-            failed == 0 && newlyDeveloped == 0 -> FilmRollStatus.DEVELOPED // all were already done
-            newlyDeveloped > 0 -> FilmRollStatus.PARTIALLY_DEVELOPED
-            else -> FilmRollStatus.ERROR
-        }
+        // ── Roll status：由純函式真相表決定，不再散落在 worker 分支 ──
+        val newStatus = DevelopmentStatusPolicy.rollStatus(
+            totalFrames = total,
+            alreadyDone = alreadyDone,
+            newlySucceeded = newlySucceeded,
+            newlyFailed = failed,
+            anyFastFallback = anyFastFallback
+        )
 
         when (newStatus) {
             FilmRollStatus.DEVELOPED -> {
                 repo.completeDevelopment(rollId)
-                Log.i(TAG, "doWork: roll $rollId fully DEVELOPED (completed=$completed failed=$failed)")
+                Log.i(TAG, "doWork: roll $rollId fully DEVELOPED (completed=$completed failed=$failed fastFallback=$anyFastFallback)")
             }
             FilmRollStatus.PARTIALLY_DEVELOPED -> {
                 repo.updateRollStatus(rollId, FilmRollStatus.PARTIALLY_DEVELOPED)
@@ -385,23 +289,166 @@ class CoroutineWorkerCompat(
             else -> {}
         }
 
-        val finalState = when (newStatus) {
-            FilmRollStatus.DEVELOPED -> "completed"
-            FilmRollStatus.PARTIALLY_DEVELOPED -> "partially_completed"
-            else -> "failed"
-        }
-
         val out = Data.Builder()
             .putInt(PROGRESS_TOTAL, total)
             .putInt(PROGRESS_DONE, completed)
             .putInt(PROGRESS_FAILED, failed)
-            .putString(PROGRESS_STATE, finalState)
-            .putBoolean("fastFallback", anyFastFallback)
+            .putString(PROGRESS_STATE, DevelopmentStatusPolicy.finalWorkState(newStatus))
+            .putBoolean(PROGRESS_FAST, anyFastFallback)
             .build()
 
-        return when (newStatus) {
-            FilmRollStatus.ERROR -> ListenableWorker.Result.failure(out)
-            else -> ListenableWorker.Result.success(out)
+        return if (DevelopmentStatusPolicy.isSuccessOutcome(newStatus)) {
+            ListenableWorker.Result.success(out)
+        } else {
+            ListenableWorker.Result.failure(out)
+        }
+    }
+
+    /** 單格顯影：回傳結果而非直接改計數，讓 doWork 的真相表保持單純。 */
+    private suspend fun developFrame(
+        rollId: String,
+        photo: PhotoEntity,
+        recipe: FilmRecipe,
+        framesByNumber: Map<Int, RollFrameEntity>,
+        repo: FilmRollRepository,
+        renderCoordinator: RenderCoordinator,
+        total: Int,
+        completed: Int,
+        failed: Int
+    ): FrameOutcome {
+        val sourcePath = photo.originalAssetUri
+        if (sourcePath.isNullOrBlank()) {
+            Log.w(TAG, "frame ${photo.frameNumber}: no originalAssetUri; marking failed")
+            repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
+            return FrameOutcome.FAILED
+        }
+
+        val sourceFile = File(sourcePath)
+        if (!sourceFile.exists() || !sourceFile.canRead()) {
+            Log.w(TAG, "frame ${photo.frameNumber}: source unreadable ($sourcePath); marking failed")
+            repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
+            return FrameOutcome.FAILED
+        }
+
+        val outDir = developmentOutputDir(applicationContext)
+        // Per-frame unique temp output path — never overwrite the original JPEG.
+        val tempOut = File(outDir, "tmp_${rollId}_f${photo.frameNumber}_${UUID.randomUUID()}.jpg")
+        val finalOut = File(outDir, "${rollId}_frame_${photo.frameNumber}.jpg")
+
+        repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_DEVELOPING)
+        setProgress(
+            Data.Builder()
+                .putInt(PROGRESS_TOTAL, total)
+                .putInt(PROGRESS_DONE, completed)
+                .putInt(PROGRESS_FAILED, failed)
+                .putString(PROGRESS_STATE, "developing_frame_${photo.frameNumber}")
+                .build()
+        )
+
+        // ── Real Native spectral render per frame ──
+        val result = renderCoordinator.renderExportAwait(sourceFile, recipe, tempOut)
+
+        val spectralRequested = recipe.engineType == EngineType.SPECTRAL
+        val actuallySpectralFull = result.engine == EngineType.SPECTRAL &&
+            result.tier == RenderCoordinator.RenderTier.SPECTRAL_FULL
+
+        if (!result.success) {
+            Log.w(TAG, "frame ${photo.frameNumber}: native render failed: ${result.error ?: "unknown"}")
+            repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
+            tempOut.delete()
+            return FrameOutcome.FAILED
+        }
+
+        if (spectralRequested && !actuallySpectralFull) {
+            Log.w(TAG, "frame ${photo.frameNumber}: FAST fallback used (engine=${result.engine} tier=${result.tier}); " +
+                "NOT recorded as SPECTRAL_FULL")
+        }
+
+        // ── 驗證輸出非空且可解碼 ──
+        if (!tempOut.exists() || tempOut.length() == 0L) {
+            Log.w(TAG, "frame ${photo.frameNumber}: output JPEG is empty; marking failed")
+            repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
+            tempOut.delete()
+            return FrameOutcome.FAILED
+        }
+        val decoded = BitmapFactory.decodeFile(tempOut.absolutePath)
+        if (decoded == null) {
+            Log.w(TAG, "frame ${photo.frameNumber}: output JPEG undecodable; marking failed")
+            repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
+            tempOut.delete()
+            return FrameOutcome.FAILED
+        }
+        decoded.recycle()
+
+        // ── Output Composition（邊框 / 日期 / 齒孔 / 裁切）──
+        // M1-A 關鍵修復：無論配方是否需要 composition，都必須產出 finalOut。
+        // 舊版只在 composition 分支寫 finalOut，導致「預設 STOCK 配方」時
+        // finalOut 不存在 → 每一格都被誤判 failed → 整卷零成片。
+        val needsComposition = recipe.filmEdge || recipe.dateImprint ||
+            recipe.borderStyle != "none" || recipe.frameNumberOverlay ||
+            OutputComposition.presetForRecipe(recipe) != OutputComposition.FilmFormatPreset.STOCK
+
+        var finalReady = false
+        if (needsComposition) {
+            try {
+                val sourceBmp = BitmapFactory.decodeFile(tempOut.absolutePath)
+                if (sourceBmp != null) {
+                    val composed = OutputComposition.compose(
+                        source = sourceBmp,
+                        recipe = recipe,
+                        captureTimeMs = photo.captureTimestamp,
+                        frameNumber = photo.frameNumber
+                    )
+                    FileOutputStream(finalOut).use { out ->
+                        composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+                    if (composed !== sourceBmp) sourceBmp.recycle()
+                    composed.recycle()
+                    finalReady = finalOut.exists() && finalOut.length() > 0L
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "frame ${photo.frameNumber}: output composition failed: ${e.message}", e)
+            }
+            if (!finalReady) {
+                // 合成失敗 → 退回原始 native 輸出，仍然是一張可用的成片。
+                finalReady = tempOut.renameTo(finalOut)
+            }
+        } else {
+            // 無輸出修飾：直接把 tempOut 搬成 finalOut（零重編碼）。
+            finalReady = tempOut.renameTo(finalOut)
+        }
+        // 清理任何殘留的 temp（renameTo 成功後 tempOut 已不存在）。
+        if (tempOut.exists()) tempOut.delete()
+
+        if (!finalReady || !finalOut.exists() || finalOut.length() == 0L) {
+            Log.w(TAG, "frame ${photo.frameNumber}: final output missing/empty; marking failed")
+            repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
+            finalOut.delete()
+            return FrameOutcome.FAILED
+        }
+
+        // ── M1-B：原子提交 processedAssetUri + renderStatus（photos + roll_frames）──
+        val renderStatus = DevelopmentStatusPolicy.frameRenderStatus(
+            success = true,
+            spectralRequested = spectralRequested,
+            actuallySpectralFull = actuallySpectralFull
+        )
+        repo.commitDevelopedFrame(
+            rollId = rollId,
+            frameNumber = photo.frameNumber,
+            processedUri = finalOut.absolutePath,
+            renderStatus = renderStatus
+        )
+
+        // framesByNumber 已預載入；保留引用避免「預載入但完全未用」的誤解，
+        // 若日後需要 frame-level metadata（例如 recipeSnapshotJson）可直接取用。
+        @Suppress("UNUSED_VARIABLE")
+        val frameRow = framesByNumber[photo.frameNumber]
+
+        return if (renderStatus == DevelopmentStatusPolicy.FRAME_DEVELOPED_FAST) {
+            FrameOutcome.SUCCESS_FAST
+        } else {
+            FrameOutcome.SUCCESS
         }
     }
 }
@@ -415,6 +462,8 @@ data class BatchProgressState(
     val completedFrames: Int = 0,
     val failedFrames: Int = 0,
     val lastMessage: String = "",
+    /** M1-C：至少一格降級為 FAST，UI 應顯示「品質降級」而非「完整光譜顯影」。 */
+    val fastFallback: Boolean = false,
 ) {
     enum class BatchState {
         PENDING, RUNNING, PAUSED, COMPLETED, FAILED, CANCELLED, UNKNOWN
@@ -444,7 +493,9 @@ data class BatchProgressState(
                 totalFrames = progress.getInt(CoroutineWorkerCompat.PROGRESS_TOTAL, 0),
                 completedFrames = progress.getInt(CoroutineWorkerCompat.PROGRESS_DONE, 0),
                 failedFrames = progress.getInt(CoroutineWorkerCompat.PROGRESS_FAILED, 0),
-                lastMessage = progress.getString(CoroutineWorkerCompat.PROGRESS_STATE) ?: ""
+                lastMessage = progress.getString(CoroutineWorkerCompat.PROGRESS_STATE) ?: "",
+                fastFallback = progress.getBoolean(CoroutineWorkerCompat.PROGRESS_FAST, false) ||
+                    info.outputData.getBoolean(CoroutineWorkerCompat.PROGRESS_FAST, false)
             )
         }
     }

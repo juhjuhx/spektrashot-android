@@ -168,11 +168,40 @@ interface FilmRollDao {
     @Query("SELECT * FROM recipe_snapshots WHERE rollId = :rollId")
     suspend fun getRecipeSnapshotsByRoll(rollId: String): List<RecipeSnapshotEntity>
 
-    /** 更新單格 renderStatus（批次顯影進度追蹤）。 */
+    /** 更新單格 renderStatus（photos 端，批次顯影進度追蹤）。 */
     @Query(
         "UPDATE photos SET renderStatus = :status WHERE rollId = :rollId AND frameNumber = :frameNumber"
     )
     suspend fun updateFrameRenderStatus(rollId: String, frameNumber: Int, status: String)
+
+    /** 更新 roll_frames 端單格 renderStatus（與 photos 端保持一致）。 */
+    @Query(
+        "UPDATE roll_frames SET renderStatus = :status WHERE rollId = :rollId AND frameNumber = :frameNumber"
+    )
+    suspend fun updateFrameRowRenderStatus(rollId: String, frameNumber: Int, status: String)
+
+    /**
+     * M1-B：單格「已顯影」原子提交。
+     * 一次 SQL UPDATE 同時寫入 photos.processedAssetUri / renderStatus 與
+     * roll_frames.processedAssetReference / renderStatus；由 Repository 以
+     * `db.withTransaction { }` 包住 photos + roll_frames 兩句，避免
+     * process death 後出現「狀態已 developed 但成片路徑遺失」的半成品列。
+     */
+    @Query(
+        "UPDATE photos SET renderStatus = :status, processedAssetUri = :processedUri " +
+            "WHERE rollId = :rollId AND frameNumber = :frameNumber"
+    )
+    suspend fun updatePhotoDevelopment(
+        rollId: String, frameNumber: Int, processedUri: String, status: String
+    )
+
+    @Query(
+        "UPDATE roll_frames SET renderStatus = :status, processedAssetReference = :processedUri " +
+            "WHERE rollId = :rollId AND frameNumber = :frameNumber"
+    )
+    suspend fun updateFrameDevelopment(
+        rollId: String, frameNumber: Int, processedUri: String, status: String
+    )
 
     /** 批次顯影全數失敗時，標記卷為 ERROR。 */
     @Query("UPDATE film_rolls SET status = 'ERROR' WHERE rollId = :rollId")

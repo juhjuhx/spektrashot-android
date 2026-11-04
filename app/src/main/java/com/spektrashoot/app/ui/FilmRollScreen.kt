@@ -34,6 +34,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -47,6 +48,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.spektrashoot.app.library.BatchProgressState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -250,8 +252,15 @@ fun RollDetailScreen(
     var renameText by remember { mutableStateOf("") }
     val roll = viewModel.currentRoll
     val photos = viewModel.currentRollPhotos
+    // M2：批次顯影進度（WorkManager → Flow → ViewModel state）。
+    val progress by viewModel.batchProgress
+    // 只顯示屬於這一卷的進度，避免切換卷時看到上一卷的殘留狀態。
+    val rollProgress: BatchProgressState? = progress?.takeIf { it.rollId == rollId }
 
-    LaunchedEffect(rollId) { viewModel.openRoll(rollId) }
+    LaunchedEffect(rollId) {
+        viewModel.openRoll(rollId)
+        viewModel.observeBatchProgressIfRunning(rollId)
+    }
 
     val maxFrames = remember(roll?.filmFormat) {
         viewModel.filmRollUseCase.maxFramesFor(roll?.filmFormat ?: "35mm")
@@ -318,6 +327,18 @@ fun RollDetailScreen(
                         fontFamily = FontFamily.Monospace
                     )
                 }
+            }
+
+            // ── M2：底片卷生命週期操作（收卷 → 顯影 → 進度 / 取消）──
+            // 這條路徑過去完全沒有 UI 入口，導致 M1 的 WorkManager 管線使用者不可達。
+            if (roll != null) {
+                DevelopmentActionBar(
+                    roll = roll,
+                    progress = rollProgress,
+                    onFinishRoll = { viewModel.finishRoll(rollId) },
+                    onDevelop = { viewModel.startBatchDevelopment(rollId, viewModel.currentRecipe) },
+                    onCancel = { viewModel.cancelBatchDevelopment(rollId) }
+                )
             }
 
             if (photos.isEmpty()) {
@@ -429,6 +450,135 @@ private fun FrameCell(photo: PhotoEntity, onClick: () -> Unit) {
             maxLines = 1
         )
     }
+}
+
+/**
+ * M2 — 底片卷生命週期操作列。
+ *
+ * 狀態機（FilmRollStatus）：
+ *   EXPOSING           → 顯示「收卷」
+ *   AWAITING_DEVELOPMENT / FULL / FINISHED_EARLY → 顯示「整卷顯影」
+ *   DEVELOPING / 有進行中 work → 顯示進度 + 取消
+ *   DEVELOPED / PARTIALLY_DEVELOPED → 顯示完成與品質提示（FAST 降級不說謊）
+ *
+ * 過去這條路徑完全沒有 UI 入口，M1 的 WorkManager 管線對使用者不可達。
+ */
+@Composable
+private fun DevelopmentActionBar(
+    roll: FilmRollEntity,
+    progress: BatchProgressState?,
+    onFinishRoll: () -> Unit,
+    onDevelop: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val isDeveloping = progress != null && !progress.isTerminal
+    val status = roll.status
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp)
+    ) {
+        when {
+            isDeveloping -> {
+                val p = progress!!
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "顯影中 ${p.completedFrames}/${p.totalFrames} 格",
+                        color = Color(0xFFD9663D),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    TextButton(onClick = onCancel) {
+                        Text("取消", color = Color(0xFF9A9A9A))
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { p.progressFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    color = Color(0xFFD9663D),
+                    trackColor = Color(0xFF2A2A2A)
+                )
+                if (p.fastFallback) {
+                    Text(
+                        text = "注意：部分格降級為 FAST 輸出（非完整光譜）",
+                        color = Color(0xFFD9A63D),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
+            }
+            status == FilmRollStatus.EXPOSING -> {
+                Button(
+                    onClick = onFinishRoll,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("收卷（結束拍攝）") }
+            }
+            FilmRollStatus.canDevelop(status) -> {
+                Button(
+                    onClick = onDevelop,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("整卷顯影 · ${statusLabel(status)}") }
+            }
+            status == FilmRollStatus.DEVELOPED ||
+                status == FilmRollStatus.PARTIALLY_DEVELOPED -> {
+                val fastNote = progress?.fastFallback == true
+                Text(
+                    text = when {
+                        status == FilmRollStatus.PARTIALLY_DEVELOPED -> "部分顯影完成（有些格失敗，可再顯影一次）"
+                        fastNote -> "顯影完成 · 含 FAST 降級輸出"
+                        else -> "顯影完成 · 完整光譜輸出"
+                    },
+                    color = if (fastNote || status == FilmRollStatus.PARTIALLY_DEVELOPED)
+                        Color(0xFFD9A63D) else Color(0xFF7ABF7A),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (status == FilmRollStatus.PARTIALLY_DEVELOPED) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    TextButton(onClick = onDevelop) { Text("重試失敗格") }
+                }
+            }
+            status == FilmRollStatus.ERROR -> {
+                Text(
+                    text = "顯影失敗，可再試一次",
+                    color = Color(0xFFD9663D),
+                    style = MaterialTheme.typography.labelMedium
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                TextButton(onClick = onDevelop) { Text("重新顯影") }
+            }
+            else -> {
+                Text(
+                    text = statusLabel(status),
+                    color = Color(0xFF6E6E6E),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+        }
+    }
+}
+
+private fun statusLabel(status: String): String = when (status) {
+    FilmRollStatus.NEW -> "新卷"
+    FilmRollStatus.LOADED -> "已裝片"
+    FilmRollStatus.EXPOSING -> "拍攝中"
+    FilmRollStatus.FULL -> "已拍滿"
+    FilmRollStatus.FINISHED_EARLY -> "提前收卷"
+    FilmRollStatus.AWAITING_DEVELOPMENT -> "待顯影"
+    FilmRollStatus.DEVELOPING -> "顯影中"
+    FilmRollStatus.DEVELOPED -> "已顯影"
+    FilmRollStatus.PARTIALLY_DEVELOPED -> "部分顯影"
+    FilmRollStatus.ARCHIVED -> "已封存"
+    FilmRollStatus.ERROR -> "錯誤"
+    else -> status
 }
 
 /** 建立底片卷對話框。 */

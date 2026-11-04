@@ -532,6 +532,24 @@ class RenderCoordinator(private val context: Context) {
     }
 
     /**
+     * M1-D：徹底關閉此 RenderCoordinator 實例持有的資源。
+     *
+     * 只給「用完即丟」的呼叫端（例如 BatchDevelopmentCoordinator 的 worker
+     * 為每卷 new 一個實例）使用。Activity/ViewModel 持有的長生命週期實例
+     * **不要**呼叫，否則之後的 renderPreview/reprint 會被送到已 shutdown 的
+     * executor 而拋 RejectedExecutionException。
+     *
+     * 順序：先撤銷排隊任務 → 在 renderExecutor 上同步關閉 native session →
+     * shutdown executor。clearCaches() 已把關閉動作排到 executor，這裡補上
+     * shutdown，確保該執行緒最終結束、不會每卷洩漏一條。
+     */
+    fun shutdown() {
+        cancel()
+        clearCaches()
+        renderExecutor.shutdown()
+    }
+
+    /**
      * 清除快取：先撤銷排隊中的渲染，再把 Session 關閉排到 render worker，
      * 避免在 UI thread 關閉正在被渲染使用的 Native Session。
      */

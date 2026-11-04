@@ -1,7 +1,18 @@
 # Handoff — SpektraShot Android
 
-**交棒時間**：2026-11-04 15:35 (+08:00)
-**目前里程碑**：R8.0 / M0 CI Recovery — 本地 4 個 CI 步驟全部 PASS，APK 已產出；正推送修復到 `feat/r8-batch-development`（PR #2）並等待單一新 CI run 轉綠
+**交棒時間**：2026-11-04 17:03 (+08:00)
+**目前里程碑**：R8.0/M0 CI GREEN（feature 41793417114 + main 41794899104 全綠，PR #2 已合併）→ **M1 Batch Development 強化 + M2 Film Roll UI 閉環，本機完整驗證通過**。下一步：推送 M1/M2 並等新 CI 變綠，接著 Multi-Lens / RAW / Adaptive UI。
+
+---
+
+## 0.0 本輪（M1/M2）交付摘要
+
+- **M1-A 資料丟失／假失敗**：`developFrame()` 現在**必定**產出 `finalOut`（無 OutputComposition 時直接 `tempOut.renameTo(finalOut)`，零重編碼）；過去預設 STOCK 配方會因 `finalOut` 不存在而把每一格標 `failed`，產出零成片。
+- **M1-B 非原子寫入**：`commitDevelopedFrame()` 用 `androidx.room.withTransaction`（Room 2.8.5）原子提交 photos + roll_frames 的狀態與成片 URI；frames 一次預載，消除 O(n²) 重查。
+- **M1-C FAST 不誠實**：新增純 Kotlin `DevelopmentStatusPolicy`（10 個 JVM 真相表測試），`FRAME_DEVELOPED_FAST`、`rollStatus`、`finalWorkState`、`fastFallback` 一路接到 `BatchProgressState` 與 UI 警示文字，不再把降級輸出說成完整光譜。
+- **M1-D 資源洩漏**：`RenderCoordinator.shutdown()` + worker `try/finally`，每卷自帶的 executor 不再洩漏。
+- **M2 使用者路徑閉環**：過去 `startBatchDevelopment` / `batchProgress` **零 UI 呼叫者**，整條 WorkManager 管線使用者不可達。`RollDetailScreen` 新增 `DevelopmentActionBar`（收卷 → 整卷顯影 → 進度／取消 → FAST／部分顯影品質提示）；`enqueue` 移至 `Dispatchers.IO`；`observeBatchProgressIfRunning()` 在 process death 後重新掛上進度 Flow。
+- **本機真實驗證**：`./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon` → BUILD SUCCESSFUL 1m48s，25 tests / 0 failures / 0 errors，Lint 0 errors，含 Native CMake arm64-v8a。APK 77,548,607 bytes，SHA-256 `ca88cacdeb999d1ea8ef6809c2ec5c70d6d721c9b097595f65545888d22ce0a9`（本輪產物，與 R7 `062f6ccd...`、本地 `c55cfa93...`、Runner `fb58d375...` 皆不同，絕不混同）。
 
 ---
 
@@ -17,6 +28,19 @@
   - `:app:assembleDebug` BUILD SUCCESSFUL（3m 2s，含 CMake/ninja arm64-v8a Native 建置）
   - APK：76,911,357 bytes，SHA-256 `c55cfa936113151624e6672746c68849ea12f34d864471dcac7868194aa5b6f0`（**本機驗證產物，非 R7 APK、非 GitHub Runner APK，三者 SHA 不同為正常**）
 - **Token 權限**：`gho_` OAuth token scopes = `gist, read:org, repo`，**缺 `workflow`** → `.github/workflows/ci.yml` 無法經此 token 推送。依 m04023：提出**一次**官方重新授權請求，或請用戶用 GitHub 網頁編輯 ci.yml 加上 `--stacktrace --info`。本次推送**排除 ci.yml**，程式碼修復本身已足以讓 CI 轉綠。
+
+### 0.1 M0 結果（2026-11-04 15:50）
+
+| 項目 | 值 |
+| --- | --- |
+| 修復 commit | `9616b0fc5e90b895adc9aeded4eaba70df061278`（feat/r8-batch-development，parent `fa9e6ec`） |
+| CI run（feature） | [41793417114](https://github.com/juhjuhx/spektrashot-android/actions/runs/41793417114) — **conclusion=success，12/12 steps** |
+| Runner APK SHA-256 | `fb58d375d0b4c81f964c586e0cbcfb830c70361b79a3db4e6df811178b348607`（28,179,869 bytes zipped artifact） |
+| 本機 APK SHA-256 | `c55cfa936113151624e6672746c68849ea12f34d864471dcac7868194aa5b6f0`（76,911,357 bytes）— 兩者不同為正常（不同 signer/time/環境） |
+| PR #2 | 已合併（merge commit `81f3a72e2e1a9cb2546b4c79664dcb7375bbe013`，雙 parent 保留 19 commits 歷史），`merged=true` |
+| main 新建置設定 | `id("org.jetbrains.kotlin.kapt")` + `kapt(libs.androidx.room.compiler)` + `room = "2.8.5"` |
+| main push CI | run 41794899104（合併觸發）→ **conclusion=success，12/12 步驟** |
+| 已知技術債 | `gradle/libs.versions.toml` 仍留有未使用的 `ksp = "2.3.0-1.0.29"` / `ksp` alias 宣告（build.gradle.kts 未引用，Gradle 不解析，不影響建置）；下次清潔時移除 |
 
 ---
 

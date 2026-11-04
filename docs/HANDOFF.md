@@ -1,7 +1,9 @@
 # Handoff — SpektraShot Android
 
-**交棒時間**：2026-11-04 20:31 (+08:00)
-**目前里程碑**：R8.0/M0 + M1 + M2 + M3 + R8.4/M4 已全部上 main（`edd1563e2b22dcdcb25dc421ed69da5402a88a0a`，PR #5 CI `41822400946` = SUCCESS、main push `41823397220` = SUCCESS）→ **R8.5/M5 Adaptive UI + CameraSkins（本機 74 tests / Lint 0 / assemble OK，待推送）**。下一步：推送 M5、開 PR #6 觸發 CI 至 GREEN、合併 main，然後完成最終 MISSION 格式建制報告 + 版本化 APK + SHA-256。
+**交棒時間**：2026-11-04 21:20 (+08:00 / Asia/Taipei)
+**目前里程碑**：**`MISSION=SPEKTRASHOT_R8_FULL_ENGINEERING` 結案**。M0–M5 全數合併 main 且 CI 綠（最後一個產品程式碼 commit = `09ef5d92f00185bdf0317ec5c16e739ad9f6b06d`，PR #6 run `41830724114` SUCCESS）。74 JVM tests / Lint 0 / Native CMake / assembleDebug 全綠；版本化 APK `dist/SpektraShot-R8-Full-Engineering-debug.apk`（SHA `e2ca2da47732…0c40`，versionCode 8 / R8.0.0）。§7 文件收束完成。
+**下一個動作**：X200 Pro 實機驗收（`DEVICE_PENDING`）→ Instrumentation/E2E tests（`NOT_RUN`）→ 線性 RAW 自訂 ISP → R9 Backlog。**不需要再改產品程式碼即可達到 code-complete。**
+**唯一權威結案狀態**：`docs/R8_FINAL_REPORT.md`（MISSION 格式）；機器可讀狀態：`.agent-state/RUN_STATE.json`；新 Agent 第一入口：`docs/START_HERE.md`。
 
 ---
 

@@ -129,7 +129,11 @@ Release 建置需要自行建立 keystore 並透過環境變數或
 
 ## 7. 已知建置限制（重要）
 
-### 7.1 Gradle 在某些沙箱環境下完全無法啟動
+### 7.1 Gradle 在**某些**受限 Agent 沙箱環境下無法啟動（非當前狀態）
+
+> 2026-11-04 更新：本專案已在一般環境（danger-full-access）與 GitHub Actions
+> 完整執行 `testDebugUnitTest` + `lintDebug` + `assembleDebug`（含 Native CMake），
+> 逐里程碑 CI 全綠。**下列症狀只會出現在特定受限沙箱，不是專案缺陷。**
 
 **症狀**
 ```
@@ -150,9 +154,9 @@ Gradle 啟動守護行程時必然建立管道，因此**任何** `./gradlew` �
 git ls-remote https://github.com/...   # 若這裡也出現 pipe denied，就是環境問題
 ```
 
-**因應**：使用 `scripts/kotlin_check.py` 做型別檢查，
+**因應**：在此類沙箱用 `scripts/kotlin_check.py` 做**輔助型別檢查**（結果標 `BUILD_PENDING`），
 並在有完整環境的機器（或 GitHub Actions）執行真正的建置。
-本專案的 `.github/workflows/ci.yml` 就是為此而存在。
+本專案的 `.github/workflows/ci.yml` 就是為此而存在；一般機器直接 `./gradlew` 即可。
 
 ### 7.2 沒有實機時的範圍
 

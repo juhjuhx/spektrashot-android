@@ -9,7 +9,7 @@
 | [ADR-002](ADR-002-room-for-film-roll.md) | Film Roll 用 Room，配方暫留 SharedPreferences | Accepted |
 | [ADR-003](ADR-003-native-invalidation-authority.md) | Reprint 失效判定以 Native 為權威 | Accepted |
 | [ADR-004](ADR-004-jni-global-result-slot.md) | 暫不改 JNI 全域 result slot 的 ABI | Accepted（延後） |
-| [ADR-005](ADR-005-git-data-api-push.md) | 以 GitHub Git Data API 取代 git 推送 | Accepted |
+| [ADR-005](ADR-005-git-data-api-push.md) | 以 GitHub Git Data API 取代 git 推送（僅受限沙箱；一般環境已回歸標準 git CLI） | Accepted（範圍縮小） |
 | [ADR-006](ADR-006-export-pixel-budget.md) | 匯出以像素預算而非固定解析度 | Accepted |
 
 ---

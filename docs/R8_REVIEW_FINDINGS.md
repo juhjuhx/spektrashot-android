@@ -10,19 +10,23 @@
 | `PROBABLE` | 有強烈跡象但尚未取得執行期證據 |
 | `UNRESOLVED` | 已知存在，尚未定位或無法在目前環境驗證 |
 
-> **本輪驗證限制（重要）**
-> 本工作環境的沙箱拒絕所有子行程管道建立（`CreatePipe error=5`），
-> 因此 Gradle 守護行程無法啟動，`./gradlew assembleDebug` 在此機器上
-> **不可能** 成功。本輪改用兩條可執行的替代驗證：
+> **驗證狀態（2026-11-04 最終）**
+> 審查初期處於受限 Agent 沙箱（拒絕子行程管道 `CreatePipe error=5`），
+> 當時只能以 `scripts/kotlin_check.py` + `scripts/bracecheck.py`
+> 做輔助型別檢查，項目一律標 `BUILD_PENDING`。
+> **此限制已解除**（runtime policy = danger-full-access）。本專案現以
+> 完整 Gradle 建置為權威驗證，並逐里程碑在 GitHub Actions 上跑 CI：
 >
-> 1. `scripts/kotlin_check.py` — 直接驅動本地快取的
->    `kotlin-compiler-embeddable` 1.9.22 + `android.jar`，
->    對 32 個 Kotlin 檔與 1 個 Java 檔做真正的型別檢查。
-> 2. `scripts/bracecheck.py` — 結構平衡檢查。
+> ```sh
+> ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+> ```
 >
-> 結果：`RESULT: PASS`（1318 條診斷全部歸因於 11 個未快取的
-> AndroidX/Compose 套件）。這 **不等於** APK 可建置 ——
-> 建置需在有 AGP 的機器上重跑，標記為 `BUILD_PENDING`。
+> 最終結果：`BUILD SUCCESSFUL`、**74 JVM tests / 0 failures / 0 errors**、
+> Lint **0 errors**、assemble 含 **Native CMake arm64-v8a**；
+> PR #2-#6 與 main push 的 CI run 全數 SUCCESS（12/12 steps）。
+> 下方各 finding 的「型別檢查」字樣是歷史紀錄，最終狀態以
+> `docs/R8_FINAL_REPORT.md` 與 `.agent-state/RUN_STATE.json` 為準。
+> 仍需 X200 Pro 實機的部分維持 `DEVICE_PENDING`。
 
 ---
 
@@ -323,8 +327,8 @@
 | P1 | 7 | 7 | 0 |
 | P2 | 5 | 3 | 2 |
 
-**本輪驗證方式**：`scripts/kotlin_check.py` 型別檢查 PASS（32 Kotlin + 1 Java）；
-`scripts/bracecheck.py` 結構平衡 PASS。
-**尚未驗證**：`BUILD_PENDING` —— 需在有 AGP 且能啟動 Gradle 守護行程的機器上
-執行 `./gradlew assembleDebug`。`DEVICE_PENDING` —— 需 X200 Pro 實機驗證
-RAW 色彩、Vulkan 首帧與 reprint 行為。
+**最終驗證（2026-11-04）**：`./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon`
+→ `BUILD SUCCESSFUL`，**74 JVM tests / 0 failures / 0 errors**，Lint **0 errors**，
+Native CMake arm64-v8a 通過；PR #2-#6 與 main CI 全數 SUCCESS。
+**實機尚未驗證（DEVICE_PENDING）**：需 X200 Pro 實機驗證
+RAW 色彩、Vulkan 首帧與 reprint 行為、批次顯影效能、Contact Sheet 大圖記憶體。

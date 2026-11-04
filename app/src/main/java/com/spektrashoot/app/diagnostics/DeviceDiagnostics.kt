@@ -100,6 +100,10 @@ object DeviceDiagnostics {
             qualityMode = cameraManager?.qualityMode?.name ?: "UNKNOWN",
             outputFormatLabel = cameraManager?.qualityDecision?.outputFormatLabel ?: "UNKNOWN",
             rawCapabilityDiagnostic = cameraManager?.rawCapabilityDiagnostic ?: "UNPROBED",
+            // R9-20: real call site for the stable CameraX >=1.5 capabilities API.
+            cameraxRawJpegCapability = try {
+                cameraManager?.getRawJpegCapabilityStatus() ?: "CAMERA_MANAGER_NOT_ATTACHED"
+            } catch (e: Throwable) { "QUERY_FAILED: ${e.javaClass.simpleName}" },
             lastCameraError = (lastErr as? JSONObject)?.optString("message", null)?.takeIf { it.isNotBlank() }
         )
 

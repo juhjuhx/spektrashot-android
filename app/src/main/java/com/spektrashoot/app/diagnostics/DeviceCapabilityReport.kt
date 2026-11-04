@@ -43,6 +43,7 @@ data class ObservedBinding(
     val qualityMode: String = "UNKNOWN",
     val outputFormatLabel: String = "UNKNOWN",
     val rawCapabilityDiagnostic: String = "UNPROBED",
+    val cameraxRawJpegCapability: String = "NOT_QUERIED",
     val lastCameraError: String? = null
 )
 
@@ -113,6 +114,7 @@ data class DeviceCapabilityReport(
             put("qualityMode", observed.qualityMode)
             put("outputFormatLabel", observed.outputFormatLabel)
             put("rawCapabilityDiagnostic", observed.rawCapabilityDiagnostic)
+            put("cameraxRawJpegCapability", observed.cameraxRawJpegCapability)
             put("lastCameraError", observed.lastCameraError ?: JSONObject.NULL)
         })
         put("vulkan", JSONObject().apply {

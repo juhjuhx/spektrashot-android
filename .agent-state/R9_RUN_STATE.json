@@ -4,45 +4,67 @@
   "baselineMainSha": "92591c43aae5c97a8748517daf846c32be84213f",
   "baselineCiRun": "41839596031",
   "baselineApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
-  "branch": "feat/r9-device-diagnostics",
-  "localHead": "92591c43aae5c97a8748517daf846c32be84213f",
-  "remoteHead": "92591c43aae5c97a8748517daf846c32be84213f",
+  "branch": "feat/r9-camerax-162",
+  "previousBranch": "feat/r9-device-diagnostics",
+  "localHead": "025fe17e15616cedfd41d7a84f0d3f5c8a3231cb",
+  "remoteHead": "025fe17e15616cedfd41d7a84f0d3f5c8a3231cb",
+  "mainHead": "0f000cb817407d7de48052038d234475525829d9",
   "activeTask": "R9-70",
-  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11"],
+  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11", "R9-20"],
   "inProgressTasks": ["R9-70"],
   "wip": 1,
   "changedFiles": [
-    "docs/R9_IMPLEMENTATION_PLAN.md",
-    ".agent-state/R9_RUN_STATE.json",
+    "gradle/libs.versions.toml",
+    "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
     "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceCapabilityReport.kt",
-    "app/src/test/java/com/spektrashoot/app/DeviceCapabilityReportTest.kt",
     "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt",
-    "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt"
+    "app/src/test/java/com/spektrashoot/app/DeviceCapabilityReportTest.kt",
+    "docs/R9_CAMERAX_162_EVAL.md",
+    ".agent-state/R9_RUN_STATE.json"
   ],
   "testEvidence": {
     "r8JvmTests": 74,
-    "r9NewTests": 6,
-    "r9TotalTests": 80,
+    "r9_10Tests": 80,
+    "r9_20Tests": 81,
     "failures": 0,
     "errors": 0,
     "lintErrors": 0,
-    "assembleDebug": "BUILD SUCCESSFUL (native CMake arm64-v8a)",
-    "redConfirmed": "Unresolved reference 'DeviceCapabilityReport' (TDD step 2)",
-    "greenConfirmed": "BUILD SUCCESSFUL (focused test + full suite)"
+    "cleanBuild": "BUILD SUCCESSFUL 44 tasks incl native CMake arm64-v8a",
+    "redConfirmed": "Unresolved reference 'DeviceCapabilityReport' (R9-10 TDD step 2)",
+    "greenConfirmed": "BUILD SUCCESSFUL (focused + full suite)"
   },
   "apk": {
-    "path": "dist/SpektraShot-R9-Device-Diagnostics-debug.apk",
-    "sha256": "7555c5737eca4437fc36a2459705546fde85ed6f71abd397842de6d42a0cc105",
-    "sizeBytes": 77690551
+    "r9_10_local": "7555c5737eca4437fc36a2459705546fde85ed6f71abd397842de6d42a0cc105",
+    "r9_10_runner": "58c1892fc032c6cb04842e33048e85e6c6a970f11ef769d3180ad1ca9f7a5bc1",
+    "r9_20_clean_path": "dist/SpektraShot-R9-CameraX162-debug.apk",
+    "r9_20_clean_sha256": "819e6fef798e3de4d3d9d4a95a66fbc503f0fe76b11270eb2140efbcd6d37ee7",
+    "r9_20_clean_size": 84215793,
+    "note": "Incremental assembleDebug produced a bogus 108,312,303-byte APK with ~24MB stale dex padding; always clean-build before reporting a versioned APK. Local/Runner/R8 SHAs all distinct by design."
   },
   "ci": {
-    "lastGreenRun": "41839596031",
-    "status": "BASELINE_GREEN",
-    "r9PrRun": "PENDING"
+    "r9_10_pr": 8,
+    "r9_10_prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/8",
+    "r9_10_prCiRun": "41849618192",
+    "r9_10_prCiStatus": "completed success (12/12 steps)",
+    "r9_10_mergeCommit": "0f000cb817407d7de48052038d234475525829d9",
+    "r9_10_mainPushCiRun": "41850821118",
+    "r9_10_mainPushCiStatus": "completed success",
+    "r9_20_ciStatus": "PENDING (branch not yet pushed)"
+  },
+  "r9_20Investigation": {
+    "from": "1.4.0",
+    "to": "1.6.2 stable (2026-03-25 line)",
+    "deferred": "1.7.0-rc01 physical-camera CameraSelector — RC only",
+    "apiMigration": "Reflection probe removed; stable ImageCapture.getImageCaptureCapabilities + OUTPUT_FORMAT_RAW_JPEG / OUTPUT_FORMAT_RAW used directly; status strings (not booleans) so QUERY_FAILED != UNSUPPORTED.",
+    "camera2Interop": "Camera2CameraInfo.from(info).cameraId verified present in 1.6.2 (javap); multi-lens addCameraSelector + fallback preserved.",
+    "apkSizeDelta": "+6.5 MB compressed / +6.8 MB dex (clean build), CameraPipe transitives. No speed claims.",
+    "deviceStatus": "DEVICE_PENDING (preview/capture/lens-switch/RAW rebind unverified on X200 Pro)",
+    "source": "https://developer.android.com/jetpack/androidx/releases/camera"
   },
   "blockers": [
     "gho_ OAuth token lacks workflow scope; ci.yml not pushed (one re-auth request already raised, m04701)",
-    "X200 Pro device DEVICE_PENDING"
+    "X200 Pro device DEVICE_PENDING",
+    "No emulator/device here: instrumentation = RUN_PENDING / DEVICE_PENDING"
   ],
   "skillsLoaded": [
     "using-superpowers (user-invoked)",
@@ -51,5 +73,5 @@
     "test-driven-development (RED-GREEN)",
     "finishing-a-development-branch (PR step)"
   ],
-  "nextExactAction": "Commit 6 files, push to feat/r9-device-diagnostics, open PR to main, watch CI to GREEN, merge, then start R9-20 (CameraX eval) or R9-12 (instrumentation scaffold)"
+  "nextExactAction": "Stage 7 R9-20 files (exclude ci.yml + 建制報告), commit, push feat/r9-camerax-162, open PR #9, watch CI to GREEN, merge, then start R9-30 or R9-12"
 }

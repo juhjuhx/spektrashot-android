@@ -75,6 +75,15 @@ class DeviceCapabilityReportTest {
     }
 
     @Test
+    fun `camerax capability status is reported verbatim and never collapsed into a boolean`() {
+        val json = consistentReport(
+            observed = ObservedBinding(boundCameraId = "0", cameraxRawJpegCapability = "QUERY_FAILED: IllegalStateException")
+        ).toJson().getJSONObject("observed")
+        assertEquals("QUERY_FAILED: IllegalStateException", json.getString("cameraxRawJpegCapability"))
+        assertEquals("NOT_QUERIED", ObservedBinding().cameraxRawJpegCapability)
+    }
+
+    @Test
     fun `NOT_TESTED vulkan status is never reported as a false or an operational device`() {
         val v = VulkanCapability(
             nativeEngineLoaded = "PASS",

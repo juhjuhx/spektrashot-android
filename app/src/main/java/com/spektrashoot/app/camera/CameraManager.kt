@@ -400,23 +400,26 @@ class CameraManager(private val context: Context) {
     }
 
     /**
-     * 查詢 CameraX RAW+JPEG 輸出能力 (G5 探索)
+     * 查詢 CameraX RAW+JPEG 輸出能力。
+     *
+     * R9-20: CameraX >= 1.5.0 已把 [ImageCapture.getImageCaptureCapabilities] /
+     * [ImageCapture.OUTPUT_FORMAT_RAW_JPEG] 轉為穩定公開 API，因此改用直接呼叫，
+     * 移除 R8 時代的反射探測（反射在 CameraPipe 堆疊下容易靜默失效）。
+     * 回傳值是能力字串，不是布林：UNSUPPORTED 與 NOT_BOUND / QUERY_FAILED
+     * 必須區分，避免把「沒查到」說成「硬體不支援」。
      */
     fun getRawJpegCapabilityStatus(): String {
         val info = camera?.cameraInfo ?: return "CAMERA_INFO_NOT_BOUND"
         return try {
-            val method = ImageCapture::class.java.getMethod("getImageCaptureCapabilities", CameraInfo::class.java)
-            val caps = method.invoke(null, info)
-            val supportedFormatsMethod = caps.javaClass.getMethod("getSupportedOutputFormats")
-            val formats = supportedFormatsMethod.invoke(caps) as? Collection<*>
-            val field = try { ImageCapture::class.java.getField("OUTPUT_FORMAT_RAW_JPEG").get(null) } catch (_: Throwable) { null }
-            if (field != null && formats != null && formats.contains(field)) {
-                "SUPPORTED"
-            } else {
-                "UNSUPPORTED_ON_CURRENT_PIPELINE"
+            val caps = ImageCapture.getImageCaptureCapabilities(info)
+            val formats: Set<Int> = caps.supportedOutputFormats
+            when {
+                formats.contains(ImageCapture.OUTPUT_FORMAT_RAW_JPEG) -> "SUPPORTED"
+                formats.contains(ImageCapture.OUTPUT_FORMAT_RAW) -> "RAW_ONLY_SUPPORTED"
+                else -> "UNSUPPORTED_ON_CURRENT_PIPELINE"
             }
-        } catch (_: Throwable) {
-            "UNSUPPORTED_ON_CURRENT_PIPELINE"
+        } catch (e: Throwable) {
+            "QUERY_FAILED: ${e.javaClass.simpleName}"
         }
     }
 

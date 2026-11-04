@@ -14,13 +14,21 @@ import java.io.RandomAccessFile
  *  其餘（包含被改名成 .dng 的 JPEG）一律拒絕。
  *
  * 這個類別刻意只依賴 java.io，可以在 JVM 單元測試中直接驗證。
+ *
+ * M4 修正：Android DngCreator 寫出的是 **little-endian ("II") TIFF**。
+ * 舊版用 RandomAccessFile.readUnsignedShort()/readInt()（固定 big-endian）
+ * 讀 IFD offset 與 magic，會把真實 DNG 誤判為 NOT_TIFF_MAGIC / BAD_IFD_OFFSET。
+ * 現在所有多位元組讀取都依檔頭的 byte order 解碼。
  */
 object RawInputModule {
 
     /** DNG 的識別碼，對應 TIFF IFD0 的 NewSubfileType 與 DNGVersion。 */
     private const val MAGIC_MM = 0x4D4D  // "MM" 大端
     private const val MAGIC_II = 0x4949  // "II" 小端
-    private val DNG_VERSION_TAG = 0xC612
+    private const val DNG_VERSION_TAG = 0xC612
+    private const val TAG_IMAGE_WIDTH = 0x0100
+    private const val TAG_IMAGE_LENGTH = 0x0101
+    private const val TAG_BITS_PER_SAMPLE = 0x0102
 
     sealed class ProbeResult {
         /** 合格的 DNG。 */
@@ -50,47 +58,42 @@ object RawInputModule {
         }
         return try {
             RandomAccessFile(file, "r").use { raf ->
-                val byteOrder = raf.readUnsignedShort()
+                // Byte-order marker 是兩個對稱位元組（MM / II），與端序無關。
+                val b0 = raf.readUnsignedByte()
+                val b1 = raf.readUnsignedByte()
+                val byteOrder = (b0 shl 8) or b1
                 if (byteOrder != MAGIC_MM && byteOrder != MAGIC_II) {
                     return ProbeResult.NotDng("NOT_TIFF_HEADER")
                 }
+                val littleEndian = byteOrder == MAGIC_II
+
                 // 42 是標準 TIFF 魔術數字；DNG 必須先是合法 TIFF。
-                val magic = raf.readUnsignedShort()
+                val magic = readU16(raf, littleEndian)
                 if (magic != 42) {
                     return ProbeResult.NotDng("NOT_TIFF_MAGIC_$magic")
                 }
                 // 檢查第一段 IFD 是否含 DNGVersion (0xC612)。
-                val ifdOffset = raf.readInt().toLong() and 0xFFFFFFFFL
+                val ifdOffset = readU32(raf, littleEndian)
                 if (ifdOffset <= 0 || ifdOffset >= file.length()) {
                     return ProbeResult.NotDng("BAD_IFD_OFFSET")
                 }
                 raf.seek(ifdOffset)
-                val count = raf.readUnsignedShort()
+                val count = readU16(raf, littleEndian)
                 var hasDngVersion = false
                 var width = 0
                 var height = 0
                 var bitDepth = 0
                 repeat(count) {
-                    val tag = raf.readUnsignedShort()
-                    val type = raf.readUnsignedShort()
-                    raf.readInt() // count
+                    val tag = readU16(raf, littleEndian)
+                    val type = readU16(raf, littleEndian)
+                    readU32(raf, littleEndian) // count of values (unused; inline values only)
                     val valueBytes = ByteArray(4)
                     raf.readFully(valueBytes)
-                    val value = when (byteOrder) {
-                        MAGIC_II -> (valueBytes[0].toInt() and 0xFF) or
-                            ((valueBytes[1].toInt() and 0xFF) shl 8) or
-                            ((valueBytes[2].toInt() and 0xFF) shl 16) or
-                            ((valueBytes[3].toInt() and 0xFF) shl 24)
-                        else -> ((valueBytes[0].toInt() and 0xFF) shl 24) or
-                            ((valueBytes[1].toInt() and 0xFF) shl 16) or
-                            ((valueBytes[2].toInt() and 0xFF) shl 8) or
-                            (valueBytes[3].toInt() and 0xFF)
-                    }
                     when (tag) {
                         DNG_VERSION_TAG -> hasDngVersion = true
-                        0x0100 -> width = decodeShortValue(type, valueBytes, byteOrder)
-                        0x0101 -> height = decodeShortValue(type, valueBytes, byteOrder)
-                        0x0102 -> if (type == 3) bitDepth = value and 0xFFFF
+                        TAG_IMAGE_WIDTH -> width = inlineValue(type, valueBytes, littleEndian)
+                        TAG_IMAGE_LENGTH -> height = inlineValue(type, valueBytes, littleEndian)
+                        TAG_BITS_PER_SAMPLE -> bitDepth = inlineValue(type, valueBytes, littleEndian)
                     }
                 }
                 if (!hasDngVersion) {
@@ -110,12 +113,42 @@ object RawInputModule {
         }
     }
 
-    private fun decodeShortValue(type: Int, bytes: ByteArray, order: Int): Int {
-        if (type != 3 || bytes.size < 2) return 0
-        return if (order == MAGIC_II) {
-            (bytes[0].toInt() and 0xFF) or ((bytes[1].toInt() and 0xFF) shl 8)
+    /** 依 byte order 讀 16-bit unsigned。 */
+    private fun readU16(raf: RandomAccessFile, littleEndian: Boolean): Int {
+        val a = raf.readUnsignedByte()
+        val b = raf.readUnsignedByte()
+        return if (littleEndian) (a or (b shl 8)) else ((a shl 8) or b)
+    }
+
+    /** 依 byte order 讀 32-bit unsigned（回傳 Long 避免符號問題）。 */
+    private fun readU32(raf: RandomAccessFile, littleEndian: Boolean): Long {
+        val a = raf.readUnsignedByte().toLong()
+        val b = raf.readUnsignedByte().toLong()
+        val c = raf.readUnsignedByte().toLong()
+        val d = raf.readUnsignedByte().toLong()
+        return if (littleEndian) {
+            a or (b shl 8) or (c shl 16) or (d shl 24)
         } else {
-            ((bytes[0].toInt() and 0xFF) shl 8) or (bytes[1].toInt() and 0xFF)
+            (a shl 24) or (b shl 16) or (c shl 8) or d
+        }
+    }
+
+    /**
+     * 解讀 TIFF IFD 的 4-byte inline value 欄位。
+     * type 3 = SHORT（值在低/高位 2 bytes，依端序），type 4 = LONG（4 bytes）。
+     * count > 1 時值會是指向別處的 offset，此處刻意不處理（DNG IFD0 的
+     * 寬高/位元深皆為單一 inline 值）。
+     */
+    private fun inlineValue(type: Int, bytes: ByteArray, littleEndian: Boolean): Int {
+        fun u(i: Int) = bytes[i].toInt() and 0xFF
+        return when (type) {
+            3 -> if (littleEndian) u(0) or (u(1) shl 8) else (u(0) shl 8) or u(1)
+            4 -> if (littleEndian) {
+                u(0) or (u(1) shl 8) or (u(2) shl 16) or (u(3) shl 24)
+            } else {
+                (u(0) shl 24) or (u(1) shl 16) or (u(2) shl 8) or u(3)
+            }
+            else -> 0
         }
     }
 

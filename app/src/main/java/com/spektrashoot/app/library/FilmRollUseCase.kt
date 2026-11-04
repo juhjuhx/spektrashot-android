@@ -1,10 +1,12 @@
 package com.spektrashoot.app.library
 
 import android.content.Context
+import android.os.Environment
 import android.util.Log
 import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +47,45 @@ class FilmRollUseCase(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val TAG = "FilmRollUseCase"
+
+    /**
+     * M4-A / P0：把落在 cacheDir 的拍攝檔複製到 app 專屬外部 Pictures 永久目錄。
+     *
+     * CameraManager.takePhoto() 寫入 cacheDir/camera_captures，
+     * importPhotoFromGallery() 寫入 cacheDir/imported。過去這兩個路徑直接
+     * 記進 Room，系統清 cache 後整卷原始檔消失（Batch Development 與
+     * Contact Sheet 一併失效）。這裡是資料層的單一保證點：所有寫入 DB 的
+     * 路徑都先經過它。
+     *
+     * 保守原則：任何失敗（外部目錄不可用、複製失敗、長度不符）都回傳來源
+     * 並記 warning，絕不讓拍攝流程因持久化失敗而中斷；來源檔也不刪除
+     * （recentPhotoFile / resultPhoto 可能仍參考它，cache 被清只是冗餘副本消失）。
+     */
+    private fun persistAsset(source: File?, role: String): File? {
+        if (source == null || !source.exists()) return source
+        if (!CaptureAssetPolicy.isUnderCache(source, appContext.cacheDir)) return source
+        val picturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        if (picturesRoot == null) {
+            Log.w(TAG, "外部 Pictures 目錄不可用，原始檔仍留在 cacheDir：${source.name}")
+            return source
+        }
+        return try {
+            val target = CaptureAssetPolicy.resolveTarget(
+                picturesRoot, source, System.currentTimeMillis(), role
+            )
+            target.parentFile?.mkdirs()
+            source.copyTo(target, overwrite = true)
+            if (target.exists() && target.length() == source.length()) {
+                target
+            } else {
+                Log.w(TAG, "持久化複製長度不符，保留來源：${source.name}")
+                source
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "持久化失敗，保留來源：${source.name} (${e.message})")
+            source
+        }
+    }
 
     /** 一卷理論上的最大格數（用於「卷滿」提示）。 */
     fun maxFramesFor(filmFormat: String): Int = when (filmFormat.lowercase()) {
@@ -121,8 +162,14 @@ class FilmRollUseCase(
             val remainingAfter = reservation.second
 
             // 成片優先；沒有成片（渲染失敗）就用原圖，至少不丟失使用者的拍攝。
-            val processed = photo.processedFile ?: photo.originalFile
-            val original = photo.originalFile ?: photo.processedFile
+            // M4-A：先持久化再記進 DB；同一檔案（渲染失敗時 original==processed）
+            // 只複製一次，兩個 URI 指向同一個永久檔。
+            val rawProcessed = photo.processedFile ?: photo.originalFile
+            val rawOriginal = photo.originalFile ?: photo.processedFile
+            val original = persistAsset(rawOriginal, "orig")
+            val processed = if (rawProcessed != null && rawOriginal != null &&
+                rawProcessed.absolutePath == rawOriginal.absolutePath
+            ) original else persistAsset(rawProcessed, "proc")
 
             repository.addPhotoToRoll(
                 rollId = roll.rollId,
@@ -170,7 +217,8 @@ class FilmRollUseCase(
      * 流程：
      *   Camera Capture → Persist Original → Commit Frame Metadata → Advance Counter → Return to Camera
      *
-     * @param originalFile 相機輸出的原始 JPEG/DNG 檔（已在永久儲存位置）
+     * @param originalFile 相機輸出的原始 JPEG/DNG 檔（可位於 cacheDir；
+     *                     本函式會先搬移到永久儲存位置再寫入 DB）
      * @param recipe 當前配方（用於 Recipe Snapshot）
      * @param cameraId 實際使用的相機 ID（可選）
      * @param lensId 實際使用的鏡頭 ID（可選）
@@ -194,19 +242,23 @@ class FilmRollUseCase(
             val reservation = repository.reserveNextFrame(roll.rollId) ?: return null
             val nextFrame = reservation.first
 
+            // M4-A / P0：Film Roll 模式的原始檔（JPEG 或未來的 DNG）必須先
+            // 搬離 cacheDir，否則整卷在系統清 cache 後消失。.dng 副檔名保留。
+            val persistedOriginal = persistAsset(originalFile, "orig") ?: originalFile
+
             repository.addPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = "capture_${System.currentTimeMillis()}",
                 frameNumber = nextFrame,
-                originalAssetUri = originalFile.absolutePath,
+                originalAssetUri = persistedOriginal.absolutePath,
                 processedAssetUri = null, // Film Roll 模式不產生成片，顯影後才填入
                 recipeSnapshot = recipe,
                 captureTimestamp = System.currentTimeMillis(),
                 renderStatus = "raw_only",
                 width = 0,
                 height = 0,
-                mimeType = if (originalFile.name.lowercase().endsWith(".dng")) "image/dng" else "image/jpeg",
-                fileSize = originalFile.length(),
+                mimeType = if (persistedOriginal.name.lowercase().endsWith(".dng")) "image/dng" else "image/jpeg",
+                fileSize = persistedOriginal.length(),
                 cameraId = cameraId ?: roll.cameraId,
                 lensId = lensId ?: roll.lensId,
                 iso = recipe.iso,
@@ -215,7 +267,7 @@ class FilmRollUseCase(
 
             // 第一格自動當封面
             if (roll.coverImageUri.isNullOrBlank()) {
-                repository.updateRollCover(roll.rollId, originalFile.absolutePath, nextFrame)
+                repository.updateRollCover(roll.rollId, persistedOriginal.absolutePath, nextFrame)
             }
 
             // 若剩餘格數歸零，自動標記為 FULL
@@ -225,7 +277,7 @@ class FilmRollUseCase(
                 Log.i(TAG, "底片卷 ${roll.rollId} 已滿，自動標記 FULL")
             }
 
-            Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${originalFile.name}（未顯影）")
+            Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${persistedOriginal.name}（未顯影）")
             nextFrame
         } catch (e: Throwable) {
             Log.e(TAG, "Film Roll Capture 寫入失敗: ${e.message}", e)

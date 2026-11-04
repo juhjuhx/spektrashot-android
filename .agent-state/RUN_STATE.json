@@ -1,8 +1,8 @@
 {
   "mission": "SPEKTRASHOT_R8_BATCH_RECOVERY",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-04T17:45:00+08:00",
-  "currentHeadSha": "21fb4be1f7abdcb03adf3efb7cc2f09802aab525",
+  "updatedAt": "2026-11-04T19:35:00+08:00",
+  "currentHeadSha": "8364ae779ce21d5c12dfc98d98205eb76e7782fa",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
     "visibility": "PRIVATE",
@@ -13,7 +13,7 @@
     "r7CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41556719918",
     "r7CiStatus": "SUCCESS"
   },
-  "milestone": "R8.0/M0 CI GREEN + M1 BATCH DEV + M2 FILM ROLL UI + M3 MULTI-LENS — LOCAL VERIFIED",
+  "milestone": "R8.4/M4 RAW-DNG WIRING — LOCAL VERIFIED (59 JVM tests, Lint 0, assemble OK); pending push/PR/CI",
   "verification": {
     "gradleAssembleDebug": "PASS_LOCAL",
     "gradleBlockedReason": "RESOLVED: runtime policy changed to danger-full-access; git and ./gradlew now run locally. Previously CreatePipe error=5.",
@@ -25,12 +25,12 @@
     "nativeNdkBuild": "BLOCKED",
     "deviceTest": "DEVICE_PENDING",
     "deviceTestReason": "No physical X200 Pro attached on this machine",
-    "localJvmTests": "PASS (25 tests, 0 failures, 0 errors) :app:testDebugUnitTest",
+    "localJvmTests": "PASS (59 tests, 0 failures, 0 errors) :app:testDebugUnitTest",
     "localLint": "PASS (0 errors) :app:lintDebug",
     "localNativeNdkBuild": "PASS (CMake/ninja arm64-v8a, NDK 29.0.14206865)",
     "localAssembleDebug": "PASS (BUILD SUCCESSFUL 1m48s, combined test+lint+assemble incl. Native CMake arm64-v8a)",
-    "localApkSha256": "d78429b1d79c619004c4d7040d1d489f65f9f45417132d74075a0dd8cc9cf72e",
-    "localApkSizeBytes": 77564491,
+    "localApkSha256": "fd2ab5ce2fa0ed8d4426011418994924d0d3fb2ae3ae76350680793fae17ebdf",
+    "localApkSizeBytes": 77568827,
     "kaptRootCause": "Room 2.6.1 bundles kotlinx-metadata-jvm supporting @Metadata <=2.0.0; Kotlin 2.3.0 emits 2.3.0 -> IllegalArgumentException in PojoProcessor. Fixed by upgrading room 2.6.1 -> 2.8.5 (KAPT retained).",
     "compileErrorsFixed": "39 compileDebugKotlin errors + 3 lint errors fixed (ListenableWorker.Result, devOutputDir scope, WorkManager API, Camera2CameraInfo opt-in, Room DAO frameCount column, etc.)",
     "apkNote": "Local assembleDebug APK is a verification artifact, NOT the R7 delivery APK and NOT the GitHub Runner APK (different SHA by design).",
@@ -46,6 +46,19 @@
       "MainActivity.kt: ZoomStopRow + cameraRevision-driven recomposition via onStateChanged (DisposableEffect restore); top control row + zoom-stop row between film strip and shutter; labels = eq/mainEq relative ratio (no hard-coded 0.6/1/2/5x); selected = activeLens.cameraId (honest fallback).",
       "CameraCatalog.kt: mainBackLens now minByOrNull |eq-35mm| (was first >=24mm); uiZoomStops() no longer falls back to lenses (front lenses excluded), dedup key \"%.1f\".format(eq/mainEq) (was round().toInt() which merged 0.6x and 1x); null-eq lenses kept by cameraId.",
       "CameraCatalogTest.kt: 6 new JVM truth-table tests locking the two honesty fixes."
+    ],
+    "m4VerificationCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon",
+    "m4VerificationResult": "BUILD SUCCESSFUL in 2m 40s, GRADLE_EXIT=0",
+    "m4JvmTests": "59 tests / 0 failures / 0 errors / 0 skipped (CameraCatalogTest 6 + CaptureAssetPolicyTest 9 + CaptureQualityPolicyTest 10 + DevelopmentStatusPolicyTest 10 + FilmRenderValidationHarnessTest 7 + RawInputModuleTest 9 + StabilityTest 8)",
+    "m4Lint": "PASS (0 errors)",
+    "m4AssembleDebug": "PASS (Native CMake arm64-v8a included)",
+    "m4Changes": [
+      "M4-A (P0 data loss): CaptureAssetPolicy.kt (isUnderCache/persistentDir/persistentName preserving .dng ext/resolveTarget) + FilmRollUseCase.persistAsset() copies cacheDir originals into getExternalFilesDir(PICTURES)/SpektraShot/originals BEFORE Room stores absolutePath; 9 JVM tests (CaptureAssetPolicyTest).",
+      "M4-B honesty: CaptureQualityPolicy.CaptureQualityDecision gains requiresDngPath; RAW/RAW_PLUS_JPEG on RAW-capable lens now label dng(camera2) and force the Camera2 path (no more JPEG-labeled-as-DNG); RAW+JPEG downgradeReason marks DEVICE_PENDING; 10 JVM tests (CaptureQualityPolicyTest).",
+      "M4-B endianness fix: RawInputModule.kt rewritten byte-order-aware (readU16/readU32/inlineValue honoring II/MM) - DngCreator writes little-endian TIFF; old readInt() falsely rejected real DNGs; 9 JVM tests (RawInputModuleTest) cover II+MM, JPEG rejection, TIFF-without-DNGVersion, BAD_IFD_OFFSET.",
+      "M4-C: DngCaptureSession.capture() gains preferredCameraId (picks the RAW_SENSOR-capable lens from the multi-lens catalog); CameraManager.captureRawDng() = RawCaptureCapabilities.probe gate -> main-thread cameraProvider.unbindAll (CountDownLatch) -> background DngCaptureSession -> RawInputModule pipeline-stage diagnostic -> ALWAYS rebind preview (no black screen) -> DNG written directly to persistentDir (never cacheDir); takePhoto() routes to it only when qualityDecision.requiresDngPath.",
+      "M4-C helpers: availableQualityModes()/cycleQualityMode()/probeRawCapabilities() (dedup via rawProbedFacing, updates @Volatile rawCapabilityDiagnostic); startCamera+switchCamera trigger probe; QualityModeChip in CameraScreen top bar (revision-driven recomposition).",
+      "M4-D RawInput boundary: BatchDevelopmentCoordinator.developFrame() calls RawInputModule.probe(sourceFile), logs pipeline stage, marks Unreadable as failed, and appends DEVICE_PENDING hint on any render failure of a ValidDng frame (no linear-RAW false claim)."
     ]
   },
   "review": {
@@ -104,7 +117,7 @@
         "M2: DevelopmentActionBar wired into RollDetailScreen (收卷 → 整卷顯影 → progress/cancel → FAST/partial quality note) — batch pipeline now reachable by user",
         "ViewModel.enqueue moved to Dispatchers.IO; observeBatchProgressIfRunning() re-attaches progress Flow after process death"
       ],
-      "notDone": "Push M1/M2 to feature branch, watch new CI run to GREEN, merge to main. Then Multi-Lens UI / RAW wiring / Adaptive UI."
+      "notDone": "DONE: pushed (21fb4be), PR #3 CI 41805191924 SUCCESS, merged main 7084cdbdef47; main CI 41806290994 SUCCESS."
     },
     "R8.3": {
       "status": "CODE_DONE",
@@ -115,17 +128,22 @@
       "notDone": "OutputComposition is now called from the Batch Development worker per frame (not yet from single-shot export path)"
     },
     "R8.4": {
-      "status": "CODE_DONE",
+      "status": "CODE_DONE_LOCAL_VERIFIED",
       "items": [
         "RawCaptureCapabilities.probe with RAW_SENSOR capability diagnostics (R8-F09)",
-        "DngCaptureSession: Camera2 RAW_SENSOR to DngCreator with CaptureResult (R8-F07)",
-        "RawInputModule: DNG header validation and pipeline stage classification"
+        "DngCaptureSession: Camera2 RAW_SENSOR to DngCreator with CaptureResult + preferredCameraId (R8-F07)",
+        "RawInputModule: DNG header validation (endianness-correct) + pipeline stage classification",
+        "M4: CaptureQualityPolicy.requiresDngPath + CameraManager.captureRawDng() capability gate + unbind/rebind preview + persistent DNG output + honest DEVICE_PENDING on unsupported HAL",
+        "M4: BatchDevelopment RawInput boundary; RawCaptureCapabilities/DngCaptureSession/RawInputModule/applyQualityMode are NOW wired into real capture paths (no longer class-without-call)"
       ],
-      "devicePending": "RAW sensing, DNG colour accuracy and RAW+JPEG all require the X200 Pro"
+      "devicePending": "RAW sensing, DNG colour accuracy, RAW+JPEG synchronous capture and linear-RAW custom ISP all require the X200 Pro (DEVICE_PENDING). No device attached."
     },
     "R8.5": {
       "status": "PARTIAL",
-      "items": []
+      "items": [
+        "M3 multi-lens ZoomStopRow UI (8364ae7, PR #4 CI 41810296089 SUCCESS, merged main 3174abfcc44b)",
+        "M4 QualityModeChip (RAW capability gate) in CameraScreen"
+      ]
     },
     "R8.6": {
       "status": "PARTIAL",
@@ -142,12 +160,11 @@
     }
   },
   "knownIssues": [
-    "R8-F10 P2 JNI global result slot: safe under the single renderExecutor, but any parallel batch render must be serialized",
+    "R8-F10 P2 JNI global result slot: safe under the single renderExecutor; parallel batch render must be serialized",
     "R8-F14 P2 DeviceBenchmark uses gson, which is not a dependency",
     "Grain Scale has no native mapping; the UI control is intentionally not exposed",
-    "GitHub Actions runner may lack NDK 29.0.14206865 / CMake 3.22.1 preinstalled (local build HAS NDK 29); watch the Native CMake step on the fresh CI run",
-    "ci.yml still lacks --stacktrace/--info on most steps because the gho_ token has no workflow scope; per m04023, ask user to edit via GitHub web UI (ONE re-auth request)",
-    "M1 verified locally only (real Gradle). CI runner must confirm; PR #2 is CLOSED/merged so a fresh PR or direct main push is needed for CI."
+    "gho_ token lacks workflow scope -> ci.yml cannot be pushed via API; per m04023 ONE official re-auth request already raised (m04701); user may edit ci.yml via GitHub web UI to add --stacktrace/--info. CI is GREEN so this is non-blocking.",
+    "RAW/DNG real-device acceptance is DEVICE_PENDING (no X200 Pro attached). The Camera2+DngCreator path compiles and is capability-gated but not hardware-verified."
   ],
   "githubAccess": {
     "mechanism": "git CLI over HTTPS with x-access-token (danger-full-access enabled); token lacks workflow scope so .github/workflows/ci.yml must NOT be pushed via this token",
@@ -159,14 +176,15 @@
       "bash scripts/ghx.sh push"
     ],
     "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41793417114",
-    "ciStatus": "SUCCESS (41793417114 feature, 41794899104 main). M1/M2 not yet pushed.",
+    "ciStatus": "SUCCESS: feature PR #4 run 41810296089 (12/12); main = 3174abfcc44b06eaf1df912b36f0a212321f112b (PR #4 merge). M4 NOT yet pushed.",
     "workflowScope": "MISSING (gho_ token scopes: gist, read:org, repo; no workflow). Per m04023: ONE official re-auth request to be raised; ci.yml --info edit should be done by user via GitHub web UI.",
     "runnerApkSha256": "fb58d375d0b4c81f964c586e0cbcfb830c70361b79a3db4e6df811178b348607",
     "runnerApkArtifact": "spektrashot-debug-apk (28,179,869 bytes zipped), run 41793417114",
-    "pr": "PR #3 merged; next M3 PR pending.",
-    "mainState": "main HEAD = 7084cdbdef47f6adbdd9479555f50da4ea9a0efa (M0+M1+M2 merged, CI green).",
-    "m1m2Ci": "PR #3 run 41805191924 = SUCCESS (12/12); merged to main as 7084cdbdef47f6adbdd9479555f50da4ea9a0efa; main CI 41806290994 = SUCCESS (16 steps)."
+    "pr": "PR #4 (M3) merged as 3174abfcc44b. Next M4 PR pending.",
+    "mainState": "main HEAD = 3174abfcc44b06eaf1df912b36f0a212321f112b (M0+M1+M2+M3 merged; PR CI green). Local working branch HEAD = 8364ae7.",
+    "m1m2Ci": "PR #3 run 41805191924 = SUCCESS (12/12); merged to main as 7084cdbdef47f6adbdd9479555f50da4ea9a0efa; main CI 41806290994 = SUCCESS (16 steps).",
+    "m3Ci": "PR #4 run 41810296089 = SUCCESS (12/12); merged to main as 3174abfcc44b06eaf1df912b36f0a212321f112b. Lesson: bare feature push does NOT trigger CI; PR CI green is authoritative."
   },
-  "nextAction": "Commit M3 (CameraCatalog.kt, MainActivity.kt, CameraCatalogTest.kt) and push to feat/r8-batch-development; open PR #4 to trigger CI (bare feature-branch push does NOT trigger CI); watch to GREEN; merge to main. Then M4 RAW/DNG wiring, M5 Adaptive UI.",
-  "nextExactAction": "git add the 3 code files (no ci.yml / no report); commit; single push HEAD:refs/heads/feat/r8-batch-development; POST /pulls (base=main, head=feat/r8-batch-development) to trigger CI; poll run to SUCCESS; PUT /pulls/<n>/merge."
+  "nextAction": "Commit M4 (10 changed/new source files; EXCLUDE ci.yml and 建制報告) on feat/r8-batch-development; single push; open PR #5 -> CI run to GREEN -> merge main. Then M5 Adaptive UI (tablet side-by-side darkroom) + final MISSION-format construction report + versioned APK.",
+  "nextExactAction": "git add the 7 modified + 4 new code/test files (NO .github/workflows/ci.yml, NO SPEKTRASHOT_R8_建制報告.md, NO token literals); commit; single push HEAD:refs/heads/feat/r8-batch-development; POST /pulls (base=main, head=feat/r8-batch-development); poll CI run to SUCCESS; PUT /pulls/<n>/merge."
 }

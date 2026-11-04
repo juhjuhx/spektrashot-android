@@ -2,6 +2,7 @@ package com.spektrashoot.app.camera
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -18,6 +19,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.spektrashoot.app.library.CaptureAssetPolicy
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -83,6 +85,16 @@ class CameraManager(private val context: Context) {
     var qualityDecision: CaptureQualityDecision? = null
         private set
 
+    /**
+     * M4：最近一次 RAW 能力探測的診斷字串（供 UI / 裝置報告顯示 DEVICE_PENDING）。
+     * UNPROBED / RAW_OK(...) / RAW_SENSOR_NOT_DECLARED / PROBE_ERROR: ...
+     */
+    @Volatile
+    var rawCapabilityDiagnostic: String = "UNPROBED"
+        private set
+
+    private var rawProbedFacing: Int? = null
+
     private var lastLifecycleOwner: LifecycleOwner? = null
 
     /**
@@ -137,6 +149,37 @@ class CameraManager(private val context: Context) {
         val owner = lastLifecycleOwner
         if (owner != null) {
             bindPreviewAndCapture(owner)
+        }
+    }
+
+    /** M4：該鏡頭在 UI 上可出示的品質模式（無 RAW 能力就不會出現 RAW）。 */
+    fun availableQualityModes(): List<QualityMode> = qualityPolicy.availableModes(activeLens)
+
+    /** M4：循環切換品質模式，回傳切換後的模式。真實呼叫 applyQualityMode → 重新 bind。 */
+    fun cycleQualityMode(): QualityMode {
+        val modes = availableQualityModes()
+        val idx = modes.indexOf(qualityMode).coerceAtLeast(0)
+        val next = modes[(idx + 1) % modes.size]
+        applyQualityMode(next)
+        return next
+    }
+
+    /**
+     * M4：探測指定朝向鏡頭的 RAW_SENSOR 能力。純讀 CameraCharacteristics、
+     * 不開相機，必須在背景執行緒呼叫。以 rawProbedFacing 避免重複探測。
+     */
+    private fun probeRawCapabilities() {
+        val facing = currentLensFacing
+        if (rawProbedFacing == facing) return
+        val caps = RawCaptureCapabilities.probe(context, facing)
+        rawProbedFacing = facing
+        rawCapabilityDiagnostic = caps.diagnostic
+        mainHandler.post {
+            logState(
+                currentState,
+                message = "RAW 能力：${caps.diagnostic}" +
+                    if (!caps.supportsRawSensor) "（RAW 模式將誠實退回 JPEG / DEVICE_PENDING）" else ""
+            )
         }
     }
 
@@ -211,6 +254,8 @@ class CameraManager(private val context: Context) {
         if (catalog == null) {
             executor.execute { scanCapabilities() }
         }
+        // M4：同時探測 RAW 能力（純讀 characteristics，不開相機，不干擾預覽）。
+        executor.execute { probeRawCapabilities() }
 
         val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
         cameraProviderFuture.addListener({
@@ -340,6 +385,8 @@ class CameraManager(private val context: Context) {
         pendingLensSelection = null
         frameReceivedEmitted = false
         bindPreviewAndCapture(lifecycleOwner)
+        // 不同朝向的 RAW 能力不同，重新探測一次。
+        executor.execute { probeRawCapabilities() }
     }
 
     fun cycleFlashMode(): Int {
@@ -423,6 +470,13 @@ class CameraManager(private val context: Context) {
 
         logState(CameraState.CAPTURE_STARTED, message = "快門觸發")
 
+        // M4-C：品質決策要求真 DNG 時，絕不呼叫 CameraX takePicture（那只會
+        // 產 JPEG）。改走 Camera2 + DngCreator 的 RAW_SENSOR 路徑。
+        if (qualityDecision?.requiresDngPath == true) {
+            captureRawDng(onSuccess, onError)
+            return
+        }
+
         val targetDir = File(context.cacheDir, "camera_captures")
         targetDir.mkdirs()
         val outputFile = File(targetDir, "spektra_raw_${System.currentTimeMillis()}.jpg")
@@ -455,6 +509,129 @@ class CameraManager(private val context: Context) {
                 }
             }
         )
+    }
+
+    /**
+     * M4-C：真正的 RAW_SENSOR → DNG 擷取路徑。
+     *
+     * 只有當 [CaptureQualityDecision.requiresDngPath] 為 true（使用者選了 RAW
+     * 且目前鏡頭宣告 RAW 能力）時才會被 [takePhoto] 呼叫。
+     *
+     * 誠實不變式（R8.4）：
+     *  - 能力閘門：再次讀 CameraCharacteristics，無 RAW_SENSOR 就直接失敗並
+     *    標 DEVICE_PENDING，絕不把 JPEG 改副檔名冒充 DNG。
+     *  - CameraX 與 Camera2 不能同時佔用同一顆相機 → 先在主執行緒 unbindAll，
+     *    等完成後才在背景開 DngCaptureSession。
+     *  - DNG 直接寫入 persistentDir（getExternalFilesDir(PICTURES)），不進 cacheDir，
+     *    避免系統清 cache 後整卷消失（M4-A 的 P0 資料遺失）。
+     *  - 無論成功失敗，一律在主執行緒重新 bindPreviewAndCapture 還原預覽，
+     *    滿足「不因 RAW 造成預覽黑畫面」的硬性要求。
+     *  - RawInputModule.probe 在此作為診斷（標記 pipeline stage），不是硬閘門：
+     *    DngCaptureSession 已驗證 image.format == RAW_SENSOR 才寫檔；
+     *    解析器的裝置端邊界不應讓快門失效。真正的「消費端邊界」在
+     *    BatchDevelopmentCoordinator（避免把 DNG 當線性 RAW 送進 SpektraLab）。
+     */
+    fun captureRawDng(onSuccess: (File) -> Unit, onError: (String) -> Unit) {
+        val owner = lastLifecycleOwner
+        val facing = currentLensFacing
+        val preferredId = activeLens?.cameraId
+
+        executor.execute {
+            // ── 1. 能力閘門（權威，純讀 characteristics）──
+            val caps = RawCaptureCapabilities.probe(context, facing)
+            if (!caps.supportsRawSensor) {
+                val msg = "RAW_SENSOR_UNSUPPORTED: ${caps.diagnostic} / DEVICE_PENDING"
+                Log.w(TAG, msg)
+                mainHandler.post {
+                    logState(CameraState.ERROR, errorCode = "RAW_CAPABILITY_UNSUPPORTED", message = msg)
+                    onError(msg)
+                }
+                return@execute
+            }
+
+            // ── 2. 主執行緒 unbind CameraX，並等待完成（避免與 Camera2 搶相機）──
+            val unbindLatch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    cameraProvider?.unbindAll()
+                } catch (e: Exception) {
+                    Log.w(TAG, "RAW: unbindAll failed: ${e.message}")
+                } finally {
+                    unbindLatch.countDown()
+                }
+            }
+            if (!unbindLatch.await(3, TimeUnit.SECONDS)) {
+                Log.w(TAG, "RAW: unbindAll timed out; aborting to avoid camera conflict")
+                mainHandler.post {
+                    if (owner != null) bindPreviewAndCapture(owner)
+                    onError("RAW_UNBIND_TIMEOUT / DEVICE_PENDING")
+                }
+                return@execute
+            }
+
+            // ── 3. DNG 直接落在持久化目錄（不是 cacheDir）──
+            val picturesRoot = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                ?: context.filesDir
+            val outDir = CaptureAssetPolicy.persistentDir(picturesRoot)
+            outDir.mkdirs()
+            val outFile = File(outDir, "frame_${System.currentTimeMillis()}_orig.dng")
+
+            // ── 4. 背景執行真正的 Camera2 + DngCreator 擷取（阻塞，最長 15s）──
+            val outcome = try {
+                DngCaptureSession(context).capture(outFile, facing, preferredId)
+            } catch (e: Throwable) {
+                DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")
+            }
+
+            // ── 5. 誠實驗證 + pipeline stage 診斷 ──
+            var deliverFile: File? = null
+            var errorMessage: String? = null
+            when (outcome) {
+                is DngCaptureOutcome.Success -> {
+                    val probe = RawInputModule.probe(outcome.file)
+                    val stage = RawInputModule.describePipelineStage(probe)
+                    if (probe is RawInputModule.ProbeResult.ValidDng) {
+                        Log.i(
+                            TAG,
+                            "RAW DNG 通過邊界檢查: ${outcome.width}x${outcome.height} " +
+                                "bitDepth=${probe.bitDepth} stage=$stage bytes=${outcome.bytes}"
+                        )
+                    } else {
+                        // DngCaptureSession 已保證 RAW_SENSOR 來源；此處僅記錄差異，
+                        // 不因解析器對 DNG IFD 的裝置端差異而讓快門失效。
+                        Log.w(TAG, "RAW DNG 邊界檢查未達 ValidDng: $probe / stage=$stage（仍交付 RAW_SENSOR 產物）")
+                    }
+                    deliverFile = outcome.file
+                }
+                is DngCaptureOutcome.Failure -> {
+                    errorMessage = "RAW_CAPTURE_FAILED: ${outcome.reason} / DEVICE_PENDING"
+                    outFile.delete()
+                }
+            }
+
+            // ── 6. 一律還原預覽，然後回報結果（callback 在主執行緒）──
+            mainHandler.post {
+                if (owner != null) {
+                    try {
+                        bindPreviewAndCapture(owner)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "RAW: preview rebind failed: ${e.message}")
+                    }
+                }
+                if (deliverFile != null) {
+                    logState(
+                        CameraState.CAPTURE_SUCCEEDED,
+                        cameraId = preferredId,
+                        message = "RAW_SENSOR → DNG 成功: ${deliverFile.name} (${deliverFile.length()} bytes, " +
+                            "線性 RAW ISP 為 DEVICE_PENDING)"
+                    )
+                    onSuccess(deliverFile)
+                } else {
+                    logState(CameraState.ERROR, errorCode = "RAW_CAPTURE_FAILED", message = errorMessage)
+                    onError(errorMessage ?: "RAW_CAPTURE_FAILED / DEVICE_PENDING")
+                }
+            }
+        }
     }
 
     fun release() {

@@ -6,7 +6,7 @@
 
 **Architecture:** Keep the R8 layering; add high-cohesion, low-coupling modules at real seams. Platform-neutral models (no `Context`, no Android classes) stay JVM-testable; Android collection stays in adapters. Single source of truth, one-way flow, no second native engine.
 
-**Tech Stack:** Kotlin 2.3.0, Compose M3, CameraX 1.4.0 + Camera2, Room 2.8.5/KAPT, WorkManager 2.10.1, org.json (platform + `testImplementation("org.json:json:20240303")`), JUnit4.
+**Tech Stack:** Kotlin 2.3.0, Compose M3, CameraX **1.6.2** (R9-20, was 1.4.0) + Camera2, Room 2.8.5/KAPT, WorkManager 2.10.1, org.json (platform + `testImplementation("org.json:json:20240303")`), JUnit4.
 
 ---
 
@@ -19,8 +19,8 @@
 | **R9-10** | **Typed `DeviceCapabilityReport` + advertised-vs-observed + secret mask + schema test** | R9-01 | Coordinator | JVM test RED→GREEN |
 | **R9-11** | **Wire report into `DeviceDiagnostics.collect()` + Copy-to-clipboard action** | R9-10 | Coordinator | App path builds; Copy + Share both work |
 | R9-70 | Focused check → commit → push → PR → CI green | R9-11 | Coordinator | CI SUCCESS, PR merged |
-| R9-12 | Instrumented/emulator E2E scaffold (create roll → capture → persist → develop → contact sheet) | R9-02 | Android Test | androidTest compiles (`RUN_PENDING` w/o device) |
-| R9-20 | CameraX >=1.6 stable eval on isolated branch + real lens routing | R9-02 | Camera | CI + lens metadata, fallback kept |
+| R9-12 | Instrumented/emulator E2E scaffold + NEW-roll exposure fix | R9-02 | Android Test | ✅ DONE: androidTest compiles, 85 JVM tests, `RUN_PENDING` w/o device |
+| R9-20 | CameraX >=1.6 stable eval on isolated branch + real lens routing | R9-02 | Camera | ✅ DONE: 1.6.2 on `feat/r9-camerax-162`, PR #9 CI GREEN, merged `01106bc43` |
 | R9-30 | Opt-in perf trace + bounded thumbnail/batch memory | R9-02 | Native/UI | trace JSON, no fabricated % |
 | R9-40 | Feature-state modularity + responsive UI | R9-10 + R9-20 | UI | user journey preserved |
 | R9-50 | GrainScale / recipe I/O / local edits / portable ports | R9 core | by scope | working slice / ADR |
@@ -69,3 +69,52 @@
 **Global Constraints:** Preserve the 135/120 roll user path. Never claim JPEG is RAW or FAST output is SPECTRAL_FULL. No fabricated performance numbers. `DEVICE_PENDING` without X200 Pro. `ci.yml` is NOT pushed (gho_ token lacks `workflow` scope; already raised once). Local-only R8 files (`.github/workflows/ci.yml` mod, `SPEKTRASHOT_R8_建制報告.md`) are preserved and never staged.
 
 **Self-Review:** Spec coverage — R9-10/11 items map to Task 1 Steps 1–6; R9-00/01/70 map to bootstrap/delivery rows. No placeholders: all 5 tests named with expected assertions; exact paths and commands given. Type consistency: `DeviceCapabilityReport.validate()` / `sanitizeSecret()` / `SCHEMA_VERSION` used identically in test and impl below.
+
+---
+
+## Checkpoint 2026-11-04 23:30 (+08:00) — first two slices delivered
+
+| Slice | Branch | PR | CI | main |
+| --- | --- | --- | --- | --- |
+| R9-10/11 DeviceCapabilityReport + Copy JSON | `feat/r9-device-diagnostics` | #8 | `41849618192` success (12/12) + main push `41850821118` success | `0f000cb8` |
+| R9-20 CameraX 1.6.2 + stable RAW capability API | `feat/r9-camerax-162` | #9 | `41856960685` success (12/12) + main push `41858353281` (watching) | `01106bc43` |
+
+- JVM tests: 74 (R8) → 80 (R9-10) → **81** (R9-20), 0 failures / Lint 0.
+- `main tree 121db3de66c88bd0e3087e5cb49ea676d1915faa == PR #9 head tree` (authoritative).
+- R9-20 clean APK `dist/SpektraShot-R9-CameraX162-debug.apk` 84,215,793 bytes, SHA `819e6fef…`.
+- **Lesson:** incremental `assembleDebug` after a dependency bump produced a bogus
+  108,312,303-byte APK (~24 MB stale dex padding). Always `:app:clean :app:assembleDebug`
+  before reporting a versioned SHA. Same class of trap as the CRLF false-diff and
+  the Runner-vs-local SHA distinction.
+- **Lesson:** `curl -o file` empty ≠ request failed (PR creation returned 201 but no
+  file); always confirm via the list endpoint before retrying (M4/R9 shared).
+- **DEFERRED:** 1.7.0-rc01 physical-camera `CameraSelector` (RC only).
+- **DEVICE_PENDING:** X200 Pro preview/JPEG shutter/lens-switch/RAW DNG rebind under
+  CameraPipe. No emulator here → `androidTest` still empty; R9-12 remains RUN_PENDING.
+
+**Next exact action:** after the main push CI confirm, start R9-12 (instrumented E2E
+scaffold with `androidTest` deps already present) OR R9-30 (opt-in perf trace with
+bounded thumbnail memory), whichever is dependency-ready first. Do not re-audit R8.
+
+---
+
+## Checkpoint 2026-11-05 00:04 (+08:00) — R9-12
+
+- **Real bug fixed (TDD RED→GREEN):** `createRoll()` persists `NEW` but
+  `canExpose()` accepted only `LOADED`/`EXPOSING`, and no UI calls
+  `loadRoll()`/`startExposing()` → every new roll silently rejected capture.
+  DAO's `incrementExposedCount` already had `WHEN status='NEW' THEN 'EXPOSING'`,
+  proving design intent. Fixed `FilmRollEntity.kt:272`; 4 regression tests.
+- **Instrumented E2E scaffold:** `FilmRollJourneyInstrumentedTest.kt` covers
+  create → captureWithoutDevelopment → persist-outside-cacheDir → atomic
+  `commitDevelopedFrame` → Contact Sheet record, on an in-memory Room DB.
+  `:app:compileDebugAndroidTestKotlin` BUILD SUCCESSFUL. **RUN_PENDING** —
+  no emulator/X200 Pro here; run `connectedDebugAndroidTest` on a device.
+- 85 JVM tests / 0 failures / Lint 0 / clean native-CMake assemble.
+- Versioned APK `dist/SpektraShot-R9-E2E-Scaffold-debug.apk`, SHA
+  `8c573564e264fc0ae62c5391ef286f710a631f74809a63787e63ee1f95dbf85f`.
+- **Lesson:** `:app:clean` combined with test/lint/assemble in ONE Gradle
+  invocation deadlocks (`Unable to make progress running work`). Run clean
+  separately.
+- Next: PR #10 → CI → merge; then R9-30 (opt-in perf trace) or R9-40
+  (feature-state modularity). See `docs/R9_12_E2E_SCAFFOLD.md`.

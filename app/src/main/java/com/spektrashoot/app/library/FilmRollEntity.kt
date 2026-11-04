@@ -269,8 +269,17 @@ object FilmRollStatus {
     fun isComplete(status: String): Boolean =
         status == DEVELOPED || status == ARCHIVED
 
+    /**
+     * 可拍攝狀態：NEW / LOADED / EXPOSING。
+     *
+     * R9-12 修正：createRoll() 建立的是 NEW，而目前沒有任何 UI 呼叫
+     * loadRoll()/startExposing() 把卷推到 LOADED。DAO 的
+     * `incrementExposedCount` 本來就寫了 `WHEN status='NEW' THEN 'EXPOSING'`，
+     * 可見 NEW 直接曝光是原本設計意圖；過去這裡只允許 LOADED/EXPOSING，
+     * 導致「建立新卷 → 拍攝 → 加入 Frame」整條路徑靜默回傳 null。
+     */
     fun canExpose(status: String): Boolean =
-        status == LOADED || status == EXPOSING
+        status == NEW || status == LOADED || status == EXPOSING
 
     fun canDevelop(status: String): Boolean =
         status == FULL || status == FINISHED_EARLY || status == AWAITING_DEVELOPMENT

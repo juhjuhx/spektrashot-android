@@ -963,7 +963,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /** 手動為指定卷啟動批次顯影（收卷後可再選配方重跑）。 */
     fun startBatchDevelopment(rollId: String, recipe: FilmRecipe) {
         rollScope.launch {
-            val started = batchDevCoordinator.enqueue(rollId, recipe)
+            // enqueue() 內部對 ListenableFuture 呼叫 .get()（WorkManager API 無
+            // 對應 suspend），rollScope 是 Dispatchers.Main.immediate → 必須搬到
+            // IO，否則在某些裝置上會造成主執行緒短暫阻塞 / ANR。
+            val started = withContext(Dispatchers.IO) {
+                batchDevCoordinator.enqueue(rollId, recipe)
+            }
             if (started) {
                 batchProgress.value = null
                 observeBatchProgress(rollId)
@@ -981,6 +986,19 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     openRoll(rollId)
                 }
             }
+        }
+    }
+
+    /**
+     * M2：進入 Roll Detail 時，若該卷已有進行中的顯影 work（例如 App 被系統
+     * 回收後重建 ViewModel），重新掛上進度觀察。冪等：僅在 work 尚未結束時啟動。
+     */
+    fun observeBatchProgressIfRunning(rollId: String) {
+        rollScope.launch {
+            val active = withContext(Dispatchers.IO) {
+                batchDevCoordinator.hasActiveWork(rollId)
+            }
+            if (active) observeBatchProgress(rollId)
         }
     }
 

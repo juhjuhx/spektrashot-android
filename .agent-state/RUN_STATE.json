@@ -1,8 +1,8 @@
 {
   "mission": "SPEKTRASHOT_R8_BATCH_RECOVERY",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-04T15:33:00+08:00",
-  "currentHeadSha": "fa9e6ec5261d",
+  "updatedAt": "2026-11-04T17:03:00+08:00",
+  "currentHeadSha": "9616b0fc5e90b895adc9aeded4eaba70df061278",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
     "visibility": "PRIVATE",
@@ -13,7 +13,7 @@
     "r7CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41556719918",
     "r7CiStatus": "SUCCESS"
   },
-  "milestone": "R8.0 / M0 CI RECOVERY",
+  "milestone": "R8.0/M0 CI GREEN + M1 BATCH DEV HARDENING + M2 FILM ROLL UI — LOCAL VERIFIED",
   "verification": {
     "gradleAssembleDebug": "PASS_LOCAL",
     "gradleBlockedReason": "RESOLVED: runtime policy changed to danger-full-access; git and ./gradlew now run locally. Previously CreatePipe error=5.",
@@ -25,15 +25,18 @@
     "nativeNdkBuild": "BLOCKED",
     "deviceTest": "DEVICE_PENDING",
     "deviceTestReason": "No physical X200 Pro attached on this machine",
-    "localJvmTests": "PASS (15 tests, 0 failures, EXIT=0) :app:testDebugUnitTest",
-    "localLint": "PASS (0 errors, 83 warnings) :app:lintDebug",
+    "localJvmTests": "PASS (25 tests, 0 failures, 0 errors) :app:testDebugUnitTest",
+    "localLint": "PASS (0 errors) :app:lintDebug",
     "localNativeNdkBuild": "PASS (CMake/ninja arm64-v8a, NDK 29.0.14206865)",
-    "localAssembleDebug": "PASS (BUILD SUCCESSFUL 3m 2s)",
-    "localApkSha256": "c55cfa936113151624e6672746c68849ea12f34d864471dcac7868194aa5b6f0",
-    "localApkSizeBytes": 76911357,
+    "localAssembleDebug": "PASS (BUILD SUCCESSFUL 1m48s, combined test+lint+assemble incl. Native CMake arm64-v8a)",
+    "localApkSha256": "ca88cacdeb999d1ea8ef6809c2ec5c70d6d721c9b097595f65545888d22ce0a9",
+    "localApkSizeBytes": 77548607,
     "kaptRootCause": "Room 2.6.1 bundles kotlinx-metadata-jvm supporting @Metadata <=2.0.0; Kotlin 2.3.0 emits 2.3.0 -> IllegalArgumentException in PojoProcessor. Fixed by upgrading room 2.6.1 -> 2.8.5 (KAPT retained).",
     "compileErrorsFixed": "39 compileDebugKotlin errors + 3 lint errors fixed (ListenableWorker.Result, devOutputDir scope, WorkManager API, Camera2CameraInfo opt-in, Room DAO frameCount column, etc.)",
-    "apkNote": "Local assembleDebug APK is a verification artifact, NOT the R7 delivery APK and NOT the GitHub Runner APK (different SHA by design)."
+    "apkNote": "Local assembleDebug APK is a verification artifact, NOT the R7 delivery APK and NOT the GitHub Runner APK (different SHA by design).",
+    "m1m2VerificationCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon",
+    "m1m2VerificationResult": "BUILD SUCCESSFUL in 1m 48s, GRADLE_EXIT=0",
+    "newJvmTests": "DevelopmentStatusPolicyTest (10 truth-table tests) added; total 25 tests"
   },
   "review": {
     "document": "docs/R8_REVIEW_FINDINGS.md",
@@ -83,9 +86,15 @@
         "ContactSheetEntity and ContactSheetConfig",
         "ContactSheetCompositor: grid, header, missing-frame slots, frame numbers, two-pass thumbnail decode",
         "ContactSheetRepository: exportContactSheet with frame alignment and content:// materialization",
-        "BatchDevelopmentCoordinator: WorkManager unique work (ExistingWorkPolicy.KEEP), per-frame RenderCoordinator.renderExportAwait native spectral render, PARTIALLY_DEVELOPED roll status, temp-file never-overwrite-original, FAST-fallback detection"
+        "BatchDevelopmentCoordinator: WorkManager unique work (ExistingWorkPolicy.KEEP), per-frame RenderCoordinator.renderExportAwait native spectral render, PARTIALLY_DEVELOPED roll status, temp-file never-overwrite-original, FAST-fallback detection",
+        "M1-A fixed: developFrame() ALWAYS materializes finalOut (tempOut.renameTo when no OutputComposition) — default STOCK recipe no longer produces zero developed frames",
+        "M1-B fixed: commitDevelopedFrame() uses androidx.room.withTransaction (Room 2.8.5) for atomic photo+frame status/URI commit; frames preloaded once (no O(n^2) re-query)",
+        "M1-C fixed: DevelopmentStatusPolicy.frameRenderStatus/rollStatus/finalWorkState + FRAME_DEVELOPED_FAST + fastFallback surfaced in BatchProgressState and DevelopmentActionBar UI",
+        "M1-D fixed: RenderCoordinator.shutdown() + try/finally in worker (executor no longer leaked per roll)",
+        "M2: DevelopmentActionBar wired into RollDetailScreen (收卷 → 整卷顯影 → progress/cancel → FAST/partial quality note) — batch pipeline now reachable by user",
+        "ViewModel.enqueue moved to Dispatchers.IO; observeBatchProgressIfRunning() re-attaches progress Flow after process death"
       ],
-      "notDone": "Pushing fixes to feat/r8-batch-development; then watch one fresh CI run for GREEN. Batch Dev output/Room Transaction/FAST-fallback follow M0."
+      "notDone": "Push M1/M2 to feature branch, watch new CI run to GREEN, merge to main. Then Multi-Lens UI / RAW wiring / Adaptive UI."
     },
     "R8.3": {
       "status": "CODE_DONE",
@@ -127,7 +136,8 @@
     "R8-F14 P2 DeviceBenchmark uses gson, which is not a dependency",
     "Grain Scale has no native mapping; the UI control is intentionally not exposed",
     "GitHub Actions runner may lack NDK 29.0.14206865 / CMake 3.22.1 preinstalled (local build HAS NDK 29); watch the Native CMake step on the fresh CI run",
-    "ci.yml still lacks --stacktrace/--info on most steps because the gho_ token has no workflow scope; per m04023, ask user to edit via GitHub web UI (ONE re-auth request)"
+    "ci.yml still lacks --stacktrace/--info on most steps because the gho_ token has no workflow scope; per m04023, ask user to edit via GitHub web UI (ONE re-auth request)",
+    "M1 verified locally only (real Gradle). CI runner must confirm; PR #2 is CLOSED/merged so a fresh PR or direct main push is needed for CI."
   ],
   "githubAccess": {
     "mechanism": "git CLI over HTTPS with x-access-token (danger-full-access enabled); token lacks workflow scope so .github/workflows/ci.yml must NOT be pushed via this token",
@@ -138,10 +148,14 @@
       "bash scripts/ghx.sh status",
       "bash scripts/ghx.sh push"
     ],
-    "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41780639291",
-    "ciStatus": "FAILED (kaptDebugKotlin, pre-fix). Awaiting new run after push.",
-    "workflowScope": "MISSING (gho_ token scopes: gist, read:org, repo; no workflow). Per m04023: ONE official re-auth request to be raised; ci.yml --info edit should be done by user via GitHub web UI."
+    "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41793417114",
+    "ciStatus": "SUCCESS (41793417114 feature, 41794899104 main). M1/M2 not yet pushed.",
+    "workflowScope": "MISSING (gho_ token scopes: gist, read:org, repo; no workflow). Per m04023: ONE official re-auth request to be raised; ci.yml --info edit should be done by user via GitHub web UI.",
+    "runnerApkSha256": "fb58d375d0b4c81f964c586e0cbcfb830c70361b79a3db4e6df811178b348607",
+    "runnerApkArtifact": "spektrashot-debug-apk (28,179,869 bytes zipped), run 41793417114",
+    "pr": "PR #2 merged into main (merge commit 81f3a72e). Feature branch still exists at 9616b0f for M1/M2 follow-up.",
+    "mainState": "main HEAD = 81f3a72e2e1a9cb2546b4c79664dcb7375bbe013 (merge commit of PR #2). main CI run 41794899104 SUCCESS — main is authoritative-buildable again. feat/r8-batch-development HEAD = 9616b0fc5e (pre-M1/M2)."
   },
-  "nextAction": "ONE commit + ONE push of 10 code files (+ RUN_STATE/HANDOFF/report docs) to feat/r8-batch-development, EXCLUDING .github/workflows/ci.yml (no workflow scope). Then watch the single new CI run on PR #2 -> confirm GREEN (JVM Tests + Lint + Native CMake + Assemble + SHA). Fix any FIRST real CI-only error. Then M1 Batch Development hardening.",
-  "nextExactAction": "git commit -m \"fix(r8): Room 2.8.5 KAPT recovery + 39 compile + 3 lint fixes\" && git push origin HEAD:feat/r8-batch-development (exclude ci.yml); then GET new run id."
+  "nextAction": "Push M1/M2 code (non-workflow files) to feat/r8-batch-development, watch new CI, merge to main when GREEN; then Multi-Lens UI, RAW/DNG, Adaptive UI.",
+  "nextExactAction": "git add (no-filters for 3 CRLF files) + commit + single push to feat/r8-batch-development; gh api runs?branch=feat/r8-batch-development; confirm SUCCESS."
 }

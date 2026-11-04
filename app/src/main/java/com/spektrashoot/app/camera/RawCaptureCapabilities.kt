@@ -43,6 +43,16 @@ class RawCaptureCapabilities private constructor(
     val largestRawSize: Size?
         get() = rawSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
 
+    /** 產生僅變更 diagnostic 的副本（本類別非 data class，使用 private constructor）。 */
+    fun copy(diagnostic: String = this.diagnostic): RawCaptureCapabilities = RawCaptureCapabilities(
+        supportsRawSensor = supportsRawSensor,
+        rawSizes = rawSizes,
+        supportsRawPlusJpeg = supportsRawPlusJpeg,
+        sensorOrientation = sensorOrientation,
+        physicalCameraId = physicalCameraId,
+        diagnostic = diagnostic
+    )
+
     companion object {
         private const val TAG = "SpektraRawCaps"
 

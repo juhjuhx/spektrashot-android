@@ -2,7 +2,6 @@ package com.spektrashoot.app.library
 
 import android.content.Context
 import com.spektrashoot.app.model.FilmRecipe
-import com.spektrashoot.app.model.FilmRollPreset
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -81,7 +80,7 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
     }
 
     suspend fun updateRollCover(rollId: String, uri: String, frameCount: Int) {
-        dao.updateRollStats(rollId, frameCount, uri)
+        dao.updateRollCover(rollId, uri)
     }
 
     /** 設定卷的狀態（狀態機轉換）。 */
@@ -129,7 +128,8 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         frameCount: Int,
         coverImageUri: String?
     ) {
-        dao.updateRollStats(rollId, frameCount, coverImageUri)
+        // 相容舊呼叫：frameCount 由 reserveNextFrame 原子維護，這裡只更新封面。
+        dao.updateRollCover(rollId, coverImageUri)
     }
 
     // ---- Capacity enforcement ----

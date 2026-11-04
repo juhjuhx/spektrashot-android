@@ -549,7 +549,7 @@ class RenderCoordinator(private val context: Context) {
 
     fun cacheStats(): String {
         val size = synchronized(this) { sourceCache.size }
-        return "source_cache=$size/$MAX_SOURCE_CACHE, " +
+        return "source_cache=$size/$MAX_SOURCE_CACHE_ENTRIES, " +
             "session_open=${stats.sessionOpenCount}, session_reuse=${stats.sessionReuseCount}, " +
             "full_render=${stats.fullRenderCount}, reprint=${stats.reprintCount}, " +
             "last_render_ms=${stats.lastRenderMs}, last_route=${stats.lastRoute}"

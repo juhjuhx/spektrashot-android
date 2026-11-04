@@ -46,8 +46,13 @@ interface FilmRollDao {
     @Query("UPDATE film_rolls SET status = 'ARCHIVED' WHERE rollId = :rollId")
     suspend fun closeRoll(rollId: String)
 
-    @Query("UPDATE film_rolls SET frameCount = :count, coverImageUri = :uri WHERE rollId = :rollId")
-    suspend fun updateRollStats(rollId: String, count: Int, uri: String?)
+    /**
+     * 設定封面圖。frameCount 由 [incrementExposedCount] / reserveNextFrame 原子維護，
+     * 舊的 frameCount 欄位已不存在（Entity 使用 exposedCount / remainingCount），
+     * 因此這裡不再寫入任何計數欄位，避免 Room 驗證 SQL 時找不到欄位。
+     */
+    @Query("UPDATE film_rolls SET coverImageUri = :uri WHERE rollId = :rollId")
+    suspend fun updateRollCover(rollId: String, uri: String?)
 
     /** 設定卷的狀態（狀態機轉換）。 */
     @Query("UPDATE film_rolls SET status = :status WHERE rollId = :rollId")

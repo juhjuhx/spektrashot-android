@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.spektrashoot.app.library.FilmRollEntity
+import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.PhotoEntity
 import java.io.File
 import java.text.SimpleDateFormat
@@ -188,8 +189,8 @@ private fun RollCard(roll: FilmRollEntity, onClick: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${roll.frameCount} 格 · ${formatDate(roll.createdAt)}" +
-                        if (roll.status == "closed") " · 已封卷" else "",
+                    text = "${roll.exposedCount}/${roll.capacity} 格 · ${formatDate(roll.createdAt)}" +
+                        if (roll.status == FilmRollStatus.ARCHIVED) " · 已封卷" else "",
                     color = Color(0xFF6E6E6E),
                     style = MaterialTheme.typography.labelSmall
                 )

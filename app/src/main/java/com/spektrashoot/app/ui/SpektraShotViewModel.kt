@@ -1,6 +1,7 @@
 package com.spektrashoot.app.ui
 
 import android.app.Application
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -907,8 +908,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // R8 Film Roll Lifecycle (Single Shot / Film Roll Mode)
     // -----------------------------------------------------------------------
 
-    /** 切換拍攝模式。切換時重新整理卷列表與幀資訊。 */
-    fun setCaptureMode(mode: CaptureMode) {
+    /**
+     * 切換拍攝模式。切換時重新整理卷列表與幀資訊。
+     *
+     * 命名說明：`captureMode` 委託給 `mutableStateOf`，Kotlin 會自動產生
+     * JVM setter `setCaptureMode(CaptureMode)`；若此函式也叫 setCaptureMode 會造成
+     * platform declaration clash，故改名為 switchCaptureMode 並保留額外刷新邏輯。
+     * UI 切換模式請呼叫本函式（不要直接指派 captureMode）。
+     */
+    fun switchCaptureMode(mode: CaptureMode) {
         captureMode = mode
         refreshRolls()
         if (mode == CaptureMode.SingleShot) {

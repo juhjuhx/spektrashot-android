@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.os.Environment
 import android.util.Log
 import androidx.work.*
+import androidx.work.ListenableWorker
 import com.spektrashoot.app.finish.OutputComposition
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmRecipe
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.*
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 /**
  * R8.2 Batch Development Pipeline (m01425 §4).
@@ -36,6 +38,15 @@ import java.util.UUID
  *  - Original JPEG is NEVER overwritten; output goes to a per-frame unique path.
  *  - Roll status: all success → DEVELOPED, partial → PARTIALLY_DEVELOPED, all fail → ERROR.
  */
+/** Persistent output directory for developed frames (NOT cacheDir — survives cache trim). */
+private fun developmentOutputDir(context: Context): File {
+    val root = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        ?: context.cacheDir
+    val dir = File(root, BatchDevelopmentCoordinator.DEV_OUTPUT_SUBDIR)
+    if (!dir.exists()) dir.mkdirs()
+    return dir
+}
+
 class BatchDevelopmentCoordinator(private val context: Context) {
 
     companion object {
@@ -45,15 +56,6 @@ class BatchDevelopmentCoordinator(private val context: Context) {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    /** Persistent output directory for developed frames (NOT cacheDir — survives cache trim). */
-    private fun devOutputDir(): File {
-        val root = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-            ?: context.cacheDir
-        val dir = File(root, DEV_OUTPUT_SUBDIR)
-        if (!dir.exists()) dir.mkdirs()
-        return dir
-    }
 
     /**
      * Enqueue (or keep) batch development for the given roll.
@@ -66,7 +68,7 @@ class BatchDevelopmentCoordinator(private val context: Context) {
         val workName = WORK_TAG_PREFIX + rollId
         val existing = WorkManager.getInstance(context)
             .getWorkInfosForUniqueWork(workName).get()
-        if (existing.any { it.state.isTerminal.not() }) {
+        if (existing.any { it.state.isFinished.not() }) {
             Log.w(TAG, "enqueue: roll $rollId already has active work; skipping (KEEP)")
             return false
         }
@@ -79,7 +81,7 @@ class BatchDevelopmentCoordinator(private val context: Context) {
 
         val request = OneTimeWorkRequestBuilder<CoroutineWorkerCompat>()
             .setInputData(input)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10_000)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 10L, TimeUnit.SECONDS)
             .addTag(workName)
             .build()
 
@@ -105,7 +107,8 @@ class BatchDevelopmentCoordinator(private val context: Context) {
         val wm = WorkManager.getInstance(context)
         val workName = WORK_TAG_PREFIX + rollId
         while (true) {
-            val info = wm.getWorkInfo(workName).get()
+            val infos = wm.getWorkInfosForUniqueWork(workName).get()
+            val info = infos.firstOrNull()
             if (info != null) {
                 val state = BatchProgressState.fromWorkInfo(info, rollId)
                 emit(state)
@@ -133,9 +136,9 @@ class CoroutineWorkerCompat(
         const val PROGRESS_STATE    = "dev_state"
     }
 
-    override suspend fun doWork(): androidx.work.Result {
+    override suspend fun doWork(): ListenableWorker.Result {
         val rollId = inputData.getString("rollId")
-            ?: return androidx.work.Result.failure(
+            ?: return ListenableWorker.Result.failure(
                 Data.Builder().putString("error", "missing rollId").build()
             )
         val recipeId  = inputData.getString("recipeId") ?: ""
@@ -147,7 +150,7 @@ class CoroutineWorkerCompat(
         val recipeRepo = RecipeRepository(applicationContext)
 
         val roll = repo.getRoll(rollId)
-            ?: return androidx.work.Result.failure(
+            ?: return ListenableWorker.Result.failure(
                 Data.Builder().putString("error", "roll not found").build()
             )
 
@@ -177,7 +180,7 @@ class CoroutineWorkerCompat(
                 .putString(PROGRESS_STATE, "completed")
                 .build()
             setProgress(out)
-            return androidx.work.Result.success(out)
+            return ListenableWorker.Result.success(out)
         }
 
         // Transition roll to DEVELOPING
@@ -193,7 +196,7 @@ class CoroutineWorkerCompat(
             if (isStopped) {
                 Log.w(TAG, "doWork: isStopped=true, suspending at frame ${photo.frameNumber}; " +
                     "completed frames preserved, remaining frames recoverable on restart")
-                return androidx.work.Result.retry()
+                return ListenableWorker.Result.retry()
             }
 
             val sourcePath = photo.originalAssetUri
@@ -214,7 +217,7 @@ class CoroutineWorkerCompat(
 
             // Per-frame unique temp output path — never overwrite the original JPEG.
             val tempOut = File(
-                devOutputDir(),
+                developmentOutputDir(applicationContext),
                 "tmp_${rollId}_f${photo.frameNumber}_${UUID.randomUUID()}.jpg"
             )
 
@@ -274,7 +277,7 @@ class CoroutineWorkerCompat(
             // ── Output Composition (border / date / edge / crop) ──
             // Applied AFTER native spectral render, non-destructively on the result bitmap.
             val finalOut = File(
-                devOutputDir(),
+                developmentOutputDir(applicationContext),
                 "${rollId}_frame_${photo.frameNumber}.jpg"
             )
 
@@ -397,8 +400,8 @@ class CoroutineWorkerCompat(
             .build()
 
         return when (newStatus) {
-            FilmRollStatus.ERROR -> androidx.work.Result.failure(out)
-            else -> androidx.work.Result.success(out)
+            FilmRollStatus.ERROR -> ListenableWorker.Result.failure(out)
+            else -> ListenableWorker.Result.success(out)
         }
     }
 }
@@ -418,7 +421,7 @@ data class BatchProgressState(
     }
 
     val isTerminal: Boolean
-        get() = state in listOf(COMPLETED, FAILED, CANCELLED)
+        get() = state in listOf(BatchState.COMPLETED, BatchState.FAILED, BatchState.CANCELLED)
 
     val progressFraction: Float
         get() = if (totalFrames == 0) 0f else completedFrames.toFloat() / totalFrames

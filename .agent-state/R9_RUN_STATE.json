@@ -4,74 +4,80 @@
   "baselineMainSha": "92591c43aae5c97a8748517daf846c32be84213f",
   "baselineCiRun": "41839596031",
   "baselineApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
-  "branch": "feat/r9-camerax-162",
-  "previousBranch": "feat/r9-device-diagnostics",
-  "localHead": "025fe17e15616cedfd41d7a84f0d3f5c8a3231cb",
-  "remoteHead": "025fe17e15616cedfd41d7a84f0d3f5c8a3231cb",
-  "mainHead": "0f000cb817407d7de48052038d234475525829d9",
+  "branch": "feat/r9-instrumented-e2e",
+  "previousBranch": "feat/r9-camerax-162",
+  "localHead": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
+  "remoteHead": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
+  "mainHead": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
+  "mainHeadTree": "121db3de66c88bd0e3087e5cb49ea676d1915faa",
   "activeTask": "R9-70",
-  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11", "R9-20"],
+  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11", "R9-20", "R9-70(x2)", "R9-12"],
   "inProgressTasks": ["R9-70"],
   "wip": 1,
+  "checkpointAt": "2026-11-05T00:04:00+08:00",
   "changedFiles": [
-    "gradle/libs.versions.toml",
-    "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
-    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceCapabilityReport.kt",
-    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt",
-    "app/src/test/java/com/spektrashoot/app/DeviceCapabilityReportTest.kt",
-    "docs/R9_CAMERAX_162_EVAL.md",
+    "app/src/main/java/com/spektrashoot/app/library/FilmRollEntity.kt",
+    "app/src/test/java/com/spektrashoot/app/FilmRollStatusTest.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/FilmRollJourneyInstrumentedTest.kt",
+    "docs/R9_12_E2E_SCAFFOLD.md",
+    "docs/R9_IMPLEMENTATION_PLAN.md",
     ".agent-state/R9_RUN_STATE.json"
   ],
   "testEvidence": {
     "r8JvmTests": 74,
     "r9_10Tests": 80,
     "r9_20Tests": 81,
+    "r9_12Tests": 85,
     "failures": 0,
     "errors": 0,
     "lintErrors": 0,
+    "androidTestCompiles": "BUILD SUCCESSFUL :app:compileDebugAndroidTestKotlin (33 tasks)",
+    "androidTestRun": "RUN_PENDING / DEVICE_PENDING (no emulator/X200 Pro; connectedDebugAndroidTest not run)",
     "cleanBuild": "BUILD SUCCESSFUL 44 tasks incl native CMake arm64-v8a",
-    "redConfirmed": "Unresolved reference 'DeviceCapabilityReport' (R9-10 TDD step 2)",
+    "redConfirmed": "java.lang.AssertionError at FilmRollStatusTest.kt:20 (NEW roll not exposable)",
     "greenConfirmed": "BUILD SUCCESSFUL (focused + full suite)"
+  },
+  "r9_12Findings": {
+    "bug": "createRoll persists status NEW but FilmRollStatus.canExpose accepted only LOADED/EXPOSING; no UI calls loadRoll/startExposing → captureWithoutDevelopment returned null for every new roll. DAO incrementExposedCount already had WHEN status='NEW' THEN 'EXPOSING', proving design intent.",
+    "fix": "FilmRollEntity.kt:272 canExpose = NEW || LOADED || EXPOSING (+ KDoc). 4 JVM regression tests.",
+    "scaffold": "app/src/androidTest/.../FilmRollJourneyInstrumentedTest.kt — in-memory Room + app external files dir; create→capture→persist→atomic develop→contact sheet; compiles, NOT executed here."
   },
   "apk": {
     "r9_10_local": "7555c5737eca4437fc36a2459705546fde85ed6f71abd397842de6d42a0cc105",
     "r9_10_runner": "58c1892fc032c6cb04842e33048e85e6c6a970f11ef769d3180ad1ca9f7a5bc1",
-    "r9_20_clean_path": "dist/SpektraShot-R9-CameraX162-debug.apk",
     "r9_20_clean_sha256": "819e6fef798e3de4d3d9d4a95a66fbc503f0fe76b11270eb2140efbcd6d37ee7",
-    "r9_20_clean_size": 84215793,
-    "note": "Incremental assembleDebug produced a bogus 108,312,303-byte APK with ~24MB stale dex padding; always clean-build before reporting a versioned APK. Local/Runner/R8 SHAs all distinct by design."
+    "r9_12_clean_path": "dist/SpektraShot-R9-E2E-Scaffold-debug.apk",
+    "r9_12_clean_sha256": "8c573564e264fc0ae62c5391ef286f710a631f74809a63787e63ee1f95dbf85f",
+    "r9_12_clean_size": 84215793,
+    "note": "Same size as R9-20 (no main-APK code change beyond a status check + KDoc); SHA differs by build time/signer. Combining :app:clean with test/lint/assemble in one invocation deadlocks Gradle ('Unable to make progress running work') — run clean separately."
   },
   "ci": {
     "r9_10_pr": 8,
-    "r9_10_prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/8",
     "r9_10_prCiRun": "41849618192",
     "r9_10_prCiStatus": "completed success (12/12 steps)",
     "r9_10_mergeCommit": "0f000cb817407d7de48052038d234475525829d9",
     "r9_10_mainPushCiRun": "41850821118",
     "r9_10_mainPushCiStatus": "completed success",
-    "r9_20_ciStatus": "PENDING (branch not yet pushed)"
-  },
-  "r9_20Investigation": {
-    "from": "1.4.0",
-    "to": "1.6.2 stable (2026-03-25 line)",
-    "deferred": "1.7.0-rc01 physical-camera CameraSelector — RC only",
-    "apiMigration": "Reflection probe removed; stable ImageCapture.getImageCaptureCapabilities + OUTPUT_FORMAT_RAW_JPEG / OUTPUT_FORMAT_RAW used directly; status strings (not booleans) so QUERY_FAILED != UNSUPPORTED.",
-    "camera2Interop": "Camera2CameraInfo.from(info).cameraId verified present in 1.6.2 (javap); multi-lens addCameraSelector + fallback preserved.",
-    "apkSizeDelta": "+6.5 MB compressed / +6.8 MB dex (clean build), CameraPipe transitives. No speed claims.",
-    "deviceStatus": "DEVICE_PENDING (preview/capture/lens-switch/RAW rebind unverified on X200 Pro)",
-    "source": "https://developer.android.com/jetpack/androidx/releases/camera"
+    "r9_20_pr": 9,
+    "r9_20_prCiRun": "41856960685",
+    "r9_20_prCiStatus": "completed success (12/12 steps, job 126668084032)",
+    "r9_20_mergeCommit": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
+    "r9_20_mainPushCiRun": "41858353281",
+    "r9_20_mainPushCiStatus": "completed success",
+    "r9_12_ciStatus": "PENDING (branch not yet pushed)"
   },
   "blockers": [
     "gho_ OAuth token lacks workflow scope; ci.yml not pushed (one re-auth request already raised, m04701)",
     "X200 Pro device DEVICE_PENDING",
-    "No emulator/device here: instrumentation = RUN_PENDING / DEVICE_PENDING"
+    "No emulator/device here: instrumentation RUN_PENDING / DEVICE_PENDING"
   ],
   "skillsLoaded": [
     "using-superpowers (user-invoked)",
     "writing-plans",
     "executing-plans (inline FAST lane)",
     "test-driven-development (RED-GREEN)",
-    "finishing-a-development-branch (PR step)"
+    "finishing-a-development-branch (PR step)",
+    "verification-before-completion (fresh clean build)"
   ],
-  "nextExactAction": "Stage 7 R9-20 files (exclude ci.yml + 建制報告), commit, push feat/r9-camerax-162, open PR #9, watch CI to GREEN, merge, then start R9-30 or R9-12"
+  "nextExactAction": "Stage 6 R9-12 files (exclude ci.yml + 建制報告), commit, push feat/r9-instrumented-e2e, open PR #10, watch CI to GREEN, merge, then R9-30 (opt-in perf trace + bounded thumbnail memory) or R9-40 (feature-state modularity). Do not re-audit R8."
 }

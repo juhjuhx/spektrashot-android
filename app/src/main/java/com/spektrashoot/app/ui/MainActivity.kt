@@ -157,6 +157,10 @@ class MainActivity : ComponentActivity() {
     // R8.5 CameraSkin：單一共用狀態，Camera / Darkroom / Dialog 全部讀同一份
     private var activeSkin: CameraSkin by mutableStateOf(DefaultMaterial3Skin)
 
+    // R9-30：效能追蹤 opt-in。預設關閉，由 Diagnostics 的使用者開關寫入
+    // SharedPreferences 並在 onCreate 還原；未開啟時 PerfLog 完全不配置物件。
+    private var perfTracingEnabled by mutableStateOf(false)
+
     // R8 導航狀態：底片卷 / 接觸印相
     // 注意：採用 mutableStateOf() 而非 remember { mutableStateOf() }，因為這些是 Activity
     // 類別屬性，remember 僅能在 Composable 範圍呼叫。類別層級的 mutableStateOf 會在
@@ -197,6 +201,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+
+        // R9-30：還原使用者上一次的 opt-in 選擇（預設 false）。
+        val prefs = getSharedPreferences(PERF_PREFS_NAME, Context.MODE_PRIVATE)
+        perfTracingEnabled = prefs.getBoolean(PERF_PREFS_KEY, false)
+        PerfLog.setEnabled(perfTracingEnabled)
 
         setContent {
             SpektraShotTheme(skin = activeSkin) {
@@ -371,7 +380,9 @@ class MainActivity : ComponentActivity() {
                             onDismiss = { viewModel.showSettingsDialog = false },
                             onExportJson = { exportDiagnosticsJson() },
                             onCopyJson = { copyDiagnosticsJson() },
-                            onExportPerf = { exportPerfLog() }
+                            onExportPerf = { exportPerfLog() },
+                            perfTracingEnabled = perfTracingEnabled,
+                            onPerfTracingChanged = { setPerfTracing(it) }
                         )
                     }
                 }
@@ -463,6 +474,23 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) {
             Toast.makeText(this, "匯出失敗: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /**
+     * R9-30：使用者在 Diagnostics 明確切換效能追蹤。寫入偏好並同步 PerfLog。
+     * 關閉時不清除既有紀錄（使用者可能仍想匯出），只是停止新增。
+     */
+    private fun setPerfTracing(value: Boolean) {
+        perfTracingEnabled = value
+        PerfLog.setEnabled(value)
+        getSharedPreferences(PERF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(PERF_PREFS_KEY, value).apply()
+        if (!value) PerfLog.clear() // 關閉代表這次追蹤階段結束，從乾淨狀態開始
+    }
+
+    companion object {
+        private const val PERF_PREFS_NAME = "spektrashot_settings"
+        private const val PERF_PREFS_KEY = "perf_tracing_opt_in"
     }
 }
 
@@ -1528,7 +1556,10 @@ fun DiagnosticsDialog(
     onDismiss: () -> Unit,
     onExportJson: () -> Unit,
     onCopyJson: () -> Unit,
-    onExportPerf: () -> Unit
+    onExportPerf: () -> Unit,
+    // R9-30：效能追蹤 opt-in 開關（狀態由 Activity 持有，跨重組持久）
+    perfTracingEnabled: Boolean = false,
+    onPerfTracingChanged: (Boolean) -> Unit = {}
 ) {
     val skin = LocalCameraSkin.current
     val diag = remember { DeviceDiagnostics.collect(context, cameraManager) }
@@ -1631,6 +1662,30 @@ fun DiagnosticsDialog(
                         text = "最後錯誤: ${camObj?.opt("lastCameraError")}",
                         style = MaterialTheme.typography.bodySmall,
                         color = skin.errorColor
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "【效能追蹤（選用）】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (perfTracingEnabled) "已開啟 · 保留最近 256 筆，全機端" else "已關閉 · 不記錄任何資料",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.onSurfaceColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = perfTracingEnabled,
+                            onCheckedChange = onPerfTracingChanged,
+                            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+                        )
+                    }
+                    Text(
+                        text = "僅在使用者明確開啟後記錄，最多保留最近 256 筆；關閉時清除。匯出檔會標註是否曾被截斷。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = skin.secondaryTextColor
                     )
                 }
             }

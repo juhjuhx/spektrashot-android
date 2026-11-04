@@ -4,23 +4,44 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.util.concurrent.ConcurrentLinkedQueue
 
 /**
  * 效能紀錄器：所有時間以毫秒計，全部在本機累積，不上傳。
  * 每張影像紀錄：解析度、格式、預設、耗時、峰值記憶體、GPU 錯誤、完整性檢查。
+ *
+ * R9-30：改為 **opt-in + 有界**。R8 原本用無上限的
+ * ConcurrentLinkedQueue 永遠記錄，長時間使用會無限成長。現在：
+ *  - 未開啟時 [mark]/[recordImage] 直接返回，不配置任何 JSONObject；
+ *  - 開啟後由 [PerfTraceBuffer] 保留最近 [MAX_ENTRIES] 筆並誠實統計丟棄數；
+ *  - 匯出檔帶 enabled / droppedEntries / traceTruncated 欄位，避免把被截斷
+ *    的追蹤誤當成完整紀錄。
  */
 object PerfLog {
 
     private const val TAG = "SpektraShotPerf"
-    private val entries = ConcurrentLinkedQueue<JSONObject>()
+    private const val MAX_ENTRIES = 256
+
+    private val buffer = PerfTraceBuffer(MAX_ENTRIES)
+
+    /** 目前是否啟用（Diagnostics 的使用者開關驅動）。 */
+    val enabled: Boolean get() = buffer.enabled
+
+    /**
+     * 由 MainActivity 在 onCreate 從 SharedPreferences 還原，並在使用者切換時更新。
+     * 這是唯一的 opt-in 入口；程式預設永遠不自動開啟。
+     */
+    fun setEnabled(value: Boolean) {
+        buffer.setEnabled(value)
+        Log.i(TAG, "perf tracing ${if (value) "ENABLED" else "DISABLED"}")
+    }
 
     fun mark(event: String, detail: String = "") {
+        if (!buffer.enabled) return // opt-in gate: no allocation at all
         val e = JSONObject()
         e.put("t", System.currentTimeMillis())
         e.put("event", event)
         if (detail.isNotEmpty()) e.put("detail", detail)
-        entries.add(e)
+        buffer.add(e.toString())
         Log.i(TAG, "$event $detail")
     }
 
@@ -35,6 +56,7 @@ object PerfLog {
         integrityOk: Boolean,
         note: String = ""
     ) {
+        if (!buffer.enabled) return // opt-in gate: no allocation at all
         val e = JSONObject()
         e.put("t", System.currentTimeMillis())
         e.put("type", "image")
@@ -48,17 +70,19 @@ object PerfLog {
         e.put("gpuError", gpuError ?: "none")
         e.put("integrityOk", integrityOk)
         if (note.isNotEmpty()) e.put("note", note)
-        entries.add(e)
+        buffer.add(e.toString())
         Log.i(TAG, e.toString())
     }
 
     fun dumpJson(): String {
-        val arr = JSONArray()
-        entries.forEach { arr.put(it) }
         val root = JSONObject()
         root.put("generatedAtMs", System.currentTimeMillis())
-        root.put("count", entries.size)
-        root.put("entries", arr)
+        root.put("enabled", buffer.enabled)
+        root.put("count", buffer.size())
+        root.put("maxEntries", MAX_ENTRIES)
+        root.put("droppedEntries", buffer.droppedCount())
+        root.put("traceTruncated", buffer.droppedCount() > 0L)
+        root.put("entries", JSONArray(buffer.dumpJsonArray()))
         return root.toString(2)
     }
 
@@ -69,5 +93,5 @@ object PerfLog {
         return f
     }
 
-    fun clear() = entries.clear()
+    fun clear() = buffer.clear()
 }

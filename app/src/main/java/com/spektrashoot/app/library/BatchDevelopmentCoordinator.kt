@@ -7,6 +7,7 @@ import android.os.Environment
 import android.util.Log
 import androidx.work.*
 import androidx.work.ListenableWorker
+import com.spektrashoot.app.camera.RawInputModule
 import com.spektrashoot.app.finish.OutputComposition
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmRecipe
@@ -330,6 +331,33 @@ class CoroutineWorkerCompat(
             return FrameOutcome.FAILED
         }
 
+        // ── M4-D RawInput 邊界（R8.4 硬性要求）──
+        // 只有通過 TIFF/DNG 標頭檢查的檔案才會被標為 RawInput。DNG 由平台
+        // DngCreator metadata 解碼成 sRGB 再套用底片配方（RAW_STAGE_SRGB_DECODE），
+        // 誠實註記「線性 Sensor RAW → 自訂 ISP」仍是 DEVICE_PENDING，
+        // 絕不把 OEM ISP 處理過的 JPEG 或 sRGB decode 說成線性 RAW。
+        // RenderCoordinator.renderExport 內部用 BitmapFactory.decodeFile 解碼；
+        // 對 DNG 而言這是平台 sRGB 解碼器，不是線性 RAW 輸入。
+        val rawProbe = RawInputModule.probe(sourceFile)
+        val pipelineStage = RawInputModule.describePipelineStage(rawProbe)
+        when (rawProbe) {
+            is RawInputModule.ProbeResult.ValidDng -> Log.i(
+                TAG,
+                "frame ${photo.frameNumber}: RawInput=ValidDng ${rawProbe.width}x${rawProbe.height} " +
+                    "bitDepth=${rawProbe.bitDepth} stage=$pipelineStage " +
+                    "(平台 sRGB 解碼；線性 RAW ISP = DEVICE_PENDING，非線性 RAW 輸入)"
+            )
+            is RawInputModule.ProbeResult.Unreadable -> {
+                Log.w(TAG, "frame ${photo.frameNumber}: RawInput unreadable (${rawProbe.reason}); marking failed")
+                repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
+                return FrameOutcome.FAILED
+            }
+            is RawInputModule.ProbeResult.NotDng -> {
+                // 一般 JPEG / 非 RAW 來源：正常光譜顯影路徑，不做任何 RAW 宣稱。
+                Log.d(TAG, "frame ${photo.frameNumber}: RawInput=NotDng(${rawProbe.reason}) stage=$pipelineStage")
+            }
+        }
+
         val outDir = developmentOutputDir(applicationContext)
         // Per-frame unique temp output path — never overwrite the original JPEG.
         val tempOut = File(outDir, "tmp_${rollId}_f${photo.frameNumber}_${UUID.randomUUID()}.jpg")
@@ -353,7 +381,13 @@ class CoroutineWorkerCompat(
             result.tier == RenderCoordinator.RenderTier.SPECTRAL_FULL
 
         if (!result.success) {
-            Log.w(TAG, "frame ${photo.frameNumber}: native render failed: ${result.error ?: "unknown"}")
+            // DNG 來源若因平台解碼器不支援而失敗，必須誠實標記 DEVICE_PENDING，
+            // 不得降級成「假成功」或把 JPEG 冒充 RAW。
+            val pendingHint = if (rawProbe is RawInputModule.ProbeResult.ValidDng) {
+                " / RAW 線性 ISP = DEVICE_PENDING (stage=$pipelineStage)"
+            } else ""
+            Log.w(TAG, "frame ${photo.frameNumber}: native render failed: " +
+                "${result.error ?: "unknown"}$pendingHint")
             repo.updateFrameRenderStatus(rollId, photo.frameNumber, DevelopmentStatusPolicy.FRAME_FAILED)
             tempOut.delete()
             return FrameOutcome.FAILED

@@ -53,7 +53,11 @@ class DngCaptureSession(private val context: Context) {
      * @return DngCaptureOutcome，包含成功/失敗與診斷字串
      */
     @SuppressLint("MissingPermission")
-    fun capture(outputFile: File, lensFacing: Int = CameraCharacteristics.LENS_FACING_BACK): DngCaptureOutcome {
+    fun capture(
+        outputFile: File,
+        lensFacing: Int = CameraCharacteristics.LENS_FACING_BACK,
+        preferredCameraId: String? = null
+    ): DngCaptureOutcome {
         // Camera2 openCamera() 需要 CAMERA 權限。此 public API 是阻塞式背景呼叫，
         // 無法在此要求執行期授權；明確回報失敗，避免 SecurityException 崩潰（lint MissingPermission）。
         val cameraGranted = ContextCompat.checkSelfPermission(
@@ -65,10 +69,35 @@ class DngCaptureSession(private val context: Context) {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as? SystemCameraManager
             ?: return DngCaptureOutcome.Failure("NO_CAMERA_SERVICE")
 
-        val cameraId = try {
-            manager.cameraIdList.firstOrNull { id ->
-                manager.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == lensFacing
+        // M4-C：優先使用目前 Catalog 綁定的鏡頭 ID，讓「多鏡頭選擇」與
+        // RAW 擷取一致；若該鏡不具 RAW_SENSOR 輸出則退回同朝向中第一顆有
+        // RAW 的鏡頭。若全都沒有 RAW，仍退回同朝向第一顆，讓後面的
+        // sizes.firstOrNull() 誠實回報 NO_RAW_SENSOR_SIZE（而非靜默換成 JPEG）。
+        fun hasRawStream(id: String): Boolean {
+            val c = try {
+                manager.getCameraCharacteristics(id)
+            } catch (_: Throwable) {
+                return false
             }
+            if (c.get(CameraCharacteristics.LENS_FACING) != lensFacing) return false
+            val sizes = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+            return !sizes.isNullOrEmpty()
+        }
+
+        val cameraId = try {
+            val ids = manager.cameraIdList.toList()
+            val preferred = preferredCameraId?.takeIf { hasRawStream(it) }
+            preferred
+                ?: ids.firstOrNull { hasRawStream(it) }
+                ?: ids.firstOrNull { id ->
+                    try {
+                        manager.getCameraCharacteristics(id)
+                            .get(CameraCharacteristics.LENS_FACING) == lensFacing
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
         } catch (e: Throwable) {
             return DngCaptureOutcome.Failure("ENUMERATE_FAILED: ${e.message}")
         } ?: return DngCaptureOutcome.Failure("NO_CAMERA_FOR_LENS")

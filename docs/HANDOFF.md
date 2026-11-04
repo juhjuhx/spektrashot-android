@@ -1,7 +1,20 @@
 # Handoff — SpektraShot Android
 
-**交棒時間**：2026-11-04 17:45 (+08:00)
-**目前里程碑**：R8.0/M0 CI GREEN → **M1 Batch Development 強化 + M2 Film Roll UI 閉環（已推送、PR #3 CI 綠、合併 main=`7084cdbdef47...`）→ M3 多鏡頭 UI（本機完整驗證通過，待推送）**。下一步：推送 M3 並開 PR #4 觸發 CI 至 GREEN、合併 main，接著 M4 RAW/DNG、M5 Adaptive UI。
+**交棒時間**：2026-11-04 19:35 (+08:00)
+**目前里程碑**：R8.0/M0 CI GREEN + M1 + M2 + M3 已全部上 main（`3174abfcc44b06eaf1df912b36f0a212321f112b`，PR #4 CI `41810296089` = SUCCESS）→ **R8.4/M4 RAW-DNG 完整接線（本機 59 tests / Lint 0 / assemble OK，待推送）**。下一步：推送 M4、開 PR #5 觸發 CI 至 GREEN、合併 main，接著 M5 Adaptive UI 與最終 MISSION 報告。
+
+---
+
+## -0.2 本輪（M4 RAW/DNG）交付摘要（2026-11-04 19:35）
+
+- **M4-A（P0 資料遺失）**：過去 `CameraManager.takePhoto()` 把原始 JPEG/DNG 寫進 `context.cacheDir`，`FilmRollUseCase` 直接把這些 cacheDir 絕對路徑存進 Room（從不搬移）；系統清 cache 會讓整卷原始檔、成片、Batch Development 與 Contact Sheet 全失效。新增 `CaptureAssetPolicy.kt`（`isUnderCache` 防 `/cache_evil` 誤判、`persistentDir` = `getExternalFilesDir(PICTURES)/SpektraShot/originals`、`persistentName` 保留 `.dng` 副檔名）；`FilmRollUseCase.persistAsset()` 在 Room 寫入前把來源複製到持久化目錄並驗證長度，失敗只記 warning、不中斷拍攝。9 個 JVM 測試。
+- **M4-B（誠實性）**：`CaptureQualityPolicy` 舊版把 RAW 模式的 `outputFormatLabel` 標 `"dng"`，但 `takePhoto()` 仍只產 CameraX JPEG = 把 JPEG 說成 RAW。現在 `CaptureQualityDecision` 加 `requiresDngPath`；RAW / RAW_PLUS_JPEG 在有 RAW 能力時強制走 Camera2 + DngCreator，無能力則誠實退回 `jpeg(max)` + `downgradeReason`；RAW+JPEG 明確標 `DEVICE_PENDING`。10 個 JVM 測試。
+- **M4-B（端序 bug）**：`RawInputModule.probe()` 舊版用 `RandomAccessFile.readInt()`（固定大端）讀 TIFF magic / IFD offset，但 Android `DngCreator` 寫 **little-endian ("II") TIFF** → 真實 DNG 會被誤判。整檔改為 byte-order-aware（`readU16`/`readU32`/`inlineValue` 依 II/MM）。9 個 JVM 測試同時覆蓋 II 與 MM、JPEG 拒絕、無 DNGVersion、BAD_IFD_OFFSET。
+- **M4-C（真正接線）**：`DngCaptureSession.capture()` 加 `preferredCameraId`（從多鏡頭目錄選有 RAW_SENSOR stream 的鏡）；`CameraManager.captureRawDng()` = `RawCaptureCapabilities.probe` 能力閘門 → 主執行緒 `cameraProvider.unbindAll()`（CountDownLatch 等待，避免 CameraX/Camera2 搶相機）→ 背景 `DngCaptureSession` → `RawInputModule` pipeline stage 診斷 → **無論成敗一律重新 `bindPreviewAndCapture` 還原預覽（不黑畫面）** → DNG 直接寫持久目錄（不進 cacheDir）。`takePhoto()` 只在 `requiresDngPath` 時改走此路。新增 `availableQualityModes()`/`cycleQualityMode()`/`probeRawCapabilities()`，`CameraScreen` 頂部 `QualityModeChip` 依鏡頭能力顯示/隱藏 RAW。`RawCaptureCapabilities` / `DngCaptureSession` / `RawInputModule` / `applyQualityMode` 不再是 class-without-call。
+- **M4-D（RawInput 邊界）**：`BatchDevelopmentCoordinator.developFrame()` 對來源呼叫 `RawInputModule.probe()`，記錄 pipeline stage，`Unreadable` 標失敗，`ValidDng` 渲染失敗時附加 `DEVICE_PENDING` 提示；誠實註記線性 Sensor RAW → 自訂 ISP 仍為 DEVICE_PENDING（目前是平台 sRGB 解碼），絕不把 sRGB 解碼說成線性 RAW。
+- **本機完整驗證**：`./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon` → BUILD SUCCESSFUL 2m40s，**59 tests / 0 failures / 0 errors**、Lint 0 errors、assemble 含 Native CMake arm64-v8a。APK 77,568,827 bytes，SHA-256 `fd2ab5ce2fa0ed8d4426011418994924d0d3fb2ae3ae76350680793fae17ebdf`（與 R7 `062f6ccd...`、Runner `fb58d375...`、M3 `d78429b1...` 皆不同，絕不混同）。
+- **DEVICE_PENDING**：RAW 感測、DNG 色彩、RAW+JPEG 同步擷取、線性 RAW 自訂 ISP 皆需 X200 Pro 實機；能力閘門已保證不支援時不冒充 DNG。
+- **一次性重新授權請求（m04701，仍待回覆但不阻塞）**：`gho_` token 缺 `workflow` scope → ci.yml 無法經 API 推送；請用戶補授 workflow-scope PAT 或用 GitHub 網頁編輯 ci.yml 加 `--stacktrace --info`。
 
 ---
 

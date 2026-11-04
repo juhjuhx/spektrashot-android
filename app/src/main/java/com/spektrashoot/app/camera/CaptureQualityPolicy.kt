@@ -18,6 +18,10 @@ import androidx.camera.core.ImageCapture
  *  - 不假設所有手機有相同 OEM 功能；Night/HDR extension 只有在
  *    CameraX Extensions loader 回報支持時才開啟（本輪先保留欄位，
  *    實際 loader 查詢屬 DEVICE_PENDING）。
+ *  - M4 誠實性修正：RAW/RAW_PLUS_JPEG 過去只把 outputFormatLabel 標成
+ *    "dng"，但 CameraX ImageCapture 仍只產 JPEG —— 等於「把 JPEG 說成 RAW」。
+ *    現在這類決策帶 [requiresDngPath] = true，CameraManager 必須改走
+ *    Camera2 + DngCreator 的真正 RAW_SENSOR 路徑；未走該路徑就不得自稱 DNG。
  */
 enum class QualityMode {
     AUTO,
@@ -29,12 +33,18 @@ enum class QualityMode {
 
 data class CaptureQualityDecision(
     val mode: QualityMode,
-    /** ImageCapture.CAPTURE_MODE_* 之一 */
+    /** ImageCapture.CAPTURE_MODE_* 之一（requiresDngPath=true 時不建立 ImageCapture） */
     val captureMode: Int,
     /** 實際要求的輸出格式標籤（供 UI 顯示與 Frame 中繼資料） */
     val outputFormatLabel: String,
     /** 使用者要求的模式被降級時的原因；null = 未降級 */
-    val downgradeReason: String? = null
+    val downgradeReason: String? = null,
+    /**
+     * true = 必須走 Camera2 + DngCaptureSession 的真 RAW_SENSOR → DNG 路徑。
+     * CameraManager.takePhoto() 看到此旗標時不得呼叫 CameraX takePicture，
+     * 否則就是「JPEG 標成 RAW」的詐欺。
+     */
+    val requiresDngPath: Boolean = false
 )
 
 class CaptureQualityPolicy {
@@ -66,7 +76,8 @@ class CaptureQualityPolicy {
                 CaptureQualityDecision(
                     mode = QualityMode.RAW,
                     captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
-                    outputFormatLabel = "dng"
+                    outputFormatLabel = "dng(camera2)",
+                    requiresDngPath = true
                 )
             } else {
                 CaptureQualityDecision(
@@ -77,10 +88,15 @@ class CaptureQualityPolicy {
                 )
             }
             QualityMode.RAW_PLUS_JPEG -> if (supportsRaw) {
+                // RAW+JPEG 的「同步」擷取需要 HAL 同時開 RAW_SENSOR + JPEG 兩條
+                // stream，且須同一個 CaptureResult；本輪先誠實交付 DNG，
+                // JPEG 伴生檔標記 DEVICE_PENDING，絕不把單張 JPEG 改成 .dng 冒充。
                 CaptureQualityDecision(
                     mode = QualityMode.RAW_PLUS_JPEG,
                     captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
-                    outputFormatLabel = "dng+jpeg"
+                    outputFormatLabel = "dng(camera2)",
+                    downgradeReason = "RAW+JPEG 同步擷取需 HAL 支援（DEVICE_PENDING）；本輪先交付 DNG",
+                    requiresDngPath = true
                 )
             } else {
                 CaptureQualityDecision(

@@ -107,6 +107,7 @@ import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.OemCamera
+import com.spektrashoot.app.camera.QualityMode
 import com.spektrashoot.app.diagnostics.DeviceDiagnostics
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
@@ -569,6 +570,11 @@ fun CameraScreen(
                     )
                 }
 
+                // M4：品質模式（含 RAW 能力誠實閘門）。
+                // availableQualityModes() 在鏡頭未宣告 RAW_SENSOR 時不會列出 RAW，
+                // 點下去也不會把 JPEG 冒充 DNG；診斷字串由 CameraManager 提供。
+                QualityModeChip(cameraManager = cameraManager, skin = skin)
+
                 // 診斷與設定
                 IconButton(
                     onClick = { viewModel.showSettingsDialog = true },
@@ -816,6 +822,41 @@ fun CameraScreen(
                 }
             }
         }
+    }
+}
+
+/**
+ * M4 — 品質模式晶片。
+ *
+ * 只列出 [CameraManager.availableQualityModes] 回報的模式；鏡頭未宣告
+ * RAW_SENSOR 時不會出現 RAW，點下去也不會把 JPEG 冒充 DNG。
+ * 選 RAW 後由 CameraManager 走 Camera2 + DngCreator 的真正 RAW_SENSOR 路徑。
+ */
+@Composable
+private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin) {
+    // observedRevision 由 CameraScreen 的 DisposableEffect 驅動；此處讀取
+    // cameraManager 的 plain var（qualityDecision / rawCapabilityDiagnostic）會
+    // 在 revision 改變時重組，反映 cycleQualityMode() → 重新 bind 後的最新決策。
+    val d = cameraManager.qualityDecision
+    val label = when (d?.mode ?: QualityMode.AUTO) {
+        QualityMode.AUTO -> "AUTO"
+        QualityMode.MAX_QUALITY -> "HQ"
+        QualityMode.RAW -> "RAW"
+        QualityMode.RAW_PLUS_JPEG -> "RAW+J"
+        QualityMode.MANUAL -> "MANUAL"
+    }
+    val isRaw = d?.requiresDngPath == true
+    Surface(
+        color = if (isRaw) skin.accentColor.copy(alpha = 0.22f) else skin.surfaceHighlightColor,
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier.clickable { cameraManager.cycleQualityMode() }
+    ) {
+        Text(
+            text = label,
+            color = if (isRaw) skin.accentColor else skin.onSurfaceColor,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+        )
     }
 }
 

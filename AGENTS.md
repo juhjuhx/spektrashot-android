@@ -106,18 +106,20 @@ ViewModel / Use Cases
 每個功能切片：
 
 ```
-Inspect → Implement → 型別檢查 → 記錄 → Commit
+Inspect → Implement → Build → Focused Test → Commit
 ```
 
-本環境的型別檢查指令：
+一般環境 / CI（**權威驗證**）：
 
 ```sh
-python scripts/kotlin_check.py     # RESULT: PASS 才算過
-python scripts/bracecheck.py
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
 ```
 
-**改完必須重跑。** 型別檢查抓不到資源合併與 manifest 問題，
-所以 `BUILD_PENDING` 的項目不得標成已建置。
+`BUILD SUCCESSFUL` + 測試 0 failures + Lint 0 errors 才算過。
+只有在受限沙箱（無法啟動 Gradle daemon）才退化為
+`python scripts/kotlin_check.py` + `python scripts/bracecheck.py` 做輔助型別檢查；
+**型別檢查 PASS ≠ APK 建置成功**，抓不到資源合併與 manifest 問題，
+這種情況的項目必須留在 `BUILD_PENDING`，不得標成已建置。
 
 ### 檔案寫入唯一性
 
@@ -131,26 +133,23 @@ python scripts/bracecheck.py
 
 ## 6. Git / GitHub
 
-本環境限制：`git` 子行程與 `curl` 全被沙箱封鎖
-（`cannot create standard input pipe for remote-https`）。
-只有 `gh` 的 in-process HTTPS 可用。
-
-**推送方式：**
+**一般環境（首選）**：`git` HTTPS/SSH 直接可用。
 
 ```sh
-bash scripts/ghx.sh push
+git add <files> && git commit -m "..."
+git push origin feat/<name>
+# 開 PR → CI GREEN → merge main（bare feature push 不會觸發 CI）
 ```
 
-它透過 GitHub Git Data API（blob → tree → commit → ref）推送，不需要 git 子行程。
+**受限沙箱（git/curl 子行程被封鎖時）**：`bash scripts/ghx.sh push`
+走 GitHub Git Data / Contents API，不需 git 子行程。
 
-**推送後必須核對：**
+**每個里程碑的權威驗證**：PR CI SUCCESS → merge → `git ls-remote origin main`
+且「main tree == PR tree」。OAuth token 若缺 `workflow` scope 無法修改
+`.github/workflows/*.yml`，改用 GitHub 網頁 UI 編輯。
 
-```sh
-python scripts/ghx_tree_diff.py <old_sha> <new_sha>
-```
-
-確認 `REMOVED` 為 0 或都是有意刪除。
-曾經發生過因為過度過濾（依副檔名砍檔）而誤刪 12 個檔案的事故，
+**推送後必須核對沒有誤刪**：`python scripts/ghx_tree_diff.py <old> <new>`
+確認 `REMOVED` 為 0 或都是有意刪除；曾用副檔名過度過濾誤刪 12 檔，
 **不要只用副檔名判斷要不要提交**。
 
 - 不要 Force Push。
@@ -192,10 +191,10 @@ Token 存放於 `/d/666/.spektrashot/gh_token`（repo 外，chmod 600）。
 
 不是「程式寫完」，而是：
 
-1. 型別檢查 PASS
-2. 對應測試存在（能跑就必須跑）
+1. `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon` → BUILD SUCCESSFUL（受限沙箱才用型別檢查並標 BUILD_PENDING）
+2. 對應測試存在且 0 failures（能跑就必須跑）
 3. `RUN_STATE.json` 與 `R8_TODO.md` 已更新
-4. 已推送且 `ghx_tree_diff.py` 核對通過
-5. 使用者能實際在 App 裡走到那條路徑
+4. 已推送、PR CI SUCCESS、merge 進 main 且 main tree == PR tree
+5. 使用者能實際在 App 裡走到那條路徑（實機部分標 `DEVICE_PENDING`）
 
 只有 (5) 成立時，才可以說「使用者已可使用」。

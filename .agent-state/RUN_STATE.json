@@ -1,8 +1,8 @@
 {
-  "mission": "SPEKTRASHOT_R8_BATCH_RECOVERY",
+  "mission": "SPEKTRASHOT_R8_FULL_ENGINEERING",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-04T20:31:00+08:00",
-  "currentHeadSha": "edd1563e2b",
+  "updatedAt": "2026-11-04T21:20:00+08:00",
+  "currentHeadSha": "09ef5d92f00185bdf0317ec5c16e739ad9f6b06d",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
     "visibility": "PRIVATE",
@@ -13,7 +13,7 @@
     "r7CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41556719918",
     "r7CiStatus": "SUCCESS"
   },
-  "milestone": "R8.5/M5 ADAPTIVE UI + CAMERASKINS — LOCAL VERIFIED (74 tests, Lint 0, assemble OK)",
+  "milestone": "R8.0.0 FULL ENGINEERING — DELIVERED (M0-M5 CI GREEN, docs consolidated, versioned APK)",
   "verification": {
     "gradleAssembleDebug": "PASS_LOCAL",
     "gradleBlockedReason": "RESOLVED: runtime policy changed to danger-full-access; git and ./gradlew now run locally. Previously CreatePipe error=5.",
@@ -29,8 +29,8 @@
     "localLint": "PASS (0 errors) :app:lintDebug",
     "localNativeNdkBuild": "PASS (CMake/ninja arm64-v8a, NDK 29.0.14206865)",
     "localAssembleDebug": "PASS (BUILD SUCCESSFUL 1m48s, combined test+lint+assemble incl. Native CMake arm64-v8a)",
-    "localApkSha256": "ec17e3aa4d7cd02e2398c7783c89a5146cee6b56a6b9c397ee26f2a606ffb098",
-    "localApkSizeBytes": 77587551,
+    "localApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
+    "localApkSizeBytes": 77009669,
     "kaptRootCause": "Room 2.6.1 bundles kotlinx-metadata-jvm supporting @Metadata <=2.0.0; Kotlin 2.3.0 emits 2.3.0 -> IllegalArgumentException in PojoProcessor. Fixed by upgrading room 2.6.1 -> 2.8.5 (KAPT retained).",
     "compileErrorsFixed": "39 compileDebugKotlin errors + 3 lint errors fixed (ListenableWorker.Result, devOutputDir scope, WorkManager API, Camera2CameraInfo opt-in, Room DAO frameCount column, etc.)",
     "apkNote": "Local assembleDebug APK is a verification artifact, NOT the R7 delivery APK and NOT the GitHub Runner APK (different SHA by design).",
@@ -73,7 +73,17 @@
       "SpektraShotTheme.kt: LocalCameraSkin staticCompositionLocalOf + skin param; ALL screens (Camera, Darkroom, Diagnostics, helpers) read the same shared state",
       "MainActivity.kt: Activity-level activeSkin mutableStateOf + skin-cycle chip in top control row; changing skin does NOT rebuild CameraManager/FilmRecipe/FilmRoll/RenderCoordinator",
       "Tests: AdaptiveLayoutPolicyTest (7), CameraSkinCatalogTest (8)"
-    ]
+    ],
+    "finalVerificationCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace",
+    "finalVerificationResult": "BUILD SUCCESSFUL, GRADLE_EXIT=0 (final_build_v8.log 2m25s). Fresh re-run of tests+lint also BUILD SUCCESSFUL (final_verify.log 30s).",
+    "finalJvmTests": "74 / 0 failures / 0 errors / 0 skipped",
+    "finalLint": "PASS (0 errors, lint-results-debug.xml verified)",
+    "finalNativeBuild": "PASS (CMake 3.22.1 + NDK 29.0.14206865, arm64-v8a, configureCMakeDebug + buildCMakeDebug)",
+    "finalAssembleDebug": "PASS (packageDebug produced app-debug.apk)",
+    "appVersionCode": 8,
+    "appVersionName": "R8.0.0",
+    "versionedApk": "dist/SpektraShot-R8-Full-Engineering-debug.apk",
+    "versionedApkNote": "Rebuilt after versionCode bump; dist/ is gitignored. Runner PR #6 APK de446a52... and earlier M5 ec17e3aa... are distinct valid artifacts; never conflate with R7 062f6ccd..."
   },
   "review": {
     "document": "docs/R8_REVIEW_FINDINGS.md",
@@ -153,7 +163,7 @@
       "devicePending": "RAW sensing, DNG colour accuracy, RAW+JPEG synchronous capture and linear-RAW custom ISP all require the X200 Pro (DEVICE_PENDING). No device attached."
     },
     "R8.5": {
-      "status": "CODE_DONE_LOCAL_VERIFIED",
+      "status": "CI_GREEN / MERGED TO MAIN (PR #6, 09ef5d92)",
       "adaptiveDarkroom": "DONE (>=600dp side-by-side; compact keeps stacked 55% panel cap)",
       "landscape": "DONE (compact-height chrome padding)",
       "foldable": "DONE (width-based, posture-agnostic)",
@@ -161,7 +171,7 @@
       "cameraSkins": "DONE (4 original skins, shared state, no Three.js)"
     },
     "R8.6": {
-      "status": "PARTIAL",
+      "status": "PARTIAL (R7 perf assets retained; no fabricated speedups; device benchmark DEVICE_PENDING)",
       "items": [
         "Session-scoped render result routing (R8-F03)",
         "Export memory policy (R8-F06)",
@@ -190,19 +200,44 @@
       "bash scripts/ghx.sh status",
       "bash scripts/ghx.sh push"
     ],
-    "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41793417114",
-    "ciStatus": "SUCCESS: M4 PR #5 run 41822400946 (12/12 steps); main = edd1563e2b22dcdcb25dc421ed69da5402a88a0a (PR #5 merge).",
+    "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41830724114",
+    "ciStatus": "SUCCESS: PR #6 run 41830724114 (12/12) + main push; all M0-M5 PR CIs SUCCESS",
     "workflowScope": "MISSING (gho_ token scopes: gist, read:org, repo; no workflow). Per m04023: ONE official re-auth request to be raised; ci.yml --info edit should be done by user via GitHub web UI.",
-    "runnerApkSha256": "fb58d375d0b4c81f964c586e0cbcfb830c70361b79a3db4e6df811178b348607",
-    "runnerApkArtifact": "spektrashot-debug-apk (28,179,869 bytes zipped), run 41793417114",
-    "pr": "PR #5 (M4) merged as edd1563e2b22dcdcb25dc421ed69da5402a88a0a; main tree == PR tree 0463707531209e4f09c62262fd40ff9738f63b68.",
-    "mainState": "main HEAD = edd1563e2b22dcdcb25dc421ed69da5402a88a0a (M0+M1+M2+M3+M4 merged; PR CI green, key files verified HTTP 200 on main).",
+    "runnerApkSha256": "de446a52663a91b9c68719adc1c222d69e8d6f3147736d0c4e3fba8f9f81970a (PR #6 artifact); distinct from local e2ca2da4...",
+    "runnerApkArtifact": "spektrashot-debug-apk, run 41830724114",
+    "pr": "PR #6 (M5) merged as 09ef5d92f00185bdf0317ec5c16e739ad9f6b06d; main tree e28e1bcaa694e867212fcee60a3a66b57e029e72 == PR tree.",
+    "mainState": "main HEAD = 09ef5d92f00185bdf0317ec5c16e739ad9f6b06d (all M0-M5 product code merged; PR + main CI green). Docs/version finalization merged afterwards (see finalReport.finalMainShaNote).",
     "m1m2Ci": "PR #3 run 41805191924 = SUCCESS (12/12); merged to main as 7084cdbdef47f6adbdd9479555f50da4ea9a0efa; main CI 41806290994 = SUCCESS (16 steps).",
     "m3Ci": "PR #4 run 41810296089 = SUCCESS (12/12); merged to main as 3174abfcc44b06eaf1df912b36f0a212321f112b. Lesson: bare feature push does NOT trigger CI; PR CI green is authoritative.",
     "m4Ci": "PR #5 run 41822400946 = SUCCESS (12/12: JVM Tests/Lint/Native CMake Build/Assemble Debug APK/APK SHA-256/Upload APK Artifact).",
     "mainHeadBeforeM5": "edd1563e2b22dcdcb25dc421ed69da5402a88a0a",
-    "m4PrCi": "41822400946 success (PR #5) + 41823397220 success (main push)"
+    "m4PrCi": "41822400946 success (PR #5) + 41823397220 success (main push)",
+    "m5Ci": "PR #6 run 41830724114 = SUCCESS (12/12); merged to main as 09ef5d92f00185bdf0317ec5c16e739ad9f6b06d."
   },
-  "nextAction": "Push M5 to feat/r8-batch-development, open PR #6, watch CI to GREEN, merge to main. Then final MISSION-format construction report (all status fields with code/build evidence), versioned APK + SHA-256, docs consistency review.",
-  "nextExactAction": "Stage M5 files (exclude .github/workflows/ci.yml and SPEKTRASHOT_R8_建制報告.md per m04023), commit, single push, open PR #6 (bare feature push does NOT trigger CI), watch CI run to success, PUT /pulls/6/merge, verify main tree == PR tree, update RUN_STATE/HANDOFF."
+  "nextAction": "X200 Pro real-device acceptance (Vulkan first-frame/reprint, RAW DNG colour, batch-develop perf); then Instrumentation/E2E tests, linear RAW ISP, R9 backlog. All code milestones M0-M5 are DONE + CI GREEN.",
+  "nextExactAction": "Read docs/START_HERE.md and docs/R8_FINAL_REPORT.md; on a machine with the X200 Pro, install dist/SpektraShot-R8-Full-Engineering-debug.apk and execute the two target user paths (135 36-frame roll -> batch development -> Contact Sheet -> export; 120 6x6 12-frame roll). No further code work is required to reach code-complete; remaining work is DEVICE_PENDING / R9.",
+  "finalReport": {
+    "document": "docs/R8_FINAL_REPORT.md",
+    "missionFormat": "COMPLETE",
+    "finalMainShaProductCode": "09ef5d92f00185bdf0317ec5c16e739ad9f6b06d",
+    "finalMainShaNote": "09ef5d92 is the last main commit containing product code (M5/PR #6, CI green). The docs-consolidation + version-bump commit is merged afterwards and does NOT change product logic. Query the authoritative live main HEAD with: git ls-remote origin refs/heads/main (recorded in the final session reply).",
+    "ciUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41830724114",
+    "ciStatus": "SUCCESS (PR #6, 12/12 steps) + main push SUCCESS",
+    "milestones": {
+      "M0": "CI_GREEN (PR #2, 41793417114, merge 81f3a72e)",
+      "M1+M2": "CI_GREEN (PR #3, 41805191924, merge 7084cdbd)",
+      "M3": "CI_GREEN (PR #4, 41810296089, merge 3174abfc)",
+      "M4": "CI_GREEN (PR #5, 41822400946, merge edd1563e)",
+      "M5": "CI_GREEN (PR #6, 41830724114, merge 09ef5d92)"
+    },
+    "ocrScan": "NOT_RUN / BLOCKED_PROVIDER (no authorized LLM provider for PRIVATE source; local dual-path review used, see reports/r8-review/README.md)",
+    "independentReview": "DONE (14 findings: P0 2/2, P1 7/7, P2 3/5 FIXED + 2 UNRESOLVED)",
+    "licenseAudit": "DONE (README.md + THIRD_PARTY_NOTICES.md; GPL-3.0-or-later for distributed APK)",
+    "docsConsolidated": "DONE (START_HERE, PRODUCT_SPEC, ARCHITECTURE, ROADMAP, R8_TODO, R8_REVIEW_FINDINGS, SKILLS_ROUTER, BUILDING, HANDOFF, ADR, CHANGELOG, docs/archive/, reports/r8-review/)",
+    "deviceTest": "DEVICE_PENDING (no X200 Pro attached)",
+    "androidTests": "NOT_RUN (app/src/androidTest empty)",
+    "r8Apk": "dist/SpektraShot-R8-Full-Engineering-debug.apk",
+    "r8ApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
+    "nextAction": "X200 Pro real-device acceptance; add Instrumentation/E2E tests; linear RAW custom ISP; R9 backlog"
+  }
 }

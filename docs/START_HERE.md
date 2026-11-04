@@ -9,11 +9,13 @@
 ## 你在做什麼
 
 SpektraShot 是一個 Android 相機 App，把「底片攝影」的完整物理流程
-數位化：拍攝 → 光譜底片顯影 → 沖印放大 → 成品。
+數位化：整卷拍攝 → 光譜底片顯影 → 沖印放大 → 接觸印相 → 成品。
 核心運算在 SpektraLab（C++20 / Vulkan Compute），Android 端用
-Kotlin + Jetpack Compose Material 3。
+Kotlin + Jetpack Compose Material 3 + CameraX。
 
-目前版本：**R8 開發中**（R7 Functional Alpha 已交付）。
+目前版本：**R8 全工程交付（M0–M5 已完成並合併 main）**。
+R7 Functional Alpha 是已核對的基線；R8 的 Film Roll、Contact Sheet、
+批次沖印、多鏡頭、RAW/DNG、Adaptive UI、CameraSkins 皆已落地。
 
 ---
 
@@ -23,26 +25,31 @@ Kotlin + Jetpack Compose Material 3。
    ```sh
    git log -1 --oneline
    ```
-   對照 `.agent-state/RUN_STATE.json` 的 `baseline` 與 `milestone`。
+   對照 `.agent-state/RUN_STATE.json` 的 `currentHeadSha` 與 `milestone`。
+   遠端 `main` 是唯一權威；`feat/r8-batch-development` 是工作分支。
 
 2. **讀目前的執行狀態**
    `.agent-state/RUN_STATE.json` —— 機器可讀，包含里程碑狀態、
-   驗證結果、已知問題與 `nextAction`。
+   驗證結果、已知問題與 `nextAction` / `nextExactAction`。
 
-3. **讀你手上任務的上下文**
-   只讀與任務相關的那一節，不要全文掃描：
-   - 產品要做什麼 → `docs/PRODUCT_SPEC_R7_R8.md`
-   - 程式怎麼組成 → `docs/ARCHITECTURE_R6.md`
+3. **讀你手上任務的上下文**（只讀相關那一節，不要全文掃描）
+   - 產品要做什麼 → `docs/PRODUCT_SPEC.md`
+   - 程式怎麼組成 → `docs/ARCHITECTURE.md`
    - 有哪些缺陷與進度 → `docs/R8_REVIEW_FINDINGS.md`
    - 任務矩陣 → `docs/R8_TODO.md`
+   - 版本與下一版 Backlog → `docs/ROADMAP.md`
    - 建置環境 → `docs/BUILDING.md`
    - 上一位 Agent 交接到哪 → `docs/HANDOFF.md`
+   - 最終交付狀態（MISSION 格式）→ `docs/R8_FINAL_REPORT.md`
+   - 重要取捨 → `docs/ADR/README.md`
 
-4. **動手前先跑檢查**
+4. **動手前先跑檢查**（一般機器 / CI 環境）
    ```sh
-   python scripts/kotlin_check.py
+   ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
    ```
-   看到 `RESULT: PASS` 再開始改。改完再跑一次。
+   看到 `BUILD SUCCESSFUL`、測試 0 failures、Lint 0 errors 再開始改。
+   `scripts/kotlin_check.py` 是受限沙箱無法啟動 Gradle 時的**輔助**型別檢查，
+   不是 APK 成功的證據。
 
 ---
 
@@ -53,21 +60,28 @@ Kotlin + Jetpack Compose Material 3。
 | `AGENTS.md` | 你要在這個 repo 裡工作時——行為準則與邊界 |
 | `README.md` | 想了解產品功能與授權 |
 | `.agent-state/RUN_STATE.json` | 每次開始工作前 |
+| `docs/PRODUCT_SPEC.md` | 產品功能的唯一權威入口（取代舊版 R7/R8 規格） |
+| `docs/ARCHITECTURE.md` | 要改資料流、渲染、儲存或相機結構（取代舊版 R6 架構） |
 | `docs/R8_TODO.md` | 決定下一步做什麼 |
 | `docs/R8_REVIEW_FINDINGS.md` | 想修 bug 或理解某段程式為何這樣寫 |
-| `docs/ARCHITECTURE_R6.md` | 要改資料流、渲染或儲存結構 |
+| `docs/R8_FINAL_REPORT.md` | 結案狀態、APK SHA、CI、交接與下一版 Backlog |
+| `docs/ROADMAP.md` | 目前版本與未來里程碑 |
 | `docs/BUILDING.md` | 建置失敗、換機器、設定環境 |
-| `docs/HANDOFF.md` | 接手他人工作 |
-| `docs/RENDERING_PIPELINE.md` | 要動 SpektraLab 管線 |
-| `docs/RESEARCH_LEDGER.md` | 想理解底片物理模型的來源與取捨 |
+| `docs/HANDOFF.md` | 接手他人工作（逐輪交付摘要） |
+| `docs/SKILLS_ROUTER.md` | 有哪些 Skills、何時載入、何時不用 |
+| `THIRD_PARTY_NOTICES.md`（根目錄） | 授權與上游來源（GPL-3.0 / CC BY-SA 4.0 義務） |
+| `docs/ADR/` | 六份架構決策記錄 |
+| `docs/archive/` | 過期版本文件（保留歷史，不是現行事實） |
+| `docs/RENDERER_COMPARISON.md`、`RENDERING_PIPELINE.md`、`RESEARCH_LEDGER.md` | 仍含獨有技術資訊的研究文件，**不要刪** |
 
 ---
 
 ## 三條不能違反的規則
 
 1. **不要捏造狀態。** 沒建置過就寫 `BUILD_PENDING`，
-   沒實機就寫 `DEVICE_PENDING`，沒跑 OCR 就寫 `NOT_RUN`。
-   文件裡的每個「完成」都要有對應的檔案或指令輸出。
+   沒實機就寫 `DEVICE_PENDING`，沒跑 OCR 就寫 `NOT_RUN`、
+   不可用 Skill 標 `UNAVAILABLE`。文件裡的每個「完成」都要有對應的
+   檔案、commit 或指令輸出。
 
 2. **不要在沒有證據時宣稱效能提升。** 效能數字只能來自實測，
    而且要說明量測條件。
@@ -82,15 +96,20 @@ Kotlin + Jetpack Compose Material 3。
 
 ### 「Gradle 壞了」
 
-先看 `docs/BUILDING.md` 第 7 節。若錯誤是
+先看 `docs/BUILDING.md` §7。若錯誤是
 `CreatePipe error=5` 或 `cannot create standard input pipe`，
-那是**執行環境**限制，不是專案問題。在一般機器上不會發生。
-此時改用 `scripts/kotlin_check.py` 驗證。
+那是**某些受限 Agent 沙箱**的環境限制，不是專案問題；
+在一般開發機、CI runner 或 danger-full-access 環境不會發生。
+本專案 2026-11-04 已在一般環境完整跑過
+`testDebugUnitTest` + `lintDebug` + `assembleDebug`（含 Native CMake），
+並在 GitHub Actions 上逐里程碑驗證通過。
 
 ### 「Room 的 DAO 找不到實作」
 
-檢查 `app/build.gradle.kts` 是否有 `alias(libs.plugins.kotlin.kapt)`。
-缺它就會無聲地不生成 `*_Impl` 類別。
+檢查 `app/build.gradle.kts` 是否有 `id("org.jetbrains.kotlin.kapt")`
+與 `kapt(libs.androidx.room.compiler)`，且 Room 版本為 **2.8.5**。
+Room 2.6.1 與 Kotlin 2.3.0 不相容（metadata 2.3.0 > 2.0.0），
+會在 `kaptDebugKotlin` 崩潰，見 `docs/HANDOFF.md` §0。
 
 ### 「改了配方名字但重開又變回去」
 
@@ -98,26 +117,42 @@ Kotlin + Jetpack Compose Material 3。
 `RecipeRepository.rename()` 必須同時更新外層 `name` 與 `recipeJson` 內的
 `recipeName`。
 
+### 「feature 分支 push 了但 CI 沒跑」
+
+`.github/workflows/ci.yml` 只在 `push: [main]` / `pull_request: [main]`
+觸發。推到 `feat/*` **不會**觸發 CI，必須開 PR 才會跑。
+
 ---
 
 ## GitHub 存取
 
-若環境中的 `git` / `curl` 被沙箱封鎖（症狀：
-`cannot create standard input pipe for remote-https`），
-使用 repo 內建的推送工具：
+**一般機器（首選）**：標準 `git` HTTPS/SSH 即可，無需特殊工具。
+
+```sh
+git clone https://github.com/juhjuhx/spektrashot-android.git
+git checkout -b feat/my-change
+# ... 修改 ...
+git push -u origin feat/my-change
+# 開 PR → CI → merge
+```
+
+**受限沙箱（git/curl 子行程被封鎖時）**：repo 內建的推送工具
 
 ```sh
 bash scripts/ghx.sh auth     # 一次性：把 token 存到工作區外
 bash scripts/ghx.sh status   # 確認身分與遠端 HEAD
-bash scripts/ghx.sh push     # 以 Git Data API 推送，不需 git 子行程
+bash scripts/ghx.sh push     # 以 GitHub Git Data / Contents API 推送
 ```
 
-Token 存放於 `/d/666/.spektrashot/gh_token`（chmod 600），
-不在 repo 內，重開 session 不需重新登入。
+Token 存放於工作區外的本機檔案（chmod 600），**不在 repo 內**，
+重開 session 不需重新登入。**絕不**把 token 字面值寫進文件、commit 或對話。
+注意：OAuth App token 若缺 `workflow` scope，無法修改
+`.github/workflows/*.yml`；這種情況請用 GitHub 網頁 UI 編輯 workflow。
 
 ---
 
 ## 現在該做什麼
 
-看 `.agent-state/RUN_STATE.json` 的 `nextAction`。
-如果那裡已過期，看 `docs/R8_TODO.md` 第一個未完成且無阻塞依賴的項目。
+看 `.agent-state/RUN_STATE.json` 的 `nextAction` / `nextExactAction`。
+如果那裡已過期，看 `docs/R8_TODO.md` 第一個未完成且無阻塞依賴的項目，
+以及 `docs/ROADMAP.md` 的「下一版 Backlog」。

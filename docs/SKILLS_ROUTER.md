@@ -89,7 +89,20 @@
 
 | 技能 | 原因 |
 | --- | --- |
-| 任何需要上傳原始碼到第三方 LLM 的審查服務 | Private repo，無授權 Provider |
-| 需要 `curl` 的技能 | 本環境 `curl` 被封鎖 |
-| 需要 git 子行程的技能（如 `using-git-worktrees`） | `CreatePipe` 被拒 |
+| 任何需要上傳原始碼到第三方 LLM 的審查服務 | Private repo，無授權 Provider（`OCR_SCAN=NOT_RUN`） |
 | Three.js / Web 前端技能 | Android 原生專案，不引入 |
+
+> **環境說明**：`curl` / git 子行程被封鎖只發生在**某些受限 Agent 沙箱**
+> （`CreatePipe error=5`）。2026-11-04 起本工作環境已解除該限制，
+> `git`、`curl`、`./gradlew` 皆可直接使用，M0-M5 全部以標準 git CLI +
+> GitHub Actions CI 交付。若換回受限沙箱，才需要 `scripts/ghx.sh` 走 API、
+> 並避免依賴 git 子行程的技能（如 `using-git-worktrees`）。
+
+## M0-M5 實際啟用補充（2026-11-04）
+
+| 技能 | 用途 | 產出 |
+| --- | --- | --- |
+| `verification-before-completion` | 收尾前重新執行完整驗證再宣稱完成 | 74 tests / Lint 0 / assemble + CI 證據 |
+| `finishing-a-development-branch` | 里程碑收尾：驗證 → 環境 → 合併 → 清理 | PR #2-#6 逐里程碑 CI 綠後 merge main |
+| `systematic-debugging` | KAPT 崩潰根因定位 | 確認 Room 2.6.1 metadata 不相容 → 升級 2.8.5 |
+| `test-driven-development` | 純邏輯先寫真相表測試 | 5 個 Policy/Catalog 模組共 74 tests |

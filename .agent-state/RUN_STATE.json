@@ -1,8 +1,8 @@
 {
   "mission": "SPEKTRASHOT_R8_BATCH_RECOVERY",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-04T19:35:00+08:00",
-  "currentHeadSha": "8364ae779ce21d5c12dfc98d98205eb76e7782fa",
+  "updatedAt": "2026-11-04T20:31:00+08:00",
+  "currentHeadSha": "edd1563e2b",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
     "visibility": "PRIVATE",
@@ -13,7 +13,7 @@
     "r7CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41556719918",
     "r7CiStatus": "SUCCESS"
   },
-  "milestone": "R8.4/M4 RAW-DNG WIRING — LOCAL VERIFIED (59 JVM tests, Lint 0, assemble OK); pending push/PR/CI",
+  "milestone": "R8.5/M5 ADAPTIVE UI + CAMERASKINS — LOCAL VERIFIED (74 tests, Lint 0, assemble OK)",
   "verification": {
     "gradleAssembleDebug": "PASS_LOCAL",
     "gradleBlockedReason": "RESOLVED: runtime policy changed to danger-full-access; git and ./gradlew now run locally. Previously CreatePipe error=5.",
@@ -29,8 +29,8 @@
     "localLint": "PASS (0 errors) :app:lintDebug",
     "localNativeNdkBuild": "PASS (CMake/ninja arm64-v8a, NDK 29.0.14206865)",
     "localAssembleDebug": "PASS (BUILD SUCCESSFUL 1m48s, combined test+lint+assemble incl. Native CMake arm64-v8a)",
-    "localApkSha256": "fd2ab5ce2fa0ed8d4426011418994924d0d3fb2ae3ae76350680793fae17ebdf",
-    "localApkSizeBytes": 77568827,
+    "localApkSha256": "ec17e3aa4d7cd02e2398c7783c89a5146cee6b56a6b9c397ee26f2a606ffb098",
+    "localApkSizeBytes": 77587551,
     "kaptRootCause": "Room 2.6.1 bundles kotlinx-metadata-jvm supporting @Metadata <=2.0.0; Kotlin 2.3.0 emits 2.3.0 -> IllegalArgumentException in PojoProcessor. Fixed by upgrading room 2.6.1 -> 2.8.5 (KAPT retained).",
     "compileErrorsFixed": "39 compileDebugKotlin errors + 3 lint errors fixed (ListenableWorker.Result, devOutputDir scope, WorkManager API, Camera2CameraInfo opt-in, Room DAO frameCount column, etc.)",
     "apkNote": "Local assembleDebug APK is a verification artifact, NOT the R7 delivery APK and NOT the GitHub Runner APK (different SHA by design).",
@@ -59,6 +59,20 @@
       "M4-C: DngCaptureSession.capture() gains preferredCameraId (picks the RAW_SENSOR-capable lens from the multi-lens catalog); CameraManager.captureRawDng() = RawCaptureCapabilities.probe gate -> main-thread cameraProvider.unbindAll (CountDownLatch) -> background DngCaptureSession -> RawInputModule pipeline-stage diagnostic -> ALWAYS rebind preview (no black screen) -> DNG written directly to persistentDir (never cacheDir); takePhoto() routes to it only when qualityDecision.requiresDngPath.",
       "M4-C helpers: availableQualityModes()/cycleQualityMode()/probeRawCapabilities() (dedup via rawProbedFacing, updates @Volatile rawCapabilityDiagnostic); startCamera+switchCamera trigger probe; QualityModeChip in CameraScreen top bar (revision-driven recomposition).",
       "M4-D RawInput boundary: BatchDevelopmentCoordinator.developFrame() calls RawInputModule.probe(sourceFile), logs pipeline stage, marks Unreadable as failed, and appends DEVICE_PENDING hint on any render failure of a ValidDng frame (no linear-RAW false claim)."
+    ],
+    "m5VerificationCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace",
+    "m5VerificationResult": "BUILD SUCCESSFUL 2m7s (local, danger-full-access); PR/main CI pending",
+    "m5JvmTests": "74 tests / 0 failures / 0 errors / 0 skipped (AdaptiveLayoutPolicyTest 7 + CameraSkinCatalogTest 8 + CameraCatalogTest 6 + CaptureAssetPolicyTest 9 + CaptureQualityPolicyTest 10 + DevelopmentStatusPolicyTest 10 + FilmRenderValidationHarnessTest 7 + RawInputModuleTest 9 + StabilityTest 8)",
+    "m5Lint": "PASS — 0 errors (lint-results-debug.xml verified)",
+    "m5AssembleDebug": "PASS — configureCMakeDebug[arm64-v8a] + buildCMakeDebug[arm64-v8a] + packageDebug",
+    "m5Changes": [
+      "AdaptiveLayoutPolicy.kt: unified 600dp side-by-side threshold + 0.6/0.4 weights + width/height padding decisions, pure Kotlin JVM-testable",
+      "DarkroomScreen.kt: preview + control panel extracted into PreviewPane/ControlPanel shared by compact Column (stacked) and wide Row (side-by-side 60/40); dialogs, Before/After, engine badges unchanged",
+      "MainActivity.kt CameraScreen: expanded-width 28dp / compact-height 2dp padding via AdaptiveLayoutPolicy; keeps more viewfinder height in landscape",
+      "CameraSkinCatalog.kt: 4 original skins (DefaultMaterial3 / MechanicalSlr / Rangefinder / Polaroid), byId fallback + closed cycle",
+      "SpektraShotTheme.kt: LocalCameraSkin staticCompositionLocalOf + skin param; ALL screens (Camera, Darkroom, Diagnostics, helpers) read the same shared state",
+      "MainActivity.kt: Activity-level activeSkin mutableStateOf + skin-cycle chip in top control row; changing skin does NOT rebuild CameraManager/FilmRecipe/FilmRoll/RenderCoordinator",
+      "Tests: AdaptiveLayoutPolicyTest (7), CameraSkinCatalogTest (8)"
     ]
   },
   "review": {
@@ -139,11 +153,12 @@
       "devicePending": "RAW sensing, DNG colour accuracy, RAW+JPEG synchronous capture and linear-RAW custom ISP all require the X200 Pro (DEVICE_PENDING). No device attached."
     },
     "R8.5": {
-      "status": "PARTIAL",
-      "items": [
-        "M3 multi-lens ZoomStopRow UI (8364ae7, PR #4 CI 41810296089 SUCCESS, merged main 3174abfcc44b)",
-        "M4 QualityModeChip (RAW capability gate) in CameraScreen"
-      ]
+      "status": "CODE_DONE_LOCAL_VERIFIED",
+      "adaptiveDarkroom": "DONE (>=600dp side-by-side; compact keeps stacked 55% panel cap)",
+      "landscape": "DONE (compact-height chrome padding)",
+      "foldable": "DONE (width-based, posture-agnostic)",
+      "fontScaling": "PRESERVED (all text uses MaterialTheme typography / sp)",
+      "cameraSkins": "DONE (4 original skins, shared state, no Three.js)"
     },
     "R8.6": {
       "status": "PARTIAL",
@@ -176,15 +191,18 @@
       "bash scripts/ghx.sh push"
     ],
     "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41793417114",
-    "ciStatus": "SUCCESS: feature PR #4 run 41810296089 (12/12); main = 3174abfcc44b06eaf1df912b36f0a212321f112b (PR #4 merge). M4 NOT yet pushed.",
+    "ciStatus": "SUCCESS: M4 PR #5 run 41822400946 (12/12 steps); main = edd1563e2b22dcdcb25dc421ed69da5402a88a0a (PR #5 merge).",
     "workflowScope": "MISSING (gho_ token scopes: gist, read:org, repo; no workflow). Per m04023: ONE official re-auth request to be raised; ci.yml --info edit should be done by user via GitHub web UI.",
     "runnerApkSha256": "fb58d375d0b4c81f964c586e0cbcfb830c70361b79a3db4e6df811178b348607",
     "runnerApkArtifact": "spektrashot-debug-apk (28,179,869 bytes zipped), run 41793417114",
-    "pr": "PR #4 (M3) merged as 3174abfcc44b. Next M4 PR pending.",
-    "mainState": "main HEAD = 3174abfcc44b06eaf1df912b36f0a212321f112b (M0+M1+M2+M3 merged; PR CI green). Local working branch HEAD = 8364ae7.",
+    "pr": "PR #5 (M4) merged as edd1563e2b22dcdcb25dc421ed69da5402a88a0a; main tree == PR tree 0463707531209e4f09c62262fd40ff9738f63b68.",
+    "mainState": "main HEAD = edd1563e2b22dcdcb25dc421ed69da5402a88a0a (M0+M1+M2+M3+M4 merged; PR CI green, key files verified HTTP 200 on main).",
     "m1m2Ci": "PR #3 run 41805191924 = SUCCESS (12/12); merged to main as 7084cdbdef47f6adbdd9479555f50da4ea9a0efa; main CI 41806290994 = SUCCESS (16 steps).",
-    "m3Ci": "PR #4 run 41810296089 = SUCCESS (12/12); merged to main as 3174abfcc44b06eaf1df912b36f0a212321f112b. Lesson: bare feature push does NOT trigger CI; PR CI green is authoritative."
+    "m3Ci": "PR #4 run 41810296089 = SUCCESS (12/12); merged to main as 3174abfcc44b06eaf1df912b36f0a212321f112b. Lesson: bare feature push does NOT trigger CI; PR CI green is authoritative.",
+    "m4Ci": "PR #5 run 41822400946 = SUCCESS (12/12: JVM Tests/Lint/Native CMake Build/Assemble Debug APK/APK SHA-256/Upload APK Artifact).",
+    "mainHeadBeforeM5": "edd1563e2b22dcdcb25dc421ed69da5402a88a0a",
+    "m4PrCi": "41822400946 success (PR #5) + 41823397220 success (main push)"
   },
-  "nextAction": "Commit M4 (10 changed/new source files; EXCLUDE ci.yml and 建制報告) on feat/r8-batch-development; single push; open PR #5 -> CI run to GREEN -> merge main. Then M5 Adaptive UI (tablet side-by-side darkroom) + final MISSION-format construction report + versioned APK.",
-  "nextExactAction": "git add the 7 modified + 4 new code/test files (NO .github/workflows/ci.yml, NO SPEKTRASHOT_R8_建制報告.md, NO token literals); commit; single push HEAD:refs/heads/feat/r8-batch-development; POST /pulls (base=main, head=feat/r8-batch-development); poll CI run to SUCCESS; PUT /pulls/<n>/merge."
+  "nextAction": "Push M5 to feat/r8-batch-development, open PR #6, watch CI to GREEN, merge to main. Then final MISSION-format construction report (all status fields with code/build evidence), versioned APK + SHA-256, docs consistency review.",
+  "nextExactAction": "Stage M5 files (exclude .github/workflows/ci.yml and SPEKTRASHOT_R8_建制報告.md per m04023), commit, single push, open PR #6 (bare feature push does NOT trigger CI), watch CI run to success, PUT /pulls/6/merge, verify main tree == PR tree, update RUN_STATE/HANDOFF."
 }

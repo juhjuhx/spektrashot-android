@@ -97,6 +97,13 @@ import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
 import coil.compose.AsyncImage
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.text.font.FontFamily
+import androidx.camera.core.CameraSelector
+import com.spektrashoot.app.camera.LensDescriptor
+import com.spektrashoot.app.ui.theme.CameraSkin
+import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.OemCamera
@@ -448,9 +455,36 @@ fun CameraScreen(
     onRequestPermission: () -> Unit
 ) {
     val context = LocalContext.current
-    val skin = DefaultMaterial3Skin
+    val skin: CameraSkin = DefaultMaterial3Skin
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
+
+    // M3：CameraManager 的 catalog / activeLens 是 plain var（非 Compose observable）。
+    // logState() 一律會觸發 onStateChanged，而 scanCapabilities()/selectLens()/綁定完成
+    // 都會呼叫 logState → 用一個 revision 計數器掛上 callback，讓真實鏡頭目錄與
+    // 目前綁定鏡頭的任何變動都能驅動重組。Compose 退出時還原 callback，避免洩漏。
+    var cameraRevision by remember { mutableIntStateOf(0) }
+    DisposableEffect(cameraManager) {
+        val previous = cameraManager.onStateChanged
+        cameraManager.onStateChanged = { cameraRevision++ }
+        onDispose { cameraManager.onStateChanged = previous }
+    }
+    // 讀取 revision 以建立訂閱關係（值本身不用；關鍵是它變化時重跑整個 composable）。
+    @Suppress("UNUSED_VARIABLE")
+    val observedRevision = cameraRevision
+    val catalog = cameraManager.catalog
+    val activeLens = cameraManager.activeLens
+    val isBackFacing = cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK
+    // 只在後置鏡頭、且目錄已掃描完成時顯示變焦檔位。
+    // 額外過濾 lensFacing：uiZoomStops() 在「零可綁後置鏡」時會退回 lenses，
+    // 可能混入前置鏡；前置鏡絕不能冒充光學變焦檔位（誠實原則）。
+    val zoomStops: List<LensDescriptor> =
+        if (isBackFacing && catalog != null) {
+            catalog.uiZoomStops().filter {
+                it.lensFacing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+            }
+        } else emptyList()
+    val mainEq = catalog?.mainBackLens?.equivalentFocalLengthMm
 
     // 根據視窗寬度調整間距：小螢幕較緊湊，大螢幕較寬敞
     val isCompactWidth = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Compact
@@ -668,6 +702,31 @@ fun CameraScreen(
                 }
             }
 
+            // M3：多鏡頭變焦檔位。資料來自 CameraCatalog.uiZoomStops()——
+            // 每個檔位都是「可直開的實體後置鏡頭」，標籤由真實等效焦距換算，
+            // 絕不假設每支手機都有 0.6×/1×/2×/5× 四顆光學鏡頭。
+            if (zoomStops.size >= 2) {
+                ZoomStopRow(
+                    stops = zoomStops,
+                    mainEq = mainEq,
+                    activeCameraId = activeLens?.cameraId,
+                    skin = skin,
+                    onSelect = { lens -> cameraManager.selectLens(lens.cameraId) }
+                )
+            } else if (catalog != null && isBackFacing && !catalog.isEmpty()) {
+                // 目錄就緒但只有一顆可綁後置鏡：誠實顯示單一光學焦距，不生假按鈕。
+                Text(
+                    text = "單一光學鏡頭 · ${catalog.mainBackLens?.shortLabel() ?: "1.0×"}",
+                    color = skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
+                    textAlign = TextAlign.Center
+                )
+            }
+
             // 快門操作列
             Row(
                 modifier = Modifier
@@ -755,6 +814,60 @@ fun CameraScreen(
                         modifier = Modifier.size(24.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * M3 — 多鏡頭變焦檔位列。
+ *
+ * 每個按鈕對應 [CameraCatalog.uiZoomStops] 回傳的一顆「可直開實體後置鏡頭」。
+ * 標籤 = 該鏡等效焦距 / 主鏡等效焦距（相對倍率），不是 hard-coded 0.6×/1×/2×/5×。
+ * 選中態以 [CameraManager.activeLens] 的 cameraId 判斷；若該鏡未被如願綁定
+ * （CameraSelectionPolicy 退階），選中態會落在實際綁定的鏡頭上，不會說謊。
+ */
+@Composable
+private fun ZoomStopRow(
+    stops: List<LensDescriptor>,
+    mainEq: Float?,
+    activeCameraId: String?,
+    skin: CameraSkin,
+    onSelect: (LensDescriptor) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        stops.forEach { lens ->
+            val eq = lens.equivalentFocalLengthMm
+            val label = if (mainEq != null && mainEq > 0f && eq != null) {
+                String.format(Locale.US, "%.1f×", eq / mainEq)
+            } else {
+                lens.shortLabel()
+            }
+            val selected = lens.cameraId == activeCameraId
+            Surface(
+                color = if (selected) skin.primaryColor else skin.surfaceColor,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(
+                    1.dp,
+                    if (selected) skin.primaryColor else skin.surfaceHighlightColor
+                ),
+                modifier = Modifier.padding(horizontal = 3.dp)
+            ) {
+                Text(
+                    text = label,
+                    color = if (selected) skin.backgroundColor else skin.onSurfaceColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier
+                        .clickable { onSelect(lens) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
     }

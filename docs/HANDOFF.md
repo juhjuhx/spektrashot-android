@@ -1,7 +1,19 @@
 # Handoff — SpektraShot Android
 
-**交棒時間**：2026-11-04 17:03 (+08:00)
-**目前里程碑**：R8.0/M0 CI GREEN（feature 41793417114 + main 41794899104 全綠，PR #2 已合併）→ **M1 Batch Development 強化 + M2 Film Roll UI 閉環，本機完整驗證通過**。下一步：推送 M1/M2 並等新 CI 變綠，接著 Multi-Lens / RAW / Adaptive UI。
+**交棒時間**：2026-11-04 17:45 (+08:00)
+**目前里程碑**：R8.0/M0 CI GREEN → **M1 Batch Development 強化 + M2 Film Roll UI 閉環（已推送、PR #3 CI 綠、合併 main=`7084cdbdef47...`）→ M3 多鏡頭 UI（本機完整驗證通過，待推送）**。下一步：推送 M3 並開 PR #4 觸發 CI 至 GREEN、合併 main，接著 M4 RAW/DNG、M5 Adaptive UI。
+
+---
+
+## -0.1 本輪（M3 多鏡頭）交付摘要（2026-11-04 17:45）
+
+- **M1/M2 已上 main**：commit `21fb4be1f7ab...`，PR #3 run `41805191924` = SUCCESS 12/12，merge commit `7084cdbdef47f6adbdd9479555f50da4ea9a0efa`（main HEAD），main CI `41806290994` = SUCCESS 16 steps。main 上 `DevelopmentStatusPolicy.kt` HTTP 200 已核對。
+- **一次性重新授權請求已提出（m04701）**：`gho_` token 缺 `workflow` scope → ci.yml 無法經 API 推送；請用戶補授 workflow-scope PAT 或用 GitHub 網頁編輯 ci.yml 加 `--stacktrace --info`。CI 現已轉綠，此僅為往後可直接看 Caused by，不阻塞 M3/M4/M5。
+- **M3 UI（MainActivity.kt）**：CameraScreen 掛 `cameraManager.onStateChanged` → `cameraRevision` 驅動重組（DisposableEffect 還原 callback）；後置鏡且 catalog 完成時顯示 `ZoomStopRow`（底片列與快門列之間）；每顆可綁後置鏡一個檔位，label = 等效焦距 / 主鏡等效焦距（如 0.6×/1×/2×，**非硬編**）；selected 以 `activeLens.cameraId` 判定（CameraSelectionPolicy 退階時不說謊）；單鏡顯示誠實文字；額外過濾 lensFacing=BACK 防前置鏡混入。
+- **M3 資料層修復（CameraCatalog.kt）**：`mainBackLens` 改 `minByOrNull { |eq-35mm| }`（舊 `firstOrNull {>=24}` 會誤選 26mm 廣角）；`uiZoomStops()` 不再退回 `lenses`（舊邏輯會混入前置鏡），去重 key 改 `"%.1f".format(eq/mainEq)`（舊 `round().toInt()` 把 0.6× 與 1× 合併），無等效焦距各自保留。
+- **M3 測試（CameraCatalogTest.kt）**：6 個 JVM 真相表測試鎖住上述兩項誠實性修復。
+- **本機完整驗證**：`./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon` → BUILD SUCCESSFUL 2m8s，**31 tests / 0 failures / 0 errors**、Lint 0 errors、assemble 含 Native CMake arm64-v8a。APK 77,564,491 bytes，SHA-256 `d78429b1d79c619004c4d7040d1d489f65f9f45417132d74075a0dd8cc9cf72e`（與 R7 / 本地 c55cfa93 / Runner fb58d375 / M1M2 ca88cacd 皆不同，絕不混同）。
+- **重要教訓**：bare push 到 feature 分支**不觸發 CI**（ci.yml 只 `push:[main]` / `pull_request:[main]`）→ 每個里程碑必須開 PR 才會跑 CI。
 
 ---
 

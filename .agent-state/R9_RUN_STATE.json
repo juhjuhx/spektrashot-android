@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_R9_FAST_ENGINEERING",
+  "baselineMainSha": "92591c43aae5c97a8748517daf846c32be84213f",
+  "baselineCiRun": "41839596031",
+  "baselineApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
+  "branch": "feat/r9-device-diagnostics",
+  "localHead": "92591c43aae5c97a8748517daf846c32be84213f",
+  "remoteHead": "92591c43aae5c97a8748517daf846c32be84213f",
+  "activeTask": "R9-70",
+  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11"],
+  "inProgressTasks": ["R9-70"],
+  "wip": 1,
+  "changedFiles": [
+    "docs/R9_IMPLEMENTATION_PLAN.md",
+    ".agent-state/R9_RUN_STATE.json",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceCapabilityReport.kt",
+    "app/src/test/java/com/spektrashoot/app/DeviceCapabilityReportTest.kt",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt",
+    "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt"
+  ],
+  "testEvidence": {
+    "r8JvmTests": 74,
+    "r9NewTests": 6,
+    "r9TotalTests": 80,
+    "failures": 0,
+    "errors": 0,
+    "lintErrors": 0,
+    "assembleDebug": "BUILD SUCCESSFUL (native CMake arm64-v8a)",
+    "redConfirmed": "Unresolved reference 'DeviceCapabilityReport' (TDD step 2)",
+    "greenConfirmed": "BUILD SUCCESSFUL (focused test + full suite)"
+  },
+  "apk": {
+    "path": "dist/SpektraShot-R9-Device-Diagnostics-debug.apk",
+    "sha256": "7555c5737eca4437fc36a2459705546fde85ed6f71abd397842de6d42a0cc105",
+    "sizeBytes": 77690551
+  },
+  "ci": {
+    "lastGreenRun": "41839596031",
+    "status": "BASELINE_GREEN",
+    "r9PrRun": "PENDING"
+  },
+  "blockers": [
+    "gho_ OAuth token lacks workflow scope; ci.yml not pushed (one re-auth request already raised, m04701)",
+    "X200 Pro device DEVICE_PENDING"
+  ],
+  "skillsLoaded": [
+    "using-superpowers (user-invoked)",
+    "writing-plans",
+    "executing-plans (inline FAST lane)",
+    "test-driven-development (RED-GREEN)",
+    "finishing-a-development-branch (PR step)"
+  ],
+  "nextExactAction": "Commit 6 files, push to feat/r9-device-diagnostics, open PR to main, watch CI to GREEN, merge, then start R9-20 (CameraX eval) or R9-12 (instrumentation scaffold)"
+}

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +52,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,6 +71,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.spektrashoot.app.model.PhotoResult
+import com.spektrashoot.app.ui.theme.CameraSkin
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmCategory
@@ -78,6 +83,7 @@ import com.spektrashoot.app.model.RecipeRepository
 import com.spektrashoot.app.render.RenderCoordinator
 import com.spektrashoot.app.render.SpectralEngine
 import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
+import com.spektrashoot.app.ui.LocalCameraSkin
 
 /**
  * R7 暗房：FILM / PRINT / DETAIL 三個控制頁，全部連動 Native 渲染。
@@ -92,7 +98,7 @@ fun DarkroomScreen(
     onShare: () -> Unit
 ) {
     val context = LocalContext.current
-    val skin = DefaultMaterial3Skin
+    val skin = LocalCameraSkin.current
     val photo = viewModel.resultPhoto ?: return
     val recipe = viewModel.currentRecipe
     val scrollState = rememberScrollState()
@@ -107,6 +113,8 @@ fun DarkroomScreen(
     ) {
         // 控制面板最多佔 55% 高度，確保小螢幕／橫向時影像仍保有可視區域
         val panelMaxHeight = (maxHeight * 0.55f).coerceIn(160.dp, 340.dp)
+        // 平板 / 橫向 / 摺疊：寬度達 600dp 時，預覽與控制面板並排
+        val isWide = AdaptiveLayoutPolicy.isSideBySide(maxWidth.value)
         Column(modifier = Modifier.fillMaxSize()) {
         // -------- 頂部列 --------
         Row(
@@ -140,14 +148,453 @@ fun DarkroomScreen(
             }
         }
 
-        // -------- 影像預覽（優先顯示） --------
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .padding(horizontal = 8.dp, vertical = 2.dp),
-            contentAlignment = Alignment.Center
+        // -------- 影像預覽 + 控制面板：寬螢幕並排、窄螢幕堆疊 --------
+        if (isWide) {
+            Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
+                PreviewPane(
+                    viewModel = viewModel,
+                    photo = photo,
+                    skin = skin,
+                    modifier = Modifier
+                        .weight(AdaptiveLayoutPolicy.PREVIEW_WEIGHT)
+                        .fillMaxHeight()
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+                ControlPanel(
+                    viewModel = viewModel,
+                    cameraManager = cameraManager,
+                    skin = skin,
+                    context = context,
+                    recipe = recipe,
+                    scrollState = scrollState,
+                    onOpenSaveNameDialog = { saveNameDialog = true },
+                    modifier = Modifier
+                        .weight(AdaptiveLayoutPolicy.CONTROLS_WEIGHT)
+                        .fillMaxHeight()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                        .background(skin.surfaceColor, RoundedCornerShape(topStart = 16.dp))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        } else {
+            PreviewPane(
+                viewModel = viewModel,
+                photo = photo,
+                skin = skin,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(horizontal = 8.dp, vertical = 2.dp)
+            )
+            ControlPanel(
+                viewModel = viewModel,
+                cameraManager = cameraManager,
+                skin = skin,
+                context = context,
+                recipe = recipe,
+                scrollState = scrollState,
+                onOpenSaveNameDialog = { saveNameDialog = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = panelMaxHeight)
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .background(skin.surfaceColor, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            )
+        }
+        }
+    }
+
+    // -------- 配方對話框 --------
+    if (recipeDialog) {
+        AlertDialog(
+            onDismissRequest = { recipeDialog = false },
+            containerColor = skin.surfaceColor,
+            title = { Text("底片配方", color = skin.onSurfaceColor, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text(
+                        "最近配方",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = skin.primaryColor,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    if (viewModel.savedRecipes.isEmpty()) {
+                        Text("尚未儲存任何配方", style = MaterialTheme.typography.labelSmall, color = skin.secondaryTextColor)
+                    } else {
+                        viewModel.savedRecipes.forEach { saved ->
+                            RecipeRow(
+                                saved = saved,
+                                onLoad = {
+                                    viewModel.loadRecipe(saved.recipe)
+                                    recipeDialog = false
+                                },
+                                onRename = { viewModel.renameRecipe(saved.id, "${saved.name} *") },
+                                onDuplicate = { viewModel.duplicateRecipe(saved.id) },
+                                onDelete = { viewModel.deleteRecipe(saved.id) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { recipeDialog = false }) {
+                    Text("關閉", color = skin.primaryColor)
+                }
+            }
+        )
+    }
+
+    if (saveNameDialog) {
+        var name by remember { mutableStateOf(viewModel.currentRecipe.recipeName.ifBlank { viewModel.currentStock.displayName }) }
+        AlertDialog(
+            onDismissRequest = { saveNameDialog = false },
+            containerColor = skin.surfaceColor,
+            title = { Text("儲存配方", color = skin.onSurfaceColor) },
+            text = {
+                Column {
+                    androidx.compose.material3.OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        label = { Text("配方名稱") }
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.saveCurrentRecipe(name)
+                    saveNameDialog = false
+                }) { Text("儲存", color = skin.primaryColor) }
+            },
+            dismissButton = {
+                TextButton(onClick = { saveNameDialog = false }) { Text("取消", color = skin.secondaryTextColor) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun RecipeRow(
+    saved: RecipeRepository.SavedRecipe,
+    onLoad: () -> Unit,
+    onRename: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val skin = LocalCameraSkin.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(saved.name, color = skin.onSurfaceColor, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+            Text(
+                "${saved.recipe.filmProfileId} • ${saved.recipe.paperProfileId}",
+                color = skin.secondaryTextColor,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 9.sp
+            )
+        }
+        TextButton(onClick = onLoad) { Text("套用", color = skin.primaryColor, style = MaterialTheme.typography.labelSmall) }
+        TextButton(onClick = onDuplicate) { Text("複製", color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall) }
+        TextButton(onClick = onRename) { Text("改名", color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall) }
+        TextButton(onClick = onDelete) { Text("刪除", color = skin.errorColor, style = MaterialTheme.typography.labelSmall) }
+    }
+}
+
+@Composable
+private fun EngineBadge(viewModel: SpektraShotViewModel) {
+    val skin = LocalCameraSkin.current
+    Surface(
+        onClick = {
+            if (SpectralEngine.isVulkanAvailable) viewModel.toggleEngineType()
+        },
+        shape = RoundedCornerShape(14.dp),
+        color = if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF1B5E20) else Color(0xFF424242),
+        border = BorderStroke(1.dp, if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF4CAF50) else Color(0xFF757575))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF69F0AE) else skin.accentColor)
+            )
+            Spacer(Modifier.width(5.dp))
+            Text(
+                text = if (viewModel.activeEngine == EngineType.SPECTRAL) "SPECTRAL" else "FAST",
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+private fun routeLabel(route: RenderCoordinator.RenderRoute): String = when (route) {
+    RenderCoordinator.RenderRoute.FULL_FILM_RENDER -> "Film Render"
+    RenderCoordinator.RenderRoute.PRINT_REPRINT -> "Paper Reprint"
+    RenderCoordinator.RenderRoute.FAST -> "FAST"
+}
+
+// ---------------------------------------------------------------------------
+// FILM tab
+// ---------------------------------------------------------------------------
+@Composable
+private fun FilmTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
+    val skin = LocalCameraSkin.current
+
+    DarkroomSliderRow(
+        label = "底片曝光",
+        value = recipe.filmExposureEV,
+        valueRange = -3.0f..3.0f,
+        valueDisplay = "%+.1f EV".format(recipe.filmExposureEV),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(filmExposureEV = it)) }
+    )
+    DarkroomSliderRow(
+        label = "增感/減感",
+        value = recipe.pushPullStops,
+        valueRange = -2.0f..2.0f,
+        valueDisplay = "%+.1f".format(recipe.pushPullStops),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(pushPullStops = it)) }
+    )
+    DarkroomSliderRow(
+        label = "顯影 Gamma",
+        value = recipe.densityCurveGamma,
+        valueRange = 0.5f..2.0f,
+        valueDisplay = "%.2f".format(recipe.densityCurveGamma),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(densityCurveGamma = it)) }
+    )
+
+    // Film format chips
+    Text(
+        "底片格式",
+        style = MaterialTheme.typography.labelSmall,
+        color = skin.secondaryTextColor,
+        modifier = Modifier.padding(top = 4.dp)
+    )
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(FilmRecipe.filmFormats) { (label, mm) ->
+            val selected = recipe.filmFormat == label
+            Surface(
+                onClick = { viewModel.updateRecipe(recipe.copy(filmFormat = label, filmFormatMm = mm)) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) skin.primaryColor else skin.surfaceHighlightColor
+            ) {
+                Text(
+                    text = if (label == "half") "半格" else label,
+                    color = if (selected) skin.backgroundColor else skin.onSurfaceColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+
+    SwitchRow(
+        label = "DIR 成色耦合劑",
+        checked = recipe.dirCouplersActive,
+        onCheckedChange = { viewModel.updateRecipe(recipe.copy(dirCouplersActive = it)) }
+    )
+    if (recipe.dirCouplersActive) {
+        DarkroomSliderRow(
+            label = "DIR 強度",
+            value = recipe.dirCouplersAmount,
+            valueRange = 0f..1f,
+            valueDisplay = "%.2f".format(recipe.dirCouplersAmount),
+            onValueChange = { viewModel.updateRecipe(recipe.copy(dirCouplersAmount = it)) }
+        )
+    }
+
+    // 反轉片提示
+    if (viewModel.currentStock.category == FilmCategory.COLOR_REVERSAL) {
+        Text(
+            "正片流程：Direct Scan（不經相紙）",
+            style = MaterialTheme.typography.labelSmall,
+            color = skin.accentColor,
+            modifier = Modifier.padding(top = 4.dp)
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// PRINT tab
+// ---------------------------------------------------------------------------
+@Composable
+private fun PrintTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
+    val skin = LocalCameraSkin.current
+    val papers = PaperCatalogue.papersForCategory(viewModel.currentStock.category)
+
+    Text("相紙介質", style = MaterialTheme.typography.labelSmall, color = skin.secondaryTextColor)
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(papers) { paper ->
+            PaperStockBadge(
+                paper = paper,
+                isSelected = paper.id == recipe.paperProfileId,
+                onClick = { viewModel.updateRecipe(recipe.copy(paperProfileId = paper.id)) }
+            )
+        }
+    }
+
+    if (recipe.paperProfileId == "scan_direct") {
+        Text(
+            "Direct Scan：此相紙跳過放大機，直接掃描底片",
+            style = MaterialTheme.typography.labelSmall,
+            color = skin.accentColor,
+            modifier = Modifier.padding(vertical = 4.dp)
+        )
+    } else {
+        DarkroomSliderRow(
+            label = "放大機曝光",
+            value = recipe.printExposure,
+            valueRange = 0.2f..4.0f,
+            valueDisplay = "%.2fx".format(recipe.printExposure),
+            onValueChange = { viewModel.updateRecipe(recipe.copy(printExposure = it)) }
+        )
+    }
+
+    DarkroomSliderRow(
+        label = "洋紅濾鏡",
+        value = recipe.mFilterShift,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(recipe.mFilterShift),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(mFilterShift = it)) }
+    )
+    DarkroomSliderRow(
+        label = "黃色濾鏡",
+        value = recipe.yFilterShift,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(recipe.yFilterShift),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(yFilterShift = it)) }
+    )
+    DarkroomSliderRow(
+        label = "預閃",
+        value = recipe.preflashExposure,
+        valueRange = 0f..1f,
+        valueDisplay = "%.2f".format(recipe.preflashExposure),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(preflashExposure = it)) }
+    )
+    SwitchRow(
+        label = "鏡頭眩光",
+        checked = recipe.glareActive,
+        onCheckedChange = { viewModel.updateRecipe(recipe.copy(glareActive = it)) }
+    )
+    if (recipe.glareActive) {
+        DarkroomSliderRow(
+            label = "眩光強度",
+            value = recipe.glareStrength,
+            valueRange = 0f..2f,
+            valueDisplay = "%.2f".format(recipe.glareStrength),
+            onValueChange = { viewModel.updateRecipe(recipe.copy(glareStrength = it)) }
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// DETAIL tab
+// ---------------------------------------------------------------------------
+@Composable
+private fun DetailTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
+    val skin = LocalCameraSkin.current
+
+    SwitchRow(
+        label = "銀鹽顆粒",
+        checked = recipe.grainActive,
+        onCheckedChange = { viewModel.updateRecipe(recipe.copy(grainActive = it)) }
+    )
+    if (recipe.grainActive) {
+        DarkroomSliderRow(
+            label = "顆粒量",
+            value = recipe.grainStrength,
+            valueRange = 0f..2f,
+            valueDisplay = "%.2f".format(recipe.grainStrength),
+            onValueChange = { viewModel.updateRecipe(recipe.copy(grainStrength = it)) }
+        )
+    }
+
+    SwitchRow(
+        label = "高光暈染",
+        checked = recipe.halationActive,
+        onCheckedChange = { viewModel.updateRecipe(recipe.copy(halationActive = it)) }
+    )
+    if (recipe.halationActive) {
+        DarkroomSliderRow(
+            label = "暈染量",
+            value = recipe.halationStrength,
+            valueRange = 0f..2f,
+            valueDisplay = "%.2f".format(recipe.halationStrength),
+            onValueChange = { viewModel.updateRecipe(recipe.copy(halationStrength = it)) }
+        )
+        DarkroomSliderRow(
+            label = "暈染 Boost",
+            value = recipe.halationBoostEv,
+            valueRange = 0f..4f,
+            valueDisplay = "%.2f EV".format(recipe.halationBoostEv),
+            onValueChange = { viewModel.updateRecipe(recipe.copy(halationBoostEv = it)) }
+        )
+        DarkroomSliderRow(
+            label = "散射範圍",
+            value = recipe.halationScatter,
+            valueRange = 0f..1f,
+            valueDisplay = "%.2f".format(recipe.halationScatter),
+            onValueChange = { viewModel.updateRecipe(recipe.copy(halationScatter = it)) }
+        )
+    }
+
+    Text(
+        "渲染統計",
+        style = MaterialTheme.typography.labelSmall,
+        color = skin.secondaryTextColor,
+        modifier = Modifier.padding(top = 6.dp)
+    )
+    Text(
+        viewModel.renderStatsText(),
+        style = MaterialTheme.typography.labelSmall,
+        fontSize = 9.sp,
+        color = skin.onSurfaceColor
+    )
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val skin = LocalCameraSkin.current
+    Row(
+        modifier = Modifier.fillMaxWidth().height(34.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = skin.onSurfaceColor)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+        )
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// M5 Adaptive UI: the preview pane and control panel are shared, verbatim,
+// between compact (stacked) and wide (side-by-side) arrangements. Only the
+// OUTER layout differs; the spectral controls, Before/After gesture, badges
+// and dialogs are unchanged.
+// ---------------------------------------------------------------------------
+@Composable
+private fun PreviewPane(
+    viewModel: SpektraShotViewModel,
+    photo: PhotoResult,
+    skin: CameraSkin,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
+    ) {
             val preview = viewModel.previewBitmap
             when {
                 viewModel.showOriginal && photo.originalFile != null -> {
@@ -246,17 +693,21 @@ fun DarkroomScreen(
                     )
                 }
             }
-        }
+    }
+}
 
-        // -------- 控制面板 --------
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = panelMaxHeight)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .background(skin.surfaceColor, RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
+@Composable
+private fun ControlPanel(
+    viewModel: SpektraShotViewModel,
+    cameraManager: CameraManager,
+    skin: CameraSkin,
+    context: Context,
+    recipe: FilmRecipe,
+    scrollState: ScrollState,
+    onOpenSaveNameDialog: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
             // 底片膠捲
             LazyRow(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
@@ -327,7 +778,7 @@ fun DarkroomScreen(
                 }
 
                 Surface(
-                    onClick = { saveNameDialog = true },
+                    onClick = onOpenSaveNameDialog,
                     shape = RoundedCornerShape(10.dp),
                     color = skin.surfaceHighlightColor,
                     modifier = Modifier.height(44.dp)
@@ -373,378 +824,5 @@ fun DarkroomScreen(
                     )
                 }
             }
-        }
-        }
-    }
-
-    // -------- 配方對話框 --------
-    if (recipeDialog) {
-        AlertDialog(
-            onDismissRequest = { recipeDialog = false },
-            containerColor = skin.surfaceColor,
-            title = { Text("底片配方", color = skin.onSurfaceColor, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    Text(
-                        "最近配方",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = skin.primaryColor,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    if (viewModel.savedRecipes.isEmpty()) {
-                        Text("尚未儲存任何配方", style = MaterialTheme.typography.labelSmall, color = skin.secondaryTextColor)
-                    } else {
-                        viewModel.savedRecipes.forEach { saved ->
-                            RecipeRow(
-                                saved = saved,
-                                onLoad = {
-                                    viewModel.loadRecipe(saved.recipe)
-                                    recipeDialog = false
-                                },
-                                onRename = { viewModel.renameRecipe(saved.id, "${saved.name} *") },
-                                onDuplicate = { viewModel.duplicateRecipe(saved.id) },
-                                onDelete = { viewModel.deleteRecipe(saved.id) }
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { recipeDialog = false }) {
-                    Text("關閉", color = skin.primaryColor)
-                }
-            }
-        )
-    }
-
-    if (saveNameDialog) {
-        var name by remember { mutableStateOf(viewModel.currentRecipe.recipeName.ifBlank { viewModel.currentStock.displayName }) }
-        AlertDialog(
-            onDismissRequest = { saveNameDialog = false },
-            containerColor = skin.surfaceColor,
-            title = { Text("儲存配方", color = skin.onSurfaceColor) },
-            text = {
-                Column {
-                    androidx.compose.material3.OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it },
-                        singleLine = true,
-                        label = { Text("配方名稱") }
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.saveCurrentRecipe(name)
-                    saveNameDialog = false
-                }) { Text("儲存", color = skin.primaryColor) }
-            },
-            dismissButton = {
-                TextButton(onClick = { saveNameDialog = false }) { Text("取消", color = skin.secondaryTextColor) }
-            }
-        )
-    }
-}
-
-@Composable
-private fun RecipeRow(
-    saved: RecipeRepository.SavedRecipe,
-    onLoad: () -> Unit,
-    onRename: () -> Unit,
-    onDuplicate: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val skin = DefaultMaterial3Skin
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(saved.name, color = skin.onSurfaceColor, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-            Text(
-                "${saved.recipe.filmProfileId} • ${saved.recipe.paperProfileId}",
-                color = skin.secondaryTextColor,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.sp
-            )
-        }
-        TextButton(onClick = onLoad) { Text("套用", color = skin.primaryColor, style = MaterialTheme.typography.labelSmall) }
-        TextButton(onClick = onDuplicate) { Text("複製", color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall) }
-        TextButton(onClick = onRename) { Text("改名", color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall) }
-        TextButton(onClick = onDelete) { Text("刪除", color = skin.errorColor, style = MaterialTheme.typography.labelSmall) }
-    }
-}
-
-@Composable
-private fun EngineBadge(viewModel: SpektraShotViewModel) {
-    val skin = DefaultMaterial3Skin
-    Surface(
-        onClick = {
-            if (SpectralEngine.isVulkanAvailable) viewModel.toggleEngineType()
-        },
-        shape = RoundedCornerShape(14.dp),
-        color = if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF1B5E20) else Color(0xFF424242),
-        border = BorderStroke(1.dp, if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF4CAF50) else Color(0xFF757575))
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(7.dp)
-                    .clip(CircleShape)
-                    .background(if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF69F0AE) else skin.accentColor)
-            )
-            Spacer(Modifier.width(5.dp))
-            Text(
-                text = if (viewModel.activeEngine == EngineType.SPECTRAL) "SPECTRAL" else "FAST",
-                color = Color.White,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-private fun routeLabel(route: RenderCoordinator.RenderRoute): String = when (route) {
-    RenderCoordinator.RenderRoute.FULL_FILM_RENDER -> "Film Render"
-    RenderCoordinator.RenderRoute.PRINT_REPRINT -> "Paper Reprint"
-    RenderCoordinator.RenderRoute.FAST -> "FAST"
-}
-
-// ---------------------------------------------------------------------------
-// FILM tab
-// ---------------------------------------------------------------------------
-@Composable
-private fun FilmTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
-    val skin = DefaultMaterial3Skin
-
-    DarkroomSliderRow(
-        label = "底片曝光",
-        value = recipe.filmExposureEV,
-        valueRange = -3.0f..3.0f,
-        valueDisplay = "%+.1f EV".format(recipe.filmExposureEV),
-        onValueChange = { viewModel.updateRecipe(recipe.copy(filmExposureEV = it)) }
-    )
-    DarkroomSliderRow(
-        label = "增感/減感",
-        value = recipe.pushPullStops,
-        valueRange = -2.0f..2.0f,
-        valueDisplay = "%+.1f".format(recipe.pushPullStops),
-        onValueChange = { viewModel.updateRecipe(recipe.copy(pushPullStops = it)) }
-    )
-    DarkroomSliderRow(
-        label = "顯影 Gamma",
-        value = recipe.densityCurveGamma,
-        valueRange = 0.5f..2.0f,
-        valueDisplay = "%.2f".format(recipe.densityCurveGamma),
-        onValueChange = { viewModel.updateRecipe(recipe.copy(densityCurveGamma = it)) }
-    )
-
-    // Film format chips
-    Text(
-        "底片格式",
-        style = MaterialTheme.typography.labelSmall,
-        color = skin.secondaryTextColor,
-        modifier = Modifier.padding(top = 4.dp)
-    )
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(FilmRecipe.filmFormats) { (label, mm) ->
-            val selected = recipe.filmFormat == label
-            Surface(
-                onClick = { viewModel.updateRecipe(recipe.copy(filmFormat = label, filmFormatMm = mm)) },
-                shape = RoundedCornerShape(12.dp),
-                color = if (selected) skin.primaryColor else skin.surfaceHighlightColor
-            ) {
-                Text(
-                    text = if (label == "half") "半格" else label,
-                    color = if (selected) skin.backgroundColor else skin.onSurfaceColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                )
-            }
-        }
-    }
-
-    SwitchRow(
-        label = "DIR 成色耦合劑",
-        checked = recipe.dirCouplersActive,
-        onCheckedChange = { viewModel.updateRecipe(recipe.copy(dirCouplersActive = it)) }
-    )
-    if (recipe.dirCouplersActive) {
-        DarkroomSliderRow(
-            label = "DIR 強度",
-            value = recipe.dirCouplersAmount,
-            valueRange = 0f..1f,
-            valueDisplay = "%.2f".format(recipe.dirCouplersAmount),
-            onValueChange = { viewModel.updateRecipe(recipe.copy(dirCouplersAmount = it)) }
-        )
-    }
-
-    // 反轉片提示
-    if (viewModel.currentStock.category == FilmCategory.COLOR_REVERSAL) {
-        Text(
-            "正片流程：Direct Scan（不經相紙）",
-            style = MaterialTheme.typography.labelSmall,
-            color = skin.accentColor,
-            modifier = Modifier.padding(top = 4.dp)
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// PRINT tab
-// ---------------------------------------------------------------------------
-@Composable
-private fun PrintTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
-    val skin = DefaultMaterial3Skin
-    val papers = PaperCatalogue.papersForCategory(viewModel.currentStock.category)
-
-    Text("相紙介質", style = MaterialTheme.typography.labelSmall, color = skin.secondaryTextColor)
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        items(papers) { paper ->
-            PaperStockBadge(
-                paper = paper,
-                isSelected = paper.id == recipe.paperProfileId,
-                onClick = { viewModel.updateRecipe(recipe.copy(paperProfileId = paper.id)) }
-            )
-        }
-    }
-
-    if (recipe.paperProfileId == "scan_direct") {
-        Text(
-            "Direct Scan：此相紙跳過放大機，直接掃描底片",
-            style = MaterialTheme.typography.labelSmall,
-            color = skin.accentColor,
-            modifier = Modifier.padding(vertical = 4.dp)
-        )
-    } else {
-        DarkroomSliderRow(
-            label = "放大機曝光",
-            value = recipe.printExposure,
-            valueRange = 0.2f..4.0f,
-            valueDisplay = "%.2fx".format(recipe.printExposure),
-            onValueChange = { viewModel.updateRecipe(recipe.copy(printExposure = it)) }
-        )
-    }
-
-    DarkroomSliderRow(
-        label = "洋紅濾鏡",
-        value = recipe.mFilterShift,
-        valueRange = -1f..1f,
-        valueDisplay = "%+.2f".format(recipe.mFilterShift),
-        onValueChange = { viewModel.updateRecipe(recipe.copy(mFilterShift = it)) }
-    )
-    DarkroomSliderRow(
-        label = "黃色濾鏡",
-        value = recipe.yFilterShift,
-        valueRange = -1f..1f,
-        valueDisplay = "%+.2f".format(recipe.yFilterShift),
-        onValueChange = { viewModel.updateRecipe(recipe.copy(yFilterShift = it)) }
-    )
-    DarkroomSliderRow(
-        label = "預閃",
-        value = recipe.preflashExposure,
-        valueRange = 0f..1f,
-        valueDisplay = "%.2f".format(recipe.preflashExposure),
-        onValueChange = { viewModel.updateRecipe(recipe.copy(preflashExposure = it)) }
-    )
-    SwitchRow(
-        label = "鏡頭眩光",
-        checked = recipe.glareActive,
-        onCheckedChange = { viewModel.updateRecipe(recipe.copy(glareActive = it)) }
-    )
-    if (recipe.glareActive) {
-        DarkroomSliderRow(
-            label = "眩光強度",
-            value = recipe.glareStrength,
-            valueRange = 0f..2f,
-            valueDisplay = "%.2f".format(recipe.glareStrength),
-            onValueChange = { viewModel.updateRecipe(recipe.copy(glareStrength = it)) }
-        )
-    }
-}
-
-// ---------------------------------------------------------------------------
-// DETAIL tab
-// ---------------------------------------------------------------------------
-@Composable
-private fun DetailTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
-    val skin = DefaultMaterial3Skin
-
-    SwitchRow(
-        label = "銀鹽顆粒",
-        checked = recipe.grainActive,
-        onCheckedChange = { viewModel.updateRecipe(recipe.copy(grainActive = it)) }
-    )
-    if (recipe.grainActive) {
-        DarkroomSliderRow(
-            label = "顆粒量",
-            value = recipe.grainStrength,
-            valueRange = 0f..2f,
-            valueDisplay = "%.2f".format(recipe.grainStrength),
-            onValueChange = { viewModel.updateRecipe(recipe.copy(grainStrength = it)) }
-        )
-    }
-
-    SwitchRow(
-        label = "高光暈染",
-        checked = recipe.halationActive,
-        onCheckedChange = { viewModel.updateRecipe(recipe.copy(halationActive = it)) }
-    )
-    if (recipe.halationActive) {
-        DarkroomSliderRow(
-            label = "暈染量",
-            value = recipe.halationStrength,
-            valueRange = 0f..2f,
-            valueDisplay = "%.2f".format(recipe.halationStrength),
-            onValueChange = { viewModel.updateRecipe(recipe.copy(halationStrength = it)) }
-        )
-        DarkroomSliderRow(
-            label = "暈染 Boost",
-            value = recipe.halationBoostEv,
-            valueRange = 0f..4f,
-            valueDisplay = "%.2f EV".format(recipe.halationBoostEv),
-            onValueChange = { viewModel.updateRecipe(recipe.copy(halationBoostEv = it)) }
-        )
-        DarkroomSliderRow(
-            label = "散射範圍",
-            value = recipe.halationScatter,
-            valueRange = 0f..1f,
-            valueDisplay = "%.2f".format(recipe.halationScatter),
-            onValueChange = { viewModel.updateRecipe(recipe.copy(halationScatter = it)) }
-        )
-    }
-
-    Text(
-        "渲染統計",
-        style = MaterialTheme.typography.labelSmall,
-        color = skin.secondaryTextColor,
-        modifier = Modifier.padding(top = 6.dp)
-    )
-    Text(
-        viewModel.renderStatsText(),
-        style = MaterialTheme.typography.labelSmall,
-        fontSize = 9.sp,
-        color = skin.onSurfaceColor
-    )
-}
-
-@Composable
-private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val skin = DefaultMaterial3Skin
-    Row(
-        modifier = Modifier.fillMaxWidth().height(34.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, style = MaterialTheme.typography.labelSmall, color = skin.onSurfaceColor)
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
-        )
     }
 }

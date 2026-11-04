@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.FlashAuto
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.SaveAlt
@@ -130,7 +131,9 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import com.spektrashoot.app.perf.PerfLog
+import com.spektrashoot.app.ui.theme.CameraSkinCatalog
 import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
+import com.spektrashoot.app.ui.LocalCameraSkin
 import com.spektrashoot.app.library.FilmRollEntity
 import com.spektrashoot.app.library.PhotoEntity
 import kotlinx.coroutines.delay
@@ -147,6 +150,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private var oemCaptureUri: Uri? = null
+
+    // R8.5 CameraSkin：單一共用狀態，Camera / Darkroom / Dialog 全部讀同一份
+    private var activeSkin: CameraSkin by mutableStateOf(DefaultMaterial3Skin)
 
     // R8 導航狀態：底片卷 / 接觸印相
     // 注意：採用 mutableStateOf() 而非 remember { mutableStateOf() }，因為這些是 Activity
@@ -190,7 +196,7 @@ class MainActivity : ComponentActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         setContent {
-            SpektraShotTheme {
+            SpektraShotTheme(skin = activeSkin) {
                 val context = LocalContext.current
                 @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
                 val windowSizeClass = calculateWindowSizeClass(this@MainActivity)
@@ -244,7 +250,7 @@ class MainActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(DefaultMaterial3Skin.backgroundColor)
+                        .background(activeSkin.backgroundColor)
                 ) {
                     // R8 導航：底片卷清單 / 卷內容 / 接觸印相優先顯示
                     if (showRollList) {
@@ -314,7 +320,8 @@ class MainActivity : ComponentActivity() {
                             },
                             onRequestPermission = {
                                 permissionLauncher.launch(Manifest.permission.CAMERA)
-                            }
+                            },
+                            onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) }
                         )
                     }
 
@@ -325,7 +332,7 @@ class MainActivity : ComponentActivity() {
                                 .align(Alignment.TopCenter)
                                 .windowInsetsPadding(WindowInsets.statusBars)
                                 .padding(top = 56.dp, start = 16.dp, end = 16.dp),
-                            color = DefaultMaterial3Skin.errorColor,
+                            color = activeSkin.errorColor,
                             shape = RoundedCornerShape(8.dp),
                             shadowElevation = 6.dp
                         ) {
@@ -453,10 +460,11 @@ fun CameraScreen(
     windowSizeClass: WindowSizeClass,
     onPickGallery: () -> Unit,
     onLaunchOem: () -> Unit,
-    onRequestPermission: () -> Unit
+    onRequestPermission: () -> Unit,
+    onCycleSkin: () -> Unit
 ) {
     val context = LocalContext.current
-    val skin: CameraSkin = DefaultMaterial3Skin
+    val skin: CameraSkin = LocalCameraSkin.current
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
 
@@ -489,8 +497,13 @@ fun CameraScreen(
 
     // 根據視窗寬度調整間距：小螢幕較緊湊，大螢幕較寬敞
     val isCompactWidth = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Compact
-    val horizontalPadding = if (isCompactWidth) 12.dp else 20.dp
-    val verticalPadding = if (isCompactWidth) 4.dp else 8.dp
+    val isCompactHeight = windowSizeClass.heightSizeClass == WindowHeightSizeClass.Compact
+    val isExpandedWidth = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
+    val horizontalPadding = AdaptiveLayoutPolicy
+        .horizontalPaddingDp(compact = isCompactWidth, expanded = isExpandedWidth).dp
+    // 橫向 / 短視窗：收緊上下留白，把高度留給取景器
+    val verticalPadding = AdaptiveLayoutPolicy
+        .verticalPaddingDp(compactHeight = isCompactHeight, compactWidth = isCompactWidth).dp
 
     // 點擊對焦框 1.5 秒後淡出
     LaunchedEffect(tapFocusOffset) {
@@ -574,6 +587,32 @@ fun CameraScreen(
                 // availableQualityModes() 在鏡頭未宣告 RAW_SENSOR 時不會列出 RAW，
                 // 點下去也不會把 JPEG 冒充 DNG；診斷字串由 CameraManager 提供。
                 QualityModeChip(cameraManager = cameraManager, skin = skin)
+
+                // R8.5：原創相機外觀切換（只換呈現，共用相機／配方／底片卷）
+                Surface(
+                    onClick = onCycleSkin,
+                    shape = RoundedCornerShape(10.dp),
+                    color = skin.surfaceHighlightColor,
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = "切換相機外觀",
+                            tint = skin.accentColor,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = skin.name,
+                            color = skin.onSurfaceColor,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
 
                 // 診斷與設定
                 IconButton(
@@ -923,7 +962,7 @@ fun FilmPresetBadge(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val skin = DefaultMaterial3Skin
+    val skin = LocalCameraSkin.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
@@ -957,7 +996,7 @@ fun FilmStockBadge(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val skin = DefaultMaterial3Skin
+    val skin = LocalCameraSkin.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
@@ -993,7 +1032,7 @@ fun PaperStockBadge(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    val skin = DefaultMaterial3Skin
+    val skin = LocalCameraSkin.current
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
@@ -1024,7 +1063,7 @@ fun DarkroomSliderRow(
     valueDisplay: String,
     onValueChange: (Float) -> Unit
 ) {
-    val skin = DefaultMaterial3Skin
+    val skin = LocalCameraSkin.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1070,7 +1109,7 @@ fun LegacyResultScreen(
     onShare: () -> Unit
 ) {
     val context = LocalContext.current
-    val skin = DefaultMaterial3Skin
+    val skin = LocalCameraSkin.current
     val photo = viewModel.resultPhoto ?: return
     val displayFile = if (viewModel.showOriginal) photo.originalFile else photo.processedFile
 
@@ -1474,7 +1513,7 @@ fun DiagnosticsDialog(
     onExportJson: () -> Unit,
     onExportPerf: () -> Unit
 ) {
-    val skin = DefaultMaterial3Skin
+    val skin = LocalCameraSkin.current
     val diag = remember { DeviceDiagnostics.collect(context, cameraManager) }
     val displayObj = diag.optJSONObject("displayAndInsets")
     val camObj = diag.optJSONObject("cameraRuntimeState")

@@ -1,7 +1,19 @@
 # Handoff — SpektraShot Android
 
-**交棒時間**：2026-11-04 19:35 (+08:00)
-**目前里程碑**：R8.0/M0 CI GREEN + M1 + M2 + M3 已全部上 main（`3174abfcc44b06eaf1df912b36f0a212321f112b`，PR #4 CI `41810296089` = SUCCESS）→ **R8.4/M4 RAW-DNG 完整接線（本機 59 tests / Lint 0 / assemble OK，待推送）**。下一步：推送 M4、開 PR #5 觸發 CI 至 GREEN、合併 main，接著 M5 Adaptive UI 與最終 MISSION 報告。
+**交棒時間**：2026-11-04 20:31 (+08:00)
+**目前里程碑**：R8.0/M0 + M1 + M2 + M3 + R8.4/M4 已全部上 main（`edd1563e2b22dcdcb25dc421ed69da5402a88a0a`，PR #5 CI `41822400946` = SUCCESS、main push `41823397220` = SUCCESS）→ **R8.5/M5 Adaptive UI + CameraSkins（本機 74 tests / Lint 0 / assemble OK，待推送）**。下一步：推送 M5、開 PR #6 觸發 CI 至 GREEN、合併 main，然後完成最終 MISSION 格式建制報告 + 版本化 APK + SHA-256。
+
+---
+
+## -0.3 本輪（M5 Adaptive UI / CameraSkins）交付摘要（2026-11-04 20:31）
+
+- **AdaptiveLayoutPolicy.kt（新建）**：集中 600dp 並排門檻、0.6/0.4 權重、width/height 間距決策；純 Kotlin 無 Android 依賴 → 7 個 JVM 真相表測試（手機堆疊、600dp 切換、平板/展開摺疊/橫向並排、間距真相表、權重總和=1）。過去 DarkroomScreen 與 CameraScreen 各自硬編閾值容易漂移，現在統一委派。
+- **DarkroomScreen.kt**：把「影像預覽」與「控制面板」原文抽出為 `PreviewPane` / `ControlPanel` 兩個共用 composable；`BoxWithConstraints.maxWidth >= 600.dp` 時用 Row 並排（預覽 0.6 / 控制 0.4、兩欄 fillMaxHeight），窄螢幕維持原 Column + `panelMaxHeight` 55% 上限。**只改外層排列**：Before/After 長按、引擎徽章、FILM/PRINT/DETAIL 三頁、配方對話框、存檔按鈕全部逐字保留。
+- **MainActivity.kt CameraScreen**：依 `WindowSizeClass` 以 AdaptiveLayoutPolicy 調整間距（Expanded 28dp、Compact 12dp、其他 20dp；短視窗/橫向 2dp 垂直留白），把高度留給取景器；字級繼續用 MaterialTheme typography / sp，不寫死。
+- **CameraSkinCatalog.kt（新建）**：4 個原創外觀 `DefaultMaterial3Skin` / `MechanicalSlrSkin`（軍綠黃銅）/ `RangefinderSkin`（冷灰銀藍）/ `PolaroidSkin`（奶油白暖橘）；`byId` 未知值安全回退、`next` 封閉循環。8 個 JVM 測試。
+- **共用狀態（關鍵不變式）**：`SpektraShotTheme` 新增 `LocalCameraSkin = staticCompositionLocalOf<CameraSkin>` 並接受 `skin:` 參數；`MainActivity` 以 Activity 層級 `activeSkin: CameraSkin by mutableStateOf(...)` 持有單一狀態，CameraScreen 頂部列新增外觀切換膠囊（`Icons.Default.Palette` + `skin.name`）。CameraScreen、DarkroomScreen、DiagnosticsDialog 與所有 helper composable 全部改讀 `LocalCameraSkin.current`。**換 Skin 不重建 CameraManager、FilmRecipe、FilmRoll、RenderCoordinator**，符合 R8.5「Skin 只負責操作與呈現」；未引入 Three.js 或任何新依賴。
+- **本機完整驗證**：`./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace` → BUILD SUCCESSFUL 2m7s，**74 tests / 0 failures / 0 errors**（AdaptiveLayoutPolicyTest 7 + CameraSkinCatalogTest 8 + CameraCatalogTest 6 + CaptureAssetPolicyTest 9 + CaptureQualityPolicyTest 10 + DevelopmentStatusPolicyTest 10 + FilmRenderValidationHarnessTest 7 + RawInputModuleTest 9 + StabilityTest 8）；Lint 0 errors（lint-results-debug.xml 實查）；assemble 含 Native CMake arm64-v8a。APK 77,587,551 bytes，**SHA-256 `ec17e3aa4d7cd02e2398c7783c89a5146cee6b56a6b9c397ee26f2a606ffb098`**（與 R7 `062f6ccd...`、Runner `fb58d375...`、M4 `fd2ab5ce...` 皆不同，絕不混同）。
+- **教訓**：CameraSkins patch 造成 `CameraSkin` 重複 import → `Conflicting import: imported name 'CameraSkin' is ambiguous`；移除第二個 import 後 compileDebugKotlin 成功。Kotlin backtick 測試名不可含 `/`（M4-A 已學過），本輪測試名皆合法。
 
 ---
 

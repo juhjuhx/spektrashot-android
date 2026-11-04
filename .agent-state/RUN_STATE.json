@@ -1,8 +1,8 @@
 {
   "mission": "SPEKTRASHOT_R8_BATCH_RECOVERY",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-04T17:03:00+08:00",
-  "currentHeadSha": "9616b0fc5e90b895adc9aeded4eaba70df061278",
+  "updatedAt": "2026-11-04T17:45:00+08:00",
+  "currentHeadSha": "21fb4be1f7abdcb03adf3efb7cc2f09802aab525",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
     "visibility": "PRIVATE",
@@ -13,7 +13,7 @@
     "r7CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41556719918",
     "r7CiStatus": "SUCCESS"
   },
-  "milestone": "R8.0/M0 CI GREEN + M1 BATCH DEV HARDENING + M2 FILM ROLL UI — LOCAL VERIFIED",
+  "milestone": "R8.0/M0 CI GREEN + M1 BATCH DEV + M2 FILM ROLL UI + M3 MULTI-LENS — LOCAL VERIFIED",
   "verification": {
     "gradleAssembleDebug": "PASS_LOCAL",
     "gradleBlockedReason": "RESOLVED: runtime policy changed to danger-full-access; git and ./gradlew now run locally. Previously CreatePipe error=5.",
@@ -29,14 +29,24 @@
     "localLint": "PASS (0 errors) :app:lintDebug",
     "localNativeNdkBuild": "PASS (CMake/ninja arm64-v8a, NDK 29.0.14206865)",
     "localAssembleDebug": "PASS (BUILD SUCCESSFUL 1m48s, combined test+lint+assemble incl. Native CMake arm64-v8a)",
-    "localApkSha256": "ca88cacdeb999d1ea8ef6809c2ec5c70d6d721c9b097595f65545888d22ce0a9",
-    "localApkSizeBytes": 77548607,
+    "localApkSha256": "d78429b1d79c619004c4d7040d1d489f65f9f45417132d74075a0dd8cc9cf72e",
+    "localApkSizeBytes": 77564491,
     "kaptRootCause": "Room 2.6.1 bundles kotlinx-metadata-jvm supporting @Metadata <=2.0.0; Kotlin 2.3.0 emits 2.3.0 -> IllegalArgumentException in PojoProcessor. Fixed by upgrading room 2.6.1 -> 2.8.5 (KAPT retained).",
     "compileErrorsFixed": "39 compileDebugKotlin errors + 3 lint errors fixed (ListenableWorker.Result, devOutputDir scope, WorkManager API, Camera2CameraInfo opt-in, Room DAO frameCount column, etc.)",
     "apkNote": "Local assembleDebug APK is a verification artifact, NOT the R7 delivery APK and NOT the GitHub Runner APK (different SHA by design).",
     "m1m2VerificationCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon",
     "m1m2VerificationResult": "BUILD SUCCESSFUL in 1m 48s, GRADLE_EXIT=0",
-    "newJvmTests": "DevelopmentStatusPolicyTest (10 truth-table tests) added; total 25 tests"
+    "newJvmTests": "DevelopmentStatusPolicyTest (10 truth-table tests) added; total 25 tests",
+    "m3VerificationCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon",
+    "m3VerificationResult": "BUILD SUCCESSFUL in 2m 8s; GRADLE_EXIT=0",
+    "m3JvmTests": "31 tests, 0 failures, 0 errors, 0 skipped (CameraCatalogTest 6 + DevelopmentStatusPolicyTest 10 + FilmRenderValidationHarnessTest 7 + StabilityTest 8)",
+    "m3Lint": "PASS (0 errors)",
+    "m3AssembleDebug": "PASS (Native CMake arm64-v8a included)",
+    "m3Changes": [
+      "MainActivity.kt: ZoomStopRow + cameraRevision-driven recomposition via onStateChanged (DisposableEffect restore); top control row + zoom-stop row between film strip and shutter; labels = eq/mainEq relative ratio (no hard-coded 0.6/1/2/5x); selected = activeLens.cameraId (honest fallback).",
+      "CameraCatalog.kt: mainBackLens now minByOrNull |eq-35mm| (was first >=24mm); uiZoomStops() no longer falls back to lenses (front lenses excluded), dedup key \"%.1f\".format(eq/mainEq) (was round().toInt() which merged 0.6x and 1x); null-eq lenses kept by cameraId.",
+      "CameraCatalogTest.kt: 6 new JVM truth-table tests locking the two honesty fixes."
+    ]
   },
   "review": {
     "document": "docs/R8_REVIEW_FINDINGS.md",
@@ -114,7 +124,7 @@
       "devicePending": "RAW sensing, DNG colour accuracy and RAW+JPEG all require the X200 Pro"
     },
     "R8.5": {
-      "status": "NOT_STARTED",
+      "status": "PARTIAL",
       "items": []
     },
     "R8.6": {
@@ -153,9 +163,10 @@
     "workflowScope": "MISSING (gho_ token scopes: gist, read:org, repo; no workflow). Per m04023: ONE official re-auth request to be raised; ci.yml --info edit should be done by user via GitHub web UI.",
     "runnerApkSha256": "fb58d375d0b4c81f964c586e0cbcfb830c70361b79a3db4e6df811178b348607",
     "runnerApkArtifact": "spektrashot-debug-apk (28,179,869 bytes zipped), run 41793417114",
-    "pr": "PR #2 merged into main (merge commit 81f3a72e). Feature branch still exists at 9616b0f for M1/M2 follow-up.",
-    "mainState": "main HEAD = 81f3a72e2e1a9cb2546b4c79664dcb7375bbe013 (merge commit of PR #2). main CI run 41794899104 SUCCESS — main is authoritative-buildable again. feat/r8-batch-development HEAD = 9616b0fc5e (pre-M1/M2)."
+    "pr": "PR #3 merged; next M3 PR pending.",
+    "mainState": "main HEAD = 7084cdbdef47f6adbdd9479555f50da4ea9a0efa (M0+M1+M2 merged, CI green).",
+    "m1m2Ci": "PR #3 run 41805191924 = SUCCESS (12/12); merged to main as 7084cdbdef47f6adbdd9479555f50da4ea9a0efa; main CI 41806290994 = SUCCESS (16 steps)."
   },
-  "nextAction": "Push M1/M2 code (non-workflow files) to feat/r8-batch-development, watch new CI, merge to main when GREEN; then Multi-Lens UI, RAW/DNG, Adaptive UI.",
-  "nextExactAction": "git add (no-filters for 3 CRLF files) + commit + single push to feat/r8-batch-development; gh api runs?branch=feat/r8-batch-development; confirm SUCCESS."
+  "nextAction": "Commit M3 (CameraCatalog.kt, MainActivity.kt, CameraCatalogTest.kt) and push to feat/r8-batch-development; open PR #4 to trigger CI (bare feature-branch push does NOT trigger CI); watch to GREEN; merge to main. Then M4 RAW/DNG wiring, M5 Adaptive UI.",
+  "nextExactAction": "git add the 3 code files (no ci.yml / no report); commit; single push HEAD:refs/heads/feat/r8-batch-development; POST /pulls (base=main, head=feat/r8-batch-development) to trigger CI; poll run to SUCCESS; PUT /pulls/<n>/merge."
 }

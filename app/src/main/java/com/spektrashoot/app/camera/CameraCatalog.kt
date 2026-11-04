@@ -27,9 +27,10 @@ data class CameraCatalog(
 
     /** 主鏡：後置中等效焦距最接近 35mm 但不小於 24mm 者；沒有就取後置第一個。 */
     val mainBackLens: LensDescriptor?
-        get() = backLensOptions.firstOrNull {
-            it.equivalentFocalLengthMm != null && it.equivalentFocalLengthMm >= 24.0f
-        } ?: backLensOptions.firstOrNull()
+        get() = backLensOptions
+            .filter { it.equivalentFocalLengthMm != null && it.equivalentFocalLengthMm >= 24.0f }
+            .minByOrNull { kotlin.math.abs(it.equivalentFocalLengthMm!! - 35.0f) }
+            ?: backLensOptions.firstOrNull()
 
     fun byCameraId(cameraId: String): LensDescriptor? =
         lenses.firstOrNull { it.cameraId == cameraId }
@@ -41,18 +42,23 @@ data class CameraCatalog(
      * 目錄只有宣告層資訊（declared）；是否真的拍得成要等綁定與拍攝回報。
      */
     fun uiZoomStops(): List<LensDescriptor> {
-        val options = backLensOptions.ifEmpty { lenses }
+        // 只認可綁定的後置鏡；沒有就誠實回傳空清單，
+        // 不退回 lenses（那會把前置鏡冒充成光學變焦檔位）。
+        val options = backLensOptions
         if (options.isEmpty()) return emptyList()
         val mainEq = mainBackLens?.equivalentFocalLengthMm
             ?: options.firstNotNullOfOrNull { it.equivalentFocalLengthMm }
         return if (mainEq == null || mainEq <= 0f) {
             options
         } else {
-            // 同一顆鏡頭的多個焦距（數字變焦區間）不重複列檔位：
-            // 以整數倍四捨五入去重。
-            options.distinctBy {
-                val eq = it.equivalentFocalLengthMm ?: return@distinctBy -1f
-                kotlin.math.round(eq / mainEq).toInt()
+            // 以「相對主鏡倍率」去重，但保留到小數一位：
+            // 舊的 round(eq/mainEq).toInt() 會把 0.6× 與 1.0× 都算成 1，
+            // 導致超廣角與主鏡被合併成同一個檔位（實機最常见的缺陷）。
+            // 無等效焦距的鏡頭各自保留（用 cameraId 當 key），不與別人合併。
+            options.distinctBy { lens ->
+                val eq = lens.equivalentFocalLengthMm
+                    ?: return@distinctBy "id:${lens.cameraId}"
+                "%.1f".format(eq / mainEq)
             }
         }
     }

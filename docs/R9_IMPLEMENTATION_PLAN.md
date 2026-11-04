@@ -21,7 +21,7 @@
 | R9-70 | Focused check → commit → push → PR → CI green | R9-11 | Coordinator | CI SUCCESS, PR merged |
 | R9-12 | Instrumented/emulator E2E scaffold + NEW-roll exposure fix | R9-02 | Android Test | ✅ DONE: androidTest compiles, 85 JVM tests, `RUN_PENDING` w/o device |
 | R9-20 | CameraX >=1.6 stable eval on isolated branch + real lens routing | R9-02 | Camera | ✅ DONE: 1.6.2 on `feat/r9-camerax-162`, PR #9 CI GREEN, merged `01106bc43` |
-| R9-30 | Opt-in perf trace + bounded thumbnail/batch memory | R9-02 | Native/UI | trace JSON, no fabricated % |
+| R9-30 | Opt-in perf trace + bounded thumbnail/batch memory | R9-02 | Native/UI | ✅ DONE: 98 JVM tests / 0 failures, clean APK `ca55ad5c…`, no fabricated % |
 | R9-40 | Feature-state modularity + responsive UI | R9-10 + R9-20 | UI | user journey preserved |
 | R9-50 | GrainScale / recipe I/O / local edits / portable ports | R9 core | by scope | working slice / ADR |
 | R9-60 | PR/CI/APK/handoff per milestone | milestone | Coordinator | CI URL + SHA-256 |
@@ -118,3 +118,28 @@ bounded thumbnail memory), whichever is dependency-ready first. Do not re-audit 
   separately.
 - Next: PR #10 → CI → merge; then R9-30 (opt-in perf trace) or R9-40
   (feature-state modularity). See `docs/R9_12_E2E_SCAFFOLD.md`.
+- **Delivered:** PR #10 CI `41864198588` SUCCESS (12/12; ~11 min queued on
+  GitHub-hosted runner, job-level concluded before run-level), merged
+  `5a4003746`; main tree `0dc85927…` == PR head tree; main push CI
+  `41867758214` SUCCESS. **Lesson:** a `queued` run for many minutes is runner
+  availability, not a code failure; watcher timeout ≠ failure, query the job.
+
+---
+
+## Checkpoint 2026-11-05 00:58 (+08:00) — R9-30
+
+- **Two real defects fixed (TDD RED→GREEN, 13 new pure-Kotlin tests):**
+  `PerfLog` was always-on + unbounded (`ConcurrentLinkedQueue<JSONObject>`);
+  `ContactSheetRepository.materializeContentUri` left one file per distinct
+  `content://` URI forever. Now `PerfTraceBuffer(256)` is opt-in (default OFF,
+  zero allocation when off, honest `droppedEntries`/`traceTruncated` in export)
+  and `ThumbnailCachePolicy.prunePlan` bounds `sheet_sources` to
+  64 entries / 16 MiB, always keeping at least the newest file.
+- Diagnostics dialog has an explicit 效能追蹤 Switch persisted in
+  `SharedPreferences`; no new dependency, no Room/JNI change.
+- **98 JVM tests / 0 failures**, Lint 0 errors, clean native-CMake assemble.
+- Versioned APK `dist/SpektraShot-R9-PerfOptIn-debug.apk`, SHA
+  `ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1`.
+- No fabricated speed/memory %; no device measurement. See
+  `docs/R9_30_PERF_OPT_IN.md`.
+- Next: PR → CI → merge; then R9-40 (feature-state modularity) or R9-50.

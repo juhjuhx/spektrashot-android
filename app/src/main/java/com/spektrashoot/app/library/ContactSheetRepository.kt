@@ -131,6 +131,12 @@ class ContactSheetRepository(
      * MediaStore 的 content:// URI 不能直接交給 BitmapFactory。
      * 匯入一份到 app 專屬目錄，讓 Contact Sheet 合成器能用檔案 API 隨機存取
      * （縮圖解碼需要 inJustDecodeBounds 兩段式讀取，串流做不到）。
+     *
+     * R9-30：這個目錄以前只增不減，每個不同 URI 留下一份副本直到 App 卸載。
+     * 現在每次具現化後用 [ThumbnailCachePolicy] 計算有界淘汰計畫，刪除最舊的
+     * 快取檔，讓總數 ≤ [ThumbnailCachePolicy.DEFAULT_MAX_ENTRIES] 且總位元組
+     * ≤ [ThumbnailCachePolicy.DEFAULT_MAX_BYTES]。淘汰純屬快取管理，不影響
+     * 原圖/成片（那些由 CaptureAssetPolicy 放在另一個持久化目錄）。
      */
     private fun materializeContentUri(uri: android.net.Uri): String? {
         val dir = File(context.filesDir, "sheet_sources").apply { mkdirs() }
@@ -141,10 +147,38 @@ class ContactSheetRepository(
             context.contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
             }
-            dest.takeIf { it.exists() && it.length() > 0 }?.absolutePath
+            val result = dest.takeIf { it.exists() && it.length() > 0 }?.absolutePath
+            pruneThumbnailCache(dir)
+            result
         } catch (e: Throwable) {
             Log.w(TAG, "無法具現化 content URI: $uri (${e.message})")
             null
+        }
+    }
+
+    /** 依 [ThumbnailCachePolicy] 的確定性計畫刪除過舊/過大的快取副本。 */
+    private fun pruneThumbnailCache(dir: File) {
+        try {
+            val files = dir.listFiles()?.filter { it.isFile } ?: return
+            val entries = files.map { f ->
+                object : ThumbnailCachePolicy.CacheEntry {
+                    override val name: String = f.name
+                    override val sizeBytes: Long = f.length()
+                    override val lastModified: Long = f.lastModified()
+                }
+            }
+            val deleteNames = ThumbnailCachePolicy.prunePlan(entries).delete.toSet()
+            if (deleteNames.isEmpty()) return
+            var deleted = 0
+            files.forEach { f ->
+                if (f.name in deleteNames && f.delete()) deleted++
+            }
+            if (deleted > 0) {
+                Log.i(TAG, "pruneThumbnailCache: 釋放 $deleted 個舊縮圖來源檔")
+            }
+        } catch (e: Throwable) {
+            // 快取清理失敗不應影響 Contact Sheet 合成；只記錄，不拋出。
+            Log.w(TAG, "pruneThumbnailCache 失敗（略過）: ${e.message}")
         }
     }
 }

@@ -4,22 +4,26 @@
   "baselineMainSha": "92591c43aae5c97a8748517daf846c32be84213f",
   "baselineCiRun": "41839596031",
   "baselineApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
-  "branch": "feat/r9-instrumented-e2e",
-  "previousBranch": "feat/r9-camerax-162",
-  "localHead": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
-  "remoteHead": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
-  "mainHead": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
-  "mainHeadTree": "121db3de66c88bd0e3087e5cb49ea676d1915faa",
-  "activeTask": "R9-70",
-  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11", "R9-20", "R9-70(x2)", "R9-12"],
+  "branch": "feat/r9-perf-opt-in",
+  "previousBranch": "feat/r9-instrumented-e2e",
+  "localHead": "5a40037463b77fe48b317c51882b1b55f30c0011",
+  "remoteHead": "5a40037463b77fe48b317c51882b1b55f30c0011",
+  "mainHead": "5a40037463b77fe48b317c51882b1b55f30c0011",
+  "mainHeadTree": "0dc85927752f16e0409a0a024bf73477db2974a2",
+  "activeTask": "R9-30",
+  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11", "R9-20", "R9-70(x3)", "R9-12", "R9-30"],
   "inProgressTasks": ["R9-70"],
   "wip": 1,
-  "checkpointAt": "2026-11-05T00:04:00+08:00",
+  "checkpointAt": "2026-11-05T00:58:00+08:00",
   "changedFiles": [
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollEntity.kt",
-    "app/src/test/java/com/spektrashoot/app/FilmRollStatusTest.kt",
-    "app/src/androidTest/java/com/spektrashoot/app/FilmRollJourneyInstrumentedTest.kt",
-    "docs/R9_12_E2E_SCAFFOLD.md",
+    "app/src/main/java/com/spektrashoot/app/perf/PerfTraceBuffer.kt",
+    "app/src/main/java/com/spektrashoot/app/perf/PerfLog.kt",
+    "app/src/main/java/com/spektrashoot/app/library/ThumbnailCachePolicy.kt",
+    "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt",
+    "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt",
+    "app/src/test/java/com/spektrashoot/app/PerfTraceBufferTest.kt",
+    "app/src/test/java/com/spektrashoot/app/ThumbnailCachePolicyTest.kt",
+    "docs/R9_30_PERF_OPT_IN.md",
     "docs/R9_IMPLEMENTATION_PLAN.md",
     ".agent-state/R9_RUN_STATE.json"
   ],
@@ -28,6 +32,7 @@
     "r9_10Tests": 80,
     "r9_20Tests": 81,
     "r9_12Tests": 85,
+    "r9_30Tests": 98,
     "failures": 0,
     "errors": 0,
     "lintErrors": 0,
@@ -49,6 +54,9 @@
     "r9_12_clean_path": "dist/SpektraShot-R9-E2E-Scaffold-debug.apk",
     "r9_12_clean_sha256": "8c573564e264fc0ae62c5391ef286f710a631f74809a63787e63ee1f95dbf85f",
     "r9_12_clean_size": 84215793,
+    "r9_30_clean_path": "dist/SpektraShot-R9-PerfOptIn-debug.apk",
+    "r9_30_clean_sha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
+    "r9_30_clean_size": 84232177,
     "note": "Same size as R9-20 (no main-APK code change beyond a status check + KDoc); SHA differs by build time/signer. Combining :app:clean with test/lint/assemble in one invocation deadlocks Gradle ('Unable to make progress running work') — run clean separately."
   },
   "ci": {
@@ -64,7 +72,16 @@
     "r9_20_mergeCommit": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
     "r9_20_mainPushCiRun": "41858353281",
     "r9_20_mainPushCiStatus": "completed success",
-    "r9_12_ciStatus": "PENDING (branch not yet pushed)"
+    "r9_12_pr": 10,
+    "r9_12_prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/10",
+    "r9_12_prCiRun": "41864198588",
+    "r9_12_prCiStatus": "completed success (12/12 steps, job 126694020224) — note ~11min queued on GitHub-hosted runner, job-level concluded before run-level",
+    "r9_12_mergeCommit": "5a40037463b77fe48b317c51882b1b55f30c0011",
+    "r9_12_mainPushCiRun": "41867758214",
+    "r9_12_mainPushCiStatus": "WATCHING (queued at checkpoint)",
+    "r9_12_mainTreeEqualsPrHeadTree": true,
+    "r9_12_mainPushCiStatus": "completed success (poll 23)",
+    "r9_30_ciStatus": "PENDING (branch not yet pushed)"
   },
   "blockers": [
     "gho_ OAuth token lacks workflow scope; ci.yml not pushed (one re-auth request already raised, m04701)",
@@ -79,5 +96,5 @@
     "finishing-a-development-branch (PR step)",
     "verification-before-completion (fresh clean build)"
   ],
-  "nextExactAction": "Stage 6 R9-12 files (exclude ci.yml + 建制報告), commit, push feat/r9-instrumented-e2e, open PR #10, watch CI to GREEN, merge, then R9-30 (opt-in perf trace + bounded thumbnail memory) or R9-40 (feature-state modularity). Do not re-audit R8."
+  "nextExactAction": "Commit 10 R9-30 files (exclude ci.yml + 建制報告), push feat/r9-perf-opt-in, open PR #11, watch CI to GREEN, merge, then R9-40 (feature-state modularity) or R9-50. Do not re-audit R8."
 }

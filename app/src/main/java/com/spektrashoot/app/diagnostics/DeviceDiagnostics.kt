@@ -54,8 +54,83 @@ object DeviceDiagnostics {
             } catch (_: Exception) {}
         }
         root.put("cameras", collectCameras(context))
+        // R9-10: additive typed report (advertised vs observed). reportVersion stays 2
+        // for backwards compatibility; capabilityReport is a self-validating sub-object.
+        val capReport = buildCapabilityReport(context, cameraManager)
+        root.put("capabilityReport", capReport.toJson().apply {
+            put("schemaViolations", JSONArray(capReport.validate()))
+        })
         return root
     }
+
+    /**
+     * R9-10 Android adapter: translates the existing org.json collectors into the
+     * pure-Kotlin [DeviceCapabilityReport]. No new Android hardware queries are
+     * introduced — we reuse collectCameras/collectVulkan/collectCameraRuntimeState.
+     */
+    fun buildCapabilityReport(context: Context, cameraManager: CameraManager? = null): DeviceCapabilityReport {
+        val cams = collectCameras(context)
+        val lenses = (0 until cams.length()).mapNotNull { i ->
+            val c = cams.optJSONObject(i) ?: return@mapNotNull null
+            val id = c.optString("cameraId", "")
+            if (id.isEmpty()) return@mapNotNull null
+            LensCapability(
+                cameraId = id,
+                facing = c.optString("lensFacing", "UNKNOWN"),
+                hardwareLevel = c.optString("hardwareLevel", "UNKNOWN"),
+                advertisedCapabilities = c.optJSONArray("capabilities").toStringList(),
+                supportsRawSensor = c.optBoolean("supportsRawSensor", false),
+                rawSensorSizes = c.optJSONArray("rawSensorSizes").toStringList(),
+                jpegSizes = c.optJSONArray("jpegSizes").toStringList(),
+                focalLengthsMm = c.optJSONArray("focalLengthsMm")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { j -> runCatching { arr.getDouble(j).toFloat() }.getOrNull() }
+                } ?: emptyList(),
+                sensorPhysicalSizeMm = c.optString("sensorPhysicalSizeMm", null).takeUnless { it.isNullOrBlank() },
+                hasAf = c.optBoolean("supportsManualFocus", false),
+                hasOis = c.optJSONArray("lensStateStabilization")?.length()?.let { it > 0 } ?: false
+            )
+        }
+
+        val runtime = collectCameraRuntimeState(cameraManager)
+        val lastErr = runtime.opt("lastCameraError")
+        val observed = ObservedBinding(
+            boundCameraId = cameraManager?.activeLens?.cameraId,
+            cameraState = runtime.optString("currentCameraState", "UNKNOWN"),
+            lensFacing = runtime.optString("currentLensFacing", "UNKNOWN"),
+            qualityMode = cameraManager?.qualityMode?.name ?: "UNKNOWN",
+            outputFormatLabel = cameraManager?.qualityDecision?.outputFormatLabel ?: "UNKNOWN",
+            rawCapabilityDiagnostic = cameraManager?.rawCapabilityDiagnostic ?: "UNPROBED",
+            lastCameraError = (lastErr as? JSONObject)?.optString("message", null)?.takeIf { it.isNotBlank() }
+        )
+
+        val vk = collectVulkan(context)
+        // Keep the PASS/FAIL/NOT_TESTED status strings verbatim; do NOT coerce to
+        // booleans (NOT_TESTED is not the same claim as FAIL).
+        val vulkan = VulkanCapability(
+            nativeEngineLoaded = vk.optString("NATIVE_ENGINE_LOADED", "NOT_TESTED"),
+            vulkanDeviceFound = vk.optString("VULKAN_DEVICE_FOUND", "NOT_TESTED"),
+            vulkanPipelineReady = vk.optString("VULKAN_PIPELINE_READY", "NOT_TESTED"),
+            spectralSessionReady = vk.optString("SPECTRAL_SESSION_READY", "NOT_TESTED")
+        )
+
+        return DeviceCapabilityReport(
+            generatedAtMs = System.currentTimeMillis(),
+            appPackage = context.packageName,
+            appVersionName = try {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
+            } catch (_: Exception) { "?" },
+            androidSdkInt = Build.VERSION.SDK_INT,
+            androidBuildFingerprintDigest = DeviceCapabilityReport.sanitizeSecret(Build.FINGERPRINT),
+            lenses = lenses,
+            observed = observed,
+            vulkan = vulkan,
+            deviceStatus = "DEVICE_PENDING" // no X200 Pro physical acceptance yet
+        )
+    }
+
+    private fun JSONArray?.toStringList(): List<String> =
+        this?.let { arr -> (0 until arr.length()).mapNotNull { j -> runCatching { arr.getString(j) }.getOrNull() } }
+            ?: emptyList()
 
     private fun collectDisplayAndInsets(context: Context): JSONObject {
         val o = JSONObject()

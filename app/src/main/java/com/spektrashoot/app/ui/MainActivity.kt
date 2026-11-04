@@ -1,6 +1,9 @@
 package com.spektrashoot.app.ui
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -367,6 +370,7 @@ class MainActivity : ComponentActivity() {
                             cameraManager = cameraManager,
                             onDismiss = { viewModel.showSettingsDialog = false },
                             onExportJson = { exportDiagnosticsJson() },
+                            onCopyJson = { copyDiagnosticsJson() },
                             onExportPerf = { exportPerfLog() }
                         )
                     }
@@ -413,6 +417,18 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent.createChooser(intent, "分享相片"))
         } catch (e: Exception) {
             Toast.makeText(this, "分享失敗: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** R9-11: copy the full diagnostics JSON to clipboard (share path is preserved). */
+    private fun copyDiagnosticsJson() {
+        try {
+            val json = DeviceDiagnostics.collect(this, cameraManager).toString(2)
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("SpektraShot 裝置診斷 JSON", json))
+            Toast.makeText(this, "診斷 JSON 已複製（${json.length} 字元）", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "複製失敗: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1511,6 +1527,7 @@ fun DiagnosticsDialog(
     cameraManager: CameraManager,
     onDismiss: () -> Unit,
     onExportJson: () -> Unit,
+    onCopyJson: () -> Unit,
     onExportPerf: () -> Unit
 ) {
     val skin = LocalCameraSkin.current
@@ -1627,8 +1644,13 @@ fun DiagnosticsDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(text = "關閉", color = skin.secondaryTextColor)
+            Row {
+                TextButton(onClick = onCopyJson) {
+                    Text(text = "複製 JSON", color = skin.primaryColor)
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(text = "關閉", color = skin.secondaryTextColor)
+                }
             }
         }
     )

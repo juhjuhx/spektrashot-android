@@ -1,5 +1,6 @@
 package com.spektrashoot.app.camera
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.ImageFormat
 import android.hardware.camera2.CameraCaptureSession
@@ -15,6 +16,7 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.CountDownLatch
@@ -50,7 +52,16 @@ class DngCaptureSession(private val context: Context) {
      * @param lensFacing 預設後鏡頭
      * @return DngCaptureOutcome，包含成功/失敗與診斷字串
      */
+    @SuppressLint("MissingPermission")
     fun capture(outputFile: File, lensFacing: Int = CameraCharacteristics.LENS_FACING_BACK): DngCaptureOutcome {
+        // Camera2 openCamera() 需要 CAMERA 權限。此 public API 是阻塞式背景呼叫，
+        // 無法在此要求執行期授權；明確回報失敗，避免 SecurityException 崩潰（lint MissingPermission）。
+        val cameraGranted = ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!cameraGranted) {
+            return DngCaptureOutcome.Failure("CAMERA_PERMISSION_NOT_GRANTED")
+        }
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as? SystemCameraManager
             ?: return DngCaptureOutcome.Failure("NO_CAMERA_SERVICE")
 

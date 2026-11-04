@@ -1,6 +1,7 @@
 package com.spektrashoot.app.ui
 
 import android.app.Application
+import android.content.ContentResolver
 import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
@@ -29,6 +30,8 @@ import com.spektrashoot.app.model.FilmStock
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
 import com.spektrashoot.app.model.RecipeRepository
+import com.spektrashoot.app.library.BatchDevelopmentCoordinator
+import com.spektrashoot.app.library.BatchProgressState
 import com.spektrashoot.app.library.ContactSheetConfig
 import com.spektrashoot.app.library.ContactSheetRepository
 import com.spektrashoot.app.library.FilmRollDatabase
@@ -77,6 +80,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     val filmRollRepository = FilmRollRepository(filmRollDatabase)
     val filmRollUseCase = FilmRollUseCase(application, filmRollRepository)
     val contactSheetRepository = ContactSheetRepository(application, filmRollDatabase)
+
+    // R8.2 — 批次光譜顯影（WorkManager）
+    val batchDevCoordinator = BatchDevelopmentCoordinator(application)
+    val batchProgress = mutableStateOf<BatchProgressState?>(null)
 
     init {
         refreshRolls()
@@ -758,6 +765,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             filmRollUseCase.close()
         } catch (_: Throwable) {
         }
+        try {
+            batchDevCoordinator.close()
+        } catch (_: Throwable) {
+        }
     }
 
     fun renderStatsText(): String = renderCoordinator.cacheStats()
@@ -897,8 +908,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // R8 Film Roll Lifecycle (Single Shot / Film Roll Mode)
     // -----------------------------------------------------------------------
 
-    /** 切換拍攝模式。切換時重新整理卷列表與幀資訊。 */
-    fun setCaptureMode(mode: CaptureMode) {
+    /**
+     * 切換拍攝模式。切換時重新整理卷列表與幀資訊。
+     *
+     * 命名說明：`captureMode` 委託給 `mutableStateOf`，Kotlin 會自動產生
+     * JVM setter `setCaptureMode(CaptureMode)`；若此函式也叫 setCaptureMode 會造成
+     * platform declaration clash，故改名為 switchCaptureMode 並保留額外刷新邏輯。
+     * UI 切換模式請呼叫本函式（不要直接指派 captureMode）。
+     */
+    fun switchCaptureMode(mode: CaptureMode) {
         captureMode = mode
         refreshRolls()
         if (mode == CaptureMode.SingleShot) {
@@ -927,14 +945,49 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    /** 收卷（EXPOSING → FULL / FINISHED_EARLY → AWAITING_DEVELOPMENT）。 */
+    /** 收卷（EXPOSING → FULL / FINISHED_EARLY → AWAITING_DEVELOPMENT）。
+     * 收卷後 NOT 自動啟動批次顯影。使用者須在 Roll Detail 畫面手動點選 "Develop Roll"，
+     * 並可於該處選擇 Development Recipe。預設不開啟 Auto Develop。
+     */
     fun finishRoll(rollId: String, early: Boolean = false) {
         filmRollUseCase.finishRoll(rollId, early) { ok ->
             if (ok) {
                 refreshRolls()
                 openRoll(rollId)
+                // 卷狀態已轉為 AWAITING_DEVELOPMENT；批次顯影由使用者手動觸發，
+                // 不在此處自動啟動（R8.2 TASK 5）。
             }
         }
+    }
+
+    /** 手動為指定卷啟動批次顯影（收卷後可再選配方重跑）。 */
+    fun startBatchDevelopment(rollId: String, recipe: FilmRecipe) {
+        rollScope.launch {
+            val started = batchDevCoordinator.enqueue(rollId, recipe)
+            if (started) {
+                batchProgress.value = null
+                observeBatchProgress(rollId)
+            }
+        }
+    }
+
+    /** 訂閱批次顯影進度（在 MainScope 自動收集）。 */
+    private fun observeBatchProgress(rollId: String) {
+        rollScope.launch {
+            batchDevCoordinator.observeProgress(rollId).collect { state ->
+                batchProgress.value = state
+                if (state.isTerminal) {
+                    refreshRolls()
+                    openRoll(rollId)
+                }
+            }
+        }
+    }
+
+    /** 取消正在執行的批次顯影。 */
+    fun cancelBatchDevelopment(rollId: String) {
+        batchDevCoordinator.cancel(rollId)
+        batchProgress.value = null
     }
 
     /** 封存卷（DEVELOPED → ARCHIVED）。 */

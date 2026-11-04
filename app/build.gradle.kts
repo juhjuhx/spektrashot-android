@@ -2,9 +2,9 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
-    // Room 的 @Database / @Dao 產生器走 KSP（Kotlin 2.x 官方推薦，
-    // 取代 kapt；kapt 在 JDK 17 + --no-daemon CI 下常出現 KaptWithoutKotlincTask 錯誤）。
-    alias(libs.plugins.ksp)
+    // Room 的 @Database / @Dao 產生器走 KAPT（KSP 2.3.0-1.0.29 artifact
+    // 目前無法從 CI Plugin Repositories 解析，改用 KAPT 以恢復建置）。
+    id("org.jetbrains.kotlin.kapt")
 }
 
 android {
@@ -99,8 +99,9 @@ dependencies {
     implementation(libs.androidx.camera.view)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler.ksp)
+    kapt(libs.androidx.room.compiler)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.workmanager.ktx)
 }
 
 

@@ -1,9 +1,8 @@
 {
-  "mission": "SPEKTRASHOT_R8_FILM_ROLL_MULTILENS",
+  "mission": "SPEKTRASHOT_R8_BATCH_RECOVERY",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-03T17:32:00+08:00",
-  "currentHeadSha": "c9c83b07a06730b803917a9430a73d3ea6e061ba",
-
+  "updatedAt": "2026-11-04T15:33:00+08:00",
+  "currentHeadSha": "fa9e6ec5261d",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
     "visibility": "PRIVATE",
@@ -14,12 +13,10 @@
     "r7CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41556719918",
     "r7CiStatus": "SUCCESS"
   },
-
-  "milestone": "R8.0",
-
+  "milestone": "R8.0 / M0 CI RECOVERY",
   "verification": {
-    "gradleAssembleDebug": "BLOCKED",
-    "gradleBlockedReason": "Sandbox denies CreatePipe for child processes (CreatePipe error=5). The Gradle daemon cannot start, so any ./gradlew invocation fails before configuration. Not a project defect.",
+    "gradleAssembleDebug": "PASS_LOCAL",
+    "gradleBlockedReason": "RESOLVED: runtime policy changed to danger-full-access; git and ./gradlew now run locally. Previously CreatePipe error=5.",
     "kotlinTypeCheck": "PASS",
     "kotlinTypeCheckCommand": "python scripts/kotlin_check.py",
     "kotlinTypeCheckDetail": "35 Kotlin + 1 Java files; 1881 diagnostics, all attributable to 11 uncached AndroidX/Compose libraries (unchanged from baseline; KAPT + MainActivity build fixes introduce no new errors)",
@@ -27,18 +24,35 @@
     "braceCheck": "PASS",
     "nativeNdkBuild": "BLOCKED",
     "deviceTest": "DEVICE_PENDING",
-    "deviceTestReason": "No physical X200 Pro attached on this machine"
+    "deviceTestReason": "No physical X200 Pro attached on this machine",
+    "localJvmTests": "PASS (15 tests, 0 failures, EXIT=0) :app:testDebugUnitTest",
+    "localLint": "PASS (0 errors, 83 warnings) :app:lintDebug",
+    "localNativeNdkBuild": "PASS (CMake/ninja arm64-v8a, NDK 29.0.14206865)",
+    "localAssembleDebug": "PASS (BUILD SUCCESSFUL 3m 2s)",
+    "localApkSha256": "c55cfa936113151624e6672746c68849ea12f34d864471dcac7868194aa5b6f0",
+    "localApkSizeBytes": 76911357,
+    "kaptRootCause": "Room 2.6.1 bundles kotlinx-metadata-jvm supporting @Metadata <=2.0.0; Kotlin 2.3.0 emits 2.3.0 -> IllegalArgumentException in PojoProcessor. Fixed by upgrading room 2.6.1 -> 2.8.5 (KAPT retained).",
+    "compileErrorsFixed": "39 compileDebugKotlin errors + 3 lint errors fixed (ListenableWorker.Result, devOutputDir scope, WorkManager API, Camera2CameraInfo opt-in, Room DAO frameCount column, etc.)",
+    "apkNote": "Local assembleDebug APK is a verification artifact, NOT the R7 delivery APK and NOT the GitHub Runner APK (different SHA by design)."
   },
-
   "review": {
     "document": "docs/R8_REVIEW_FINDINGS.md",
-    "p0": { "total": 2, "fixed": 2 },
-    "p1": { "total": 7, "fixed": 7 },
-    "p2": { "total": 5, "fixed": 3, "unresolved": 2 },
+    "p0": {
+      "total": 2,
+      "fixed": 2
+    },
+    "p1": {
+      "total": 7,
+      "fixed": 7
+    },
+    "p2": {
+      "total": 5,
+      "fixed": 3,
+      "unresolved": 2
+    },
     "openCodeReviewCli": "NOT_RUN",
     "openCodeReviewReason": "npm install @alibaba-group/open-code-review is blocked (EPERM, no package network) and there is no authorized LLM provider for private source. A local independent review was used instead and is not counted as an OCR scan."
   },
-
   "milestones": {
     "R8.0": {
       "status": "CODE_DONE",
@@ -64,13 +78,14 @@
       "notDone": "Roll list / create / rename / detail / frame gallery UI is wired into MainActivity navigation (onCreateRoll passes \"\" + currentStock.id; roll creation persisted)"
     },
     "R8.2": {
-      "status": "CODE_DONE",
+      "status": "CODE_DONE_LOCAL_VERIFIED",
       "items": [
         "ContactSheetEntity and ContactSheetConfig",
         "ContactSheetCompositor: grid, header, missing-frame slots, frame numbers, two-pass thumbnail decode",
-        "ContactSheetRepository: exportContactSheet with frame alignment and content:// materialization"
+        "ContactSheetRepository: exportContactSheet with frame alignment and content:// materialization",
+        "BatchDevelopmentCoordinator: WorkManager unique work (ExistingWorkPolicy.KEEP), per-frame RenderCoordinator.renderExportAwait native spectral render, PARTIALLY_DEVELOPED roll status, temp-file never-overwrite-original, FAST-fallback detection"
       ],
-      "notDone": "Contact Sheet screen is reachable from navigation; export path integration with ContactSheetCompositor pending output path wiring"
+      "notDone": "Pushing fixes to feat/r8-batch-development; then watch one fresh CI run for GREEN. Batch Dev output/Room Transaction/FAST-fallback follow M0."
     },
     "R8.3": {
       "status": "CODE_DONE",
@@ -78,7 +93,7 @@
         "OutputComposition: crop-to-aspect, border styles, film edge bands, date imprint, frame number overlay",
         "Rationale documented for keeping composition out of the Vulkan kernel"
       ],
-      "notDone": "OutputComposition is not yet called from the export path"
+      "notDone": "OutputComposition is now called from the Batch Development worker per frame (not yet from single-shot export path)"
     },
     "R8.4": {
       "status": "CODE_DONE",
@@ -107,24 +122,26 @@
       ]
     }
   },
-
   "knownIssues": [
     "R8-F10 P2 JNI global result slot: safe under the single renderExecutor, but any parallel batch render must be serialized",
     "R8-F14 P2 DeviceBenchmark uses gson, which is not a dependency",
     "Grain Scale has no native mapping; the UI control is intentionally not exposed",
-    "BUILD_PENDING: no APK has been assembled since the R7 delivery"
+    "GitHub Actions runner may lack NDK 29.0.14206865 / CMake 3.22.1 preinstalled (local build HAS NDK 29); watch the Native CMake step on the fresh CI run",
+    "ci.yml still lacks --stacktrace/--info on most steps because the gho_ token has no workflow scope; per m04023, ask user to edit via GitHub web UI (ONE re-auth request)"
   ],
-
   "githubAccess": {
-    "mechanism": "ghx.sh + ghx_push.py over the GitHub Git Data API",
-    "why": "Every git subprocess and every curl invocation is denied by the sandbox; only gh's in-process HTTPS works",
+    "mechanism": "git CLI over HTTPS with x-access-token (danger-full-access enabled); token lacks workflow scope so .github/workflows/ci.yml must NOT be pushed via this token",
+    "why": "git CLI now works under danger-full-access over HTTPS. Contents API remains a fallback. Token lacks workflow scope -> ci.yml cannot be pushed via this token.",
     "tokenPath": "/d/666/.spektrashot/gh_token",
     "commands": [
       "bash scripts/ghx.sh auth",
       "bash scripts/ghx.sh status",
       "bash scripts/ghx.sh push"
-    ]
+    ],
+    "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41780639291",
+    "ciStatus": "FAILED (kaptDebugKotlin, pre-fix). Awaiting new run after push.",
+    "workflowScope": "MISSING (gho_ token scopes: gist, read:org, repo; no workflow). Per m04023: ONE official re-auth request to be raised; ci.yml --info edit should be done by user via GitHub web UI."
   },
-
-  "nextAction": "Film Roll capture mode implemented (lifecycle states NEW→LOADED→EXPOSING→FULL→AWAITING_DEVELOPMENT→DEVELOPING→DEVELOPED→ARCHIVED, 135/120 presets with capacity enforcement, capture without development via captureWithoutDevelopment()). Type check PASS, brace check PASS. Pushed to GitHub commit c9c83b07a06730b803917a9430a73d3ea6e061ba. Next: Multi-lens CameraCapabilityScanner + CameraCatalog + Lens Selection, OutputComposition integration into export path, Batch Development Coordinator via WorkManager, then R8.5 Adaptive UI. Push after each slice."
+  "nextAction": "ONE commit + ONE push of 10 code files (+ RUN_STATE/HANDOFF/report docs) to feat/r8-batch-development, EXCLUDING .github/workflows/ci.yml (no workflow scope). Then watch the single new CI run on PR #2 -> confirm GREEN (JVM Tests + Lint + Native CMake + Assemble + SHA). Fix any FIRST real CI-only error. Then M1 Batch Development hardening.",
+  "nextExactAction": "git commit -m \"fix(r8): Room 2.8.5 KAPT recovery + 39 compile + 3 lint fixes\" && git push origin HEAD:feat/r8-batch-development (exclude ci.yml); then GET new run id."
 }

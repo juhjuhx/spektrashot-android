@@ -259,6 +259,7 @@ object FilmRollStatus {
     const val AWAITING_DEVELOPMENT = "AWAITING_DEVELOPMENT"
     const val DEVELOPING = "DEVELOPING"
     const val DEVELOPED = "DEVELOPED"
+    const val PARTIALLY_DEVELOPED = "PARTIALLY_DEVELOPED"
     const val ARCHIVED = "ARCHIVED"
     const val ERROR = "ERROR"
 

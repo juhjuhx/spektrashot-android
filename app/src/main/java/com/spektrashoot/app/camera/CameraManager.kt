@@ -1,9 +1,11 @@
 package com.spektrashoot.app.camera
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
@@ -223,6 +225,12 @@ class CameraManager(private val context: Context) {
         }, ContextCompat.getMainExecutor(context))
     }
 
+    @OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    // Camera2 interop (Camera2CameraInfo.from) is intentionally used for multi-lens selection.
+    // androidx lint's UnsafeOptInUsageError does not honor Kotlin @OptIn inside the SAM lambda,
+    // so a targeted suppression is required; the call is wrapped in try/catch with a facing
+    // fallback, never leaving an empty camera list (black preview).
+    @SuppressLint("UnsafeOptInUsageError")
     private fun buildCameraSelector(): Pair<CameraSelector, LensDescriptor?> {
         val catalog = catalog
         val pending = pendingLensSelection
@@ -238,7 +246,7 @@ class CameraManager(private val context: Context) {
                         // （由後續 facing selector 決定），避免空清單造成黑畫面。
                         val match = cameras.filter { info ->
                             try {
-                                info.cameraId().toString() == lens.cameraId
+                                Camera2CameraInfo.from(info).cameraId == lens.cameraId
                             } catch (_: Throwable) {
                                 false
                             }

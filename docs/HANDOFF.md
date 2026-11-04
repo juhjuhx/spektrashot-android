@@ -1,7 +1,22 @@
 # Handoff — SpektraShot Android
 
-**交棒時間**：2026-11-03
-**目前里程碑**：R8.0 完成（審查 + P0/P1 修正），R8.1–R8.4 資料層就緒但 UI 未接線
+**交棒時間**：2026-11-04 15:35 (+08:00)
+**目前里程碑**：R8.0 / M0 CI Recovery — 本地 4 個 CI 步驟全部 PASS，APK 已產出；正推送修復到 `feat/r8-batch-development`（PR #2）並等待單一新 CI run 轉綠
+
+---
+
+## 0. 本輪最重要的發現（必讀）
+
+- **KAPT 崩潰根因**：`room-compiler 2.6.1` 內 jarjar 的 `kotlinx-metadata-jvm` 只認 `@Metadata <= 2.0.0`，但 Kotlin 2.3.0 產生 2.3.0 → `IllegalArgumentException: Provided Metadata instance has version 2.3.0, while maximum supported version is 2.0.0`（`PojoProcessor.onPreProcess`）。與 `--add-opens`、KAPT 設定、Room compiler alias 全無關。
+- **修法**：`gradle/libs.versions.toml` 的 `room = "2.6.1"` → `"2.8.5"`（保留 KAPT，最小改動）。KSP 曾試過但 `ksp = "2.3.0-1.0.29"` 版本號根本不存在（KSP2 命名為 `2.3.0`..`2.3.13`）。
+- **環境突破**：runtime policy 改為 danger-full-access 後，`git` 與 `./gradlew` 本機都可執行（先前 CreatePipe error=5 消失）。本地有 JDK 17 + Android SDK + NDK 29.0.14206865 + CMake 3.22.1，**可完整重現並驗證 CI 的每一個步驟**。
+- **隱藏債務現形**：KAPT 修好後暴露 39 個 `compileDebugKotlin` 錯誤（遠端 R8 代碼從未成功編譯過，一直被 KAPT 崩潰掩蓋）+ 3 個 lint error，全部已修（詳 RUN_STATE `verification`）。
+- **本地驗證結果（決定性證據）**：
+  - `:app:testDebugUnitTest` BUILD SUCCESSFUL（15 tests，0 failures）
+  - `:app:lintDebug` BUILD SUCCESSFUL（0 errors，83 warnings）
+  - `:app:assembleDebug` BUILD SUCCESSFUL（3m 2s，含 CMake/ninja arm64-v8a Native 建置）
+  - APK：76,911,357 bytes，SHA-256 `c55cfa936113151624e6672746c68849ea12f34d864471dcac7868194aa5b6f0`（**本機驗證產物，非 R7 APK、非 GitHub Runner APK，三者 SHA 不同為正常**）
+- **Token 權限**：`gho_` OAuth token scopes = `gist, read:org, repo`，**缺 `workflow`** → `.github/workflows/ci.yml` 無法經此 token 推送。依 m04023：提出**一次**官方重新授權請求，或請用戶用 GitHub 網頁編輯 ci.yml 加上 `--stacktrace --info`。本次推送**排除 ci.yml**，程式碼修復本身已足以讓 CI 轉綠。
 
 ---
 

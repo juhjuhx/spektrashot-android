@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.spektrashoot.app.library.FilmRollEntity
+import com.spektrashoot.app.library.FilmRollPresetCatalogue
 import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.PhotoEntity
 import java.io.File
@@ -78,8 +79,9 @@ fun FilmRollListScreen(
     viewModel: SpektraShotViewModel,
     onBack: () -> Unit,
     onOpenRoll: (String) -> Unit,
-    onCreateRoll: () -> Unit
+    onCreateRoll: (String) -> Unit
 ) {
+    var showFormatPicker by remember { mutableStateOf(false) }
     val rolls = viewModel.rollList
     LaunchedEffect(Unit) { viewModel.refreshRolls() }
 
@@ -101,7 +103,7 @@ fun FilmRollListScreen(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = onCreateRoll,
+                onClick = { showFormatPicker = true },
                 containerColor = Color(0xFFD9663D),
                 contentColor = Color.White,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -126,6 +128,41 @@ fun FilmRollListScreen(
                 item { Spacer(modifier = Modifier.height(72.dp)) }
             }
         }
+    }
+
+    if (showFormatPicker) {
+        AlertDialog(
+            onDismissRequest = { showFormatPicker = false },
+            title = { Text("選擇底片卷格式") },
+            text = {
+                LazyColumn(modifier = Modifier.height(340.dp)) {
+                    items(FilmRollPresetCatalogue.all, key = { it.id }) { preset ->
+                        TextButton(
+                            onClick = {
+                                showFormatPicker = false
+                                onCreateRoll(preset.id)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.Start
+                            ) {
+                                Text(preset.name, color = Color(0xFFEDEDED))
+                                Text(
+                                    preset.description ?: "${preset.filmFormat} · ${preset.defaultCapacity} 格",
+                                    color = Color(0xFF9A9A9A),
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFormatPicker = false }) { Text("取消") }
+            }
+        )
     }
 }
 

@@ -1,45 +1,36 @@
-# R9 Handoff
+# R9 交接紀錄
 
-## Current source-of-truth checkpoint
+## 最新檢查點
 
-- Private repository: juhjuhx/spektrashot-android
-- Current main baseline: 31b6c2b3d9e89ae7d0420dfba5f431768639f744
-- Baseline CI: https://github.com/juhjuhx/spektrashot-android/actions/runs/41874808913 — SUCCESS, matching head SHA.
-- Existing R9-10/11/12/20/30 work is present in history/main. The prior .agent-state/R9_RUN_STATE.json and docs/R9_IMPLEMENTATION_PLAN.md were restored and merged into this branch; prior checkpoint is embedded in previousR9FastCheckpoint.
-- Feature branch: feat/r9-1-camera-roll-durable-darkroom; PR #12 is an open draft.
-- Branch head when this handoff update began: f22ae11235836f098bb96217ac2c1ca030bf039b; state checkpoint records its parent head 7b0245896813f16ed5d0ca53379cff463bb555ff. Each GitHub contents update advances the branch, so query PR #12 before the next write.
-- PR #12 CI run 41970204857 succeeded at code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9: JVM Tests, Lint, Native CMake, Assemble Debug APK, SHA-256 and artifact upload all green. A later instrumentation assertion update and this checkpoint commit require a fresh latest-head run.
-- No local SpektraShot checkout was found in the scoped Desktop/Documents/Downloads/tools/Sites search. Local working-tree dirty state is unavailable; no local edits were observed.
-- Local gh token is invalid and shell DNS to GitHub is blocked. The authenticated GitHub connector can read/write this private repo and PR CI remains available.
-- Devices: vivo X200 Pro and MOONDROP MIAD01 are not attached; both DEVICE_PENDING.
+- 專案：SpektraShot Android，私有 GitHub 儲存庫 `juhjuhx/spektrashot-android`
+- 基線 main：`31b6c2b3d9e89ae7d0420dfba5f431768639f744`；基線 CI #41874808913 SUCCESS。
+- 工作分支：`feat/r9-1-camera-roll-durable-darkroom`，PR [#12](https://github.com/juhjuhx/spektrashot-android/pull/12) 仍為 draft。
+- 最新已驗證程式碼：`0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71`。
+- CI [#110 / 41974012229](https://github.com/juhjuhx/spektrashot-android/actions/runs/41974012229) SUCCESS：JVM tests、Android instrumentation 編譯、Lint、Native CMake、assembleDebug、APK SHA-256、artifact upload。
+- 該次 APK SHA-256：`0c29d0142be11113ed89641ffd3a9eaccbab065e6266aedad0d5b8057e6f8233`；artifact ZIP ID `13390214316`，ZIP SHA-256 `fe8309b313ab25b022a4a04ccc050298260fd754c71b99a39810e4cad9e8ee21`。這是中間 debug 建置，不能標為 R9.1 Alpha。
+- Instrumentation 測試只完成編譯，未在模擬器或實機執行。vivo X200 Pro 與 MOONDROP MIAD01 均為 `DEVICE_PENDING`。
+- 本環境沒有本機 SpektraShot checkout；本地 Gradle、LSP 及 dirty worktree 狀態不可用。透過 GitHub Connector 更新私有分支並以 Actions 驗證。
 
-## Existing R9 work — do not repeat
+## 已完成的可操作程式路徑
 
-- R9-10/11: typed DeviceCapabilityReport and Diagnostics JSON copy/export.
-- R9-12: NEW roll exposure defect fixed; Android instrumentation journey scaffold compiles, but it was not executed on a device.
-- R9-20: CameraX 1.6.2 and stable RAW capability API.
-- R9-30: opt-in PerfTrace and bounded thumbnail cache; current main CI includes merged work.
-- Prior checkpoint reports 98 JVM tests, Lint 0, Native CMake/assemble success before merge; baseline PR #11 main CI is the current authority.
+- Camera 頁可以切換「單張／底片卷」；Single Shot 不會寫進選取的卷。建立新卷可選 135/36 或 120/6×6/12，建卷後回到相機。
+- 可續拍卷 ID 和拍攝模式保存到偏好設定；重啟後若該卷仍可拍，恢復 Film Roll；已收卷時退回 Single Shot。
+- JPEG/DNG 快門輸出直接寫入 app 持久原圖目錄，外部 Pictures 不可用時採用 app 內部 filesDir。空檔或儲存錯誤會回報失敗；Room 不會引用 cache/未完成來源。
+- Room 交易同時檢查卷狀態與容量、分配下一格、寫入 Photo/Frame/Recipe Snapshot 並更新計數；並行一格容量測試驗證只有一個提交成功。
+- Roll Detail 的格子會依 Photo ID 回讀原圖與 Recipe Snapshot，開啟現有暗房；匯出成片與 recipe 回寫同一格，保留原始 URI/位元組。
+- 相機頁增加 AF 能力探測與成功/失敗結果、AF 鎖定、依 ZoomState 的連續變焦滑桿/雙指縮放，以及依相機 EV 範圍/步進生成的 EV 控制。
 
-## Current implementation slice
+## 尚未完成與驗收界線
 
-PR #12 followed test-first order. The initial RED CI failed because `DurableAssetStore` did not exist. Production storage now writes a temporary file under app-specific Pictures, verifies length and SHA-256, fsyncs, and publishes by same-directory rename; when external Pictures is unavailable it falls back to app `filesDir`. It never reports a cache path as durable success, leaves the source untouched, and returns a clear failure that prevents Room frame commit. The same policy is used by the rendered-photo roll path; a failed processed copy falls back to a raw-only frame while preserving the original.
+- Roll 原圖逐格匯出 MediaStore 的備份入口仍待補（特別是未支援 RAW 暗房解碼的 DNG）。
+- 4:3／3:2／1:1／16:9 實際取景與輸出裁切、相紙 Fit/Fill、曝光 CaptureResult/EXIF metadata、診斷操作事件 ring buffer 尚未完成。
+- 手動 ISO／快門／對焦距離只在實際相機能力有公開支援時呈現；目前未做完相應 capability gate。
+- Film Roll 完整驗收流程尚未在裝置執行，不能宣稱 R9.1 完成或 Alpha 已交付。
 
-Camera UI now exposes Single Shot / Film Roll, a route to the roll list, and a continue-shooting action from Roll Detail. New rolls route back to camera after load. The selected roll is saved in preferences and passed into Film Roll capture. Single Shot no longer auto-adds its capture to the selected roll. The instrumentation journey assertion was updated to the explicit capture-result type and verifies original bytes.
+## 下一個精確動作
 
-Run 41970204857 is green for code head `6a85bd8af8dc1232b36c85f46b7efa67d92e49a9`: JVM tests, lint, Native CMake, debug APK assembly, SHA-256, and artifact upload. The intermediate artifact is not R9.1 Alpha because Roll Frame → Darkroom and the rest of the acceptance path are still incomplete. Latest branch head must be checked independently.
+新增底片卷原圖 MediaStore 匯出/備份入口，逐檔保留 JPEG/DNG MIME 與原始位元組；寫入失敗時不發布 MediaStore 項目，並提供可見成功/失敗結果。接著處理相機構圖比例與 OutputComposition 的可重現中心裁切及配方持久化。
 
-A remaining confirmed data gap: `FilmRollRepository.reserveNextFrame()` only reads max frame number; it does not reserve it. `addPhotoToRoll()` inserts photo/frame, increments counts and writes snapshots as separate DAO operations, not one transaction. Make allocation + Photo + Frame + counter commit atomic before declaring capture reliable.
+## 恢復規則
 
-## Exact next action
-
-1. Check CI for the latest PR #12 head after the checkpoint and instrumentation assertion update.
-2. Implement Photo ID → Room reload → recipe snapshot restore → Darkroom preview.
-3. On full export, persist a durable processed asset and transactionally update that same Photo/Frame recipe snapshot.
-4. Make frame allocation and Photo + Frame + counter commit atomic in Room.
-5. Add MediaStore original export, then AF, continuous zoom, EV and real capture/print aspect control.
-6. Update plan, ledger and state after each slice; keep X200 Pro/MIAD01 marked DEVICE_PENDING until an actual device run.
-
-## Recovery ruling
-
-The first docs commit replaced an existing R9 checkpoint because the base already contained .agent-state/R9_RUN_STATE.json and docs/R9_IMPLEMENTATION_PLAN.md. This PR is being corrected by restoring the original data/plan and appending the R9.1–R9.3 extension. Do not delete previousR9FastCheckpoint.
+原 R9 Fast checkpoint 已保存在 `.agent-state/R9_RUN_STATE.json` 的 `previousR9FastCheckpoint`。不要刪除或覆寫該巢狀內容。

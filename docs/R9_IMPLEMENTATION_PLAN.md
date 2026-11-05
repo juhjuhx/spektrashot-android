@@ -183,7 +183,7 @@ M ─ R9.3 CI APK
 
 ### R9.1 Tasks
 
-#### S — Durable original storage (current first code slice)
+#### S — Durable original storage (durable capture path completed; user-accessible export remains open)
 
 Files: app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt, CaptureAssetPolicy.kt, FilmRollUseCase.kt; app/src/test/java/com/spektrashoot/app/library/DurableAssetStoreTest.kt.
 
@@ -193,37 +193,37 @@ Interface: DurableAssetStore.persist(source: File, role: String): DurableAssetSt
 - [x] Observe focused CI RED before adding DurableAssetStore (PR #12 run 41969017204 failed only on the missing class).
 - [x] Integrate the result into both Film Roll capture and existing photo-to-roll persistence; a Failed result must not commit any source URI to Room and surfaces a clear storage error.
 - [x] Commit Frame metadata only after Stored; a failed store leaves the source recoverable and does not call the Room frame commit.
-- [x] Run :app:testDebugUnitTest; PR CI run 41970204857 passed JVM, Lint, Native CMake, assembleDebug, APK SHA-256 and artifact upload for code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9.
+- [x] Run focused/full CI: PR run 41974012229 passed JVM tests, Android instrumentation compile, Lint, Native CMake, Assemble Debug APK, SHA-256 and artifact upload at code head 0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71; instrumentation was compiled, not device-executed.
 
 #### R — Atomic frame commit and camera route
 
 Files: library/FilmRollRepository.kt, FilmRollDao.kt, Room policy/tests, ui/SpektraShotViewModel.kt, ui/MainActivity.kt, ui/FilmRollScreen.kt.
 
-- [ ] Replace read-only reserveNextFrame() followed by separate inserts with a Room transaction that validates roll status/capacity, chooses a unique next frame, inserts Photo + RollFrame + snapshot and increments roll counters atomically.
+- [x] Replace read-only reserveNextFrame() capture path with commitNextPhotoToRoll transaction: validate status/capacity, allocate frame, insert Photo + RollFrame + snapshot and increment counters atomically; parallel one-frame test proves only one commit succeeds.
 - [x] Add camera-page Single Shot / Film Roll switch; Single Shot capture no longer writes into a selected roll.
-- [ ] Provide selectable 135/36 and 120/6×6/12 capacities.
+- [x] Provide selectable 135/36 and 120/6×6/12 capacities from the new-roll picker; record preset ID, physical format and capacity.
 - [x] Persist and restore activeRollId across process death.
 - [x] Expose continue-shooting from Roll Detail and show roll name/used/remaining count in the viewfinder.
-- [ ] Use non-colliding photo IDs; failed persistence/Room write does not consume film capacity or overwrite an earlier frame.
-- [ ] Add focused tests for concurrent/failed frame commit and format capacity.
+- [x] Film Roll shutter uses UUID photo IDs; failed durable save never commits and Room failure does not increment capacity. Concurrent commit test covers capacity.
+- [x] Add Room concurrent-capacity test and 135/36 plus 120/6×6/12 preset tests; latest CI run 41974012229 passed.
 
 #### D — Frame to Darkroom
 
 Files: ui/MainActivity.kt, ui/FilmRollScreen.kt, ui/SpektraShotViewModel.kt, ui/DarkroomScreen.kt, recipe/asset tests.
 
-- [ ] Replace onOpenFrame TODO with Photo ID lookup and durable source decode.
-- [ ] Load the frame's Recipe Snapshot and existing Darkroom without rerunning full spectral development for Film Roll capture.
-- [ ] Save exported developed output and recipe to the same roll/frame; never replace the original.
-- [ ] Reopen the same Photo ID and restore edits.
+- [x] Replace onOpenFrame TODO with Photo ID lookup and durable source decode.
+- [x] Load the frame's Recipe Snapshot and open the existing Darkroom; Film Roll capture still skips spectral development.
+- [x] Save durable developed output and recipe to the same Photo/Frame; the source original URI and bytes remain unchanged.
+- [x] Reopen the same Photo ID through Room and restore its saved recipe snapshot.
 - [ ] Contact Sheet decodes actual source/developed photos, never placeholder frames.
 
 #### F/Z/E/A — Camera controls and capture geometry
 
 Files: camera/CameraManager.kt, camera capability policy/catalog, ui/MainActivity.kt, capture metadata and focused tests.
 
-- [ ] AF: inspect active-camera support, map PreviewView metering coordinates, await Future non-blockingly, report RUNNING/SUCCESS/FAILURE/CANCELLED, gate lock/manual distance.
-- [ ] Zoom: CameraControl.setZoomRatio clamped by real ZoomState, pinch + continuous slider; shortcut stops only; show selected physical camera only after binding confirms actual ID.
-- [ ] EV: derive range/step from bound CameraInfo; gate AE lock/manual ISO/shutter/focus by active Camera2 characteristics; record actual CaptureResult.
+- [x] AF tap uses PreviewView metering coordinates, AF-only support query, non-blocking FocusMeteringResult, RUNNING/SUCCESS/FAILURE/CANCELLED UI and an AF-lock action. Manual focus distance remains pending.
+- [x] Continuous zoom uses CameraControl.setZoomRatio clamped by ZoomState min/max, a slider and pinch gestures; physical lens binding verification/metadata remains pending.
+- [x] Camera EV slider is generated only from the bound CameraInfo EV range and step. AE lock, manual ISO/shutter and real CaptureResult/EXIF metadata remain pending.
 - [ ] Aspect: separate capture crop, physical film format and paper layout; apply one deterministic crop to preview and exported pixels; verify 4:3/3:2/1:1/16:9, Paper Fit/Fill and edge/date placement.
 - [ ] Each control has unsupported/fallback tests; no fake sliders and no OEM-private claims.
 
@@ -235,7 +235,7 @@ Files: camera/CameraManager.kt, camera capability policy/catalog, ui/MainActivit
 - [ ] PR CI must pass :app:testDebugUnitTest, lint, Native CMake and assembleDebug. Record APK SHA/size/artifact from that exact branch SHA.
 - [ ] Device reports for vivo X200 Pro and MOONDROP MIAD01 are separate; unattached devices stay DEVICE_PENDING.
 
-R9.1 completion requires: create 135/36 roll → shoot 3 originals → restart → recover all originals → continue shooting → close roll → batch develop → real Contact Sheet → open frame in Darkroom → edit/preview/export → reopen and continue. This is not complete from DAO/ViewModel/UI scaffold alone.
+R9.1 acceptance remains open: create 135/36 roll → shoot 3 originals → restart → recover all originals → continue shooting → close roll → batch develop → real Contact Sheet → open frame in Darkroom → edit/preview/export → reopen and continue. Current CI proves compilation/build and JVM tests only; no end-to-end device run has occurred. Direct durable capture now covers JPEG/DNG, but MediaStore roll backup, crop geometry, operation diagnostics and device acceptance remain.
 
 ### R9.2 Tasks
 

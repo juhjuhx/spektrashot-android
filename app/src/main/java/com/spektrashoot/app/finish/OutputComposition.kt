@@ -31,10 +31,11 @@ import kotlin.math.roundToInt
  *  所以這裡是獨立的「非破壞式」後處理：Native 只輸出乾淨的成片，
  *  邊框與印字在 Kotlin 端以 Canvas 疊上。
  *
- * Film Format 的職責分工：
- *  - 光學物理（片幅比例、顆粒尺度）由 Native 依 [FilmRecipe.filmFormatMm] 決定。
- *  - [FilmFormatPreset] 只決定「輸出畫面的構圖裁切」，例如 Half Frame 是
- *    2:3 的直立窄幅、6x7 是 6:7 的近方幅。兩者刻意分離。
+ * 影像比例的職責分工：
+ *  - 底片物理尺寸與顆粒尺度由 Native 依 [FilmRecipe.filmFormatMm] 決定。
+ *  - 拍攝感光面裁切由 [CaptureAspectRatio] 與 CameraX ViewPort 決定。
+ *  - 相紙比例與 Fit/Fill 由 [PaperAspectRatio]、[PaperFitMode] 決定，僅影響輸出編排。
+ *  - [FilmFormatPreset] 保留舊配方相容映射，不作為感光面或相紙尺寸的唯一來源。
  */
 object OutputComposition {
 

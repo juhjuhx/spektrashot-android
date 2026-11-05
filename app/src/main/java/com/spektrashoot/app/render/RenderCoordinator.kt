@@ -7,6 +7,10 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.spektrashoot.app.diagnostics.DeviceCapabilityProfile
+import com.spektrashoot.app.diagnostics.OperationEventCode
+import com.spektrashoot.app.diagnostics.OperationEventName
+import com.spektrashoot.app.diagnostics.OperationEventOutcome
+import com.spektrashoot.app.diagnostics.OperationEventTrace
 import com.spektrashoot.app.diagnostics.RenderBackendPolicy
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
@@ -324,6 +328,7 @@ class RenderCoordinator(private val context: Context) {
         recipe: FilmRecipe,
         onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier, route: RenderRoute) -> Unit
     ) {
+        OperationEventTrace.record(context, OperationEventName.RENDER_PREVIEW_STARTED, OperationEventOutcome.STARTED)
         val requestId = requestCounter.incrementAndGet()
         currentTask?.cancel(true)
         val task = renderExecutor.submit {
@@ -342,6 +347,7 @@ class RenderCoordinator(private val context: Context) {
         recipe: FilmRecipe,
         onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier, route: RenderRoute) -> Unit
     ) {
+        OperationEventTrace.record(context, OperationEventName.RENDER_PREVIEW_STARTED, OperationEventOutcome.STARTED)
         val requestId = requestCounter.incrementAndGet()
         currentTask?.cancel(true)
         val task = renderExecutor.submit {
@@ -350,6 +356,7 @@ class RenderCoordinator(private val context: Context) {
                 decodePreview(sourceFile, policy().previewMaxLongEdge)
             }
             if (bitmap == null) {
+                OperationEventTrace.record(context, OperationEventName.RENDER_PREVIEW_FAILED, OperationEventOutcome.FAILED, OperationEventCode.DECODE_FAILED)
                 mainHandler.post {
                     onComplete(null, EngineType.FAST, 0L, "無法解碼來源檔案: ${sourceFile.name}", RenderTier.FAST, RenderRoute.FAST)
                 }
@@ -466,6 +473,12 @@ class RenderCoordinator(private val context: Context) {
         stats.lastRoute = route
 
         if (requestId == requestCounter.get()) {
+            OperationEventTrace.record(
+                context,
+                if (outBitmap != null) OperationEventName.RENDER_PREVIEW_FINISHED else OperationEventName.RENDER_PREVIEW_FAILED,
+                if (outBitmap != null) OperationEventOutcome.SUCCEEDED else OperationEventOutcome.FAILED,
+                if (outBitmap != null) OperationEventCode.NONE else OperationEventCode.RENDER_FAILED
+            )
             mainHandler.post {
                 onComplete(outBitmap, usedEngine, elapsed, errorMsg, usedTier, route)
             }
@@ -590,6 +603,7 @@ class RenderCoordinator(private val context: Context) {
         outputFile: File,
         onComplete: (success: Boolean, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier) -> Unit
     ) {
+        OperationEventTrace.record(context, OperationEventName.RENDER_EXPORT_STARTED, OperationEventOutcome.STARTED)
         renderExecutor.execute {
             val t0 = System.currentTimeMillis()
             var success = false
@@ -673,6 +687,13 @@ class RenderCoordinator(private val context: Context) {
             }
 
             val elapsed = System.currentTimeMillis() - t0
+            if (success) {
+                OperationEventTrace.record(context, OperationEventName.RENDER_EXPORT_FINISHED, OperationEventOutcome.SUCCEEDED)
+                OperationEventTrace.record(context, OperationEventName.EXPORT_VALIDATED, OperationEventOutcome.SUCCEEDED)
+            } else {
+                OperationEventTrace.record(context, OperationEventName.RENDER_EXPORT_FAILED, OperationEventOutcome.FAILED, OperationEventCode.RENDER_FAILED)
+                OperationEventTrace.record(context, OperationEventName.EXPORT_FAILED, OperationEventOutcome.FAILED, OperationEventCode.INVALID_OUTPUT)
+            }
             mainHandler.post {
                 onComplete(success, usedEngine, elapsed, errorMsg, usedTier)
             }

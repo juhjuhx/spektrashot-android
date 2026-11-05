@@ -24,6 +24,10 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
+import com.spektrashoot.app.diagnostics.OperationEventCode
+import com.spektrashoot.app.diagnostics.OperationEventName
+import com.spektrashoot.app.diagnostics.OperationEventOutcome
+import com.spektrashoot.app.diagnostics.OperationEventTrace
 import com.spektrashoot.app.library.CaptureAssetPolicy
 import com.spektrashoot.app.model.CaptureAspectRatio
 import java.io.File
@@ -137,6 +141,12 @@ class CameraManager(private val context: Context) {
     private fun scanCapabilities() {
         val result = CameraCapabilityScanner.scan(context)
         catalog = result
+        OperationEventTrace.record(
+            context,
+            OperationEventName.CAMERA_DISCOVERY,
+            if (result.isEmpty()) OperationEventOutcome.FAILED else OperationEventOutcome.SUCCEEDED,
+            if (result.isEmpty()) OperationEventCode.NO_CAMERA else OperationEventCode.NONE
+        )
         mainHandler.post {
             if (!result.isEmpty()) {
                 logState(
@@ -350,6 +360,7 @@ class CameraManager(private val context: Context) {
 
     private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner, retryAfterFallback: Boolean = true) {
         val provider = cameraProvider ?: return
+        OperationEventTrace.record(context, OperationEventName.CAMERA_BIND, OperationEventOutcome.STARTED)
         try {
             provider.unbindAll()
 
@@ -382,7 +393,6 @@ class CameraManager(private val context: Context) {
                 rotation
             )
                 .setScaleType(ViewPort.FILL_CENTER)
-                .setLayoutDirection(previewView.layoutDirection)
                 .build()
             val useCaseGroup = UseCaseGroup.Builder()
                 .addUseCase(previewUseCase)
@@ -397,6 +407,7 @@ class CameraManager(private val context: Context) {
             )
 
             activeLens = lens
+            OperationEventTrace.record(context, OperationEventName.CAMERA_BIND, OperationEventOutcome.SUCCEEDED)
             if (decision.downgradeReason != null) {
                 logState(
                     CameraState.SESSION_CONFIGURED,
@@ -421,6 +432,7 @@ class CameraManager(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
+            OperationEventTrace.record(context, OperationEventName.CAMERA_BIND, OperationEventOutcome.FAILED, OperationEventCode.CAMERA_UNAVAILABLE)
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
             // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
@@ -503,7 +515,9 @@ class CameraManager(private val context: Context) {
         lock: Boolean = false,
         onResult: (CameraFocusResult) -> Unit = {}
     ): Boolean {
+        OperationEventTrace.record(context, OperationEventName.FOCUS_REQUESTED, OperationEventOutcome.STARTED)
         val cam = camera ?: run {
+            OperationEventTrace.record(context, OperationEventName.FOCUS_FAILURE, OperationEventOutcome.FAILED, OperationEventCode.CAMERA_UNAVAILABLE)
             onResult(CameraFocusResult.CANCELLED)
             return false
         }
@@ -527,6 +541,7 @@ class CameraManager(private val context: Context) {
                 FocusMeteringAction.FLAG_AF
             ).build()
             if (!cam.cameraInfo.isFocusMeteringSupported(afAction)) {
+                OperationEventTrace.record(context, OperationEventName.FOCUS_FAILURE, OperationEventOutcome.FAILED, OperationEventCode.UNSUPPORTED)
                 onResult(CameraFocusResult.UNSUPPORTED)
                 return false
             }
@@ -549,11 +564,17 @@ class CameraManager(private val context: Context) {
                     Log.w(TAG, "讀取 AF 結果失敗: ${e.message}")
                     CameraFocusResult.FAILURE
                 }
+                when (result) {
+                    CameraFocusResult.SUCCESS -> OperationEventTrace.record(context, OperationEventName.FOCUS_SUCCESS, OperationEventOutcome.SUCCEEDED)
+                    CameraFocusResult.CANCELLED -> OperationEventTrace.record(context, OperationEventName.FOCUS_CANCELLED, OperationEventOutcome.CANCELLED)
+                    else -> OperationEventTrace.record(context, OperationEventName.FOCUS_FAILURE, OperationEventOutcome.FAILED)
+                }
                 Log.i(TAG, "Touch focus: ${result.name}, success rate=${focusSuccessSummary()}")
                 onResult(result)
             }, ContextCompat.getMainExecutor(context))
             true
         } catch (e: Exception) {
+            OperationEventTrace.record(context, OperationEventName.FOCUS_FAILURE, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
             Log.w(TAG, "對焦失敗: ${e.message}")
             onResult(CameraFocusResult.FAILURE)
             false
@@ -564,8 +585,15 @@ class CameraManager(private val context: Context) {
         camera?.cameraInfo?.zoomState?.value
 
     fun setZoomRatio(requestedRatio: Float): Float? {
-        val cam = camera ?: return null
-        val state = cam.cameraInfo.zoomState.value ?: return null
+        OperationEventTrace.record(context, OperationEventName.ZOOM_REQUESTED, OperationEventOutcome.STARTED)
+        val cam = camera ?: run {
+            OperationEventTrace.record(context, OperationEventName.ZOOM_FAILED, OperationEventOutcome.FAILED, OperationEventCode.CAMERA_UNAVAILABLE)
+            return null
+        }
+        val state = cam.cameraInfo.zoomState.value ?: run {
+            OperationEventTrace.record(context, OperationEventName.ZOOM_FAILED, OperationEventOutcome.FAILED, OperationEventCode.UNSUPPORTED)
+            return null
+        }
         if (!requestedRatio.isFinite()) return state.zoomRatio
         val applied = requestedRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
         return try {
@@ -573,6 +601,7 @@ class CameraManager(private val context: Context) {
             future.addListener({
                 try {
                     future.get()
+                    OperationEventTrace.record(context, OperationEventName.ZOOM_APPLIED, OperationEventOutcome.SUCCEEDED)
                     val actual = cam.cameraInfo.zoomState.value?.zoomRatio ?: applied
                     logState(
                         CameraState.SESSION_CONFIGURED,
@@ -580,6 +609,7 @@ class CameraManager(private val context: Context) {
                         message = "Zoom 已套用 ${"%.2f".format(java.util.Locale.US, actual)}×"
                     )
                 } catch (e: Exception) {
+                    OperationEventTrace.record(context, OperationEventName.ZOOM_FAILED, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
                     logState(
                         CameraState.ERROR,
                         cameraId = activeLens?.cameraId,
@@ -590,6 +620,7 @@ class CameraManager(private val context: Context) {
             }, ContextCompat.getMainExecutor(context))
             applied
         } catch (e: Exception) {
+            OperationEventTrace.record(context, OperationEventName.ZOOM_FAILED, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
             Log.w(TAG, "設定 Zoom 失敗: ${e.message}")
             null
         }
@@ -606,7 +637,11 @@ class CameraManager(private val context: Context) {
             ?.takeIf { it.isFinite() && it > 0f }
 
     fun setExposureCompensation(index: Int) {
-        val cam = camera ?: return
+        OperationEventTrace.record(context, OperationEventName.EXPOSURE_REQUESTED, OperationEventOutcome.STARTED)
+        val cam = camera ?: run {
+            OperationEventTrace.record(context, OperationEventName.EXPOSURE_FAILED, OperationEventOutcome.FAILED, OperationEventCode.CAMERA_UNAVAILABLE)
+            return
+        }
         val range = cam.cameraInfo.exposureState.exposureCompensationRange
         val requested = index.coerceIn(range.lower, range.upper)
         try {
@@ -614,6 +649,7 @@ class CameraManager(private val context: Context) {
             future.addListener({
                 try {
                     val applied = future.get()
+                    OperationEventTrace.record(context, OperationEventName.EXPOSURE_APPLIED, OperationEventOutcome.SUCCEEDED)
                     val step = getExposureCompensationStepEv() ?: 0f
                     logState(
                         CameraState.SESSION_CONFIGURED,
@@ -621,6 +657,7 @@ class CameraManager(private val context: Context) {
                         message = "曝光補償已套用 ${applied * step} EV"
                     )
                 } catch (e: Exception) {
+                    OperationEventTrace.record(context, OperationEventName.EXPOSURE_FAILED, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
                     logState(
                         CameraState.ERROR,
                         cameraId = activeLens?.cameraId,
@@ -630,6 +667,7 @@ class CameraManager(private val context: Context) {
                 }
             }, ContextCompat.getMainExecutor(context))
         } catch (e: Exception) {
+            OperationEventTrace.record(context, OperationEventName.EXPOSURE_FAILED, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
         }
     }
@@ -655,9 +693,12 @@ class CameraManager(private val context: Context) {
             return
         }
         lastShutterMs = now
+        OperationEventTrace.record(context, OperationEventName.SHUTTER_PRESSED)
+        OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.STARTED)
 
         val capture = imageCapture
         if (capture == null) {
+            OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.CAMERA_UNAVAILABLE)
             val msg = "相機尚未就緒"
             logState(CameraState.ERROR, errorCode = "CAPTURE_NOT_READY", message = msg)
             onError(msg)
@@ -676,6 +717,8 @@ class CameraManager(private val context: Context) {
         val targetDir = try {
             persistentCaptureDir()
         } catch (e: IOException) {
+            OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.STORAGE_UNAVAILABLE)
+            OperationEventTrace.record(context, OperationEventName.ORIGINAL_ASSET_FAILED, OperationEventOutcome.FAILED, OperationEventCode.STORAGE_UNAVAILABLE)
             val msg = "無法建立原圖持久化位置，快門已取消；請檢查裝置儲存空間。"
             logState(CameraState.ERROR, errorCode = "ORIGINAL_STORAGE_UNAVAILABLE", message = msg)
             onError(msg)
@@ -694,12 +737,16 @@ class CameraManager(private val context: Context) {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     mainHandler.post {
                         if (!outputFile.isFile || outputFile.length() <= 0L) {
+                            OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.EMPTY_ASSET)
+                            OperationEventTrace.record(context, OperationEventName.ORIGINAL_ASSET_FAILED, OperationEventOutcome.FAILED, OperationEventCode.EMPTY_ASSET)
                             val msg = "相機回報完成，但原圖檔案為空；請重拍。"
                             logState(CameraState.ERROR, errorCode = "CAPTURE_EMPTY_FILE", message = msg)
                             outputFile.delete()
                             onError(msg)
                             return@post
                         }
+                        OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.SUCCEEDED)
+                        OperationEventTrace.record(context, OperationEventName.ORIGINAL_ASSET_PERSISTED, OperationEventOutcome.SUCCEEDED)
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
                             message = "原圖已寫入持久化位置: ${outputFile.name} (${outputFile.length()} bytes)"
@@ -710,6 +757,8 @@ class CameraManager(private val context: Context) {
 
                 override fun onError(exception: ImageCaptureException) {
                     mainHandler.post {
+                        OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
+                        OperationEventTrace.record(context, OperationEventName.ORIGINAL_ASSET_FAILED, OperationEventOutcome.FAILED, OperationEventCode.PERSIST_FAILED)
                         val errMsg = "快門拍攝失敗: ${exception.message}"
                         outputFile.delete()
                         logState(
@@ -753,6 +802,7 @@ class CameraManager(private val context: Context) {
             // ── 1. 能力閘門（權威，純讀 characteristics）──
             val caps = RawCaptureCapabilities.probe(context, facing)
             if (!caps.supportsRawSensor) {
+                OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.UNSUPPORTED)
                 val msg = "RAW_SENSOR_UNSUPPORTED: ${caps.diagnostic} / DEVICE_PENDING"
                 Log.w(TAG, msg)
                 mainHandler.post {
@@ -774,6 +824,7 @@ class CameraManager(private val context: Context) {
                 }
             }
             if (!unbindLatch.await(3, TimeUnit.SECONDS)) {
+                OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.CAMERA_UNAVAILABLE)
                 Log.w(TAG, "RAW: unbindAll timed out; aborting to avoid camera conflict")
                 mainHandler.post {
                     if (owner != null) bindPreviewAndCapture(owner)
@@ -786,6 +837,8 @@ class CameraManager(private val context: Context) {
             val outDir = try {
                 persistentCaptureDir()
             } catch (e: IOException) {
+                OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.STORAGE_UNAVAILABLE)
+                OperationEventTrace.record(context, OperationEventName.ORIGINAL_ASSET_FAILED, OperationEventOutcome.FAILED, OperationEventCode.STORAGE_UNAVAILABLE)
                 mainHandler.post {
                     if (owner != null) bindPreviewAndCapture(owner)
                     onError("無法建立 RAW 原圖持久化位置；請檢查裝置儲存空間。")
@@ -840,6 +893,8 @@ class CameraManager(private val context: Context) {
                     }
                 }
                 if (deliverFile != null) {
+                    OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.SUCCEEDED)
+                    OperationEventTrace.record(context, OperationEventName.ORIGINAL_ASSET_PERSISTED, OperationEventOutcome.SUCCEEDED)
                     logState(
                         CameraState.CAPTURE_SUCCEEDED,
                         cameraId = preferredId,
@@ -848,6 +903,8 @@ class CameraManager(private val context: Context) {
                     )
                     onSuccess(deliverFile)
                 } else {
+                    OperationEventTrace.record(context, OperationEventName.IMAGE_CAPTURE, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
+                    OperationEventTrace.record(context, OperationEventName.ORIGINAL_ASSET_FAILED, OperationEventOutcome.FAILED, OperationEventCode.PERSIST_FAILED)
                     logState(CameraState.ERROR, errorCode = "RAW_CAPTURE_FAILED", message = errorMessage)
                     onError(errorMessage ?: "RAW_CAPTURE_FAILED / DEVICE_PENDING")
                 }

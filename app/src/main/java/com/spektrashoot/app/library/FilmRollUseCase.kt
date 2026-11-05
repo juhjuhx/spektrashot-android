@@ -3,6 +3,10 @@ package com.spektrashoot.app.library
 import android.content.Context
 import android.os.Environment
 import android.util.Log
+import com.spektrashoot.app.diagnostics.OperationEventCode
+import com.spektrashoot.app.diagnostics.OperationEventName
+import com.spektrashoot.app.diagnostics.OperationEventOutcome
+import com.spektrashoot.app.diagnostics.OperationEventTrace
 import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
@@ -106,6 +110,7 @@ class FilmRollUseCase(
             capacity = preset.defaultCapacity,
             presetId = preset.id
         )
+        OperationEventTrace.record(appContext, OperationEventName.ROLL_CREATED, OperationEventOutcome.SUCCEEDED)
         Log.i(TAG, "自動建立底片卷 $rollId (${recipe.filmProfileId}, $formatLabel, capacity=${preset.defaultCapacity})")
         return repository.getRoll(rollId)
             ?: error("建立底片卷後無法讀回 $rollId")
@@ -131,10 +136,12 @@ class FilmRollUseCase(
             val original = when (val stored = durableAssetStore.persist(rawOriginal, "orig")) {
                 is DurableAssetStore.Result.Stored -> stored.file
                 is DurableAssetStore.Result.Failed -> {
+                    OperationEventTrace.record(appContext, OperationEventName.ORIGINAL_ASSET_FAILED, OperationEventOutcome.FAILED, OperationEventCode.PERSIST_FAILED)
                     Log.e(TAG, stored.reason)
                     return null
                 }
             }
+            OperationEventTrace.record(appContext, OperationEventName.ORIGINAL_ASSET_PERSISTED, OperationEventOutcome.SUCCEEDED)
             val sameAsset = rawOriginal != null && rawProcessed != null &&
                 rawOriginal.canonicalFile == rawProcessed.canonicalFile
             val processed = when {
@@ -150,6 +157,7 @@ class FilmRollUseCase(
             }
 
             val rollRecipe = recipeForRoll(recipe, roll)
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_TRANSACTION_STARTED, OperationEventOutcome.STARTED)
             val commit = repository.commitNextPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photo.id,
@@ -165,10 +173,13 @@ class FilmRollUseCase(
                 iso = recipe.iso,
                 shutterSpeed = recipe.shutterSpeed
             ) ?: run {
+                OperationEventTrace.record(appContext, OperationEventName.FRAME_COMMIT_FAILED, OperationEventOutcome.FAILED, OperationEventCode.ROLL_UNAVAILABLE)
                 Log.w(TAG, "底片卷 ${roll.rollId} 已滿或不可拍攝；原圖已安全保存")
                 return null
             }
 
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_RESERVED, OperationEventOutcome.SUCCEEDED)
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_COMMITTED, OperationEventOutcome.SUCCEEDED)
             if (roll.coverImageUri.isNullOrBlank()) {
                 (processed ?: original).absolutePath.let {
                     repository.updateRollCover(roll.rollId, it, commit.frameNumber)
@@ -178,6 +189,7 @@ class FilmRollUseCase(
             Log.i(TAG, "已原子提交第 ${commit.frameNumber} 格到 ${roll.rollId}（剩餘 ${commit.remainingCount}）")
             commit.frameNumber
         } catch (e: Throwable) {
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_COMMIT_FAILED, OperationEventOutcome.FAILED, OperationEventCode.FRAME_COMMIT_FAILED)
             Log.e(TAG, "加入底片卷失敗: ${e.message}", e)
             null
         }
@@ -218,11 +230,13 @@ class FilmRollUseCase(
         val persistedOriginal = when (val stored = durableAssetStore.persist(originalFile, "orig")) {
             is DurableAssetStore.Result.Stored -> stored.file
             is DurableAssetStore.Result.Failed -> {
+                OperationEventTrace.record(appContext, OperationEventName.ORIGINAL_ASSET_FAILED, OperationEventOutcome.FAILED, OperationEventCode.PERSIST_FAILED)
                 Log.e(TAG, stored.reason)
                 return CaptureWithoutDevelopmentResult.Failed(stored.reason, stored.source)
             }
         }
 
+        OperationEventTrace.record(appContext, OperationEventName.ORIGINAL_ASSET_PERSISTED, OperationEventOutcome.SUCCEEDED)
         return try {
             val roll = if (rollId.isNullOrBlank()) {
                 ensureActiveRoll(recipe)
@@ -235,6 +249,7 @@ class FilmRollUseCase(
             }
 
             val rollRecipe = recipeForRoll(recipe, roll)
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_TRANSACTION_STARTED, OperationEventOutcome.STARTED)
             val commit = repository.commitNextPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = "capture_${java.util.UUID.randomUUID()}",
@@ -249,11 +264,16 @@ class FilmRollUseCase(
                 lensId = lensId ?: roll.lensId,
                 iso = recipe.iso,
                 shutterSpeed = recipe.shutterSpeed
-            ) ?: return CaptureWithoutDevelopmentResult.Failed(
-                "原圖已安全保存，但此底片卷已滿或不可拍攝；請收卷或換卷後再拍。",
-                persistedOriginal
-            )
+            ) ?: run {
+                OperationEventTrace.record(appContext, OperationEventName.FRAME_COMMIT_FAILED, OperationEventOutcome.FAILED, OperationEventCode.ROLL_UNAVAILABLE)
+                return CaptureWithoutDevelopmentResult.Failed(
+                    "原圖已安全保存，但此底片卷已滿或不可拍攝；請收卷或換卷後再拍。",
+                    persistedOriginal
+                )
+            }
 
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_RESERVED, OperationEventOutcome.SUCCEEDED)
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_COMMITTED, OperationEventOutcome.SUCCEEDED)
             if (roll.coverImageUri.isNullOrBlank()) {
                 repository.updateRollCover(roll.rollId, persistedOriginal.absolutePath, commit.frameNumber)
             }
@@ -262,6 +282,7 @@ class FilmRollUseCase(
             Log.i(TAG, "Film Roll Capture: 第 ${commit.frameNumber} 格已原子寫入（剩餘 ${commit.remainingCount}，未顯影）")
             CaptureWithoutDevelopmentResult.Committed(commit.frameNumber)
         } catch (e: Throwable) {
+            OperationEventTrace.record(appContext, OperationEventName.FRAME_COMMIT_FAILED, OperationEventOutcome.FAILED, OperationEventCode.FRAME_COMMIT_FAILED)
             Log.e(TAG, "Film Roll Capture 寫入失敗: ${e.message}", e)
             CaptureWithoutDevelopmentResult.Failed(
                 "原圖已安全保存，但底片格寫入失敗；可保留此原圖並重試。",
@@ -283,6 +304,7 @@ class FilmRollUseCase(
         val storedFile = when (val stored = durableAssetStore.persist(renderedFile, "proc")) {
             is DurableAssetStore.Result.Stored -> stored.file
             is DurableAssetStore.Result.Failed -> {
+                OperationEventTrace.record(appContext, OperationEventName.EXPORT_FAILED, OperationEventOutcome.FAILED, OperationEventCode.PERSIST_FAILED)
                 return DevelopedFrameSaveResult.Failed(stored.reason, stored.source)
             }
         }
@@ -299,6 +321,8 @@ class FilmRollUseCase(
                     storedFile
                 )
             } else {
+                OperationEventTrace.record(appContext, OperationEventName.DARKROOM_SAVED, OperationEventOutcome.SUCCEEDED)
+                OperationEventTrace.record(appContext, OperationEventName.EXPORT_VALIDATED, OperationEventOutcome.SUCCEEDED)
                 DevelopedFrameSaveResult.Saved(storedFile)
             }
         } catch (e: Throwable) {
@@ -320,6 +344,7 @@ class FilmRollUseCase(
         scope.launch {
             val ok = try {
                 repository.loadRoll(rollId, cameraId, lensId)
+                OperationEventTrace.record(appContext, OperationEventName.ROLL_SELECTED, OperationEventOutcome.SUCCEEDED)
                 true
             } catch (e: Throwable) {
                 Log.e(TAG, "載入底片卷失敗: ${e.message}", e)
@@ -348,6 +373,7 @@ class FilmRollUseCase(
         scope.launch {
             val ok = try {
                 repository.finishRoll(rollId, early)
+                OperationEventTrace.record(appContext, OperationEventName.ROLL_STATUS_CHANGED, OperationEventOutcome.SUCCEEDED)
                 true
             } catch (e: Throwable) {
                 Log.e(TAG, "收卷失敗: ${e.message}", e)
@@ -402,8 +428,10 @@ class FilmRollUseCase(
             val rollId = "roll_${System.currentTimeMillis()}"
             val err = try {
                 repository.createRoll(rollId, name, filmStock, iso, filmFormat, recipeId, capacity = capacity, presetId = presetId, cameraId = cameraId, lensId = lensId)
+                OperationEventTrace.record(appContext, OperationEventName.ROLL_CREATED, OperationEventOutcome.SUCCEEDED)
                 null
             } catch (e: Throwable) {
+                OperationEventTrace.record(appContext, OperationEventName.ROLL_CREATED, OperationEventOutcome.FAILED, OperationEventCode.UNKNOWN)
                 Log.e(TAG, "建立底片卷失敗: ${e.message}", e)
                 e.message ?: "建立失敗"
             }

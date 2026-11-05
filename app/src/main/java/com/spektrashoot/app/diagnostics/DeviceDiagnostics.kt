@@ -34,10 +34,11 @@ object DeviceDiagnostics {
         root.put("appPackage", context.packageName)
         root.put("appVersionCode", try { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode } catch (e: Exception) { -1 })
         root.put("appVersionName", try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { "?" })
-        root.put("note", "本報告僅在本機產生，未自動上傳。包含硬體規格、DPI/視窗配置與即時相機狀態。")
+        root.put("note", "本報告僅在本機產生，未自動上傳。操作事件只包含固定事件代碼、時間及結果，不含照片或檔案路徑。")
 
         root.put("displayAndInsets", collectDisplayAndInsets(context))
         root.put("cameraRuntimeState", collectCameraRuntimeState(cameraManager))
+        root.put("recentOperations", OperationEventTrace.snapshot(context))
         root.put("system", collectSystem(context))
         root.put("soc", collectSoc())
         root.put("memory", collectMemory(context))

@@ -120,6 +120,35 @@ object DeviceDiagnostics {
             spectralSessionReady = vk.optString("SPECTRAL_SESSION_READY", "NOT_TESTED")
         )
 
+        // R9.3: translate the real CameraCharacteristics facts into the
+        // platform-neutral, JVM-tested honesty model.
+        val highRes = (0 until cams.length()).mapNotNull { i ->
+            val c = cams.optJSONObject(i) ?: return@mapNotNull null
+            val id = c.optString("cameraId", "")
+            if (id.isEmpty()) return@mapNotNull null
+            val rawCaps = JSONArray()
+            val capInts = c.optJSONArray("capabilityInts")
+            val ints = if (capInts != null) {
+                (0 until capInts.length()).mapNotNull { j -> runCatching { capInts.getInt(j) }.getOrNull() }
+            } else emptyList()
+            ints.forEach { rawCaps.put(it) }
+            HighResCapabilityPolicy.from(
+                SensorFacts(
+                    cameraId = id,
+                    capabilityInts = ints.toIntArray(),
+                    defaultRawSizes = c.optJSONArray("rawSensorSizes").toStringList(),
+                    defaultJpegSizes = c.optJSONArray("jpegSizes").toStringList(),
+                    maximumResolutionRawSizes = c.optJSONArray("maximumResolutionRawSizes").toStringList(),
+                    maximumResolutionJpegSizes = c.optJSONArray("maximumResolutionJpegSizes").toStringList(),
+                    binningFactor = c.optString("binningFactor", null).takeUnless { it.isNullOrBlank() },
+                    pixelArraySizeMaximumResolution = c.optString("pixelArraySizeMaximumResolution", null).takeUnless { it.isNullOrBlank() },
+                    hasMaximumResolutionStreamMap = c.optBoolean("hasMaximumResolutionStreamMap", false),
+                    oemExtensionStatus = c.optString("oemExtensionStatus", "NOT_QUERIED"),
+                    oemExtensionModes = c.optJSONArray("oemExtensionModes").toStringList()
+                )
+            )
+        }
+
         return DeviceCapabilityReport(
             generatedAtMs = System.currentTimeMillis(),
             appPackage = context.packageName,
@@ -131,7 +160,8 @@ object DeviceDiagnostics {
             lenses = lenses,
             observed = observed,
             vulkan = vulkan,
-            deviceStatus = "DEVICE_PENDING" // no X200 Pro physical acceptance yet
+            deviceStatus = "DEVICE_PENDING", // no X200 Pro physical acceptance yet
+            highResCapabilities = highRes
         )
     }
 
@@ -411,10 +441,14 @@ object DeviceDiagnostics {
                     CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE to "BURST_CAPTURE",
                     CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_YUV_REPROCESSING to "YUV_REPROCESSING",
                     CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_DEPTH_OUTPUT to "DEPTH_OUTPUT",
-                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO to "CONSTRAINED_HIGH_SPEED_VIDEO"
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO to "CONSTRAINED_HIGH_SPEED_VIDEO",
+                    CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR to "ULTRA_HIGH_RESOLUTION_SENSOR"
                 )
                 caps.forEach { cap -> capMap[cap]?.let { capNames.add(it) } }
                 cam.put("capabilities", JSONArray(capNames))
+                // Keep the raw integers so HighResCapabilityPolicy can decide
+                // independently of our display-name map (no claimed capability).
+                cam.put("capabilityInts", JSONArray().apply { caps.forEach { put(it) } })
                 cam.put("supportsRawSensor", caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW))
 
                 val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
@@ -425,6 +459,40 @@ object DeviceDiagnostics {
                     cam.put("rawSensorSizes", JSONArray(rawSizes))
                     cam.put("rawSensorMaxSize", rawSizes.maxByOrNull { it } ?: "none")
                 }
+                // R9.3: ULTRA_HIGH_RESOLUTION_SENSOR / SENSOR_PIXEL_MODE facts.
+                // These CameraCharacteristics keys exist from API 31; minSdk is
+                // 30, so the whole block is SDK-guarded and exception-guarded.
+                var hasMaxResMap = false
+                var binning: String? = null
+                var pixelArrayMax: String? = null
+                var maxRaw: List<String> = emptyList()
+                var maxJpeg: List<String> = emptyList()
+                if (Build.VERSION.SDK_INT >= 31) {
+                    try {
+                        binning = c.get(CameraCharacteristics.SENSOR_INFO_BINNING_FACTOR)?.let { "${it.width}x${it.height}" }
+                        pixelArrayMax = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE_MAXIMUM_RESOLUTION)?.let { "${it.width}x${it.height}" }
+                        val maxMap = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+                        if (maxMap != null) {
+                            hasMaxResMap = true
+                            maxJpeg = try {
+                                maxMap.getOutputSizes(android.graphics.ImageFormat.JPEG)
+                                    ?.map { Size(it.width, it.height).toString() } ?: emptyList()
+                            } catch (_: Exception) { emptyList() }
+                            maxRaw = try {
+                                maxMap.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR)
+                                    ?.map { Size(it.width, it.height).toString() } ?: emptyList()
+                            } catch (_: Exception) { emptyList() }
+                        }
+                    } catch (e: Throwable) {
+                        // An older HAL may throw on an unknown key; stay honest.
+                        cam.put("maximumResolutionQueryError", e.javaClass.simpleName)
+                    }
+                }
+                cam.put("hasMaximumResolutionStreamMap", hasMaxResMap)
+                cam.put("maximumResolutionRawSizes", JSONArray(maxRaw))
+                cam.put("maximumResolutionJpegSizes", JSONArray(maxJpeg))
+                if (binning != null) cam.put("binningFactor", binning)
+                if (pixelArrayMax != null) cam.put("pixelArraySizeMaximumResolution", pixelArrayMax)
                 cam.put("focalLengthsMm", JSONArray((c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS) ?: floatArrayOf()).toList()))
                 cam.put("sensorPhysicalSizeMm", c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.let { "${it.width}x${it.height}" })
                 cam.put("maxAnalogIso", c.get(CameraCharacteristics.SENSOR_MAX_ANALOG_SENSITIVITY))
@@ -439,21 +507,33 @@ object DeviceDiagnostics {
                 cam.put("colorFilterArrangement", c.get(CameraCharacteristics.SENSOR_INFO_COLOR_FILTER_ARRANGEMENT))
                 try {
                     val exts = mutableListOf<String>()
+                    val extModes = mutableListOf<String>()
+                    var extStatus = "NOT_QUERIED"
                     if (Build.VERSION.SDK_INT >= 31) {
                         try {
-                            cm.getCameraExtensionCharacteristics(id)?.let { ec ->
+                            val ec = cm.getCameraExtensionCharacteristics(id)
+                            if (ec != null) {
+                                extStatus = "QUERIED"
                                 exts.add("supportedExtensionCount=${ec.supportedExtensions.size}")
                                 ec.supportedExtensions.forEach { ext ->
                                     exts.add("EXTENSION_${ext}")
+                                    extModes.add("EXTENSION_${ext}")
                                 }
+                            } else {
+                                extStatus = "NO_EXTENSION_CHARACTERISTICS"
                             }
                         } catch (e: Exception) {
+                            extStatus = "QUERY_FAILED: ${e.javaClass.simpleName}"
                             exts.add("extensionQueryError=${e.message}")
                         }
                     }
                     cam.put("extensions", JSONArray(exts))
+                    // R9.3: OEM HDR/NIGHT etc. are reported verbatim, never assumed.
+                    cam.put("oemExtensionStatus", extStatus)
+                    cam.put("oemExtensionModes", JSONArray(extModes))
                 } catch (e: Exception) {
                     cam.put("extensionsError", e.message)
+                    cam.put("oemExtensionStatus", "QUERY_FAILED: ${e.javaClass.simpleName}")
                 }
                 arr.put(cam)
             }

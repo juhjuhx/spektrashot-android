@@ -75,7 +75,9 @@ data class DeviceCapabilityReport(
     val lenses: List<LensCapability> = emptyList(),
     val observed: ObservedBinding = ObservedBinding(),
     val vulkan: VulkanCapability = VulkanCapability(),
-    val deviceStatus: String = "DEVICE_PENDING"
+    val deviceStatus: String = "DEVICE_PENDING",
+    /** R9.3: per-camera high-resolution / computational capability (honest, JVM-tested). */
+    val highResCapabilities: List<HighResCapability> = emptyList()
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("schemaVersion", schemaVersion)
@@ -117,6 +119,10 @@ data class DeviceCapabilityReport(
             put("cameraxRawJpegCapability", observed.cameraxRawJpegCapability)
             put("lastCameraError", observed.lastCameraError ?: JSONObject.NULL)
         })
+        // R9.3: advertised high-resolution modes, never claimed without capability.
+        put("highResCapabilities", JSONArray().apply {
+            highResCapabilities.forEach { put(it.toJson()) }
+        })
         put("vulkan", JSONObject().apply {
             put("nativeEngineLoaded", vulkan.nativeEngineLoaded)
             put("vulkanDeviceFound", vulkan.vulkanDeviceFound)
@@ -154,11 +160,15 @@ data class DeviceCapabilityReport(
         if (androidBuildFingerprintDigest.contains('/') && !androidBuildFingerprintDigest.startsWith("sha256:")) {
             v.add("UNSANITIZED_FINGERPRINT: fingerprint digest must be REDACTED or sha256:*")
         }
+        highResCapabilities.forEach { h ->
+            val hv = HighResCapabilityPolicy.validate(h)
+            if (hv.isNotEmpty()) v.add("HIGH_RES_VIOLATIONS: cameraId=${h.cameraId} $hv")
+        }
         return v
     }
 
     companion object {
-        const val SCHEMA_VERSION = 1
+        const val SCHEMA_VERSION = 2
 
         /**
          * Never emit a raw serial/fingerprint. Deterministic short SHA-256 digest

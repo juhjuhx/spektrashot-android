@@ -93,13 +93,19 @@ class FilmRollJourneyInstrumentedTest {
 
         // ---- 3. capture WITHOUT per-shot SPECTRAL development -------------
         // Simulate CameraManager writing the JPEG into cacheDir.
+        val stagedBytes = ByteArray(2048) { (it % 251).toByte() }
         val staged = File(context.cacheDir, "e2e_src_${System.currentTimeMillis()}.jpg")
-            .apply { writeBytes(ByteArray(2048) { (it % 251).toByte() }) }
+            .apply { writeBytes(stagedBytes) }
         generatedFiles += staged
         val recipe = FilmRecipe(recipeName = "E2E", filmFormatMm = 35.0f)
 
-        val frame = useCase.captureWithoutDevelopment(staged, recipe, cameraId = "0", lensId = "0")
-        assertEquals("first exposure must reserve frame 1", 1, frame)
+        val capture = useCase.captureWithoutDevelopment(staged, recipe, cameraId = "0", lensId = "0")
+        assertTrue("capture must commit a frame", capture is com.spektrashoot.app.library.CaptureWithoutDevelopmentResult.Committed)
+        assertEquals(
+            "first exposure must reserve frame 1",
+            1,
+            (capture as com.spektrashoot.app.library.CaptureWithoutDevelopmentResult.Committed).frameNumber
+        )
 
         // ---- 4. frame + photo persisted, original outside cacheDir --------
         val photos = repo.getPhotosByRoll(rollId)
@@ -111,6 +117,7 @@ class FilmRollJourneyInstrumentedTest {
         assertNotNull("originalAssetUri must be recorded", originalPath)
         val originalFile = File(originalPath!!)
         assertTrue("persisted original must exist on disk", originalFile.exists())
+        assertEquals("original bytes must be preserved", stagedBytes.toList(), originalFile.readBytes().toList())
         assertFalse(
             "original must NOT remain in cacheDir (P0 data-loss fix)",
             CaptureAssetPolicy.isUnderCache(originalFile, context.cacheDir)

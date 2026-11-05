@@ -98,8 +98,9 @@ class FilmRollJourneyInstrumentedTest {
         generatedFiles += staged
         val recipe = FilmRecipe(recipeName = "E2E", filmFormatMm = 35.0f)
 
-        val frame = useCase.captureWithoutDevelopment(staged, recipe, cameraId = "0", lensId = "0")
-        assertEquals("first exposure must reserve frame 1", 1, frame)
+        val outcome = useCase.captureWithoutDevelopment(staged, recipe, cameraId = "0", lensId = "0")
+        assertTrue("first exposure must succeed", outcome.isSuccess)
+        assertEquals("first exposure must reserve frame 1", 1, outcome.frameNumber)
 
         // ---- 4. frame + photo persisted, original outside cacheDir --------
         val photos = repo.getPhotosByRoll(rollId)

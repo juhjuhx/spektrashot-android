@@ -421,7 +421,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val photoId = "capture_${System.currentTimeMillis()}"
 
         rollScope.launch {
-            val frame = try {
+            val outcome = try {
                 filmRollUseCase.captureWithoutDevelopment(
                     originalFile = rawFile,
                     recipe = recipe,
@@ -430,12 +430,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 )
             } catch (e: Throwable) {
                 Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)
-                null
+                FilmRollUseCase.CaptureOutcome(null, "FRAME_COMMIT_FAILED: ${e.message}")
             }
 
             withContext(Dispatchers.Main) {
                 isProcessing = false
-                if (frame != null) {
+                if (outcome.isSuccess) {
                     // 更新 UI 顯示的卷資訊
                     val roll = currentRoll
                     if (roll != null) {
@@ -444,10 +444,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     }
                     cameraManager.logState(
                         com.spektrashoot.app.camera.CameraState.CAPTURE_SUCCEEDED,
-                        message = "Film Roll 第 $frame 格已寫入（未顯影，剩餘 ${rollRemainingFrames}）"
+                        message = "Film Roll 第 ${outcome.frameNumber} 格已寫入（未顯影，剩餘 ${rollRemainingFrames}）"
                     )
                 } else {
-                    errorMessage = "底片卷已滿或寫入失敗（原始照片仍已保存）"
+                    // R9.1 / P0-02：明確錯誤，不再謊報「原始照片仍已保存」。
+                    // 持久化失敗時來源仍在 cache，可重試；Frame 尚未 Commit，容量未消耗。
+                    errorMessage = "寫入底片卷失敗：${outcome.failureReason}（原圖仍可重試，本格未計入容量）"
+                    cameraManager.logState(
+                        com.spektrashoot.app.camera.CameraState.ERROR,
+                        message = "Durable save failed: ${outcome.failureReason}"
+                    )
                 }
                 refreshRolls()
             }

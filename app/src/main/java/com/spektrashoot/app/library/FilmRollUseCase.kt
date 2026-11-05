@@ -49,42 +49,33 @@ class FilmRollUseCase(
     private val TAG = "FilmRollUseCase"
 
     /**
-     * M4-A / P0：把落在 cacheDir 的拍攝檔複製到 app 專屬外部 Pictures 永久目錄。
+     * R9.1 / P0-02：把落在 cacheDir 的拍攝檔複製到 app 專屬外部 Pictures 永久目錄。
      *
      * CameraManager.takePhoto() 寫入 cacheDir/camera_captures，
      * importPhotoFromGallery() 寫入 cacheDir/imported。過去這兩個路徑直接
      * 記進 Room，系統清 cache 後整卷原始檔消失（Batch Development 與
-     * Contact Sheet 一併失效）。這裡是資料層的單一保證點：所有寫入 DB 的
-     * 路徑都先經過它。
+     * Contact Sheet 一併失效）。
      *
-     * 保守原則：任何失敗（外部目錄不可用、複製失敗、長度不符）都回傳來源
-     * 並記 warning，絕不讓拍攝流程因持久化失敗而中斷；來源檔也不刪除
-     * （recentPhotoFile / resultPhoto 可能仍參考它，cache 被清只是冗餘副本消失）。
+     * **舊實作的致命缺陷**：外部目錄不可用 / 複製失敗 / 長度不符 / catch 時
+     * 一律「回傳來源」，呼叫端無從區分「永久檔」與「會被清掉的 cache 檔」，
+     * 於是把 cache 路徑當永久成功寫入 Room。R9.1 改為統一呼叫
+     * [DurableAssetStore.save]，結果顯式化為 [DurableSaveResult]：
+     * 只有 Success 且通過 [DurableAssetStore.canCommit] 才允許 Frame Commit。
+     *
+     * 失敗時保留來源（recentPhotoFile / resultPhoto 仍可參考、可重試），
+     * **絕不刪除來源**，並由呼叫端顯示明確錯誤，不再謊報「原始照片已保存」。
      */
-    private fun persistAsset(source: File?, role: String): File? {
-        if (source == null || !source.exists()) return source
-        if (!CaptureAssetPolicy.isUnderCache(source, appContext.cacheDir)) return source
-        val picturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-        if (picturesRoot == null) {
-            Log.w(TAG, "外部 Pictures 目錄不可用，原始檔仍留在 cacheDir：${source.name}")
-            return source
-        }
-        return try {
-            val target = CaptureAssetPolicy.resolveTarget(
-                picturesRoot, source, System.currentTimeMillis(), role
-            )
-            target.parentFile?.mkdirs()
-            source.copyTo(target, overwrite = true)
-            if (target.exists() && target.length() == source.length()) {
-                target
-            } else {
-                Log.w(TAG, "持久化複製長度不符，保留來源：${source.name}")
-                source
-            }
-        } catch (e: Throwable) {
-            Log.w(TAG, "持久化失敗，保留來源：${source.name} (${e.message})")
-            source
-        }
+    private fun persistAsset(source: File?, role: String): DurableSaveResult =
+        DurableAssetStore.save(
+            source = source,
+            cacheRoot = appContext.cacheDir,
+            externalPicturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+            role = role
+        )
+
+    /** 持久化失敗的明確原因（供 ViewModel 顯示，不再以 null 混充成功）。 */
+    data class CaptureOutcome(val frameNumber: Int?, val failureReason: String?) {
+        val isSuccess: Boolean get() = frameNumber != null && failureReason == null
     }
 
     /** 一卷理論上的最大格數（用於「卷滿」提示）。 */
@@ -162,37 +153,48 @@ class FilmRollUseCase(
             val remainingAfter = reservation.second
 
             // 成片優先；沒有成片（渲染失敗）就用原圖，至少不丟失使用者的拍攝。
-            // M4-A：先持久化再記進 DB；同一檔案（渲染失敗時 original==processed）
-            // 只複製一次，兩個 URI 指向同一個永久檔。
+            // R9.1 / P0-02：durable save THEN Frame Commit；同一檔案
+            // （渲染失敗時 original==processed）只複製一次，兩個 URI 指向同一永久檔。
             val rawProcessed = photo.processedFile ?: photo.originalFile
             val rawOriginal = photo.originalFile ?: photo.processedFile
-            val original = persistAsset(rawOriginal, "orig")
-            val processed = if (rawProcessed != null && rawOriginal != null &&
+            val originalResult = persistAsset(rawOriginal, "orig")
+            val processedResult = if (rawProcessed != null && rawOriginal != null &&
                 rawProcessed.absolutePath == rawOriginal.absolutePath
-            ) original else persistAsset(rawProcessed, "proc")
+            ) originalResult else persistAsset(rawProcessed, "proc")
+
+            // 兩者都必須是已驗證的持久檔，否則中止 Commit（不消耗容量、來源保留）。
+            if (!DurableAssetStore.canCommit(originalResult, appContext.cacheDir) ||
+                !DurableAssetStore.canCommit(processedResult, appContext.cacheDir)
+            ) {
+                val reason = (originalResult as? DurableSaveResult.Failure)?.reason
+                    ?: (processedResult as? DurableSaveResult.Failure)?.reason
+                    ?: "DURABLE_ASSET_VERIFY_FAILED"
+                Log.e(TAG, "原圖持久化失敗（$reason），中止 Frame Commit")
+                return null
+            }
+            val original = (originalResult as DurableSaveResult.Success).file
+            val processed = (processedResult as DurableSaveResult.Success).file
 
             repository.addPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photo.id,
                 frameNumber = nextFrame,
-                originalAssetUri = original?.absolutePath,
-                processedAssetUri = processed?.absolutePath,
+                originalAssetUri = original.absolutePath,
+                processedAssetUri = processed.absolutePath,
                 recipeSnapshot = recipe,
                 captureTimestamp = photo.timestampMs,
                 renderStatus = if (photo.processedFile != null) "rendered" else "raw_only",
                 width = 0,
                 height = 0,
                 mimeType = "image/jpeg",
-                fileSize = processed?.length() ?: 0L,
+                fileSize = processed.length(),
                 cameraId = roll.cameraId,
                 lensId = roll.lensId
             )
 
             // 第一格自動當封面
             if (roll.coverImageUri.isNullOrBlank()) {
-                processed?.absolutePath?.let {
-                    repository.updateRollCover(roll.rollId, it, nextFrame)
-                }
+                repository.updateRollCover(roll.rollId, processed.absolutePath, nextFrame)
             }
 
             // 若剩餘格數歸零，自動標記為 FULL（卷滿）
@@ -222,29 +224,39 @@ class FilmRollUseCase(
      * @param recipe 當前配方（用於 Recipe Snapshot）
      * @param cameraId 實際使用的相機 ID（可選）
      * @param lensId 實際使用的鏡頭 ID（可選）
-     * @return 實際寫入的 Frame 編號；失敗回 null
+     * @return [CaptureOutcome]：frameNumber 非 null 表示已 Commit；失敗帶明確原因。
      */
     suspend fun captureWithoutDevelopment(
         originalFile: java.io.File,
         recipe: FilmRecipe,
         cameraId: String? = null,
         lensId: String? = null
-    ): Int? {
+    ): CaptureOutcome {
         return try {
             val roll = ensureActiveRoll(recipe)
 
             val can = repository.canExpose(roll.rollId)
             if (!can.first) {
                 Log.w(TAG, "底片卷 ${roll.rollId} 已滿或不可拍攝（剩餘 ${can.second}）")
-                return null
+                return CaptureOutcome(null, "ROLL_FULL_OR_NOT_EXPOSABLE")
             }
 
-            val reservation = repository.reserveNextFrame(roll.rollId) ?: return null
+            val reservation = repository.reserveNextFrame(roll.rollId)
+                ?: return CaptureOutcome(null, "FRAME_RESERVATION_FAILED")
             val nextFrame = reservation.first
 
-            // M4-A / P0：Film Roll 模式的原始檔（JPEG 或未來的 DNG）必須先
-            // 搬離 cacheDir，否則整卷在系統清 cache 後消失。.dng 副檔名保留。
-            val persistedOriginal = persistAsset(originalFile, "orig") ?: originalFile
+            // R9.1 / P0-02：durable save THEN Frame Commit。
+            // 只有 DurableAssetStore.canCommit 通過（非 cache、存在、非空、長度一致）
+            // 才允許寫入 Room；失敗直接中止，reserveNextFrame 不會消耗容量
+            // （incrementExposedCount 只在 addPhotoToRoll 內執行），來源檔保留可重試。
+            val persisted = persistAsset(originalFile, "orig")
+            if (!DurableAssetStore.canCommit(persisted, appContext.cacheDir)) {
+                val reason = (persisted as? DurableSaveResult.Failure)?.reason
+                    ?: "DURABLE_ASSET_VERIFY_FAILED"
+                Log.e(TAG, "原圖持久化失敗（$reason），中止 Frame Commit：${originalFile.name}")
+                return CaptureOutcome(null, reason)
+            }
+            val persistedOriginal = (persisted as DurableSaveResult.Success).file
 
             repository.addPhotoToRoll(
                 rollId = roll.rollId,
@@ -278,10 +290,10 @@ class FilmRollUseCase(
             }
 
             Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${persistedOriginal.name}（未顯影）")
-            nextFrame
+            CaptureOutcome(nextFrame, null)
         } catch (e: Throwable) {
             Log.e(TAG, "Film Roll Capture 寫入失敗: ${e.message}", e)
-            null
+            CaptureOutcome(null, "FRAME_COMMIT_FAILED: ${e.message}")
         }
     }
 

@@ -1,100 +1,80 @@
 {
-  "schemaVersion": 1,
-  "mission": "SPEKTRASHOT_R9_FAST_ENGINEERING",
-  "baselineMainSha": "92591c43aae5c97a8748517daf846c32be84213f",
-  "baselineCiRun": "41839596031",
-  "baselineApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
-  "branch": "feat/r9-perf-opt-in",
-  "previousBranch": "feat/r9-instrumented-e2e",
-  "localHead": "5a40037463b77fe48b317c51882b1b55f30c0011",
-  "remoteHead": "5a40037463b77fe48b317c51882b1b55f30c0011",
-  "mainHead": "5a40037463b77fe48b317c51882b1b55f30c0011",
-  "mainHeadTree": "0dc85927752f16e0409a0a024bf73477db2974a2",
-  "activeTask": "R9-30",
-  "completedTasks": ["R9-00", "R9-01", "R9-10", "R9-11", "R9-20", "R9-70(x3)", "R9-12", "R9-30"],
-  "inProgressTasks": ["R9-70"],
+  "schemaVersion": 2,
+  "mission": "SPEKTRASHOT_R9_FULL_COMPLETION",
+  "phase": "R9.1",
+  "baselineMainSha": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
+  "baselineCiRun": "41874808913",
+  "baselineCiStatus": "SUCCESS",
+  "baselineJvmTests": 98,
+  "baselineApkSha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
+  "branch": "feat/r9-1-film-roll-camera",
+  "localHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
+  "remoteHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
+  "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
+  "activeTask": "P0-02",
+  "completedTasks": ["R9-00", "R9-01", "P0-02"],
+  "inProgressTasks": ["P0-01"],
   "wip": 1,
-  "checkpointAt": "2026-11-05T00:58:00+08:00",
+  "checkpointAt": "2026-11-05T12:07:00+08:00",
+  "checkpointFiles": {
+    "plan": "docs/R9_IMPLEMENTATION_PLAN.md",
+    "upstreamLedger": "docs/R9_UPSTREAM_LEDGER.md",
+    "runState": ".agent-state/R9_RUN_STATE.json",
+    "handoff": "docs/R9_HANDOFF.md",
+    "sddLedger": ".superpowers/sdd/R9_IMPLEMENTATION_PLAN/progress.md"
+  },
+  "upstreamSourcesUsed": [
+    "GrapheneOS/Camera ImageSaver.kt (MIT) — durable-save→thumbnail→Frame Commit ordering, selective CONCEPT port only in DurableAssetStore (R9.1)"
+  ],
+  "upstreamLedgerStatus": "COMPLETE (docs/R9_UPSTREAM_LEDGER.md, 238 lines, read-only subagent 567dcc6b; AGENTS.md untouched; no upstream code copied)",
   "changedFiles": [
-    "app/src/main/java/com/spektrashoot/app/perf/PerfTraceBuffer.kt",
-    "app/src/main/java/com/spektrashoot/app/perf/PerfLog.kt",
-    "app/src/main/java/com/spektrashoot/app/library/ThumbnailCachePolicy.kt",
-    "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt",
-    "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt",
-    "app/src/test/java/com/spektrashoot/app/PerfTraceBufferTest.kt",
-    "app/src/test/java/com/spektrashoot/app/ThumbnailCachePolicyTest.kt",
-    "docs/R9_30_PERF_OPT_IN.md",
     "docs/R9_IMPLEMENTATION_PLAN.md",
-    ".agent-state/R9_RUN_STATE.json"
+    ".agent-state/R9_RUN_STATE.json",
+    "docs/R9_HANDOFF.md",
+    "docs/R9_UPSTREAM_LEDGER.md",
+    ".superpowers/sdd/R9_IMPLEMENTATION_PLAN/progress.md",
+    "app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt",
+    "app/src/test/java/com/spektrashoot/app/DurableAssetStoreTest.kt",
+    "app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt",
+    "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/FilmRollJourneyInstrumentedTest.kt"
+  ],
+  "localOnlyPreserved": [
+    ".github/workflows/ci.yml",
+    "docs/R9_30_PERF_OPT_IN.md",
+    ".agent-state/R9_RUN_STATE.json",
+    "SPEKTRASHOT_R8_建制報告.md"
   ],
   "testEvidence": {
-    "r8JvmTests": 74,
-    "r9_10Tests": 80,
-    "r9_20Tests": 81,
-    "r9_12Tests": 85,
-    "r9_30Tests": 98,
-    "failures": 0,
-    "errors": 0,
-    "lintErrors": 0,
-    "androidTestCompiles": "BUILD SUCCESSFUL :app:compileDebugAndroidTestKotlin (33 tasks)",
-    "androidTestRun": "RUN_PENDING / DEVICE_PENDING (no emulator/X200 Pro; connectedDebugAndroidTest not run)",
-    "cleanBuild": "BUILD SUCCESSFUL 44 tasks incl native CMake arm64-v8a",
-    "redConfirmed": "java.lang.AssertionError at FilmRollStatusTest.kt:20 (NEW roll not exposable)",
-    "greenConfirmed": "BUILD SUCCESSFUL (focused + full suite)"
-  },
-  "r9_12Findings": {
-    "bug": "createRoll persists status NEW but FilmRollStatus.canExpose accepted only LOADED/EXPOSING; no UI calls loadRoll/startExposing → captureWithoutDevelopment returned null for every new roll. DAO incrementExposedCount already had WHEN status='NEW' THEN 'EXPOSING', proving design intent.",
-    "fix": "FilmRollEntity.kt:272 canExpose = NEW || LOADED || EXPOSING (+ KDoc). 4 JVM regression tests.",
-    "scaffold": "app/src/androidTest/.../FilmRollJourneyInstrumentedTest.kt — in-memory Room + app external files dir; create→capture→persist→atomic develop→contact sheet; compiles, NOT executed here."
-  },
-  "apk": {
-    "r9_10_local": "7555c5737eca4437fc36a2459705546fde85ed6f71abd397842de6d42a0cc105",
-    "r9_10_runner": "58c1892fc032c6cb04842e33048e85e6c6a970f11ef769d3180ad1ca9f7a5bc1",
-    "r9_20_clean_sha256": "819e6fef798e3de4d3d9d4a95a66fbc503f0fe76b11270eb2140efbcd6d37ee7",
-    "r9_12_clean_path": "dist/SpektraShot-R9-E2E-Scaffold-debug.apk",
-    "r9_12_clean_sha256": "8c573564e264fc0ae62c5391ef286f710a631f74809a63787e63ee1f95dbf85f",
-    "r9_12_clean_size": 84215793,
-    "r9_30_clean_path": "dist/SpektraShot-R9-PerfOptIn-debug.apk",
-    "r9_30_clean_sha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
-    "r9_30_clean_size": 84232177,
-    "note": "Same size as R9-20 (no main-APK code change beyond a status check + KDoc); SHA differs by build time/signer. Combining :app:clean with test/lint/assemble in one invocation deadlocks Gradle ('Unable to make progress running work') — run clean separately."
+    "baseline": "98 JVM tests / 0 failures, Lint 0 errors, native CMake arm64-v8a (from R9-30, CI 41874808913)",
+    "p0_02_red": "BUILD FAILED — Unresolved reference 'DurableAssetStore'/'DurableSaveResult' (correct reason: no production code yet)",
+    "p0_02_green": "DurableAssetStoreTest 11 tests / 0 failures / 0 errors",
+    "current": "109 JVM tests / 0 failures / 0 errors / 0 skipped; :app:compileDebugKotlin + :app:compileDebugAndroidTestKotlin BUILD SUCCESSFUL; :app:lintDebug 0 errors (80 Warning / 2 Hint)"
   },
   "ci": {
-    "r9_10_pr": 8,
-    "r9_10_prCiRun": "41849618192",
-    "r9_10_prCiStatus": "completed success (12/12 steps)",
-    "r9_10_mergeCommit": "0f000cb817407d7de48052038d234475525829d9",
-    "r9_10_mainPushCiRun": "41850821118",
-    "r9_10_mainPushCiStatus": "completed success",
-    "r9_20_pr": 9,
-    "r9_20_prCiRun": "41856960685",
-    "r9_20_prCiStatus": "completed success (12/12 steps, job 126668084032)",
-    "r9_20_mergeCommit": "01106bc43e8accfeafa5e8a50ada5b06202d92ca",
-    "r9_20_mainPushCiRun": "41858353281",
-    "r9_20_mainPushCiStatus": "completed success",
-    "r9_12_pr": 10,
-    "r9_12_prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/10",
-    "r9_12_prCiRun": "41864198588",
-    "r9_12_prCiStatus": "completed success (12/12 steps, job 126694020224) — note ~11min queued on GitHub-hosted runner, job-level concluded before run-level",
-    "r9_12_mergeCommit": "5a40037463b77fe48b317c51882b1b55f30c0011",
-    "r9_12_mainPushCiRun": "41867758214",
-    "r9_12_mainPushCiStatus": "WATCHING (queued at checkpoint)",
-    "r9_12_mainTreeEqualsPrHeadTree": true,
-    "r9_12_mainPushCiStatus": "completed success (poll 23)",
-    "r9_30_ciStatus": "PENDING (branch not yet pushed)"
+    "baselineRun": "41874808913",
+    "baselineStatus": "SUCCESS",
+    "currentRun": null,
+    "currentStatus": "NOT_STARTED",
+    "note": "ci.yml only push:[main] / pull_request:[main]; bare feature push does NOT trigger CI → must open PR"
   },
+  "apkArtifact": {
+    "path": null,
+    "sha256": null,
+    "size": null,
+    "note": "R9.1-alpha APK pending after P0+P1+DIAG slices; must be fresh :app:clean + assembleDebug, never rename an old APK"
+  },
+  "deviceStatus": "DEVICE_PENDING (vivo X200 Pro / MOONDROP MIAD01 not attached; androidTest RUN_PENDING)",
+  "p0Defects": {
+    "P0-01": "switchCaptureMode has ZERO UI callers; captureMode resets to SingleShot on restart; createRoll hardcodes capacity 36 (no 135/120 preset); SingleShot calls recordPhotoToRoll → wrongly joins active roll",
+    "P0-02": "FilmRollUseCase.persistAsset returns cacheDir source on ANY failure (null Pictures root / copy fail / zero-length / catch) → captureWithoutDevelopment/recordPhoto commit cache path into Room as durable success",
+    "P0-03": "MainActivity RollDetailScreen.onOpenFrame is a literal TODO error message; no frame→Darkroom path"
+  },
+  "skillsLoaded": ["using-superpowers", "writing-plans", "executing-plans", "test-driven-development"],
   "blockers": [
-    "gho_ OAuth token lacks workflow scope; ci.yml not pushed (one re-auth request already raised, m04701)",
-    "X200 Pro device DEVICE_PENDING",
-    "No emulator/device here: instrumentation RUN_PENDING / DEVICE_PENDING"
+    "gho_ token lacks workflow scope → .github/workflows/ci.yml cannot be pushed (404). One-time official re-auth request already raised (m04701); user may supply PAT or edit via GitHub web UI. NON-BLOCKING: CI works on main/PR.",
+    "No physical device → all real-device acceptance is DEVICE_PENDING"
   ],
-  "skillsLoaded": [
-    "using-superpowers (user-invoked)",
-    "writing-plans",
-    "executing-plans (inline FAST lane)",
-    "test-driven-development (RED-GREEN)",
-    "finishing-a-development-branch (PR step)",
-    "verification-before-completion (fresh clean build)"
-  ],
-  "nextExactAction": "Commit 10 R9-30 files (exclude ci.yml + 建制報告), push feat/r9-perf-opt-in, open PR #11, watch CI to GREEN, merge, then R9-40 (feature-state modularity) or R9-50. Do not re-audit R8."
+  "nextAction": "Slice T2 (P0-01): Film Roll ↔ Camera wiring — mode switch UI, captureMode+activeRollId persistence, 135 36 / 120 6x6 12 presets, roll name/remaining on camera page, SingleShot must NOT join roll (TDD)",
+  "nextExactAction": "Write app/src/test/java/com/spektrashoot/app/FilmRollModePolicyTest.kt (mode/preset/SingleShot-isolation), watch RED, implement a pure FilmRollModePolicy + wire ViewModel (prefs restore, createRoll(presetId), enterFilmRollMode, guard recordPhotoToRoll) + CameraScreen mode chip / roll info + CreateRollDialog preset picker + RollDetail 繼續拍攝"
 }

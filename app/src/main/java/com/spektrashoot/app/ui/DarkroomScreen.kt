@@ -2,8 +2,10 @@ package com.spektrashoot.app.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
@@ -58,11 +60,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -71,6 +77,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import coil.compose.AsyncImage
 import com.spektrashoot.app.model.PhotoResult
 import com.spektrashoot.app.ui.theme.CameraSkin
@@ -79,6 +86,7 @@ import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmCategory
 import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.PostPrintTone
+import com.spektrashoot.app.model.ToneCurve
 import com.spektrashoot.app.model.PaperAspectRatio
 import com.spektrashoot.app.model.PaperFitMode
 import com.spektrashoot.app.model.FilmStockCatalogue
@@ -640,12 +648,136 @@ private fun PostPrintTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
         valueDisplay = "%+.2f".format(tone.tint),
         onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(tint = it))) }
     )
+    ToneCurveEditor(
+        tone = tone,
+        onToneChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = it)) }
+    )
     Text(
         "色調預覽更新：${viewModel.postPrintPreviewElapsedMs} ms",
         style = MaterialTheme.typography.labelSmall,
         color = LocalCameraSkin.current.secondaryTextColor,
         modifier = Modifier.padding(vertical = 4.dp)
     )
+}
+
+private enum class ToneCurveChannel(val label: String, val tint: Color) {
+    MASTER("Master", Color(0xFFFFCA28)),
+    RED("R", Color.Red),
+    GREEN("G", Color.Green),
+    BLUE("B", Color.Blue);
+
+    fun curve(tone: PostPrintTone): ToneCurve = when (this) {
+        MASTER -> tone.masterCurve
+        RED -> tone.redCurve
+        GREEN -> tone.greenCurve
+        BLUE -> tone.blueCurve
+    }
+
+    fun apply(tone: PostPrintTone, curve: ToneCurve): PostPrintTone = when (this) {
+        MASTER -> tone.copy(masterCurve = curve)
+        RED -> tone.copy(redCurve = curve)
+        GREEN -> tone.copy(greenCurve = curve)
+        BLUE -> tone.copy(blueCurve = curve)
+    }
+}
+
+@Composable
+private fun ToneCurveEditor(tone: PostPrintTone, onToneChange: (PostPrintTone) -> Unit) {
+    val skin = LocalCameraSkin.current
+    var selectedChannel by remember { mutableStateOf(ToneCurveChannel.MASTER) }
+    val currentTone by rememberUpdatedState(tone)
+    val currentToneChange by rememberUpdatedState(onToneChange)
+    val currentCurve by rememberUpdatedState(selectedChannel.curve(tone))
+    val insetPx = with(androidx.compose.ui.platform.LocalDensity.current) { 18.dp.toPx() }
+
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        Text(
+            "Master / RGB 色調曲線",
+            style = MaterialTheme.typography.labelMedium,
+            color = skin.onSurfaceColor
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ToneCurveChannel.values().forEach { channel ->
+                Surface(
+                    onClick = { selectedChannel = channel },
+                    shape = CircleShape,
+                    color = if (selectedChannel == channel) skin.primaryColor else skin.surfaceHighlightColor
+                ) {
+                    Text(
+                        channel.label,
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                        color = if (selectedChannel == channel) skin.backgroundColor else skin.onSurfaceColor,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(172.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF171717))
+                .pointerInput(selectedChannel, insetPx) {
+                    val plotWidth = (size.width - insetPx * 2f).coerceAtLeast(1f)
+                    val plotHeight = (size.height - insetPx * 2f).coerceAtLeast(1f)
+                    var activePoint = 2
+                    detectDragGestures(
+                        onDragStart = { position ->
+                            val normalizedX = ((position.x - insetPx) / plotWidth).coerceIn(0f, 1f)
+                            activePoint = (normalizedX * 4f).roundToInt().coerceIn(0, 4)
+                        },
+                        onDrag = { change, _ ->
+                            val output = (1f - (change.position.y - insetPx) / plotHeight).coerceIn(0f, 1f)
+                            val updated = selectedChannel.apply(
+                                currentTone,
+                                currentCurve.withPoint(activePoint, output)
+                            )
+                            currentToneChange(updated)
+                            change.consume()
+                        }
+                    )
+                }
+        ) {
+            val plotWidth = (size.width - insetPx * 2f).coerceAtLeast(1f)
+            val plotHeight = (size.height - insetPx * 2f).coerceAtLeast(1f)
+            val grid = Color.White.copy(alpha = 0.15f)
+            for (index in 0..4) {
+                val fraction = index / 4f
+                val x = insetPx + fraction * plotWidth
+                val y = insetPx + fraction * plotHeight
+                drawLine(grid, Offset(x, insetPx), Offset(x, insetPx + plotHeight), strokeWidth = 1f)
+                drawLine(grid, Offset(insetPx, y), Offset(insetPx + plotWidth, y), strokeWidth = 1f)
+            }
+            val path = Path()
+            for (sample in 0..64) {
+                val input = sample / 64f
+                val point = Offset(
+                    insetPx + input * plotWidth,
+                    insetPx + (1f - currentCurve.map(input)) * plotHeight
+                )
+                if (sample == 0) path.moveTo(point.x, point.y) else path.lineTo(point.x, point.y)
+            }
+            drawPath(path, selectedChannel.tint, style = Stroke(width = 2.dp.toPx()))
+            for (index in 0..4) {
+                val point = Offset(
+                    insetPx + index / 4f * plotWidth,
+                    insetPx + (1f - currentCurve.pointAt(index)) * plotHeight
+                )
+                drawCircle(selectedChannel.tint, radius = 5.dp.toPx(), center = point)
+            }
+        }
+        Text(
+            "拖曳控制點調整輸出亮度；設定會寫入配方並作用於預覽與完整尺寸輸出。",
+            style = MaterialTheme.typography.labelSmall,
+            color = skin.secondaryTextColor,
+            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.exifinterface.media.ExifInterface
 import com.spektrashoot.app.model.PostPrintTone
+import com.spektrashoot.app.model.ToneCurve
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.AtomicMoveNotSupportedException
@@ -19,6 +20,9 @@ import kotlin.math.roundToInt
  * only the rendered JPEG after success.
  */
 object PostPrintToneProcessor {
+    private val SRGB_DECODE_LUT = FloatArray(256) { decodeSrgb(it / 255f) }
+    private val SRGB_ENCODE_LUT = IntArray(4097) { encodeSrgb(it / 4096f) }
+
     private val preservedExifTags = listOf(
         ExifInterface.TAG_DATETIME,
         ExifInterface.TAG_DATETIME_ORIGINAL,
@@ -105,61 +109,88 @@ object PostPrintToneProcessor {
     /** Pure pixel transform, exposed for deterministic JVM tests. */
     fun transformArgb(argb: Int, tone: PostPrintTone): Int {
         if (tone.isNeutral) return argb
-        val alpha = argb ushr 24
-        val exposure = 2.0.pow(tone.exposureEv.coerceIn(-5f, 5f).toDouble()).toFloat()
-        val temperature = tone.temperature.coerceIn(-1f, 1f) * 0.12f
-        val tint = tone.tint.coerceIn(-1f, 1f) * 0.08f
+        return PixelTransform(tone).transform(argb)
+    }
 
-        var r = decodeSrgb((argb shr 16 and 0xff) / 255f) * (1f + temperature + tint * 0.25f)
-        var g = decodeSrgb((argb shr 8 and 0xff) / 255f) * (1f - tint)
-        var b = decodeSrgb((argb and 0xff) / 255f) * (1f - temperature + tint * 0.25f)
+    private class PixelTransform(tone: PostPrintTone) {
+        private val exposure = 2.0.pow(tone.exposureEv.coerceIn(-5f, 5f).toDouble()).toFloat()
+        private val redGain = 1f + tone.temperature.coerceIn(-1f, 1f) * 0.12f +
+            tone.tint.coerceIn(-1f, 1f) * 0.02f
+        private val greenGain = 1f - tone.tint.coerceIn(-1f, 1f) * 0.08f
+        private val blueGain = 1f - tone.temperature.coerceIn(-1f, 1f) * 0.12f +
+            tone.tint.coerceIn(-1f, 1f) * 0.02f
+        private val brightness = tone.brightness.coerceIn(-1f, 1f) * 0.18f
+        private val contrast = 2.0.pow(tone.contrast.coerceIn(-1f, 1f).toDouble() * 2.0).toFloat()
+        private val highlightAmount = tone.highlights.coerceIn(-1f, 1f)
+        private val shadowAmount = tone.shadows.coerceIn(-1f, 1f)
+        private val whiteAmount = tone.whites.coerceIn(-1f, 1f)
+        private val blackAmount = tone.blacks.coerceIn(-1f, 1f)
+        private val saturation = 1f + tone.saturation.coerceIn(-1f, 1f)
+        private val vibrance = tone.vibrance.coerceIn(-1f, 1f)
+        private val redCurve = PostPrintToneProcessor.curveLookup(tone.masterCurve, tone.redCurve)
+        private val greenCurve = PostPrintToneProcessor.curveLookup(tone.masterCurve, tone.greenCurve)
+        private val blueCurve = PostPrintToneProcessor.curveLookup(tone.masterCurve, tone.blueCurve)
 
-        val brightness = tone.brightness.coerceIn(-1f, 1f) * 0.18f
-        r = (r * exposure + brightness).coerceAtLeast(0f)
-        g = (g * exposure + brightness).coerceAtLeast(0f)
-        b = (b * exposure + brightness).coerceAtLeast(0f)
+        fun transform(argb: Int): Int {
+            val alpha = argb ushr 24
+            var red = PostPrintToneProcessor.SRGB_DECODE_LUT[argb shr 16 and 0xff] * redGain
+            var green = PostPrintToneProcessor.SRGB_DECODE_LUT[argb shr 8 and 0xff] * greenGain
+            var blue = PostPrintToneProcessor.SRGB_DECODE_LUT[argb and 0xff] * blueGain
 
-        val contrast = 2.0.pow(tone.contrast.coerceIn(-1f, 1f).toDouble() * 2.0).toFloat()
-        r = (r - 0.18f) * contrast + 0.18f
-        g = (g - 0.18f) * contrast + 0.18f
-        b = (b - 0.18f) * contrast + 0.18f
+            red = (red * exposure + brightness).coerceAtLeast(0f)
+            green = (green * exposure + brightness).coerceAtLeast(0f)
+            blue = (blue * exposure + brightness).coerceAtLeast(0f)
+            red = (red - 0.18f) * contrast + 0.18f
+            green = (green - 0.18f) * contrast + 0.18f
+            blue = (blue - 0.18f) * contrast + 0.18f
 
-        val luminance = (0.2126f * r + 0.7152f * g + 0.0722f * b).coerceIn(0f, 1f)
-        val highlightMask = smoothstep(0.35f, 0.95f, luminance)
-        val shadowMask = 1f - smoothstep(0.05f, 0.65f, luminance)
-        val whiteMask = smoothstep(0.72f, 1f, luminance)
-        val blackMask = 1f - smoothstep(0f, 0.28f, luminance)
-        val tonalDelta =
-            -tone.highlights.coerceIn(-1f, 1f) * 0.25f * highlightMask +
-            tone.shadows.coerceIn(-1f, 1f) * 0.25f * shadowMask +
-            tone.whites.coerceIn(-1f, 1f) * 0.14f * whiteMask -
-            tone.blacks.coerceIn(-1f, 1f) * 0.14f * blackMask
-        r += tonalDelta
-        g += tonalDelta
-        b += tonalDelta
+            val luminance = (0.2126f * red + 0.7152f * green + 0.0722f * blue).coerceIn(0f, 1f)
+            val highlightMask = PostPrintToneProcessor.smoothstep(0.35f, 0.95f, luminance)
+            val shadowMask = 1f - PostPrintToneProcessor.smoothstep(0.05f, 0.65f, luminance)
+            val whiteMask = PostPrintToneProcessor.smoothstep(0.72f, 1f, luminance)
+            val blackMask = 1f - PostPrintToneProcessor.smoothstep(0f, 0.28f, luminance)
+            val tonalDelta =
+                -highlightAmount * 0.25f * highlightMask +
+                shadowAmount * 0.25f * shadowMask +
+                whiteAmount * 0.14f * whiteMask -
+                blackAmount * 0.14f * blackMask
+            red += tonalDelta
+            green += tonalDelta
+            blue += tonalDelta
 
-        val adjustedLuminance = (0.2126f * r + 0.7152f * g + 0.0722f * b)
-        val chroma = (maxOf(r, g, b) - minOf(r, g, b)).coerceIn(0f, 1f)
-        val saturation = 1f + tone.saturation.coerceIn(-1f, 1f)
-        val vibrance = (1f + tone.vibrance.coerceIn(-1f, 1f) * (1f - chroma)).coerceIn(0f, 2f)
-        val colorScale = saturation * vibrance
-        r = adjustedLuminance + (r - adjustedLuminance) * colorScale
-        g = adjustedLuminance + (g - adjustedLuminance) * colorScale
-        b = adjustedLuminance + (b - adjustedLuminance) * colorScale
+            val adjustedLuminance = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+            val chroma = (maxOf(red, green, blue) - minOf(red, green, blue)).coerceIn(0f, 1f)
+            val colorScale = saturation * (1f + vibrance * (1f - chroma)).coerceIn(0f, 2f)
+            red = adjustedLuminance + (red - adjustedLuminance) * colorScale
+            green = adjustedLuminance + (green - adjustedLuminance) * colorScale
+            blue = adjustedLuminance + (blue - adjustedLuminance) * colorScale
 
-        return (alpha shl 24) or
-            (encodeSrgb(r).toInt() shl 16) or
-            (encodeSrgb(g).toInt() shl 8) or
-            encodeSrgb(b).toInt()
+            val redOut = redCurve[PostPrintToneProcessor.encodeSrgbFast(red)]
+            val greenOut = greenCurve[PostPrintToneProcessor.encodeSrgbFast(green)]
+            val blueOut = blueCurve[PostPrintToneProcessor.encodeSrgbFast(blue)]
+            return (alpha shl 24) or (redOut shl 16) or (greenOut shl 8) or blueOut
+        }
+    }
+
+    private fun curveLookup(master: ToneCurve, channel: ToneCurve): IntArray =
+        IntArray(256) { index ->
+            val normalized = index / 255f
+            (channel.map(master.map(normalized)) * 255f).roundToInt().coerceIn(0, 255)
+        }
+
+    private fun encodeSrgbFast(value: Float): Int {
+        val index = (value.coerceIn(0f, 1f) * (SRGB_ENCODE_LUT.size - 1)).roundToInt()
+        return SRGB_ENCODE_LUT[index]
     }
 
     private fun applyInPlace(bitmap: Bitmap, tone: PostPrintTone): Boolean {
         val width = bitmap.width
         val row = IntArray(width)
+        val transform = PixelTransform(tone)
         for (y in 0 until bitmap.height) {
             if (Thread.currentThread().isInterrupted) return false
             bitmap.getPixels(row, 0, width, 0, y, width, 1)
-            for (x in 0 until width) row[x] = transformArgb(row[x], tone)
+            for (x in 0 until width) row[x] = transform.transform(row[x])
             bitmap.setPixels(row, 0, width, 0, y, width, 1)
         }
         return true

@@ -21,12 +21,16 @@ class FilmRecipePostPrintToneTest {
             saturation = 0.15f,
             vibrance = 0.5f,
             temperature = -0.25f,
-            tint = 0.1f
+            tint = 0.1f,
+            masterCurve = ToneCurve(0f, 0.2f, 0.58f, 0.8f, 1f),
+            redCurve = ToneCurve(0f, 0.32f, 0.57f, 0.78f, 1f),
+            greenCurve = ToneCurve.IDENTITY,
+            blueCurve = ToneCurve(0f, 0.21f, 0.49f, 0.76f, 1f)
         )
         val recipe = FilmRecipe(postPrintTone = tone)
         val restored = FilmRecipe.fromJsonString(recipe.toJsonString())
 
-        assertEquals(6, FilmRecipe.SCHEMA_VERSION)
+        assertEquals(7, FilmRecipe.SCHEMA_VERSION)
         assertEquals(tone, restored.postPrintTone)
     }
 
@@ -58,4 +62,18 @@ class FilmRecipePostPrintToneTest {
         assertEquals(-1f, tone.brightness)
         assertEquals(1f, tone.tint)
     }
+    @Test
+    fun `schema six recipes keep their tone controls and default to identity curves`() {
+        val oldTone = JSONObject().put("exposureEv", 1.5)
+        val restored = FilmRecipe.fromJsonString(
+            JSONObject().put("schemaVersion", 6).put("postPrintTone", oldTone).toString()
+        )
+
+        assertEquals(1.5f, restored.postPrintTone.exposureEv)
+        assertEquals(ToneCurve.IDENTITY, restored.postPrintTone.masterCurve)
+        assertEquals(ToneCurve.IDENTITY, restored.postPrintTone.redCurve)
+        assertEquals(ToneCurve.IDENTITY, restored.postPrintTone.greenCurve)
+        assertEquals(ToneCurve.IDENTITY, restored.postPrintTone.blueCurve)
+    }
+
 }

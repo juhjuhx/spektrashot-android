@@ -1,10 +1,69 @@
 package com.spektrashoot.app.model
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class EngineType(val label: String) {
     FAST("FAST (ColorMatrix)"),
     SPECTRAL("SPECTRAL (SpektraLab Vulkan)")
+}
+
+/**
+ * Five evenly spaced output control points for a display-space tone curve.
+ * Point x positions are fixed at 0, .25, .5, .75 and 1 so recipes stay compact
+ * and interpolation remains deterministic across preview and export.
+ */
+data class ToneCurve(
+    val point0: Float = 0f,
+    val point1: Float = 0.25f,
+    val point2: Float = 0.5f,
+    val point3: Float = 0.75f,
+    val point4: Float = 1f
+) {
+    fun pointAt(index: Int): Float = when (index) {
+        0 -> point0
+        1 -> point1
+        2 -> point2
+        3 -> point3
+        4 -> point4
+        else -> throw IndexOutOfBoundsException("Tone curve point $index")
+    }
+
+    fun withPoint(index: Int, value: Float): ToneCurve {
+        val clamped = value.coerceIn(0f, 1f)
+        return when (index) {
+            0 -> copy(point0 = clamped)
+            1 -> copy(point1 = clamped)
+            2 -> copy(point2 = clamped)
+            3 -> copy(point3 = clamped)
+            4 -> copy(point4 = clamped)
+            else -> throw IndexOutOfBoundsException("Tone curve point $index")
+        }
+    }
+
+    fun map(input: Float): Float {
+        val scaled = input.coerceIn(0f, 1f) * 4f
+        val left = scaled.toInt().coerceAtMost(3)
+        val amount = scaled - left
+        return (pointAt(left) * (1f - amount) + pointAt(left + 1) * amount).coerceIn(0f, 1f)
+    }
+
+    fun toJsonArray(): JSONArray = JSONArray()
+        .put(point0.toDouble())
+        .put(point1.toDouble())
+        .put(point2.toDouble())
+        .put(point3.toDouble())
+        .put(point4.toDouble())
+
+    companion object {
+        val IDENTITY = ToneCurve()
+
+        fun fromJsonArray(points: JSONArray?): ToneCurve {
+            fun read(index: Int, fallback: Float): Float =
+                points?.optDouble(index, fallback.toDouble())?.toFloat()?.coerceIn(0f, 1f) ?: fallback
+            return ToneCurve(read(0, 0f), read(1, 0.25f), read(2, 0.5f), read(3, 0.75f), read(4, 1f))
+        }
+    }
 }
 
 /**
@@ -22,7 +81,11 @@ data class PostPrintTone(
     val saturation: Float = 0f,
     val vibrance: Float = 0f,
     val temperature: Float = 0f,
-    val tint: Float = 0f
+    val tint: Float = 0f,
+    val masterCurve: ToneCurve = ToneCurve.IDENTITY,
+    val redCurve: ToneCurve = ToneCurve.IDENTITY,
+    val greenCurve: ToneCurve = ToneCurve.IDENTITY,
+    val blueCurve: ToneCurve = ToneCurve.IDENTITY
 ) {
     val isNeutral: Boolean get() = this == DEFAULT
 
@@ -38,6 +101,10 @@ data class PostPrintTone(
         put("vibrance", vibrance.toDouble())
         put("temperature", temperature.toDouble())
         put("tint", tint.toDouble())
+        put("masterCurve", masterCurve.toJsonArray())
+        put("redCurve", redCurve.toJsonArray())
+        put("greenCurve", greenCurve.toJsonArray())
+        put("blueCurve", blueCurve.toJsonArray())
     }
 
     companion object {
@@ -56,7 +123,11 @@ data class PostPrintTone(
                 saturation = json.optDouble("saturation", 0.0).toFloat().coerceIn(-1f, 1f),
                 vibrance = json.optDouble("vibrance", 0.0).toFloat().coerceIn(-1f, 1f),
                 temperature = json.optDouble("temperature", 0.0).toFloat().coerceIn(-1f, 1f),
-                tint = json.optDouble("tint", 0.0).toFloat().coerceIn(-1f, 1f)
+                tint = json.optDouble("tint", 0.0).toFloat().coerceIn(-1f, 1f),
+                masterCurve = ToneCurve.fromJsonArray(json.optJSONArray("masterCurve")),
+                redCurve = ToneCurve.fromJsonArray(json.optJSONArray("redCurve")),
+                greenCurve = ToneCurve.fromJsonArray(json.optJSONArray("greenCurve")),
+                blueCurve = ToneCurve.fromJsonArray(json.optJSONArray("blueCurve"))
             )
         }
     }
@@ -284,7 +355,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 6
+        const val SCHEMA_VERSION = 7
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)

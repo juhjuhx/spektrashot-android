@@ -43,6 +43,7 @@ import com.spektrashoot.app.library.DevelopedFrameSaveResult
 import com.spektrashoot.app.library.FilmRollPresetCatalogue
 import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.PhotoEntity
+import com.spektrashoot.app.library.RollOriginalExportPolicy
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.RenderCoordinator

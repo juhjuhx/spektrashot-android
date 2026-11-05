@@ -276,7 +276,10 @@ class MainActivity : ComponentActivity() {
                                     filmStockId = viewModel.currentStock.id,
                                     onDone = { newRollId ->
                                         if (newRollId != null) {
-                                            openRollDetail(newRollId)
+                                            viewModel.continueShootingRoll(newRollId) { started ->
+                                                if (started) closeRollScreens()
+                                                else openRollDetail(newRollId)
+                                            }
                                         } else {
                                             closeRollScreens()
                                             openRollList()
@@ -291,12 +294,18 @@ class MainActivity : ComponentActivity() {
                             rollId = selectedRollId ?: "",
                             onBack = { openRollList() },
                             onOpenFrame = { photo ->
-                                // 開啟既有照片進入暗房（後續接駁到 Darkroom 的現有照片編輯路徑）
+                                // Roll Frame 的暗房接駁由獨立工作切片實作。
                                 viewModel.resultPhoto = null
                                 viewModel.previewBitmap = null
-                                viewModel.errorMessage = "開啟相片 ${photo.photoId}（暗房接駁待 R8.5 完成）"
+                                viewModel.errorMessage = "照片 ${photo.photoId} 尚未接上暗房"
                             },
-                            onContactSheet = { openContactSheet(selectedRollId ?: "") }
+                            onContactSheet = { openContactSheet(selectedRollId ?: "") },
+                            onContinueShooting = {
+                                val rollId = selectedRollId ?: return@RollDetailScreen
+                                viewModel.continueShootingRoll(rollId) { started ->
+                                    if (started) closeRollScreens()
+                                }
+                            }
                         )
                     } else if (showContactSheet) {
                         ContactSheetScreen(
@@ -333,7 +342,11 @@ class MainActivity : ComponentActivity() {
                             onRequestPermission = {
                                 permissionLauncher.launch(Manifest.permission.CAMERA)
                             },
-                            onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) }
+                            onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) },
+                            onOpenRolls = {
+                                viewModel.refreshRolls()
+                                openRollList()
+                            }
                         )
                     }
 
@@ -505,7 +518,8 @@ fun CameraScreen(
     onPickGallery: () -> Unit,
     onLaunchOem: () -> Unit,
     onRequestPermission: () -> Unit,
-    onCycleSkin: () -> Unit
+    onCycleSkin: () -> Unit,
+    onOpenRolls: () -> Unit
 ) {
     val context = LocalContext.current
     val skin: CameraSkin = LocalCameraSkin.current
@@ -789,6 +803,62 @@ fun CameraScreen(
                         onClick = { viewModel.selectPreset(preset) }
                     )
                 }
+            }
+
+            // R9.1：單張與底片卷都是實際拍攝流程，不是只改變配方標籤。
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = { viewModel.switchCaptureMode(CaptureMode.SingleShot) },
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (viewModel.captureMode == CaptureMode.SingleShot)
+                        skin.accentColor else skin.surfaceColor
+                ) {
+                    Text(
+                        "單張",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = skin.onSurfaceColor,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                Surface(
+                    onClick = { viewModel.switchCaptureMode(CaptureMode.FilmRoll) },
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (viewModel.captureMode == CaptureMode.FilmRoll)
+                        skin.accentColor else skin.surfaceColor
+                ) {
+                    Text(
+                        "底片卷",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = skin.onSurfaceColor,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = onOpenRolls) {
+                    Text("卷列表", color = skin.accentColor)
+                }
+            }
+
+            if (viewModel.captureMode == CaptureMode.FilmRoll) {
+                val selectedRoll = viewModel.rollList.firstOrNull { it.rollId == viewModel.activeRollId }
+                    ?: viewModel.currentRoll?.takeIf { it.rollId == viewModel.activeRollId }
+                Text(
+                    text = selectedRoll?.let {
+                        "${it.rollName} · ${it.exposedCount}/${it.capacity} 格"
+                    } ?: "尚未選擇底片卷；拍攝時會建立新卷",
+                    color = skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 2.dp)
+                )
             }
 
             // M3：多鏡頭變焦檔位。資料來自 CameraCatalog.uiZoomStops()——

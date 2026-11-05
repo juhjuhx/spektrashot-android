@@ -238,6 +238,11 @@ object DeviceDiagnostics {
     private fun collectCameraRuntimeState(cameraManager: CameraManager?): JSONObject {
         val o = JSONObject()
         if (cameraManager != null) {
+            // R9.4-B：實際綁定 Camera ID（讀回驗證 / 退階誠實標記）。
+            val boundView = com.spektrashoot.app.camera.BoundCameraDisplay.resolve(
+                cameraManager.boundCameraFacts
+            )
+            o.put("boundCamera", boundView.toJson())
             o.put("currentCameraState", cameraManager.currentState.name)
             o.put("currentLensFacing", if (cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK) "BACK" else "FRONT")
             o.put("previewSurfaceSize", "${cameraManager.previewView.width}x${cameraManager.previewView.height}")

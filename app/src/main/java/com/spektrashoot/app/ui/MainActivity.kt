@@ -1831,6 +1831,10 @@ fun DiagnosticsDialog(
     val buildIdentity = com.spektrashoot.app.diagnostics.BuildIdentityDisplay.fromJson(
         diag.optJSONObject("buildIdentity")
     )
+    // R9.4-B：顯示真正綁定的 Camera ID / 讀回驗證狀態。
+    val boundCamera = com.spektrashoot.app.camera.BoundCameraDisplay.fromJson(
+        diag.optJSONObject("cameraRuntimeState")?.optJSONObject("boundCamera")
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1857,6 +1861,19 @@ fun DiagnosticsDialog(
                         color = skin.primaryColor
                     )
                     buildIdentity.summaryLines().forEach { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.secondaryTextColor
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "【實際綁定鏡頭 / 讀回驗證】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    boundCamera.summaryLines.forEach { line ->
                         Text(
                             text = line,
                             style = MaterialTheme.typography.bodySmall,

@@ -270,10 +270,11 @@ class MainActivity : ComponentActivity() {
                             viewModel = viewModel,
                             onBack = { closeRollScreens() },
                             onOpenRoll = { rollId -> openRollDetail(rollId) },
-                            onCreateRoll = {
+                            onCreateRoll = { presetId ->
                                 viewModel.createRoll(
                                     name = "",
                                     filmStockId = viewModel.currentStock.id,
+                                    presetId = presetId,
                                     onDone = { newRollId ->
                                         if (newRollId != null) {
                                             viewModel.continueShootingRoll(newRollId) { started ->
@@ -598,7 +599,10 @@ fun CameraScreen(
                     shape = RoundedCornerShape(4.dp)
                 ) {
                     Text(
-                        text = "35mm",
+                        text = viewModel.currentRoll
+                            ?.takeIf { it.rollId == viewModel.activeRollId }
+                            ?.filmFormat
+                            ?: viewModel.currentRecipe.filmFormat,
                         color = skin.accentColor,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)

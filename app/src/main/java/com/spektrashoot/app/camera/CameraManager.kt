@@ -233,6 +233,25 @@ class CameraManager(private val context: Context) {
     var currentState: CameraState = CameraState.INITIALIZING
         private set
 
+    /**
+     * R9.4-B — 由「實際綁定後讀回的 Camera ID」組成的誠實顯示事實。
+     * 使用者要求的鏡頭（requestedLens）與真正 bind 到的鏡頭刻意分開；
+     * 讀不回 ID 時 boundCameraId=null，UI 顯示「未驗證」而非冒充成功。
+     * 單一資料來源：DeviceDiagnostics 與 DiagnosticsDialog 都讀這一份。
+     */
+    @Volatile
+    var boundCameraFacts: BoundCameraFacts = BoundCameraFacts()
+        private set
+
+    /** 從 bindToLifecycle 回傳的 Camera 讀回 Camera2 ID；失敗誠實回 null。 */
+    @SuppressLint("UnsafeOptInUsageError") // 與 buildCameraSelector() 相同的 Camera2 interop 例外
+    @OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun readBoundCameraId(bound: Camera?): String? = try {
+        bound?.let { Camera2CameraInfo.from(it.cameraInfo).cameraId }?.takeIf { it.isNotBlank() }
+    } catch (_: Throwable) {
+        null // 讀不回來就標 UNKNOWN，不猜、不沿用舊名稱
+    }
+
     val stateHistory = mutableListOf<CameraStateRecord>()
     var onStateChanged: ((CameraState) -> Unit)? = null
 
@@ -463,6 +482,16 @@ class CameraManager(private val context: Context) {
             )
 
             activeLens = lens
+            // R9.4-B：讀回真正綁到的 Camera ID（不是使用者按的那顆）。
+            // 退階時 selectionFellBack=true，UI 就不會保留錯誤鏡頭名稱。
+            val pending = pendingLensSelection
+            boundCameraFacts = BoundCameraFacts(
+                requestedCameraId = pending?.requestedLens?.cameraId,
+                requestedDisplayName = pending?.requestedLens?.displayName,
+                boundCameraId = readBoundCameraId(camera),
+                selectionFellBack = pending?.fellBack ?: false,
+                cameraState = currentState.name
+            )
             refreshCameraControls()
             if (decision.downgradeReason != null) {
                 logState(

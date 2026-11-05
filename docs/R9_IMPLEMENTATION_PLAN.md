@@ -190,19 +190,20 @@ Files: app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt, Capt
 Interface: DurableAssetStore.persist(source: File, role: String): DurableAssetStore.Result, where Result.Stored(file) means the returned file is outside cache and fully verified, and Result.Failed(source, reason) retains the recoverable source. Store to app-owned persistent storage (external app files when available, internal files fallback), copy original bytes unchanged, write through a same-directory temporary file, sync/verify before publication, and never return a cache source as success.
 
 - [x] Add tests for successful persistent fallback and all-destination write failure; source bytes must remain unchanged.
-- [ ] Observe focused CI RED before adding DurableAssetStore.
-- [ ] Integrate the result into both Film Roll capture and existing photo-to-roll persistence; a Failed result must not commit any source URI to Room and must surface a clear storage error.
-- [ ] Commit Frame metadata only after Stored; a failed store must leave the photo retryable and not consume capacity.
-- [ ] Run :app:testDebugUnitTest; PR CI must run JVM, Lint, Native CMake and assembleDebug.
+- [x] Observe focused CI RED before adding DurableAssetStore (PR #12 run 41969017204 failed only on the missing class).
+- [x] Integrate the result into both Film Roll capture and existing photo-to-roll persistence; a Failed result must not commit any source URI to Room and surfaces a clear storage error.
+- [x] Commit Frame metadata only after Stored; a failed store leaves the source recoverable and does not call the Room frame commit.
+- [x] Run :app:testDebugUnitTest; PR CI run 41970204857 passed JVM, Lint, Native CMake, assembleDebug, APK SHA-256 and artifact upload for code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9.
 
 #### R — Atomic frame commit and camera route
 
 Files: library/FilmRollRepository.kt, FilmRollDao.kt, Room policy/tests, ui/SpektraShotViewModel.kt, ui/MainActivity.kt, ui/FilmRollScreen.kt.
 
 - [ ] Replace read-only reserveNextFrame() followed by separate inserts with a Room transaction that validates roll status/capacity, chooses a unique next frame, inserts Photo + RollFrame + snapshot and increments roll counters atomically.
-- [ ] Add camera-page Single Shot / Film Roll switch; Single Shot never writes into a selected roll.
-- [ ] Provide 135/36 and 120/6×6/12 choices; persist and restore activeRollId across process death.
-- [ ] Expose continue-shooting from Roll Detail and show roll name/used/remaining count in the viewfinder.
+- [x] Add camera-page Single Shot / Film Roll switch; Single Shot capture no longer writes into a selected roll.
+- [ ] Provide selectable 135/36 and 120/6×6/12 capacities.
+- [x] Persist and restore activeRollId across process death.
+- [x] Expose continue-shooting from Roll Detail and show roll name/used/remaining count in the viewfinder.
 - [ ] Use non-colliding photo IDs; failed persistence/Room write does not consume film capacity or overwrite an earlier frame.
 - [ ] Add focused tests for concurrent/failed frame commit and format capacity.
 

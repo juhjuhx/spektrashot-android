@@ -1,0 +1,12 @@
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -45,6 +45,9 @@
+       - name: JVM Tests
+         run: ./gradlew :app:testDebugUnitTest --no-daemon
+ 
++      - name: Compile Android Instrumentation Tests
++        run: ./gradlew :app:compileDebugAndroidTestKotlin --no-daemon
++
+       - name: Lint
+         run: ./gradlew :app:lintDebug --no-daemon
+ 

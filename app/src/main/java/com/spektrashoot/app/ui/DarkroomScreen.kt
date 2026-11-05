@@ -564,6 +564,8 @@ private fun DetailTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
 private fun PostPrintTab(viewModel: SpektraShotViewModel) {
     val skin = LocalCameraSkin.current
     val t = viewModel.postPrintTone
+    // R9 INT-03: 0 = Master, 1 = R, 2 = G, 3 = B。同一組預設曲線套用至所選通道。
+    var channel by remember { mutableStateOf(0) }
 
     Text(
         "Post-Print 色調（輸出後調整，不重跑光譜顯影）",
@@ -607,11 +609,51 @@ private fun PostPrintTab(viewModel: SpektraShotViewModel) {
     }
 
     Text(
-        "主色調曲線（Master Tone Curve）",
+        "色調曲線（Master / R / G / B）",
         style = MaterialTheme.typography.labelSmall,
         color = skin.secondaryTextColor,
         modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
     )
+
+    // R9 INT-03：先選通道，再套預設曲線。四條曲線共用同一組控制點選項，
+    // 每條曲線都寫入 PostPrintTone 的獨立欄位，Preview 與 Export 共用 pure applyToPixels。
+    val channelLabels = listOf("Master", "R", "G", "B")
+    val channelColors = listOf(
+        skin.primaryColor,
+        Color(0xFFE57373), Color(0xFF81C784), Color(0xFF64B5F6)
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        channelLabels.forEachIndexed { idx, label ->
+            val selected = channel == idx
+            Surface(
+                onClick = { channel = idx },
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) channelColors[idx] else skin.surfaceHighlightColor,
+                modifier = Modifier.height(30.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) skin.backgroundColor else skin.onSurfaceColor
+                    )
+                }
+            }
+        }
+    }
+
+    val activePoints = when (channel) {
+        1 -> t.redCurvePoints
+        2 -> t.greenCurvePoints
+        3 -> t.blueCurvePoints
+        else -> t.curvePoints
+    }
     val curves = listOf(
         "線性" to emptyList<Float>(),
         "柔和 S" to listOf(0f, 0.20f, 0.50f, 0.80f, 1f),
@@ -619,13 +661,22 @@ private fun PostPrintTab(viewModel: SpektraShotViewModel) {
         "褪色" to listOf(0.08f, 0.28f, 0.55f, 0.82f, 0.96f)
     )
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         curves.forEach { (label, points) ->
-            val selected = t.curvePoints == points
+            val selected = activePoints == points
             Surface(
-                onClick = { viewModel.updatePostPrintTone(t.copy(curvePoints = points)) },
+                onClick = {
+                    viewModel.updatePostPrintTone(
+                        when (channel) {
+                            1 -> t.copy(redCurvePoints = points)
+                            2 -> t.copy(greenCurvePoints = points)
+                            3 -> t.copy(blueCurvePoints = points)
+                            else -> t.copy(curvePoints = points)
+                        }
+                    )
+                },
                 shape = RoundedCornerShape(8.dp),
                 color = if (selected) skin.primaryColor else skin.surfaceHighlightColor,
                 modifier = Modifier.height(30.dp)

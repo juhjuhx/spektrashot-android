@@ -70,7 +70,8 @@ class FilmRollUseCase(
             source = source,
             cacheRoot = appContext.cacheDir,
             externalPicturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-            role = role
+            role = role,
+            appFilesRoot = appContext.filesDir
         )
 
     /** 持久化失敗的明確原因（供 ViewModel 顯示，不再以 null 混充成功）。 */

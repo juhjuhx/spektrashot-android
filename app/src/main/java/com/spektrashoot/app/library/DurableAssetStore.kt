@@ -1,6 +1,9 @@
 package com.spektrashoot.app.library
 
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.security.MessageDigest
 
 /**
  * R9.1 / P0-02 — 持久化結果（純 Kotlin，可 JVM 單元測試）。
@@ -60,10 +63,14 @@ object DurableAssetStore {
         cacheRoot: File,
         externalPicturesRoot: File?,
         role: String = "orig",
-        stamp: Long = System.currentTimeMillis()
+        stamp: Long = System.currentTimeMillis(),
+        /** R9 INT-01: getExternalFilesDir(PICTURES) 為 null 或失敗時的內部儲存備援。 */
+        appFilesRoot: File? = null,
+        /** 測試專用：flush+fsync 之後、SHA 驗證之前注入故障；production 永遠是 null。 */
+        copyFaultHook: ((File) -> Unit)? = null
     ): DurableSaveResult {
         if (source == null) return DurableSaveResult.Failure(REASON_SOURCE_NULL)
-        if (!source.exists() || source.length() <= 0L) {
+        if (!source.exists() || !source.isFile || source.length() <= 0L) {
             return DurableSaveResult.Failure(REASON_SOURCE_MISSING, source)
         }
 
@@ -72,38 +79,106 @@ object DurableAssetStore {
             return DurableSaveResult.Success(source)
         }
 
-        val picturesRoot = externalPicturesRoot
-            ?: return DurableSaveResult.Failure(REASON_EXTERNAL_UNAVAILABLE, source)
-
-        var target: File? = null
-        return try {
-            target = CaptureAssetPolicy.resolveTarget(picturesRoot, source, stamp, role)
-            val parent = target.parentFile
-            if (parent != null && !parent.exists() && !parent.mkdirs()) {
-                return DurableSaveResult.Failure(
-                    "$REASON_COPY_FAILED: cannot create ${parent.name}", source
-                )
-            }
-            source.copyTo(target, overwrite = true)
-
-            // 驗證：存在、非空、長度一致、不在 cache 之下。
-            val verified = target.exists() &&
-                target.length() > 0L &&
-                target.length() == source.length() &&
-                !CaptureAssetPolicy.isUnderCache(target, cacheRoot)
-            if (verified) {
-                DurableSaveResult.Success(target)
-            } else {
-                deletePartial(target)
-                DurableSaveResult.Failure(REASON_VERIFY_FAILED, source)
-            }
-        } catch (e: Throwable) {
-            target?.let { deletePartial(it) }
-            DurableSaveResult.Failure(
-                "$REASON_COPY_FAILED: ${e.javaClass.simpleName}: ${e.message ?: "unknown"}",
-                source
-            )
+        // R9 INT-01：外部 Pictures 不可用（或寫入失敗）時，退回 app 內部 filesDir。
+        // 兩者都不可用才回報 EXTERNAL_PICTURES_UNAVAILABLE，絕不回傳 cache 來源。
+        val roots = buildList {
+            externalPicturesRoot?.let { add(CaptureAssetPolicy.persistentDir(it)) }
+            appFilesRoot?.let { add(File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR)) }
+        }.distinctBy { it.absolutePath }
+        if (roots.isEmpty()) {
+            return DurableSaveResult.Failure(REASON_EXTERNAL_UNAVAILABLE, source)
         }
+
+        val expectedLength = source.length()
+        var lastFailure: String = REASON_COPY_FAILED
+        for (root in roots) {
+            var target: File? = null
+            var temp: File? = null
+            try {
+                if (!root.exists() && !root.mkdirs()) {
+                    throw IllegalStateException("cannot create ${root.name}")
+                }
+                if (!root.isDirectory || !root.canWrite()) {
+                    throw IllegalStateException("root not writable")
+                }
+                // root 本身就是 persistentDir（CaptureAssetPolicy.persistentDir 已套過
+                // ORIGINALS_SUBDIR），直接用 persistentName 計算最終檔名，避免重複套子目錄。
+                target = File(root, CaptureAssetPolicy.persistentName(source, stamp, role))
+                temp = File.createTempFile(".spektrashot-", ".partial", root)
+
+                val copiedDigest = copyAndSync(source, temp, expectedLength)
+                // 測試 seam：模擬來源改變、暫存檔毀損、零位元組、寫入中斷等故障。
+                if (copyFaultHook != null) copyFaultHook.invoke(temp)
+
+                if (temp.length() != expectedLength) {
+                    throw IllegalStateException("length mismatch after copy")
+                }
+                if (!MessageDigest.isEqual(copiedDigest, sha256(temp))) {
+                    throw IllegalStateException("SHA-256 verification failed")
+                }
+                if (source.length() != expectedLength) {
+                    throw IllegalStateException("source changed during copy")
+                }
+                // 原子發布：rename 之前最終檔名不存在，半成品永遠不可見。
+                if (!temp.renameTo(target)) {
+                    throw IllegalStateException("atomic rename failed")
+                }
+                temp = null
+
+                val verified = target.exists() &&
+                    target.length() > 0L &&
+                    target.length() == expectedLength &&
+                    !CaptureAssetPolicy.isUnderCache(target, cacheRoot)
+                if (verified) return DurableSaveResult.Success(target)
+
+                deletePartial(target)
+                lastFailure = REASON_VERIFY_FAILED
+            } catch (e: Throwable) {
+                temp?.let { deletePartial(it) }
+                // 只清 0-byte 的名稱佔位，不刪既有使用者檔案。
+                target?.takeIf { it.isFile && it.length() == 0L }?.let { deletePartial(it) }
+                lastFailure = "$REASON_COPY_FAILED: ${e.javaClass.simpleName}: ${e.message ?: "unknown"}"
+            }
+        }
+        return DurableSaveResult.Failure(lastFailure, source)
+    }
+
+    /** R9 INT-01 (selective port from Luna PR #12): 128KB 緩衝 + flush + fsync +
+     * 複製期間 SHA-256 digest，回傳 digest 供 re-read 比對。 */
+    private fun copyAndSync(source: File, destination: File, expectedLength: Long): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(128 * 1024)
+        var total = 0L
+        FileInputStream(source).use { input ->
+            FileOutputStream(destination, false).use { output ->
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    output.write(buffer, 0, count)
+                    digest.update(buffer, 0, count)
+                    total += count
+                }
+                output.flush()
+                output.fd.sync()
+            }
+        }
+        if (total != expectedLength) {
+            throw IllegalStateException("copied byte count mismatch")
+        }
+        return digest.digest()
+    }
+
+    private fun sha256(file: File): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        FileInputStream(file).use { input ->
+            val buffer = ByteArray(128 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest()
     }
 
     /** 失敗時清掉可能被誤認成已提交資產的半成品；來源檔永遠不刪。 */

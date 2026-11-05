@@ -38,7 +38,12 @@ data class PostPrintTone(
     val temperature: Float = 0f,     // 色溫，-1..1（正值偏暖）
     val tint: Float = 0f,            // 色調，-1..1
     /** Master Tone Curve 控制點（0..1 正規化，單調不減）；空陣列 = 線性不變。 */
-    val curvePoints: List<Float> = emptyList()
+    val curvePoints: List<Float> = emptyList(),
+    /** R9 INT-03：R/G/B 分離曲線（selective port from Luna PR #12）。
+     *  空陣列 = identity；舊配方 JSON 沒有這三個欄位時由 fromJsonString 補空。 */
+    val redCurvePoints: List<Float> = emptyList(),
+    val greenCurvePoints: List<Float> = emptyList(),
+    val blueCurvePoints: List<Float> = emptyList()
 ) {
     fun toJsonString(): String {
         val o = JSONObject()
@@ -56,7 +61,16 @@ data class PostPrintTone(
         val arr = JSONArray()
         curvePoints.forEach { arr.put(it.toDouble()) }
         o.put("curvePoints", arr)
+        o.put("redCurvePoints", channelArray(redCurvePoints))
+        o.put("greenCurvePoints", channelArray(greenCurvePoints))
+        o.put("blueCurvePoints", channelArray(blueCurvePoints))
         return o.toString()
+    }
+
+    private fun channelArray(points: List<Float>): JSONArray {
+        val a = JSONArray()
+        points.forEach { a.put(it.toDouble()) }
+        return a
     }
 
     companion object {
@@ -70,6 +84,10 @@ data class PostPrintTone(
                 } else {
                     emptyList()
                 }
+                fun channel(name: String): List<Float> {
+                    val a = o.optJSONArray(name) ?: return emptyList()
+                    return (0 until a.length()).map { a.optDouble(it, 0.0).toFloat() }
+                }
                 PostPrintTone(
                     exposure = o.optDouble("exposure", 0.0).toFloat(),
                     brightness = o.optDouble("brightness", 0.0).toFloat(),
@@ -82,7 +100,10 @@ data class PostPrintTone(
                     vibrance = o.optDouble("vibrance", 0.0).toFloat(),
                     temperature = o.optDouble("temperature", 0.0).toFloat(),
                     tint = o.optDouble("tint", 0.0).toFloat(),
-                    curvePoints = points
+                    curvePoints = points,
+                    redCurvePoints = channel("redCurvePoints"),
+                    greenCurvePoints = channel("greenCurvePoints"),
+                    blueCurvePoints = channel("blueCurvePoints")
                 )
             } catch (e: Throwable) {
                 // 壞資料不該讓暗房崩潰；誠實退回中性（無色調）。
@@ -109,13 +130,16 @@ object PostPrintTonePolicy {
     fun clampTone(t: PostPrintTone): PostPrintTone {
         fun c(v: Float, lo: Float, hi: Float) = v.coerceIn(lo, hi)
         // 曲線控制點：先限制合法範圍，再強制單調不減（避免反曲造成亮度反轉）。
-        var prev = 0f
-        val points = t.curvePoints.map { v ->
-            val x = c(if (v.isNaN()) 0f else v, 0f, 1f)
-            val y = max(x, prev)
-            prev = y
-            y
+        fun clampCurve(points: List<Float>): List<Float> {
+            var prev = 0f
+            return points.map { v ->
+                val x = c(if (v.isNaN()) 0f else v, 0f, 1f)
+                val y = max(x, prev)
+                prev = y
+                y
+            }
         }
+        val points = clampCurve(t.curvePoints)
         return t.copy(
             exposure = c(sanitize(t.exposure), -2f, 2f),
             brightness = c(sanitize(t.brightness), -1f, 1f),
@@ -128,7 +152,10 @@ object PostPrintTonePolicy {
             vibrance = c(sanitize(t.vibrance), -1f, 1f),
             temperature = c(sanitize(t.temperature), -1f, 1f),
             tint = c(sanitize(t.tint), -1f, 1f),
-            curvePoints = points
+            curvePoints = points,
+            redCurvePoints = clampCurve(t.redCurvePoints),
+            greenCurvePoints = clampCurve(t.greenCurvePoints),
+            blueCurvePoints = clampCurve(t.blueCurvePoints)
         )
     }
 
@@ -149,7 +176,9 @@ object PostPrintTonePolicy {
             abs(c.shadows) <= EPS && abs(c.whites) <= EPS &&
             abs(c.blacks) <= EPS && abs(c.saturation) <= EPS &&
             abs(c.vibrance) <= EPS && abs(c.temperature) <= EPS &&
-            abs(c.tint) <= EPS && isIdentityCurve(c.curvePoints)
+            abs(c.tint) <= EPS && isIdentityCurve(c.curvePoints) &&
+            isIdentityCurve(c.redCurvePoints) && isIdentityCurve(c.greenCurvePoints) &&
+            isIdentityCurve(c.blueCurvePoints)
     }
 
     /**
@@ -180,7 +209,12 @@ object PostPrintTonePolicy {
     fun applyToPixels(src: IntArray, tone: PostPrintTone): IntArray {
         if (isNeutral(tone)) return src.copyOf()
         val t = clampTone(tone)
+        // R9 INT-03：Master 先作用於三通道，再各自套 R/G/B 分離曲線。
+        // 四條曲線都由同一個 256 級單調 LUT 產生，Preview 與 Export 共用此純函式。
         val lut = curveLut(t.curvePoints)
+        val lutR = curveLut(t.redCurvePoints)
+        val lutG = curveLut(t.greenCurvePoints)
+        val lutB = curveLut(t.blueCurvePoints)
         val gain = 2f.pow(t.exposure)
         val bp = t.blacks * 0.25f
         val wp = 1f - t.whites * 0.25f
@@ -232,10 +266,13 @@ object PostPrintTonePolicy {
                 g += t.tint * 0.08f
                 b -= t.temperature * 0.08f + t.tint * 0.02f
             }
-            // 7) Master Tone Curve + clamp + 8-bit
-            val ro = lut[toByteIndex(r)]
-            val go = lut[toByteIndex(g)]
-            val bo = lut[toByteIndex(b)]
+            // 7) Master Tone Curve + R/G/B 分離曲線 + clamp + 8-bit
+            val mr = lut[toByteIndex(r)]
+            val mg = lut[toByteIndex(g)]
+            val mb = lut[toByteIndex(b)]
+            val ro = lutR[mr]
+            val go = lutG[mg]
+            val bo = lutB[mb]
             out[idx] = (alpha shl 24) or (ro shl 16) or (go shl 8) or bo
         }
         return out

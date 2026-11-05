@@ -12,6 +12,9 @@ import com.spektrashoot.app.library.FilmRollRepository
 import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.model.FilmRecipe
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -143,6 +146,31 @@ class FilmRollJourneyInstrumentedTest {
         repo.completeDevelopment(rollId)
         assertEquals(FilmRollStatus.DEVELOPED, repo.getRoll(rollId)!!.status)
 
+        // ---- 5b. Darkroom edit saves a durable derivative and recipe ----
+        val editedBytes = ByteArray(1536) { (it % 239).toByte() }
+        val editedCacheFile = File(context.cacheDir, "e2e_edited_${System.currentTimeMillis()}.jpg")
+            .apply { writeBytes(editedBytes) }
+        generatedFiles += editedCacheFile
+        val editedRecipe = recipe.copy(filmExposureEV = 1.25f)
+        val editSave = useCase.persistDevelopedFrame(photo.photoId, editedCacheFile, editedRecipe)
+        assertTrue(
+            "roll-backed darkroom export must update the frame",
+            editSave is com.spektrashoot.app.library.DevelopedFrameSaveResult.Saved
+        )
+        val savedEdit = editSave as com.spektrashoot.app.library.DevelopedFrameSaveResult.Saved
+        generatedFiles += savedEdit.file
+        val updatedPhoto = repo.getPhotoById(photo.photoId)
+        assertNotNull(updatedPhoto)
+        assertEquals("editing must never replace the original", originalPath, updatedPhoto!!.originalAssetUri)
+        assertEquals(savedEdit.file.absolutePath, updatedPhoto.processedAssetUri)
+        assertEquals(editedRecipe, FilmRecipe.fromJsonString(updatedPhoto.recipeSnapshotJson!!))
+        assertEquals(editedBytes.toList(), savedEdit.file.readBytes().toList())
+        assertFalse(CaptureAssetPolicy.isUnderCache(savedEdit.file, context.cacheDir))
+        val updatedFrame = repo.getFramesByRoll(rollId).first()
+        assertEquals(savedEdit.file.absolutePath, updatedFrame.processedAssetReference)
+        assertEquals(editedRecipe, FilmRecipe.fromJsonString(updatedFrame.recipeSnapshotJson!!))
+        assertEquals(stagedBytes.toList(), originalFile.readBytes().toList())
+
         // ---- 6. Contact Sheet record (no spectral re-develop) -------------
         val config = ContactSheetConfig(
             rollId = rollId,
@@ -157,5 +185,49 @@ class FilmRollJourneyInstrumentedTest {
         assertNotNull("contact sheet record must exist", sheet)
         assertEquals(rollId, sheet!!.rollId)
         assertEquals("pending", sheet.status)
+    }
+
+    @Test
+    fun concurrentFrameCommitsAreAtomicAndRespectRollCapacity() = runBlocking {
+        val rollId = "e2e_atomic_roll_${System.currentTimeMillis()}"
+        repo.createRoll(
+            rollId = rollId,
+            rollName = "E2E one-frame roll",
+            filmStock = "kodak_portra_400",
+            iso = 400,
+            filmFormat = "35mm",
+            recipeId = null,
+            capacity = 1
+        )
+        val recipe = FilmRecipe(recipeName = "Atomic E2E", filmFormatMm = 35.0f)
+        val originals = listOf("atomic_a", "atomic_b").map { name ->
+            File(context.filesDir, "${name}_${System.nanoTime()}.jpg").apply {
+                writeBytes(ByteArray(128) { 17 })
+                generatedFiles += this
+            }
+        }
+
+        val commits = originals.mapIndexed { index, file ->
+            async(Dispatchers.IO) {
+                repo.commitNextPhotoToRoll(
+                    rollId = rollId,
+                    photoId = "atomic_photo_$index",
+                    originalAssetUri = file.absolutePath,
+                    processedAssetUri = null,
+                    recipeSnapshot = recipe,
+                    captureTimestamp = System.currentTimeMillis(),
+                    renderStatus = "raw_only",
+                    fileSize = file.length()
+                )
+            }
+        }.awaitAll()
+
+        assertEquals("only one commit fits the one-frame roll", 1, commits.count { it != null })
+        assertEquals(1, commits.filterNotNull().single().frameNumber)
+        assertEquals(1, repo.getPhotosByRoll(rollId).size)
+        assertEquals(1, repo.getFramesByRoll(rollId).size)
+        val roll = repo.getRoll(rollId)!!
+        assertEquals(1, roll.exposedCount)
+        assertEquals(0, roll.remainingCount)
     }
 }

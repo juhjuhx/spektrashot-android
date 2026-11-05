@@ -7,7 +7,8 @@
 - Baseline CI: https://github.com/juhjuhx/spektrashot-android/actions/runs/41874808913 — SUCCESS, matching head SHA.
 - Existing R9-10/11/12/20/30 work is present in history/main. The prior .agent-state/R9_RUN_STATE.json and docs/R9_IMPLEMENTATION_PLAN.md were restored and merged into this branch; prior checkpoint is embedded in previousR9FastCheckpoint.
 - Feature branch: feat/r9-1-camera-roll-durable-darkroom; PR #12 is an open draft.
-- Current PR test-only commit: 1e449370375db14b64748022db0e12010ce681ee; checkpoint restoration commits follow.
+- Current branch at this checkpoint: b089874f7f046ffbadb8d29bb332eb35c39ad135 (the run-state records the preceding code head aa0088ef663d42593a20cecf44ca8cb404292f68).
+- PR #12 CI run 41970204857 succeeded at code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9: JVM Tests, Lint, Native CMake, Assemble Debug APK, SHA-256 and artifact upload all green. A later instrumentation assertion update and this checkpoint commit require a fresh latest-head run.
 - No local SpektraShot checkout was found in the scoped Desktop/Documents/Downloads/tools/Sites search. Local working-tree dirty state is unavailable; no local edits were observed.
 - Local gh token is invalid and shell DNS to GitHub is blocked. The authenticated GitHub connector can read/write this private repo and PR CI remains available.
 - Devices: vivo X200 Pro and MOONDROP MIAD01 are not attached; both DEVICE_PENDING.
@@ -22,17 +23,22 @@
 
 ## Current implementation slice
 
-PR #12 first added DurableAssetStoreTest.kt before the production class. It covers cache-to-internal persistence on missing external storage and explicit failure with recoverable source. CI result is pending/being checked. The source defect is confirmed in FilmRollUseCase.persistAsset(): on null external directory, copy error or length mismatch it returns the cache source; captureWithoutDevelopment() then writes that path to Room.
+PR #12 followed test-first order. The initial RED CI failed because `DurableAssetStore` did not exist. Production storage now writes a temporary file under app-specific Pictures, verifies length and SHA-256, fsyncs, and publishes by same-directory rename; when external Pictures is unavailable it falls back to app `filesDir`. It never reports a cache path as durable success, leaves the source untouched, and returns a clear failure that prevents Room frame commit. The same policy is used by the rendered-photo roll path; a failed processed copy falls back to a raw-only frame while preserving the original.
 
-Related confirmed gap: FilmRollRepository.reserveNextFrame() only reads max frame number; it does not reserve it. addPhotoToRoll() inserts photo/frame, increments counts and writes snapshots as separate DAO operations, not one transaction. Fix allocation/commit atomically before claiming capture reliability.
+Camera UI now exposes Single Shot / Film Roll, a route to the roll list, and a continue-shooting action from Roll Detail. New rolls route back to camera after load. The selected roll is saved in preferences and passed into Film Roll capture. Single Shot no longer auto-adds its capture to the selected roll. The instrumentation journey assertion was updated to the explicit capture-result type and verifies original bytes.
+
+Run 41970204857 is green for code head `6a85bd8af8dc1232b36c85f46b7efa67d92e49a9`: JVM tests, lint, Native CMake, debug APK assembly, SHA-256, and artifact upload. The intermediate artifact is not R9.1 Alpha because Roll Frame → Darkroom and the rest of the acceptance path are still incomplete. Latest branch head must be checked independently.
+
+A remaining confirmed data gap: `FilmRollRepository.reserveNextFrame()` only reads max frame number; it does not reserve it. `addPhotoToRoll()` inserts photo/frame, increments counts and writes snapshots as separate DAO operations, not one transaction. Make allocation + Photo + Frame + counter commit atomic before declaring capture reliable.
 
 ## Exact next action
 
-1. Check PR #12 CI and confirm the regression test fails for missing DurableAssetStore.
-2. Implement DurableAssetStore with verified byte-for-byte durable output and explicit failure; integrate it into both Film Roll capture and photo-to-roll paths so failed storage never reaches Room.
-3. Make Frame allocation/Photo+Frame+counter commit atomic in Room, then wire the actual camera Roll route and restart restore.
-4. Complete Frame Photo ID → existing Darkroom → save/reopen; then AF, zoom, EV and aspect capture.
-5. Update plan, ledger and state after each completed slice. Continue using CI for Android/JVM/Lint/Native/APK verification while local build is unavailable.
+1. Check CI for the latest PR #12 head after the checkpoint and instrumentation assertion update.
+2. Implement Photo ID → Room reload → recipe snapshot restore → Darkroom preview.
+3. On full export, persist a durable processed asset and transactionally update that same Photo/Frame recipe snapshot.
+4. Make frame allocation and Photo + Frame + counter commit atomic in Room.
+5. Add MediaStore original export, then AF, continuous zoom, EV and real capture/print aspect control.
+6. Update plan, ledger and state after each slice; keep X200 Pro/MIAD01 marked DEVICE_PENDING until an actual device run.
 
 ## Recovery ruling
 

@@ -367,6 +367,28 @@ fun RollDetailScreen(
                 }
             }
 
+            if (photos.isNotEmpty()) {
+                Button(
+                    onClick = { viewModel.exportRollOriginalsToMediaStore(rollId) },
+                    enabled = !viewModel.isExportingRollOriginals,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(if (viewModel.isExportingRollOriginals) "正在備份原圖…" else "備份原圖到相簿")
+                }
+            }
+            viewModel.rollOriginalExportMessage?.let { message ->
+                Text(
+                    text = message,
+                    color = Color(0xFF9A9A9A),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
             if (roll != null && FilmRollStatus.canExpose(roll.status)) {
                 Button(
                     onClick = onContinueShooting,

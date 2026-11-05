@@ -52,11 +52,13 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import kotlin.coroutines.resume
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 
 /**
@@ -783,9 +785,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                             val publish = ContentValues()
                             publish.put(MediaStore.Images.Media.IS_PENDING, 0)
-                            resolver.update(target, publish, null, null)
+                            if (resolver.update(target, publish, null, null) <= 0) {
+                                cleanupMediaStoreEntry(resolver, target)
+                                false
+                            } else {
+                                true
+                            }
+                        } else {
+                            true
                         }
-                        true
                     }
                 }
             } catch (e: Exception) {
@@ -846,6 +854,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     /** Contact Sheet 匯出狀態訊息。 */
     var contactSheetMessage: String? by mutableStateOf(null)
+
+    /** 底片卷原圖 MediaStore 備份狀態。 */
+    var isExportingRollOriginals: Boolean by mutableStateOf(false)
+    var rollOriginalExportMessage: String? by mutableStateOf(null)
 
     fun refreshRolls() {
         filmRollUseCase.loadRolls { rolls ->
@@ -1204,6 +1216,56 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    private fun materializeStoredAssetForExport(assetUri: String, context: Context): Pair<File, Boolean>? {
+        fileForStoredAsset(assetUri)?.let { return it to false }
+        val uri = Uri.parse(assetUri)
+        if (uri.scheme != ContentResolver.SCHEME_CONTENT) return null
+
+        val extension = RollOriginalExportPolicy.extension(assetUri, null)
+        val tempDir = File(context.cacheDir, "roll_original_export").apply {
+            if (!exists()) mkdirs()
+        }
+        if (!tempDir.isDirectory || !tempDir.canWrite()) return null
+        val temp = runCatching { File.createTempFile("roll-original-", ".$extension", tempDir) }
+            .getOrNull() ?: return null
+        return try {
+            val input = context.contentResolver.openInputStream(uri) ?: run {
+                temp.delete()
+                return null
+            }
+            input.use { source ->
+                FileOutputStream(temp).use { target ->
+                    source.copyTo(target)
+                    target.flush()
+                    target.fd.sync()
+                }
+            }
+            if (temp.isFile && temp.length() > 0L) temp to true else {
+                temp.delete()
+                null
+            }
+        } catch (e: Exception) {
+            temp.delete()
+            null
+        }
+    }
+
+    private suspend fun saveFileToMediaStoreAwait(
+        context: Context,
+        sourceFile: File,
+        displayName: String,
+        mimeType: String
+    ): Boolean = suspendCancellableCoroutine { continuation ->
+        saveFileToMediaStore(
+            context = context,
+            sourceFile = sourceFile,
+            displayName = displayName,
+            mimeType = mimeType
+        ) { success ->
+            if (continuation.isActive) continuation.resume(success)
+        }
+    }
+
     private fun fileForStoredAsset(assetUri: String?): File? {
         val value = assetUri?.takeIf { it.isNotBlank() } ?: return null
         val parsed = Uri.parse(value)
@@ -1213,6 +1275,68 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             else -> return null
         }
         return File(path).takeIf { it.isFile && it.canRead() }
+    }
+
+    fun exportRollOriginalsToMediaStore(rollId: String) {
+        if (isExportingRollOriginals) return
+        isExportingRollOriginals = true
+        rollOriginalExportMessage = null
+
+        rollScope.launch {
+            var exported = 0
+            var unavailable = 0
+            var failed = 0
+            try {
+                val photos = withContext(Dispatchers.IO) {
+                    filmRollRepository.getPhotosByRoll(rollId).sortedBy { it.frameNumber }
+                }
+                if (photos.isEmpty()) {
+                    rollOriginalExportMessage = "這一卷目前沒有可備份的原圖。"
+                    return@launch
+                }
+
+                val context = getApplication<Application>()
+                val safeRollId = rollId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40)
+                for (photo in photos) {
+                    val assetUri = photo.originalAssetUri
+                    if (assetUri.isNullOrBlank()) {
+                        unavailable += 1
+                        continue
+                    }
+                    val materialized = withContext(Dispatchers.IO) {
+                        materializeStoredAssetForExport(assetUri, context)
+                    }
+                    if (materialized == null) {
+                        unavailable += 1
+                        continue
+                    }
+                    val (sourceFile, isTemporary) = materialized
+                    val extension = RollOriginalExportPolicy.extension(assetUri, photo.mimeType)
+                    val displayName = RollOriginalExportPolicy.displayName(
+                        rollId = safeRollId,
+                        frameNumber = photo.frameNumber,
+                        extension = extension
+                    )
+                    val success = try {
+                        saveFileToMediaStoreAwait(
+                            context = context,
+                            sourceFile = sourceFile,
+                            displayName = displayName,
+                            mimeType = RollOriginalExportPolicy.mimeType(extension)
+                        )
+                    } finally {
+                        if (isTemporary) sourceFile.delete()
+                    }
+                    if (success) exported++ else failed++
+                }
+                rollOriginalExportMessage = "原圖備份完成：成功 $exported 格、無法讀取 $unavailable 格、寫入失敗 $failed 格。"
+            } catch (e: Throwable) {
+                Log.e("SpektraShotViewModel", "底片卷原圖備份失敗: ${e.message}", e)
+                rollOriginalExportMessage = "原圖備份中斷：已成功 $exported 格；原卷原圖仍保留。"
+            } finally {
+                isExportingRollOriginals = false
+            }
+        }
     }
 
     fun openRoll(rollId: String) {

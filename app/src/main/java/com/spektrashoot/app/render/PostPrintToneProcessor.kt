@@ -14,7 +14,9 @@ import kotlin.math.roundToInt
 
 /**
  * SpektraShot-owned post-print pixel transform. Applies after the spectral print and
- * never changes FilmRecipe's native film/print fingerprints.
+ * never changes FilmRecipe's native film/print fingerprints. Preview uses a copy of
+ * the cached render; export transforms one row at a time and atomically replaces
+ * only the rendered JPEG after success.
  */
 object PostPrintToneProcessor {
     private val preservedExifTags = listOf(

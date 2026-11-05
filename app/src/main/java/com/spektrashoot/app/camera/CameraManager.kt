@@ -476,11 +476,15 @@ class CameraManager(private val context: Context) {
                 cam.cameraControl.cancelFocusAndMetering()
                 builder.setAutoCancelDuration(3, TimeUnit.SECONDS)
             }
-            val action = builder.build()
-            if (!cam.cameraInfo.isFocusMeteringSupported(action)) {
+            val afAction = FocusMeteringAction.Builder(
+                point,
+                FocusMeteringAction.FLAG_AF
+            ).build()
+            if (!cam.cameraInfo.isFocusMeteringSupported(afAction)) {
                 onResult(CameraFocusResult.UNSUPPORTED)
                 return false
             }
+            val action = builder.build()
 
             focusAttempts += 1
             onResult(CameraFocusResult.RUNNING)

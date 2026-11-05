@@ -13,6 +13,7 @@ import android.os.StatFs
 import android.util.Size
 import android.view.WindowInsets
 import android.view.WindowManager
+import com.spektrashoot.app.BuildConfig
 import androidx.camera.core.CameraSelector
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
@@ -34,6 +35,22 @@ object DeviceDiagnostics {
         root.put("appPackage", context.packageName)
         root.put("appVersionCode", try { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode } catch (e: Exception) { -1 })
         root.put("appVersionName", try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { "?" })
+        // R9.4-A1: verifiable build identity (real applicationId incl .debug suffix,
+        // real Git SHA from BuildConfig, or honest UNKNOWN). Additive; top-level
+        // appVersionCode/appVersionName above are preserved for older consumers.
+        val pkgInfo = try {
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        } catch (e: Exception) { null }
+        val buildIdentity = BuildIdentityPolicy.resolve(
+            rawSha = BuildConfig.GIT_SHA,
+            versionName = pkgInfo?.versionName,
+            versionCode = pkgInfo?.longVersionCode ?: -1L,
+            applicationId = context.packageName,
+            buildType = if (BuildConfig.DEBUG) "debug" else "release"
+        )
+        root.put("buildIdentity", buildIdentity.toJson().apply {
+            put("schemaViolations", JSONArray(buildIdentity.validate()))
+        })
         root.put("note", "本報告僅在本機產生，未自動上傳。包含硬體規格、DPI/視窗配置與即時相機狀態。")
 
         root.put("displayAndInsets", collectDisplayAndInsets(context))

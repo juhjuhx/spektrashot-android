@@ -169,6 +169,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         prefs().edit().putString("last_photo_path", path).apply()
     }
 
+    private fun loadLastRollId(): String? = prefs().getString("last_active_roll_id", null)
+
+    private fun saveLastRollId(rollId: String?) {
+        prefs().edit().apply {
+            if (rollId.isNullOrBlank()) remove("last_active_roll_id")
+            else putString("last_active_roll_id", rollId)
+        }.apply()
+    }
+
     // -----------------------------------------------------------------------
     // Recipe persistence
     // -----------------------------------------------------------------------
@@ -397,7 +406,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             showOriginal = false
             recentPhotoFile = processedFile
             saveLastCapturedPhoto(processedFile.absolutePath)
-            recordPhotoToRoll(resultPhoto!!)
+            // Single Shot 只進入當次暗房，不應自動寫入目前選取的底片卷。
         }
     }
 
@@ -428,7 +437,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     recipe = recipe,
                     cameraId = cameraManager.activeLens?.cameraId,
                     lensId = cameraManager.activeLens?.cameraId,
-                    captureTimestampMs = captureTimestampMs
+                    captureTimestampMs = captureTimestampMs,
+                    rollId = activeRollId
                 )
             } catch (e: Throwable) {
                 Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)
@@ -782,7 +792,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /**
      * 目前選取的底片卷（UI 導覽用）。null 表示還沒進入任何卷。
      */
-    var activeRollId: String? by mutableStateOf(null)
+    var activeRollId: String? by mutableStateOf(loadLastRollId())
 
     /** Film Roll 列表快取，供 Roll List 畫面直接讀取。 */
     var rollList: List<FilmRollEntity> by mutableStateOf(emptyList())
@@ -799,10 +809,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshRolls() {
         filmRollUseCase.loadRolls { rolls ->
             rollList = rolls
-            if (activeRollId == null) {
-                activeRollId = rolls.firstOrNull { FilmRollStatus.isActive(it.status) }?.rollId
-                if (activeRollId != null) openRoll(activeRollId!!)
+            val selected = rolls.firstOrNull { it.rollId == activeRollId }
+                ?: rolls.firstOrNull { FilmRollStatus.isActive(it.status) }
+            if (selected?.rollId != activeRollId) {
+                activeRollId = selected?.rollId
+                saveLastRollId(activeRollId)
             }
+            selected?.let { openRoll(it.rollId) }
         }
     }
 
@@ -937,6 +950,21 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /** 將指定卷載入相機，從 Roll Detail 返回快門。 */
+    fun continueShootingRoll(rollId: String, onReady: (Boolean) -> Unit = {}) {
+        filmRollUseCase.loadRoll(rollId) { ok ->
+            if (ok) {
+                activeRollId = rollId
+                saveLastRollId(rollId)
+                captureMode = CaptureMode.FilmRoll
+                openRoll(rollId)
+            } else {
+                errorMessage = "無法載入此底片卷，請返回卷列表後重試。"
+            }
+            onReady(ok)
+        }
+    }
+
     /** 開始曝光（LOADED → EXPOSING）。 */
     fun startExposing(rollId: String) {
         filmRollUseCase.startExposing(rollId) { ok ->
@@ -1020,6 +1048,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /** 讀取指定卷的詳細資料（照片列表、幀計數等）。 */
     fun openRoll(rollId: String) {
         activeRollId = rollId
+        saveLastRollId(rollId)
         filmRollUseCase.loadRollDetail(rollId) { roll, photos ->
             currentRoll = roll
             currentRollPhotos = photos

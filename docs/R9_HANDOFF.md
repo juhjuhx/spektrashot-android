@@ -1,40 +1,39 @@
 # R9 Handoff
 
-## Current checkpoint
+## Current source-of-truth checkpoint
 
-- Mission: `SPEKTRASHOT_R9_FULL_COMPLETION`
-- Repository: `https://github.com/juhjuhx/spektrashot-android` (private)
-- Main baseline: `31b6c2b3d9e89ae7d0420dfba5f431768639f744`
-- Baseline CI: [run 41874808913](https://github.com/juhjuhx/spektrashot-android/actions/runs/41874808913) — SUCCESS, head SHA matches baseline
-- Feature branch: `feat/r9-1-camera-roll-durable-darkroom`, created from main baseline
-- Local checkout: not found in the available home/Desktop/Documents/Downloads/tools/Sites paths; no local worktree or dirty files were available to inspect.
-- GitHub access: GitHub connector has repository push/admin permission and is usable. Local gh token is invalid and shell DNS access to github.com is blocked, so local clone/build is unavailable in this session.
-- Device status: X200 Pro and MIAD01 not attached; `DEVICE_PENDING`.
+- Private repository: juhjuhx/spektrashot-android
+- Current main baseline: 31b6c2b3d9e89ae7d0420dfba5f431768639f744
+- Baseline CI: https://github.com/juhjuhx/spektrashot-android/actions/runs/41874808913 — SUCCESS, matching head SHA.
+- Existing R9-10/11/12/20/30 work is present in history/main. The prior .agent-state/R9_RUN_STATE.json and docs/R9_IMPLEMENTATION_PLAN.md were restored and merged into this branch; prior checkpoint is embedded in previousR9FastCheckpoint.
+- Feature branch: feat/r9-1-camera-roll-durable-darkroom; PR #12 is an open draft.
+- Current PR test-only commit: 1e449370375db14b64748022db0e12010ce681ee; checkpoint restoration commits follow.
+- No local SpektraShot checkout was found in the scoped Desktop/Documents/Downloads/tools/Sites search. Local working-tree dirty state is unavailable; no local edits were observed.
+- Local gh token is invalid and shell DNS to GitHub is blocked. The authenticated GitHub connector can read/write this private repo and PR CI remains available.
+- Devices: vivo X200 Pro and MOONDROP MIAD01 are not attached; both DEVICE_PENDING.
 
-## Product baseline
+## Existing R9 work — do not repeat
 
-R8 is merged. Room/WorkManager roll development, Contact Sheet, RAW/DNG capability gates, CameraCatalog and R8 diagnostics scaffolding already exist. Do not rebuild these from scratch. Confirm new source behavior against the current branch before implementing.
+- R9-10/11: typed DeviceCapabilityReport and Diagnostics JSON copy/export.
+- R9-12: NEW roll exposure defect fixed; Android instrumentation journey scaffold compiles, but it was not executed on a device.
+- R9-20: CameraX 1.6.2 and stable RAW capability API.
+- R9-30: opt-in PerfTrace and bounded thumbnail cache; current main CI includes merged work.
+- Prior checkpoint reports 98 JVM tests, Lint 0, Native CMake/assemble success before merge; baseline PR #11 main CI is the current authority.
 
-## Skills loaded
+## Current implementation slice
 
-- `superpowers:using-superpowers`
-- `superpowers:brainstorming`
-- `superpowers:writing-plans`
-- `superpowers:executing-plans`
-- `superpowers:systematic-debugging`
-- `codex-engineering-guardrails:code-work`
-- `superpowers:test-driven-development`
-- `superpowers:verification-before-completion`
-- `context-engineering`
-- `addyosmani-performance-optimization` (use for measured R9.2 perf work)
+PR #12 first added DurableAssetStoreTest.kt before the production class. It covers cache-to-internal persistence on missing external storage and explicit failure with recoverable source. CI result is pending/being checked. The source defect is confirmed in FilmRollUseCase.persistAsset(): on null external directory, copy error or length mismatch it returns the cache source; captureWithoutDevelopment() then writes that path to Room.
+
+Related confirmed gap: FilmRollRepository.reserveNextFrame() only reads max frame number; it does not reserve it. addPhotoToRoll() inserts photo/frame, increments counts and writes snapshots as separate DAO operations, not one transaction. Fix allocation/commit atomically before claiming capture reliability.
 
 ## Exact next action
 
-1. Audit the actual R9 target source and complete upstream ledger entries (commit, README, LICENSE and required source excerpts).
-2. Implement Task C first: replace `FilmRollUseCase.persistAsset()` cache fallback with an explicit durable-store result and a regression test.
-3. Continue through D/E and the camera controls in dependency order. Use GitHub API commits on the feature branch while local network access is unavailable; run PR CI as the Android compiler/test/build gate.
-4. Record any inability to run a local APK build; do not claim R9 Alpha until a fresh CI APK artifact exists.
+1. Check PR #12 CI and confirm the regression test fails for missing DurableAssetStore.
+2. Implement DurableAssetStore with verified byte-for-byte durable output and explicit failure; integrate it into both Film Roll capture and photo-to-roll paths so failed storage never reaches Room.
+3. Make Frame allocation/Photo+Frame+counter commit atomic in Room, then wire the actual camera Roll route and restart restore.
+4. Complete Frame Photo ID → existing Darkroom → save/reopen; then AF, zoom, EV and aspect capture.
+5. Update plan, ledger and state after each completed slice. Continue using CI for Android/JVM/Lint/Native/APK verification while local build is unavailable.
 
-## Required final evidence
+## Recovery ruling
 
-Feature commit, PR URL, PR CI run/status, APK artifact name/size/SHA-256, per-device status, and completed-task list in `.agent-state/R9_RUN_STATE.json`.
+The first docs commit replaced an existing R9 checkpoint because the base already contained .agent-state/R9_RUN_STATE.json and docs/R9_IMPLEMENTATION_PLAN.md. This PR is being corrected by restoring the original data/plan and appending the R9.1–R9.3 extension. Do not delete previousR9FastCheckpoint.

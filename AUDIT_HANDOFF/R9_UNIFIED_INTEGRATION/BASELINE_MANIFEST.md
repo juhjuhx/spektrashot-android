@@ -19,7 +19,7 @@
 | **Commit A (code+tests+ledger)** | `0d2d180fc9f9e03a9e1a709a58b277badebdd16e` |
 | **Commit B (this audit+state+report)** | see `git log -1` on the branch (self-referential SHA is intentionally NOT hardcoded; m08000 §14) |
 | DRAFT PR | https://github.com/juhjuhx/spektrashot-android/pull/16 |
-| CI run / status | 42028971227 / completed success (job 127250220881, 16/16 steps) |
+| CI run / status | `42028971227` SUCCESS (code head `0d2d180`) + `42031926354` SUCCESS (final head `99fbe2f`) |
 
 `INTEGRATION_DECISIONS.md` §Self-reference: two-field SHA in R9_RUN_STATE.json =
 `lastVerifiedCodeCommit=1f8dab9385504dcd48d06b3dcecc49c8ea358e20` (R9.3 GATE, product/build)

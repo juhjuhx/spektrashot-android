@@ -3,7 +3,9 @@
 Generated: 2026-11-05T20:51:00+08:00 (+08:00).
 Owner of this handoff: DSH / HY4 free (single writer, `NO_MORE_WRITES` confirmed).
 
-**Status: EXECUTED — INT-01 + INT-03 selective ports delivered and locally verified.**
+**Status: EXECUTED — INT-01 + INT-03 selective ports delivered, locally verified, and CI GREEN twice.**
+
+CI runs: `42028971227` SUCCESS (code head `0d2d180`, job `127250220881`, 16/16 steps) and `42031926354` SUCCESS (final head `99fbe2f`, job `127260283254`, 16/16 steps).
 
 This is the in-repo successor to the earlier *read-only* external checkpoint at
 `D:/666/AUDIT_HANDOFF/R9_UNIFIED_INTEGRATION/` (which was created while the three

@@ -20,8 +20,8 @@ INTEGRATION_BRANCH=integration/r9-unified-owner-handover-20261105
 INTEGRATION_CODE_COMMIT=0d2d180fc9f9e03a9e1a709a58b277badebdd16e
 INTEGRATION_HANDOFF_COMMIT=SEE_GIT_LOG (self-referential SHA not hardcoded, m08000 §14)
 DRAFT_PR=https://github.com/juhjuhx/spektrashot-android/pull/16
-CI_RUN=42028971227
-CI_STATUS=completed success (job 127250220881, 16/16 steps)
+CI_RUN=42028971227 SUCCESS (code head 0d2d180) + 42031926354 SUCCESS (final head 99fbe2f)
+CI_STATUS=completed success (both runs; job 127250220881 / 127260283254, 16/16 steps each)
 
 LUNA_UNIQUE_FEATURES_FOUND=21  SHARED_PATHS=17  MAINLINE_UNIQUE=44
 SELECTIVELY_PORTED=2 (INT-01, INT-03)
@@ -51,7 +51,9 @@ APK_VERSION=R9.3.0-alpha (versionCode 13; additive integration, no bump)
 APK_PATH=dist/SpektraShot-R9-Integrated-debug.apk (gitignored; LOCAL artifact)
 APK_SIZE_BYTES=85273623
 APK_SHA256=8792cdfb4851e2f18f13749aeb3651ff029257ca9a499169af3c3bc5bc7d4295
-RUNNER_APK_SHA256=0d22fbe74bd0e385a662330a8f6c456e42dea4309a3e7d8cf7cb47c3f74a9a0a (CI-built; distinct from local build)
+RUNNER_APK_SHA256_CODE=0d22fbe74bd0e385a662330a8f6c456e42dea4309a3e7d8cf7cb47c3f74a9a0a (run 42028971227)
+RUNNER_APK_SHA256_FINAL=75c8e7005fa74eb3799cb3ef03ce2f8de9ff8d3d36e515aa533152a5c03b4cd0 (run 42031926354)
+RUNNER_APK_SHA256=two distinct CI builds, never conflated with local 8792cdfb4851e2f18f13749aeb3651ff029257ca9a499169af3c3bc5bc7d4295
 
 CI_ANDROIDTEST_STEP=BLOCKED_BY_PERMISSION (local integration/ci_androidtest_step.yml + .patch provided; remote ci.yml unchanged)
 GATES=projectIdentity RESOLVED / NO_MORE_WRITES RESOLVED / workflowScope KEPT BLOCKED_BY_PERMISSION
@@ -83,7 +85,7 @@ Everything else was classified and deliberately **not** ported (see
 - Real Kotlin source changed in 4 production files + 2 new test files (19 new JVM tests).
 - Real Gradle build ran the full AGENTS.md §5 gate: `BUILD SUCCESSFUL in 2m 40s`.
 - A real Debug APK was produced (85,273,623 B) with 4 native libraries.
-- A real DRAFT PR (#16) with a real CI run (42028971227) = **completed success (job 127250220881, 16/16 steps)**.
+- A real DRAFT PR (#16) with two real CI runs: `42028971227` (code head) and `42031926354` (final head) — both **completed success**, 16/16 steps each.
 - All prior PRs and main are untouched; no force push, no merge, no fabricated status.
 
 ## 3. Verification evidence
@@ -96,7 +98,8 @@ Everything else was classified and deliberately **not** ported (see
 | JVM | `app/build/test-results/testDebugUnitTest/*.xml` | 281 / 0 / 0 / 0 (30 classes) |
 | Lint | `app/build/reports/lint-results-debug.xml` | 0 Error / 0 Fatal |
 | Native | CMake arm64-v8a | 4 `.so` in APK |
-| CI | GitHub Actions run 42028971227 | completed success (job 127250220881, 16/16 steps) |
+| CI (code head) | GitHub Actions run `42028971227` | SUCCESS (job `127250220881`, 16/16) |
+| CI (final head) | GitHub Actions run `42031926354` | SUCCESS (job `127260283254`, 16/16) |
 
 ## 4. Known blockers (unchanged / newly recorded)
 

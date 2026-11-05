@@ -36,8 +36,8 @@
     "R9-UNIFY-02: INT-01 durable store hardening (9 fault-vector TDD RED→GREEN)",
     "R9-UNIFY-03: INT-03 Master/R/G/B tone curves (10 fixed-vector TDD RED→GREEN) + UI channel selector",
     "R9-UNIFY-04: full verification gate PASS (281 tests / Lint 0 / Native CMake / assembleDebug / androidTest compile) + versioned integrated APK",
-    "R9-UNIFY-05: push integration branch + DRAFT PR #16 + CI completed success (job 127250220881, 16/16 steps) (42028971227)",
-    "R9-UNIFY-06: AUDIT_HANDOFF/ in-repo (10 files) + RUN_STATE two-field SHA + §15 final report"
+    "R9-UNIFY-06: AUDIT_HANDOFF/ in-repo (10 files) + RUN_STATE two-field SHA + §15 final report",
+    "R9-UNIFY-05: push integration branch + DRAFT PR #16 + CI 42028971227 SUCCESS (code head 0d2d180) + CI 42031926354 SUCCESS (final head 99fbe2f)"
   ],
   "inProgressTasks": [],
   "wip": 0,
@@ -156,7 +156,8 @@
     "r9_3_slice2": "42011479058 SUCCESS",
     "r9_3_slice3": "42014896534 SUCCESS (Runner APK SHA 2a6894484862e8cfaf5e5be1049cd9247bd874ac1c02a62279be5168136eb121, versionCode 12 head)",
     "r9_unification_local": "LOCAL BUILD SUCCESSFUL (authoritative gate); CI run PENDING Draft PR — bare feature push does NOT trigger CI",
-    "r9_unification": "42028971227 completed success (job 127250220881, 16/16 steps) (DRAFT PR #16, head 0d2d180fc9f9e03a9e1a709a58b277badebdd16e)"
+    "r9_unification": "CI runs: `42028971227` SUCCESS (code head `0d2d180`, job `127250220881`, 16/16 steps) and `42031926354` SUCCESS (final head `99fbe2f`, job `127260283254`, 16/16 steps).",
+    "r9_unification_final_head_run": "42031926354 completed success (job 127260283254, 16/16 steps)"
   },
   "apkArtifact": {
     "path": "dist/SpektraShot-R9-Integrated-debug.apk",
@@ -172,8 +173,10 @@
       "lib/arm64-v8a/libsurface_util_jni.so"
     ],
     "note": "dist/ is gitignored; local artifact only. CI Runner will build its own APK with a different SHA; never conflated.",
-    "runnerCiRun": "42028971227",
-    "runnerApkSha256": "0d22fbe74bd0e385a662330a8f6c456e42dea4309a3e7d8cf7cb47c3f74a9a0a"
+    "runnerCiRun": "42031926354",
+    "runnerApkSha256": "75c8e7005fa74eb3799cb3ef03ce2f8de9ff8d3d36e515aa533152a5c03b4cd0",
+    "runnerApkSha256CodeHead": "0d22fbe74bd0e385a662330a8f6c456e42dea4309a3e7d8cf7cb47c3f74a9a0a",
+    "runnerCiRunCodeHead": "42028971227"
   },
   "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 runtime HAL evidence unavailable)",
   "p0Defects": {
@@ -223,9 +226,9 @@
   "integrationCodeCommit": "0d2d180",
   "integrationHandoffCommit": "SEE_GIT_LOG (self-referential SHA not hardcoded, m08000 §14)",
   "integrationPR": "https://github.com/juhjuhx/spektrashot-android/pull/16",
-  "integrationCiRun": "42028971227",
-  "integrationCiStatus": "completed success (job 127250220881, 16/16 steps)",
-  "integrationRunnerApkSha256": "0d22fbe74bd0e385a662330a8f6c456e42dea4309a3e7d8cf7cb47c3f74a9a0a",
+  "integrationCiRun": "42028971227 SUCCESS (code head) + 42031926354 SUCCESS (final head)",
+  "integrationCiStatus": "completed success (both runs, 16/16 steps each)",
+  "integrationRunnerApkSha256": "75c8e7005fa74eb3799cb3ef03ce2f8de9ff8d3d36e515aa533152a5c03b4cd0",
   "gates": {
     "projectIdentity": "RESOLVED — SpektraShot R9 整合 (X200 directive retracted for this session)",
     "noMoreWrites": "RESOLVED — Luna NO_MORE_WRITES confirmed by user; single-writer established",

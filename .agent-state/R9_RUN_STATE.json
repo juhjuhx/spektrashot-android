@@ -8,10 +8,10 @@
   "baselineJvmTests": 98,
   "baselineApkSha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
   "branch": "feat/r9-2-post-print-tone",
-  "localHead": "3d13c5f1be8ba18039c2953ba790a2e4eded78f2",
-  "remoteHead": "3d13c5f1be8ba18039c2953ba790a2e4eded78f2",
+  "localHead": "9c394cad07d02e2ff9ffa9d85a2d4c06495d2868",
+  "remoteHead": "9c394cad07d02e2ff9ffa9d85a2d4c06495d2868",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
-  "activeTask": "R9.2-A",
+  "activeTask": "R9.2-GATE",
   "completedTasks": [
     "R9-00",
     "R9-01",
@@ -25,11 +25,14 @@
     "DIAG-11",
     "R9.1-GATE",
     "R9.2-A (code + local verification)",
-    "R9.2-A (CI GREEN, versioned APK)"
+    "R9.2-A (CI GREEN, versioned APK)",
+    "R9.2-C (shutter experience / capture queue, CI GREEN)",
+    "R9.2-B (benchmark fixture + opt-in timing)",
+    "R9.2-GATE (final APK + acceptance)"
   ],
   "inProgressTasks": [],
   "wip": 0,
-  "checkpointAt": "2026-11-05T16:22:00+08:00",
+  "checkpointAt": "2026-11-05T17:19:00+08:00",
   "checkpointFiles": {
     "plan": "docs/R9_IMPLEMENTATION_PLAN.md",
     "upstreamLedger": "docs/R9_UPSTREAM_LEDGER.md",
@@ -91,13 +94,18 @@
     "aspect_composition": "AspectRatioCompositionTest 7 tests (real crop dimensions + recipe JSON snapshot + backward compat + filmFormat independence)",
     "r9_2_post_print_red": "Unresolved reference PostPrintTone / PostPrintTonePolicy (BUILD FAILED, correct reason)",
     "r9_2_post_print_green": "17/17 PostPrintTonePolicyTest + 6/6 PostPrintToneRecipeTest",
-    "r9_2_current": "199 JVM tests / 0 failures / 0 errors / 0 skipped (22 classes); Lint 0 errors"
+    "r9_2_current": "223 JVM tests / 0 failures / 0 errors / 0 skipped (24 classes); Lint 0 errors; clean build 4m55s/59 tasks",
+    "r9_2_c_red": "Unresolved reference 'CaptureQueuePolicy' (BUILD FAILED, correct reason)",
+    "r9_2_c_green": "12/12 CaptureQueuePolicyTest",
+    "r9_2_c_current": "211 JVM tests / 0 failures / 0 errors / 0 skipped (23 classes); Lint 0 errors",
+    "r9_2_b_red": "Unresolved reference 'RenderBenchmarkFixture' (BUILD FAILED, correct reason)",
+    "r9_2_b_green": "12/12 RenderBenchmarkFixtureTest"
   },
   "ci": {
     "baselineRun": "41874808913",
     "baselineStatus": "SUCCESS",
-    "currentRun": "41992485275",
-    "currentStatus": "completed success (PR #14 head 3d13c5f, job 127127744156, 16/16 steps)",
+    "currentRun": "41997544148",
+    "currentStatus": "completed success (PR #14 head 9c394ca, job 127144318874, 16/16 steps)",
     "note": "ci.yml only push:[main] / pull_request:[main]; bare feature push does NOT trigger CI → must open PR",
     "r9_1_p0_pr": "https://github.com/juhjuhx/spektrashot-android/pull/13",
     "r9_1_p0_run": "41973330345",
@@ -108,7 +116,9 @@
     "r9_1_gate_run": "41984814654",
     "r9_1_gate_status": "completed success",
     "r9_2_a_run": "41992485275",
-    "r9_2_a_status": "completed success"
+    "r9_2_a_status": "completed success",
+    "r9_2_c_run": "41997544148",
+    "r9_2_c_status": "completed success"
   },
   "apkArtifact": {
     "path": "dist/SpektraShot-R9.2-alpha-debug.apk",
@@ -118,11 +128,11 @@
     "versionName": "R9.1.0-alpha",
     "build": ":app:clean (separate) → :app:testDebugUnitTest :app:lintDebug :app:assembleDebug — BUILD SUCCESSFUL 5m11s, 59 tasks executed",
     "nativeLibPackaged": "lib/arm64-v8a/libspektrafilm_engine.so + 3 others (packaging proof only, not device correctness)",
-    "note": "fresh clean build, never a renamed old APK",
+    "note": "FINAL R9.2 gate clean build (versionCode 12). Shin isolation table in docs/R9_2_ALPHA_ACCEPTANCE.md.",
     "ciNote": "Local 98235173... vs Runner 4fd0d2e2... differ by design (different signer/time/env). Both valid; never rename an old APK.",
-    "runnerApkSha256": "4fd0d2e28d6e76f3e8cd1c1742202316e71bc30fb4d1d3f93375801cc209578b",
-    "localSha256": "9823517373c19f9f2f91b22269e26ad1f3a8a2f17a4188182dae074b02a37535",
-    "sizeBytes": 84396017
+    "runnerApkSha256": "80de748beba8c53e5190ba29f070644c3e88db724dd852174a69d6f2652a2910",
+    "localSha256": "8bba879d17f734096b6a28a2c0eaf7d4bffbdf7fe4bec55367b1bdf1f77d4794",
+    "sizeBytes": 84428785
   },
   "deviceStatus": "DEVICE_PENDING (vivo X200 Pro / MOONDROP MIAD01 not attached; androidTest RUN_PENDING)",
   "p0Defects": {
@@ -141,10 +151,10 @@
     "No physical device → all real-device acceptance is DEVICE_PENDING",
     "PARALLEL_WORK: owner draft PR #12 (feat/r9-1-camera-roll-durable-darkroom, 34 commits, CI still running) implements the same R9.1 P0 topic from another agent. PR #13 is kept OPEN/CI-GREEN and NOT merged to avoid clobbering the parallel branch; owner chooses which branch is authoritative. No force push, PR #12 untouched."
   ],
-  "nextAction": "R9.2-A DELIVERED (code + CI GREEN + versioned APK). PR #14 kept OPEN/CI-GREEN, NOT merged — consistent with PR #13 decision; owner/ChatGPT chooses authoritative R9.1 branch. Once PR #13 lands on main, PR #14 diff shrinks to just the R9.2 slice and can be merged. Then R9.2-B (perf instrumentation / fixed benchmark) and R9.2-C (shutter latency / capture queue).",
-  "nextExactAction": "Continue R9.2-B: fixed benchmark fixture + GPU/CPU timing instrumentation (opt-in, no fabricated numbers) OR R9.2-C shutter feedback separation; each as a TDD vertical slice on feat/r9-2-post-print-tone.",
+  "nextAction": "R9.2 GATE delivered locally (pending push/CI). Then R9.3: Camera2 RAW_SENSOR / CameraX RAW+JPEG / DngCreator deep integration, OEM HDR+Night eval, SENSOR_PIXEL_MODE / max resolution, conditional multi-frame — each gated on real CameraCharacteristics + CaptureResult.",
+  "nextExactAction": "Push R9.2-GATE commit to feat/r9-2-post-print-tone (updates PR #14), watch CI GREEN, record runner APK SHA, finalize state. Then start R9.3 from the R9.2 head.",
   "appVersion": {},
-  "versionCode": 10,
+  "versionCode": 12,
   "versionName": "R9.2.0-alpha",
   "prs": {
     "r9_2_a": {

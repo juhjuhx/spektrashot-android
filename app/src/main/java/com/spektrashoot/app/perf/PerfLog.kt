@@ -1,6 +1,7 @@
 package com.spektrashoot.app.perf
 
 import android.util.Log
+import com.spektrashoot.app.render.RenderBenchmarkFixture
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -84,6 +85,31 @@ object PerfLog {
         root.put("traceTruncated", buffer.droppedCount() > 0L)
         root.put("entries", JSONArray(buffer.dumpJsonArray()))
         return root.toString(2)
+    }
+
+    /**
+     * R9.2-B：把目前 buffer 裡屬於某個 fixture 的 bench_* 樣本整理成報告。
+     * 純讀取既有 opt-in 紀錄；沒有實機量測時呼叫端應傳 DEVICE_PENDING fixture。
+     * 回傳 null 表示未啟用或沒有樣本 —— 絕不憑空產生數字。
+     */
+    fun benchmarkReport(fixture: RenderBenchmarkFixture.Fixture): JSONObject? {
+        if (!buffer.enabled) return null
+        val samples = buffer.entries()
+            .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+            .filter { it.optString("event", "").startsWith("bench_total") }
+            .mapNotNull { e ->
+                val detail = e.optString("detail", "")
+                val msIdx = detail.indexOf("ms")
+                if (msIdx > 0) detail.substring(0, msIdx).trim().toLongOrNull() else null
+            }
+        if (samples.isEmpty()) return null
+        return RenderBenchmarkFixture.fromSamples(fixture, samples, peakMemBytes(fixture)).toJson()
+    }
+
+    private fun peakMemBytes(fixture: RenderBenchmarkFixture.Fixture): Long {
+        val runtime = Runtime.getRuntime()
+        // 峰值以「本次 JVM 已配置」為保守上界；不宣稱 Native GPU 記憶體。
+        return runtime.totalMemory() - runtime.freeMemory()
     }
 
     fun exportToFile(dir: File): File {

@@ -30,7 +30,9 @@ enum class QualityMode {
     RAW_PLUS_JPEG,
     MANUAL,
     /** R9.3: SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION RAW capture, capability-gated. */
-    MAX_RESOLUTION
+    MAX_RESOLUTION,
+    /** R9.3 slice 3: CameraX OUTPUT_FORMAT_JPEG_ULTRA_HDR, verified at bind time. */
+    ULTRA_HDR
 }
 
 data class CaptureQualityDecision(
@@ -49,7 +51,10 @@ data class CaptureQualityDecision(
     val requiresDngPath: Boolean = false,
     /** R9.3: request SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION + verify CaptureResult. */
     val requiresMaxResolution: Boolean = false,
-    val maxResRawSize: String? = null
+    val maxResRawSize: String? = null,
+    /** R9.3 slice 3: request OUTPUT_FORMAT_JPEG_ULTRA_HDR; CameraManager MUST
+     *  resolve the real ImageCaptureCapabilities before claiming it applied. */
+    val requestsUltraHdr: Boolean = false
 )
 
 class CaptureQualityPolicy {
@@ -133,6 +138,16 @@ class CaptureQualityPolicy {
                     )
                 }
             }
+            // R9.3 slice 3: the mode only REQUESTS Ultra HDR. The real output
+            // format capability is verified in CameraManager.bindPreviewAndCapture()
+            // via ImageCapture.getImageCaptureCapabilities(); the effective label
+            // is overwritten there with the honest result ("jpeg" on downgrade).
+            QualityMode.ULTRA_HDR -> CaptureQualityDecision(
+                mode = QualityMode.ULTRA_HDR,
+                captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+                outputFormatLabel = "jpeg(ultra-hdr-pending)",
+                requestsUltraHdr = true
+            )
             QualityMode.MANUAL -> if (supportsManual) {
                 CaptureQualityDecision(
                     mode = QualityMode.MANUAL,
@@ -167,5 +182,9 @@ class CaptureQualityPolicy {
         ) {
             add(QualityMode.MAX_RESOLUTION)
         }
+        // Ultra HDR availability is a CameraX pipeline capability (only known
+        // after a bind), so CameraManager filters this entry against the cached
+        // real supportedOutputFormats. Never offered on an unqueried pipeline.
+        add(QualityMode.ULTRA_HDR)
     }
 }

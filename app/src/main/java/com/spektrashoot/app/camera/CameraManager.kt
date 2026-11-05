@@ -90,6 +90,16 @@ class CameraManager(private val context: Context) {
     var qualityDecision: CaptureQualityDecision? = null
         private set
 
+    /** R9.3: real CameraX supportedOutputFormats from the last bind (null = never queried). */
+    @Volatile
+    var lastSupportedOutputFormats: Set<Int>? = null
+        private set
+
+    /** R9.3: honest status of the last Ultra HDR resolution (APPLIED / UNSUPPORTED / QUERY_FAILED / ...). */
+    @Volatile
+    var outputFormatDiagnostic: String = "NOT_REQUESTED"
+        private set
+
     /**
      * M4：最近一次 RAW 能力探測的診斷字串（供 UI / 裝置報告顯示 DEVICE_PENDING）。
      * UNPROBED / RAW_OK(...) / RAW_SENSOR_NOT_DECLARED / PROBE_ERROR: ...
@@ -166,8 +176,15 @@ class CameraManager(private val context: Context) {
         }
     }
 
-    /** M4：該鏡頭在 UI 上可出示的品質模式（無 RAW 能力就不會出現 RAW）。 */
-    fun availableQualityModes(): List<QualityMode> = qualityPolicy.availableModes(activeLens)
+    /** M4：該鏡頭在 UI 上可出示的品質模式（無 RAW 能力就不會出現 RAW）。
+     *  R9.3: ULTRA_HDR is filtered against the REAL bind-time capability —
+     *  never offered when the pipeline did not advertise JPEG_ULTRA_HDR. */
+    fun availableQualityModes(): List<QualityMode> {
+        val modes = qualityPolicy.availableModes(activeLens)
+        val supported = lastSupportedOutputFormats
+            ?.contains(OutputFormatPolicy.OUTPUT_FORMAT_JPEG_ULTRA_HDR) == true
+        return if (supported) modes else modes.filter { it != QualityMode.ULTRA_HDR }
+    }
 
     /** M4：循環切換品質模式，回傳切換後的模式。真實呼叫 applyQualityMode → 重新 bind。 */
     fun cycleQualityMode(): QualityMode {
@@ -385,16 +402,49 @@ class CameraManager(private val context: Context) {
 
             val (cameraSelector, lens) = buildCameraSelector()
 
+            // R9.3 slice 3: query the REAL CameraX output-format capability from
+            // the CameraInfo of the selector we are about to bind (public default
+            // CameraProvider.getCameraInfo). This is independent of Camera2
+            // characteristics and is the only authority for Ultra HDR support.
+            val advertisedFormats: Set<Int>? = try {
+                ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(cameraSelector))
+                    .supportedOutputFormats
+            } catch (_: Throwable) { null }
+            lastSupportedOutputFormats = advertisedFormats
+
             preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
-            val decision = qualityPolicy.decide(lens, qualityMode)
+            val requestedDecision = qualityPolicy.decide(lens, qualityMode)
+
+            // R9.3: resolve the requested Ultra HDR against the real capability.
+            // The effective decision's label is the TRUTH (jpeg on downgrade),
+            // never the pending request. RAW/DNG path always takes precedence.
+            val ofResolution = OutputFormatPolicy.resolve(
+                requested = requestedDecision.requestsUltraHdr,
+                advertisedFormats = advertisedFormats,
+                queryFailed = advertisedFormats == null,
+                requiresDngPath = requestedDecision.requiresDngPath
+            )
+            outputFormatDiagnostic = ofResolution.status.name +
+                (ofResolution.reason?.let { ": $it" } ?: "")
+            val decision = requestedDecision.copy(
+                outputFormatLabel = if (requestedDecision.requestsUltraHdr)
+                    ofResolution.label else requestedDecision.outputFormatLabel,
+                downgradeReason = requestedDecision.downgradeReason ?: ofResolution.reason
+            )
             qualityDecision = decision
+            if (ofResolution.reason != null && ofResolution.status != OutputFormatPolicy.Status.NOT_REQUESTED) {
+                logState(CameraState.SESSION_CONFIGURED,
+                    message = "Ultra HDR: ${ofResolution.status.name} — ${ofResolution.reason}")
+            }
 
             val captureBuilder = ImageCapture.Builder()
                 .setCaptureMode(decision.captureMode)
                 .setFlashMode(currentFlashMode)
+            // Only setOutputFormat when the capability REALLY advertised it.
+            ofResolution.builderOutputFormat?.let { captureBuilder.setOutputFormat(it) }
             // R9.1：CameraX 原生只支援 4:3 / 16:9；3:2 / 1:1 / stock
             // 交給 OutputComposition 的可重現輸出裁切（不假裝原生支援）。
             val nativeAspect = com.spektrashoot.app.finish.AspectRatioPolicy.cameraXAspectRatio(
@@ -482,6 +532,10 @@ class CameraManager(private val context: Context) {
      * 回傳值是能力字串，不是布林：UNSUPPORTED 與 NOT_BOUND / QUERY_FAILED
      * 必須區分，避免把「沒查到」說成「硬體不支援」。
      */
+    /** R9.3: human-readable, honest list for Diagnostics JSON. */
+    fun getSupportedOutputFormatsLabel(): String =
+        OutputFormatPolicy.supportedFormatsLabel(lastSupportedOutputFormats)
+
     fun getRawJpegCapabilityStatus(): String {
         val info = camera?.cameraInfo ?: return "CAMERA_INFO_NOT_BOUND"
         return try {

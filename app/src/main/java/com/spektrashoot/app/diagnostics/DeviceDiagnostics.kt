@@ -107,6 +107,11 @@ object DeviceDiagnostics {
             cameraxRawJpegCapability = try {
                 cameraManager?.getRawJpegCapabilityStatus() ?: "CAMERA_MANAGER_NOT_ATTACHED"
             } catch (e: Throwable) { "QUERY_FAILED: ${e.javaClass.simpleName}" },
+            // R9.3: real output-format capability + honest Ultra HDR status.
+            supportedOutputFormats = try {
+                cameraManager?.getSupportedOutputFormatsLabel() ?: "CAMERA_MANAGER_NOT_ATTACHED"
+            } catch (e: Throwable) { "QUERY_FAILED: ${e.javaClass.simpleName}" },
+            ultraHdrStatus = cameraManager?.outputFormatDiagnostic ?: "NOT_REQUESTED",
             lastCameraError = (lastErr as? JSONObject)?.optString("message", null)?.takeIf { it.isNotBlank() }
         )
 

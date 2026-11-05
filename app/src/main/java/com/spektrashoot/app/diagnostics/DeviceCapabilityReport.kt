@@ -44,6 +44,10 @@ data class ObservedBinding(
     val outputFormatLabel: String = "UNKNOWN",
     val rawCapabilityDiagnostic: String = "UNPROBED",
     val cameraxRawJpegCapability: String = "NOT_QUERIED",
+    /** R9.3: real CameraX supportedOutputFormats from the last bind. */
+    val supportedOutputFormats: String = "NOT_QUERIED",
+    /** R9.3: honest Ultra HDR resolution status. */
+    val ultraHdrStatus: String = "NOT_REQUESTED",
     val lastCameraError: String? = null
 )
 
@@ -117,6 +121,8 @@ data class DeviceCapabilityReport(
             put("outputFormatLabel", observed.outputFormatLabel)
             put("rawCapabilityDiagnostic", observed.rawCapabilityDiagnostic)
             put("cameraxRawJpegCapability", observed.cameraxRawJpegCapability)
+            put("supportedOutputFormats", observed.supportedOutputFormats)
+            put("ultraHdrStatus", observed.ultraHdrStatus)
             put("lastCameraError", observed.lastCameraError ?: JSONObject.NULL)
         })
         // R9.3: advertised high-resolution modes, never claimed without capability.

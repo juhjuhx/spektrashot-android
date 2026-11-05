@@ -294,10 +294,7 @@ class MainActivity : ComponentActivity() {
                             rollId = selectedRollId ?: "",
                             onBack = { openRollList() },
                             onOpenFrame = { photo ->
-                                // Roll Frame 的暗房接駁由獨立工作切片實作。
-                                viewModel.resultPhoto = null
-                                viewModel.previewBitmap = null
-                                viewModel.errorMessage = "照片 ${photo.photoId} 尚未接上暗房"
+                                viewModel.openRollFrameInDarkroom(photo.photoId)
                             },
                             onContactSheet = { openContactSheet(selectedRollId ?: "") },
                             onContinueShooting = {

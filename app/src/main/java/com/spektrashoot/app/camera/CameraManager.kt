@@ -21,6 +21,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.library.CaptureAssetPolicy
+import com.spektrashoot.app.diagnostics.OperationTrace
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -252,6 +253,13 @@ class CameraManager(private val context: Context) {
         errorCode: String? = null,
         message: String? = null
     ) {
+        // R9.1 / DIAG-11：集中式操作事件（opt-in、有界、去識別化）。
+        // errorCode 是簡碼；message 可能含路徑/裝置描述，故不寫入追蹤。
+        OperationTrace.mark(
+            "camera", state.name,
+            if (state == CameraState.ERROR) "failure" else "event",
+            errorCode ?: ""
+        )
         currentState = state
         val rec = CameraStateRecord(
             state = state,

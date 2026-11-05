@@ -60,6 +60,9 @@ object DeviceDiagnostics {
         root.put("capabilityReport", capReport.toJson().apply {
             put("schemaViolations", JSONArray(capReport.validate()))
         })
+        // R9.1 / DIAG-11：opt-in 操作事件 ring（本機、有界、無 PII）。
+        // 與硬體能力報告分開，讓使用者能匯出「這台裝置實際做了什麼」。
+        root.put("operationTrace", OperationTrace.dumpJson())
         return root
     }
 

@@ -8,10 +8,10 @@
   "baselineJvmTests": 98,
   "baselineApkSha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
   "branch": "feat/r9-1-film-roll-camera",
-  "localHead": "895d0dbc3503746e20959124e93c09287512c4de",
+  "localHead": "c795d35 (aspect) + uncommitted DIAG-11/version bump pending commit",
   "remoteHead": "895d0dbc3503746e20959124e93c09287512c4de",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
-  "activeTask": "ASPECT",
+  "activeTask": "R9.1-GATE",
   "completedTasks": [
     "R9-00",
     "R9-01",
@@ -21,14 +21,14 @@
     "P1-01",
     "P1-02",
     "P1-03",
-    "ASPECT"
+    "ASPECT",
+    "DIAG-11"
   ],
   "inProgressTasks": [
-    "DIAG-11",
     "R9.1-GATE"
   ],
-  "wip": 2,
-  "checkpointAt": "2026-11-05T14:22:00+08:00",
+  "wip": 1,
+  "checkpointAt": "2026-11-05T14:52:00+08:00",
   "checkpointFiles": {
     "plan": "docs/R9_IMPLEMENTATION_PLAN.md",
     "upstreamLedger": "docs/R9_UPSTREAM_LEDGER.md",
@@ -38,7 +38,8 @@
   },
   "upstreamSourcesUsed": [
     "GrapheneOS/Camera ImageSaver.kt (MIT) — durable-save→thumbnail→Frame Commit ordering, selective CONCEPT port only in DurableAssetStore (R9.1)",
-    "P1: A1 jetpack-camera-app FocusMetering.kt (AF support query + Future result), A2 ZoomStateManager.kt (continuous zoom), B1 camera-samples CameraXExposureController.kt (EV range/step) — CONCEPT PORT, no code copied"
+    "P1: A1 jetpack-camera-app FocusMetering.kt (AF support query + Future result), A2 ZoomStateManager.kt (continuous zoom), B1 camera-samples CameraXExposureController.kt (EV range/step) — CONCEPT PORT, no code copied",
+    "DIAG-11 / ASPECT: no upstream code copied; C1 GrapheneOS ImageSaver durable-save ordering concept already in DurableAssetStore; ASPECT uses CameraX public setTargetAspectRatio + own centerCrop policy"
   ],
   "upstreamLedgerStatus": "COMPLETE (docs/R9_UPSTREAM_LEDGER.md, 238 lines, read-only subagent 567dcc6b; AGENTS.md untouched; no upstream code copied)",
   "changedFiles": [
@@ -51,7 +52,19 @@
     "app/src/test/java/com/spektrashoot/app/DurableAssetStoreTest.kt",
     "app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt",
     "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
-    "app/src/androidTest/java/com/spektrashoot/app/FilmRollJourneyInstrumentedTest.kt"
+    "app/src/androidTest/java/com/spektrashoot/app/FilmRollJourneyInstrumentedTest.kt",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/OperationTrace.kt",
+    "app/src/test/java/com/spektrashoot/app/OperationTraceTest.kt",
+    "app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt",
+    "app/src/test/java/com/spektrashoot/app/AspectRatioPolicyTest.kt",
+    "app/src/test/java/com/spektrashoot/app/AspectRatioCompositionTest.kt",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt",
+    "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
+    "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt",
+    "app/src/main/java/com/spektrashoot/app/model/FilmRecipe.kt",
+    "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt",
+    "app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt",
+    "app/build.gradle.kts"
   ],
   "localOnlyPreserved": [
     ".github/workflows/ci.yml",
@@ -63,7 +76,7 @@
     "baseline": "98 JVM tests / 0 failures, Lint 0 errors, native CMake arm64-v8a (from R9-30, CI 41874808913)",
     "p0_02_red": "BUILD FAILED — Unresolved reference 'DurableAssetStore'/'DurableSaveResult' (correct reason: no production code yet)",
     "p0_02_green": "DurableAssetStoreTest 11 tests / 0 failures / 0 errors",
-    "current": "167 JVM tests / 0 failures / 0 errors; Lint 0 errors (82 Warning / 2 Hint); compileDebugAndroidTestKotlin BUILD SUCCESSFUL",
+    "current": "176 JVM tests / 0 failures / 0 errors / 0 skipped; Lint 0 errors (83 Warning / 2 Hint); compileDebugKotlin + compileDebugAndroidTestKotlin BUILD SUCCESSFUL",
     "p0_01_red": "BUILD FAILED — Unresolved reference 'FilmRollModePolicy' (correct reason)",
     "p0_01_green": "FilmRollModePolicyTest 11 tests / 0 failures; full suite 120 tests / 0 failures / 0 errors; Lint 0 errors; compileDebugAndroidTestKotlin BUILD SUCCESSFUL",
     "p0_03_red": "BUILD FAILED — Unresolved reference 'FrameDarkroomPolicy' (correct reason)",
@@ -71,7 +84,10 @@
     "p1_red": "BUILD FAILED — Unresolved reference 'CameraControlPolicy' (correct reason: no production code)",
     "p1_green": "CameraControlPolicyTest 17 tests → GREEN (test bug: 0.2 clamped into [0.5,8] = 0.5 not 0.6, expectation fixed)",
     "aspect_red": "BUILD FAILED — Unresolved reference 'AspectRatioPolicy' (correct reason)",
-    "aspect_green": "AspectRatioPolicyTest 12 + AspectRatioCompositionTest 7 → GREEN"
+    "aspect_green": "AspectRatioPolicyTest 12 + AspectRatioCompositionTest 7 → GREEN",
+    "diag_11_red": "BUILD FAILED — Unresolved reference 'OperationTrace' (correct reason: no production code)",
+    "diag_11_green": "OperationTraceTest 9 tests → GREEN",
+    "aspect_composition": "AspectRatioCompositionTest 7 tests (real crop dimensions + recipe JSON snapshot + backward compat + filmFormat independence)"
   },
   "ci": {
     "baselineRun": "41874808913",
@@ -83,13 +99,18 @@
     "r9_1_p0_run": "41973330345",
     "r9_1_p0_status": "completed success (job 127066368789, all 12 steps)",
     "r9_1_p1_run": "41976593939",
-    "r9_1_p1_status": "completed success (head a84db42, PR #13)"
+    "r9_1_p1_status": "completed success (head a84db42, PR #13)",
+    "r9_1_diag_aspect_run": "41976593939 (P1 head a84db42) SUCCESS; DIAG-11+ASPECT pushed together → new run pending"
   },
   "apkArtifact": {
-    "path": null,
-    "sha256": null,
-    "size": null,
-    "note": "R9.1-alpha APK pending after P0+P1+DIAG slices; must be fresh :app:clean + assembleDebug, never rename an old APK"
+    "path": "dist/SpektraShot-R9.1-alpha-debug.apk",
+    "sha256": "44ad5eae41817ecd403f86133bc88df33d7492e08f547343bd0dad204e37fe92",
+    "size": 84346865,
+    "versionCode": 9,
+    "versionName": "R9.1.0-alpha",
+    "build": ":app:clean (separate) → :app:testDebugUnitTest :app:lintDebug :app:assembleDebug — BUILD SUCCESSFUL 5m11s, 59 tasks executed",
+    "nativeLibPackaged": "lib/arm64-v8a/libspektrafilm_engine.so + 3 others (packaging proof only, not device correctness)",
+    "note": "fresh clean build, never a renamed old APK"
   },
   "deviceStatus": "DEVICE_PENDING (vivo X200 Pro / MOONDROP MIAD01 not attached; androidTest RUN_PENDING)",
   "p0Defects": {
@@ -108,6 +129,6 @@
     "No physical device → all real-device acceptance is DEVICE_PENDING",
     "PARALLEL_WORK: owner draft PR #12 (feat/r9-1-camera-roll-durable-darkroom, 34 commits, CI still running) implements the same R9.1 P0 topic from another agent. PR #13 is kept OPEN/CI-GREEN and NOT merged to avoid clobbering the parallel branch; owner chooses which branch is authoritative. No force push, PR #12 untouched."
   ],
-  "nextAction": "R9.1 gate: DIAG-11 operational events + versioned SpektraShot-R9.1-alpha-debug.apk with SHA-256, then PR #13 CI + final R9.1 checkpoint",
-  "nextExactAction": "Implement DIAG-11 operational event ring buffer (reuse PerfTraceBuffer opt-in pattern) into DeviceCapabilityReport, add Copy/Export on camera page; then clean build + versioned APK"
+  "nextAction": "R9.1 gate: push feature (DIAG-11 + version + docs), confirm PR #13 CI GREEN, deliver checkpoint, then R9.2",
+  "nextExactAction": "Stage DIAG-11 + version + state docs + acceptance doc (exclude ci.yml, R9_30 doc, 建制報告), commit, push, watch PR #13 CI"
 }

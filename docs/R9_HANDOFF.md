@@ -1,10 +1,10 @@
 # SpektraShot R9.1–R9.3 Handoff
 
-**交棒時間：** 2026-11-05 11:45 (+08:00)
+**交棒時間：** 2026-11-05 14:52 (+08:00)
 **Mission：** `MISSION=SPEKTRASHOT_R9_FULL_COMPLETION`
 **Baseline main：** `31b6c2b3d9e89ae7d0420dfba5f431768639f744`（CI `41874808913` SUCCESS，98 JVM tests）
 **Branch：** `feat/r9-1-film-roll-camera`（由 main 建立，未 push）
-**Current milestone：** R9.1 — P0 repair (checkpoint docs done, production code not yet changed)
+**Current milestone：** R9.1 — P0 + P1 + ASPECT + DIAG-11 all CODE_DONE (176 JVM tests, Lint 0), R9.1-alpha APK gate in progress
 
 ## 0. 這個任務在做什麼（30 秒版）
 
@@ -20,6 +20,28 @@
 6. 本檔（`docs/R9_HANDOFF.md`）
 
 不要重讀整份對話歷史；不要重做已完成模組；不要重新跑不受影響的全測試。
+
+## 0.1 R9.1 實際交付（本輪）
+
+| Slice | 成果 | 證據 |
+|---|---|---|
+| P0-02 DurableAssetStore | cacheDir 永不標記永久成功；durable save 成功後才 Frame Commit | `52d7acec` / 11 tests |
+| P0-01 Film Roll ↔ Camera | Single Shot/Film Roll 切換、135 36 / 120 6x6 12 可選、activeRollId 持久化、重啟恢復、SingleShot 不污染卷、多卷不寫錯卷 | `81e1c962` / 11 tests + 2 instrumented |
+| P0-03 Roll Frame → Darkroom | onOpenFrame 真載入原圖+Recipe Snapshot，成片存回原卷 | `895d0dbc` / 11 tests |
+| P1 AF/Zoom/EV | CameraX 1.6.2 真實能力探測、AF Future 結果、連續 zoom/pinch、EV 範圍/步階 | `a84db42` / 17 tests / CI 41976593939 GREEN |
+| ASPECT 實際畫幅 | 4:3/3:2/1:1/16:9/stock 真 crop、Recipe schema 5、CameraX 原生 hint | `c795d35` / 19 tests |
+| DIAG-11 操作事件 | opt-in 128 筆 ring、無 PII/路徑/token、logState 集中掛點、診斷 JSON | 9 tests / 176 總 |
+
+**PR #13** = feat/r9-1-film-roll-camera → main，CI 全綠至 a84db42；DIAG-11+ASPECT+版本號 + gate 文件一次性推送後更新。
+**平行工作：** owner draft PR #12 仍存在；PR #13 保持 OPEN 不合併（不覆寫他人分支）。
+
+## 0.2 下一步（精確）
+
+1. `:app:clean` 獨立 invocation → `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug`
+2. 版本化 `dist/SpektraShot-R9.1-alpha-debug.apk`（versionCode 9 / R9.1.0-alpha），記錄 SHA-256 + 大小
+3. commit（DIAG-11 + version + RUN_STATE/ledger/HANDOFF + 接受度報告）→ push → 確認 PR #13 CI GREEN
+4. 進 R9.2：Post-Print Tone Pipeline / Tone Curve / render cache / shutter latency
+
 
 ## 2. 三個已確認 P0 缺陷（原始碼證據）
 

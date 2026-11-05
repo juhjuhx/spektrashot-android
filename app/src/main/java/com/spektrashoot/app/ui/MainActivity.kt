@@ -116,6 +116,7 @@ import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
 import com.spektrashoot.app.diagnostics.DeviceDiagnostics
+import com.spektrashoot.app.diagnostics.OperationTrace
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
 import com.spektrashoot.app.model.FilmStock
@@ -164,6 +165,8 @@ class MainActivity : ComponentActivity() {
     // R9-30：效能追蹤 opt-in。預設關閉，由 Diagnostics 的使用者開關寫入
     // SharedPreferences 並在 onCreate 還原；未開啟時 PerfLog 完全不配置物件。
     private var perfTracingEnabled by mutableStateOf(false)
+    // R9.1 / DIAG-11：操作事件追蹤 opt-in（與效能追蹤獨立）。
+    private var operationTracingEnabled by mutableStateOf(false)
 
     // R8 導航狀態：底片卷 / 接觸印相
     // 注意：採用 mutableStateOf() 而非 remember { mutableStateOf() }，因為這些是 Activity
@@ -210,6 +213,8 @@ class MainActivity : ComponentActivity() {
         val prefs = getSharedPreferences(PERF_PREFS_NAME, Context.MODE_PRIVATE)
         perfTracingEnabled = prefs.getBoolean(PERF_PREFS_KEY, false)
         PerfLog.setEnabled(perfTracingEnabled)
+        operationTracingEnabled = prefs.getBoolean(OP_PREFS_KEY, false)
+        OperationTrace.setEnabled(operationTracingEnabled)
 
         setContent {
             SpektraShotTheme(skin = activeSkin) {
@@ -399,7 +404,9 @@ class MainActivity : ComponentActivity() {
                             onCopyJson = { copyDiagnosticsJson() },
                             onExportPerf = { exportPerfLog() },
                             perfTracingEnabled = perfTracingEnabled,
-                            onPerfTracingChanged = { setPerfTracing(it) }
+                            onPerfTracingChanged = { setPerfTracing(it) },
+                            operationTracingEnabled = operationTracingEnabled,
+                            onOperationTracingChanged = { setOperationTracing(it) }
                         )
                     }
                 }
@@ -505,9 +512,19 @@ class MainActivity : ComponentActivity() {
         if (!value) PerfLog.clear() // 關閉代表這次追蹤階段結束，從乾淨狀態開始
     }
 
+    /** R9.1 / DIAG-11：使用者明確切換操作事件追蹤。 */
+    private fun setOperationTracing(value: Boolean) {
+        operationTracingEnabled = value
+        OperationTrace.setEnabled(value)
+        getSharedPreferences(PERF_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(OP_PREFS_KEY, value).apply()
+        if (!value) OperationTrace.clear()
+    }
+
     companion object {
         private const val PERF_PREFS_NAME = "spektrashot_settings"
         private const val PERF_PREFS_KEY = "perf_tracing_opt_in"
+        private const val OP_PREFS_KEY = "operation_tracing_opt_in"
     }
 }
 
@@ -1783,7 +1800,10 @@ fun DiagnosticsDialog(
     onExportPerf: () -> Unit,
     // R9-30：效能追蹤 opt-in 開關（狀態由 Activity 持有，跨重組持久）
     perfTracingEnabled: Boolean = false,
-    onPerfTracingChanged: (Boolean) -> Unit = {}
+    onPerfTracingChanged: (Boolean) -> Unit = {},
+    // R9.1 / DIAG-11：操作事件 opt-in 開關
+    operationTracingEnabled: Boolean = false,
+    onOperationTracingChanged: (Boolean) -> Unit = {}
 ) {
     val skin = LocalCameraSkin.current
     val diag = remember { DeviceDiagnostics.collect(context, cameraManager) }
@@ -1908,6 +1928,31 @@ fun DiagnosticsDialog(
                     }
                     Text(
                         text = "僅在使用者明確開啟後記錄，最多保留最近 256 筆；關閉時清除。匯出檔會標註是否曾被截斷。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = skin.secondaryTextColor
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "【操作事件追蹤（選用）】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = if (operationTracingEnabled) "已開啟 · 保留最近 128 筆，全機端、無路徑/PII"
+                                else "已關閉 · 不記錄任何操作",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.onSurfaceColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = operationTracingEnabled,
+                            onCheckedChange = onOperationTracingChanged,
+                            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+                        )
+                    }
+                    Text(
+                        text = "記錄鏡頭綁定/對焦/曝光/快門/原圖持久化/卷建立/Frame 提交/顯影/匯出等事件鏈；寫入診斷 JSON。",
                         style = MaterialTheme.typography.bodySmall,
                         color = skin.secondaryTextColor
                     )

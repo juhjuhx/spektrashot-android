@@ -44,6 +44,7 @@ import com.spektrashoot.app.library.FrameDarkroomPolicy
 import com.spektrashoot.app.library.DurableAssetStore
 import com.spektrashoot.app.library.DurableSaveResult
 import com.spektrashoot.app.library.PhotoEntity
+import com.spektrashoot.app.diagnostics.OperationTrace
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.RenderCoordinator
@@ -443,6 +444,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             lastRenderElapsedMs = elapsedMs
             lastRenderErrorMsg = errorMsg
             lastRenderRoute = route
+            OperationTrace.mark(
+                "render", "preview",
+                if (previewBmp != null) "success" else "failure",
+                usedEngine.name
+            )
 
             PerfLog.recordImage(
                 width = previewBmp?.width ?: 0,
@@ -529,6 +535,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             withContext(Dispatchers.Main) {
                 isProcessing = false
                 if (outcome.isSuccess) {
+                    OperationTrace.mark("roll", "frame_commit", "success", "frame=${outcome.frameNumber}")
                     // 更新 UI 顯示的卷資訊
                     val roll = currentRoll
                     if (roll != null) {
@@ -542,6 +549,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 } else {
                     // R9.1 / P0-02：明確錯誤，不再謊報「原始照片仍已保存」。
                     // 持久化失敗時來源仍在 cache，可重試；Frame 尚未 Commit，容量未消耗。
+                    OperationTrace.mark("roll", "frame_commit", "failure", outcome.failureReason ?: "UNKNOWN")
                     errorMessage = "寫入底片卷失敗：${outcome.failureReason}（原圖仍可重試，本格未計入容量）"
                     cameraManager.logState(
                         com.spektrashoot.app.camera.CameraState.ERROR,
@@ -742,10 +750,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         )
         return when (val r = FrameDarkroomPolicy.resolve(ref)) {
             is FrameDarkroomPolicy.OpenResult.Failure -> {
+                OperationTrace.mark("darkroom", "open_frame", "failure", r.reason)
                 errorMessage = "無法開啟相片 ${photo.photoId}：${r.reason}"
                 false
             }
             is FrameDarkroomPolicy.OpenResult.Ready -> {
+                OperationTrace.mark("darkroom", "open_frame", "event", "")
                 val recipe = r.recipeSnapshotJson?.let { json ->
                     try {
                         FilmRecipe.fromJsonString(json)
@@ -878,6 +888,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     lastRenderEngine = usedEngine
                     lastRenderElapsedMs = elapsedMs
                     lastRenderErrorMsg = err
+                    OperationTrace.mark("export", "save", if (saved) "success" else "failure", usedEngine.name)
                     // R9.1 / P0-03：成片存回原卷（非「儲存原圖」且正在編輯卷內格時）。
                     val frameRef = darkroomFrameRef
                     if (saved && frameRef != null) {
@@ -1050,6 +1061,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             presetId = preset.id
         ) { rollId ->
             if (rollId != null) {
+                OperationTrace.mark("roll", "create", "success", preset.id)
                 refreshRolls()
                 enterFilmRollMode(rollId)
             }
@@ -1201,6 +1213,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      */
     fun finishRoll(rollId: String, early: Boolean = false) {
         filmRollUseCase.finishRoll(rollId, early) { ok ->
+            OperationTrace.mark("roll", "finish", if (ok) "success" else "failure", "")
             if (ok) {
                 refreshRolls()
                 openRoll(rollId)
@@ -1219,6 +1232,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             val started = withContext(Dispatchers.IO) {
                 batchDevCoordinator.enqueue(rollId, recipe)
             }
+            OperationTrace.mark("development", "start", if (started) "success" else "failure", "")
             if (started) {
                 batchProgress.value = null
                 observeBatchProgress(rollId)

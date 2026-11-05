@@ -39,6 +39,7 @@ import com.spektrashoot.app.library.FilmRollEntity
 import com.spektrashoot.app.library.FilmRollRepository
 import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.CaptureWithoutDevelopmentResult
+import com.spektrashoot.app.library.DevelopedFrameSaveResult
 import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.perf.PerfLog
@@ -1046,6 +1047,97 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /** 讀取指定卷的詳細資料（照片列表、幀計數等）。 */
+    /** 依 Photo ID 從 Room 讀回原圖與 Recipe Snapshot，開啟既有暗房。 */
+    fun openRollFrameInDarkroom(photoId: String) {
+        isProcessing = true
+        errorMessage = null
+        resultPhoto = null
+        previewBitmap = null
+
+        rollScope.launch {
+            val photo = try {
+                filmRollRepository.getPhotoById(photoId)
+            } catch (e: Throwable) {
+                Log.e("SpektraShotViewModel", "讀取底片格失敗: ${e.message}", e)
+                null
+            }
+            val original = photo?.let { fileForStoredAsset(it.originalAssetUri) }
+            if (photo == null || original == null) {
+                withContext(Dispatchers.Main) {
+                    isProcessing = false
+                    errorMessage = "找不到這格的原始照片；原始檔可能已移除或無法讀取。"
+                }
+                return@launch
+            }
+            if (original.extension.equals("dng", ignoreCase = true)) {
+                withContext(Dispatchers.Main) {
+                    isProcessing = false
+                    errorMessage = "此 DNG 原圖已保留；RAW 暗房解碼尚未支援。"
+                }
+                return@launch
+            }
+
+            val snapshot = photo.recipeSnapshotJson?.let { json ->
+                runCatching { FilmRecipe.fromJsonString(json) }.getOrNull()
+            }
+            val recipe = snapshot ?: currentRecipe.copy(
+                recipeName = "底片格 ${photo.frameNumber} · ${currentRecipe.recipeName}"
+            )
+            val processed = fileForStoredAsset(photo.processedAssetUri)
+            val sourceKey = PhotoResult.sourceKeyFor(photo.photoId, original)
+            val photoResult = PhotoResult(
+                id = photo.photoId,
+                sourceKey = sourceKey,
+                originalUri = null,
+                originalFile = original,
+                processedUri = null,
+                processedFile = processed,
+                filmPresetId = recipe.filmProfileId,
+                timestampMs = photo.captureTimestamp,
+                recipe = recipe,
+                engineUsed = recipe.engineType
+            )
+
+            withContext(Dispatchers.Main) {
+                activeRollId = photo.rollId ?: activeRollId
+                photo.rollId?.let(::saveLastRollId)
+                currentRecipe = recipe
+                resultPhoto = photoResult
+                recentPhotoFile = original
+                showOriginal = false
+            }
+            renderCoordinator.renderPreviewFromFile(original, sourceKey, recipe) {
+                    bitmap, usedEngine, elapsedMs, renderError, tier, route ->
+                isProcessing = false
+                if (bitmap != null) {
+                    previewBitmap = bitmap
+                    showOriginal = false
+                } else {
+                    previewBitmap = null
+                    showOriginal = true
+                    errorMessage = renderError ?: "無法建立底片格預覽；原始照片仍可匯出。"
+                }
+                lastRenderTier = tier
+                lastRenderEngine = usedEngine
+                lastRenderElapsedMs = elapsedMs
+                lastRenderErrorMsg = renderError
+                lastRenderRoute = route
+                resultPhoto = photoResult.copy(engineUsed = usedEngine, renderMs = elapsedMs)
+            }
+        }
+    }
+
+    private fun fileForStoredAsset(assetUri: String?): File? {
+        val value = assetUri?.takeIf { it.isNotBlank() } ?: return null
+        val parsed = Uri.parse(value)
+        val path = when (parsed.scheme) {
+            null -> value
+            "file" -> parsed.path ?: return null
+            else -> return null
+        }
+        return File(path).takeIf { it.isFile && it.canRead() }
+    }
+
     fun openRoll(rollId: String) {
         activeRollId = rollId
         saveLastRollId(rollId)

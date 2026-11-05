@@ -1,10 +1,10 @@
 # SpektraShot R9.1-alpha — 交付與驗收
 
-**Status:** CODE_DONE / CI_PENDING (feature push) / DEVICE_PENDING
+**Status:** CODE_DONE / CI_VERIFIED / DEVICE_PENDING
 **Mission:** `MISSION=SPEKTRASHOT_R9_FULL_COMPLETION` · Phase R9.1
 **Baseline main:** `31b6c2b3d9e89ae7d0420dfba5f431768639f744` (CI `41874808913` SUCCESS, 98 JVM tests)
 **Feature branch:** `feat/r9-1-film-roll-camera`
-**PR:** [#13](https://github.com/juhjuhx/spektrashot-android/pull/13) → main (kept OPEN; see §協調)
+**PR:** [#13](https://github.com/juhjuhx/spektrashot-android/pull/13) → main · **CI run `41984814654` SUCCESS** (job `127102968253`, 12/12 steps; head `a6a73c0`) — kept OPEN; see §協調
 **Version:** `versionCode = 9` · `versionName = "R9.1.0-alpha"`
 
 ## 1. 版本化 APK（fresh clean build，非重新命名舊檔）
@@ -18,7 +18,7 @@
 | Native | CMake arm64-v8a；APK 內確認 `lib/arm64-v8a/libspektrafilm_engine.so` 等 4 個 .so 已打包（**打包驗證，非實機正確性證明**） |
 | JVM tests | 176 / 0 failures / 0 errors / 0 skipped (20 classes) |
 | Lint | 0 errors (83 Warning / 2 Hint) |
-| Runner APK | 與本機 APK SHA 不同為正常（不同 signer/time/env）；CI 通過後以 job log 的 `sha256sum` 為準 |
+| Runner APK | SHA-256 `6a94035948f975b063aac36292b32b8fec3f5ad31266bc12b45fd50106170ecf`（job log `sha256sum`）；與本機不同為正常 |
 
 > 與 R7 `062f6ccd…`、R8 `e2ca2da4…`、R9-20 `819e6fef…`、R9-30 `ca55ad5c…` 皆不同，絕不混同。
 

@@ -3,7 +3,9 @@
 **MISSION:** SPEKTRASHOT_R9_FULL_COMPLETION（階段 R9.2）
 **Branch:** `feat/r9-2-post-print-tone`（由 R9.1-alpha `a6a73c0` 建立）
 **日期:** 2026-11-05
-**狀態:** CODE_DONE / CI_GREEN（見下）/ DEVICE_PENDING
+**狀態:** CODE_DONE / **PR #14 CI `42001814324` SUCCESS（job `127158636568`, 16/16 steps）** / DEVICE_PENDING
+**Runner APK SHA-256（最終 gate）:** `d9bfac7f3d1ad7de47f612ab7f5486a365431f534f2aea0e17dd5637ccfb6886`
+**PR:** https://github.com/juhjuhx/spektrashot-android/pull/14 （OPEN / CI-GREEN / 不 unilateral merge）
 
 ---
 

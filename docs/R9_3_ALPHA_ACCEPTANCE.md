@@ -11,15 +11,15 @@ Status: **CODE DONE / LOCAL VERIFIED / CI VERIFICATION = see §1**.
 | versionCode / versionName | 13 / `R9.3.0-alpha` |
 | Size | 84,477,937 bytes |
 | Local SHA-256 | `ac631cc6e42cbd211c642a512b64662313f5d45efed0687c1ad59bfd6b062c8d` |
-| Runner SHA-256 | `2a6894484862e8cfaf5e5be1049cd9247bd874ac1c02a62279be5168136eb121` (PR #15 CI on head `61fa6be`, versionCode 12 tree) — **NOTE: see §6** |
+| Runner SHA-256 (GATE head `1f8dab9`, versionCode 13) | `6c6f57a64da7b4a6e16b3f474706876e9a8cb0e71a02e5cb4471c997294c2b12` (CI `42016294036`, job `127207547511`, 16/16 steps SUCCESS) |
+| Runner SHA-256 (slice-3 head `61fa6be`, versionCode 12) | `2a6894484862e8cfaf5e5be1049cd9247bd874ac1c02a62279be5168136eb121` (CI `42014896534`) |
 | Build | `./gradlew :app:clean` (separate invocation) then `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace` → BUILD SUCCESSFUL 3m19s, native CMake arm64-v8a, `packageDebug` |
 | Packaged native libs | 4 `.so` incl. `lib/arm64-v8a/libspektrafilm_engine.so` (packaging proof, NOT device correctness) |
 
-> The Runner SHA above belongs to the slice-3 head before the version bump; the
-> GATE commit (versionCode 13) is verified by its own PR #15 CI run — recorded
-> in §6 after that run completes. Local and Runner APKs are different builds
-> (different signer/time/env); their SHAs are never conflated with each other or
-> with R7 `062f6ccd...`.
+> Both Runner SHAs belong to real PR #15 CI builds (the GATE one on the actual
+> versionCode-13 tree). Local and Runner APKs are different builds (different
+> signer/time/env); their SHAs are never conflated with each other or with R7
+> `062f6ccd...`. GATE CI `42016294036` = completed success, 16/16 steps.
 
 ## 2. Feature changes in R9.3
 
@@ -60,7 +60,9 @@ Deferred: `thetechgeekko/Spektrafilm-android` (GPL-3.0, second native model), `S
 - `main` remains `31b6c2b3d9e89ae7d0420dfba5f431768639f744` (unchanged).
 - Open PRs: #12 (parallel owner draft, same R9.1 topic), #13 (R9.1 CI-green), #14 (R9.2 CI-green), #15 (R9.3, base main). **All kept OPEN, no unilateral merge / no force push** — owner/ChatGPT independent review chooses the authoritative branch. PR #15's CI builds its head tree, so verification is valid regardless of the merge order.
 - `.github/workflows/ci.yml` was intentionally NOT pushed: the `gho_` OAuth token lacks the `workflow` scope (one-time official re-auth request raised at m04701; non-blocking).
-- GATE CI run: recorded here after completion (runner APK SHA for the versionCode-13 head).
+- GATE CI run `42016294036` (head `1f8dab9`, versionCode 13): **completed success**,
+  job `127207547511` 16/16 steps. Runner APK SHA-256
+  `6c6f57a64da7b4a6e16b3f474706876e9a8cb0e71a02e5cb4471c997294c2b12`.
 
 ## 7. Device acceptance scripts (prepared, not executed)
 

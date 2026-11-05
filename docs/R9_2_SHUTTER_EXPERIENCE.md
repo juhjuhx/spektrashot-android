@@ -1,7 +1,9 @@
 # R9.2-C — 快門體驗與連拍基礎（擷取狀態與顯影狀態分離）
 
 **Branch:** `feat/r9-2-post-print-tone`（承接 R9.2-A commit `3d13c5f`）
-**Status:** CODE_DONE / 本機 CI-equivalent GREEN / DEVICE_PENDING
+**Status:** CODE_DONE / 本機 CI-equivalent GREEN / **PR #14 CI `41997544148` SUCCESS（job `127144318874`, 16/16 steps）** / DEVICE_PENDING
+**Runner APK SHA-256:** `80de748beba8c53e5190ba29f070644c3e88db724dd852174a69d6f2652a2910`
+（PR #14 head `9c394ca` job log `sha256sum`；與本機 `7c740c11...` 不同為正常）
 **日期:** 2026-11-05
 
 ---

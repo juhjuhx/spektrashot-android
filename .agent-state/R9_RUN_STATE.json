@@ -1,38 +1,41 @@
 {
   "schemaVersion": 2,
   "mission": "SPEKTRASHOT_R9_FULL_COMPLETION",
-  "phase": "R9.1",
+  "phase": "R9.3 GATE — DELIVERED",
   "baselineMainSha": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "baselineCiRun": "41874808913",
   "baselineCiStatus": "SUCCESS",
   "baselineJvmTests": 98,
   "baselineApkSha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
-  "branch": "feat/r9-2-post-print-tone",
-  "localHead": "9c394cad07d02e2ff9ffa9d85a2d4c06495d2868",
-  "remoteHead": "9c394cad07d02e2ff9ffa9d85a2d4c06495d2868",
+  "branch": "feat/r9-3-raw-computational",
+  "localHead": "1f8dab9385504dcd48d06b3dcecc49c8ea358e20",
+  "remoteHead": "1f8dab9385504dcd48d06b3dcecc49c8ea358e20",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
-  "activeTask": "R9.2-GATE",
+  "activeTask": "R9_FULL_COMPLETION — DELIVERED",
   "completedTasks": [
-    "R9-00",
-    "R9-01",
-    "P0-02",
-    "P0-01",
-    "P0-03",
-    "P1-01",
-    "P1-02",
-    "P1-03",
-    "ASPECT",
-    "DIAG-11",
-    "R9.1-GATE",
-    "R9.2-A (code + local verification)",
-    "R9.2-A (CI GREEN, versioned APK)",
-    "R9.2-C (shutter experience / capture queue, CI GREEN)",
-    "R9.2-B (benchmark fixture + opt-in timing)",
-    "R9.2-GATE (final APK + acceptance)"
+    "R9-00 Bootstrap",
+    "R9-01 checkpoint docs (DAG + Upstream Ledger + RUN_STATE + HANDOFF)",
+    "P0-02 DurableAssetStore (no cacheDir success, Frame Commit after durable save)",
+    "P0-01 Film Roll <-> Camera wiring (selectable 135/120 rolls, mode persistence, no cross-roll capture)",
+    "P0-03 Roll Frame -> real Darkroom + save developed image back to original roll",
+    "P1-01 AF result (isFocusMeteringSupported + Future collection)",
+    "P1-02 continuous zoom (setZoomRatio + real ZoomState + pinch)",
+    "P1-03 capture EV (camera-reported range/step + honest unsupported)",
+    "ASPECT real capture/output ratio (4:3/3:2/1:1/16:9, reproducible crop, recipe persistence)",
+    "DIAG-11 operational event tracking (opt-in, redacted, JSON ring buffer)",
+    "R9.1-GATE (SpektraShot-R9.1-alpha-debug.apk, CI 41984814654 GREEN)",
+    "R9.2-A Post-Print Tone pipeline (11 params + curves, non-destructive)",
+    "R9.2-C shutter experience / capture queue / haptic feedback",
+    "R9.2-B fixed benchmark fixture + opt-in phase timing",
+    "R9.2-GATE (SpektraShot-R9.2-alpha-debug.apk, CI 42001814324 GREEN)",
+    "R9.3-1 HighResCapabilityPolicy + DeviceCapabilityReport v2 + max-res/OEM probe (CI 42006342018 GREEN)",
+    "R9.3-2 capability-gated SENSOR_PIXEL_MODE MAXIMUM_RESOLUTION DNG + CaptureResult verification (CI 42011479058 GREEN)",
+    "R9.3-3 capability-gated Ultra HDR JPEG via public ImageCaptureCapabilities (CI 42014896534 GREEN)",
+    "R9.3-GATE (versionCode 13 / R9.3.0-alpha + acceptance record)"
   ],
   "inProgressTasks": [],
   "wip": 0,
-  "checkpointAt": "2026-11-05T17:19:00+08:00",
+  "checkpointAt": "2026-11-05T19:10:00+08:00",
   "checkpointFiles": {
     "plan": "docs/R9_IMPLEMENTATION_PLAN.md",
     "upstreamLedger": "docs/R9_UPSTREAM_LEDGER.md",
@@ -99,13 +102,28 @@
     "r9_2_c_green": "12/12 CaptureQueuePolicyTest",
     "r9_2_c_current": "211 JVM tests / 0 failures / 0 errors / 0 skipped (23 classes); Lint 0 errors",
     "r9_2_b_red": "Unresolved reference 'RenderBenchmarkFixture' (BUILD FAILED, correct reason)",
-    "r9_2_b_green": "12/12 RenderBenchmarkFixtureTest"
+    "r9_2_b_green": "12/12 RenderBenchmarkFixtureTest",
+    "r9_3_slice1": "236 JVM tests / 0 failures, Lint 0 errors (HighResCapabilityPolicyTest 13)",
+    "r9_3_slice2": "252 JVM tests / 0 failures / 0 errors / 0 skipped (27 classes), Lint 0 errors (MaxResolutionCapturePolicyTest 11 + MaxResolutionQualityModeTest 5)",
+    "r9_3_gate": {
+      "jvmTests": 262,
+      "classes": 28,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "lintErrors": 0,
+      "lintWarnings": 86,
+      "lintHints": 2,
+      "cleanBuild": "BUILD SUCCESSFUL 3m19s (separate :app:clean invocation)",
+      "nativeCMake": "arm64-v8a configured + built + packageDebug",
+      "compileDebugAndroidTestKotlin": "BUILD SUCCESSFUL"
+    }
   },
   "ci": {
     "baselineRun": "41874808913",
     "baselineStatus": "SUCCESS",
-    "currentRun": "41997544148",
-    "currentStatus": "completed success (PR #14 head 9c394ca, job 127144318874, 16/16 steps)",
+    "currentRun": "42001814324",
+    "currentStatus": "PR #15 all four CI runs GREEN (three slices + GATE)",
     "note": "ci.yml only push:[main] / pull_request:[main]; bare feature push does NOT trigger CI → must open PR",
     "r9_1_p0_pr": "https://github.com/juhjuhx/spektrashot-android/pull/13",
     "r9_1_p0_run": "41973330345",
@@ -118,23 +136,29 @@
     "r9_2_a_run": "41992485275",
     "r9_2_a_status": "completed success",
     "r9_2_c_run": "41997544148",
-    "r9_2_c_status": "completed success"
+    "r9_2_c_status": "completed success",
+    "r9_2_gate_run": "42001814324",
+    "r9_2_gate_status": "completed success",
+    "r9_3_slice1_run": "42006342018 SUCCESS (job 127173925470 16/16, runner APK SHA d2d1ea74...)",
+    "r9_3_slice2_run": "42011479058 (head 71320ac, PR #15, watcher bash-4676817407da474b)",
+    "r9_3_gate_run": "42016294036",
+    "r9_3_gate_status": "completed success (run 42016294036, job 127207547511, 16/16 steps)",
+    "r9_3_slice1": "42006342018 SUCCESS",
+    "r9_3_slice2": "42011479058 SUCCESS",
+    "r9_3_slice3": "42014896534 SUCCESS (Runner APK SHA 2a6894484862e8cfaf5e5be1049cd9247bd874ac1c02a62279be5168136eb121, versionCode 12 head)"
   },
   "apkArtifact": {
-    "path": "dist/SpektraShot-R9.2-alpha-debug.apk",
-    "sha256": "44ad5eae41817ecd403f86133bc88df33d7492e08f547343bd0dad204e37fe92",
-    "size": 84346865,
-    "versionCode": 9,
-    "versionName": "R9.1.0-alpha",
-    "build": ":app:clean (separate) → :app:testDebugUnitTest :app:lintDebug :app:assembleDebug — BUILD SUCCESSFUL 5m11s, 59 tasks executed",
-    "nativeLibPackaged": "lib/arm64-v8a/libspektrafilm_engine.so + 3 others (packaging proof only, not device correctness)",
-    "note": "FINAL R9.2 gate clean build (versionCode 12). Shin isolation table in docs/R9_2_ALPHA_ACCEPTANCE.md.",
-    "ciNote": "Local 98235173... vs Runner 4fd0d2e2... differ by design (different signer/time/env). Both valid; never rename an old APK.",
-    "runnerApkSha256": "80de748beba8c53e5190ba29f070644c3e88db724dd852174a69d6f2652a2910",
-    "localSha256": "8bba879d17f734096b6a28a2c0eaf7d4bffbdf7fe4bec55367b1bdf1f77d4794",
-    "sizeBytes": 84428785
+    "path": "dist/SpektraShot-R9.3-alpha-debug.apk",
+    "versionCode": 13,
+    "versionName": "R9.3.0-alpha",
+    "sizeBytes": 84477937,
+    "localSha256": "ac631cc6e42cbd211c642a512b64662313f5d45efed0687c1ad59bfd6b062c8d",
+    "runnerApkSha256": "6c6f57a64da7b4a6e16b3f474706876e9a8cb0e71a02e5cb4471c997294c2b12",
+    "soCount": 4,
+    "note": "Local and Runner APKs are different builds (signer/time/env); never conflated with each other or R7 062f6ccd...",
+    "runnerCiRun": "42016294036"
   },
-  "deviceStatus": "DEVICE_PENDING (vivo X200 Pro / MOONDROP MIAD01 not attached; androidTest RUN_PENDING)",
+  "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 runtime HAL evidence unavailable; max-res + Ultra HDR fail closed/downgrade honestly)",
   "p0Defects": {
     "P0-01": "switchCaptureMode has ZERO UI callers; captureMode resets to SingleShot on restart; createRoll hardcodes capacity 36 (no 135/120 preset); SingleShot calls recordPhotoToRoll → wrongly joins active roll",
     "P0-02": "FilmRollUseCase.persistAsset returns cacheDir source on ANY failure (null Pictures root / copy fail / zero-length / catch) → captureWithoutDevelopment/recordPhoto commit cache path into Room as durable success",
@@ -147,23 +171,32 @@
     "test-driven-development"
   ],
   "blockers": [
-    "gho_ token lacks workflow scope → .github/workflows/ci.yml cannot be pushed (404). One-time official re-auth request already raised (m04701); user may supply PAT or edit via GitHub web UI. NON-BLOCKING: CI works on main/PR.",
-    "No physical device → all real-device acceptance is DEVICE_PENDING",
-    "PARALLEL_WORK: owner draft PR #12 (feat/r9-1-camera-roll-durable-darkroom, 34 commits, CI still running) implements the same R9.1 P0 topic from another agent. PR #13 is kept OPEN/CI-GREEN and NOT merged to avoid clobbering the parallel branch; owner chooses which branch is authoritative. No force push, PR #12 untouched."
+    "PARALLEL_WORK: owner draft PR #12 (feat/r9-1-camera-roll-durable-darkroom, 34 commits) overlaps R9.1; PR #12/#13/#14/#15 all kept OPEN, owner/ChatGPT chooses authoritative branch.",
+    "WORKFLOW_SCOPE: gho_ OAuth token lacks workflow scope; .github/workflows/ci.yml cannot be pushed (404). One-time official re-auth request raised at m04701 (non-blocking).",
+    "DEVICE_PENDING: no X200 Pro / MIAD01 real-device HAL evidence for max-res DNG / Ultra HDR gain maps / OEM Extensions."
   ],
-  "nextAction": "R9.2 GATE delivered locally (pending push/CI). Then R9.3: Camera2 RAW_SENSOR / CameraX RAW+JPEG / DngCreator deep integration, OEM HDR+Night eval, SENSOR_PIXEL_MODE / max resolution, conditional multi-frame — each gated on real CameraCharacteristics + CaptureResult.",
-  "nextExactAction": "Push R9.2-GATE commit to feat/r9-2-post-print-tone (updates PR #14), watch CI GREEN, record runner APK SHA, finalize state. Then start R9.3 from the R9.2 head.",
+  "nextAction": "MISSION=SPEKTRASHOT_R9_FULL_COMPLETION delivered; owner merges the four PRs in dependency order after independent ChatGPT review.",
+  "nextExactAction": "Owner: review PR #12/#13/#14/#15, merge R9.1 first (choose authoritative branch), then R9.2, then R9.3; install dist/SpektraShot-R9.3-alpha-debug.apk on X200 Pro + MIAD01, run adb acceptance scripts in docs/R9_3_ALPHA_ACCEPTANCE.md §7, then R9.4 backlog (multi-frame NR/HDR bracketing/SR, RAW+JPEG HAL, VMA/libyuv if measured).",
   "appVersion": {},
-  "versionCode": 12,
-  "versionName": "R9.2.0-alpha",
+  "versionCode": 13,
+  "versionName": "R9.3.0-alpha",
   "prs": {
-    "r9_2_a": {
-      "number": 14,
-      "url": "https://github.com/juhjuhx/spektrashot-android/pull/14",
-      "head": "3d13c5f",
-      "base": "main",
+    "r9_1": {
+      "number": 13,
       "state": "open",
-      "ci": "41992485275 SUCCESS"
+      "ci": "41984814654 SUCCESS",
+      "note": "parallel owner draft PR #12 same topic; no unilateral merge"
+    },
+    "r9_2": {
+      "number": 14,
+      "state": "open",
+      "ci": "42001814324 SUCCESS"
+    },
+    "r9_3": {
+      "number": 15,
+      "state": "open",
+      "ci": "42006342018 / 42011479058 / 42014896534 / 42016294036 ALL SUCCESS"
     }
-  }
+  },
+  "androidTest": "RUN_PENDING (compiles, not executed: no device/emulator)"
 }

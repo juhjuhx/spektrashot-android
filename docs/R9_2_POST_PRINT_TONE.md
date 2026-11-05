@@ -1,10 +1,17 @@
 # R9.2-A — 非破壞式 Post-Print Tone Pipeline（第一切片）
 
 **Branch:** `feat/r9-2-post-print-tone`（由 `a6a73c0` R9.1-alpha HEAD 建立）
-**Status:** CODE_DONE / 本機 CI-equivalent GREEN（clean build 59 tasks）/ DEVICE_PENDING
+**Status:** CODE_DONE / 本機 CI-equivalent GREEN（clean build 59 tasks）/ **PR #14 CI `41992485275` SUCCESS（16/16 steps）** / DEVICE_PENDING
 **APK:** `dist/SpektraShot-R9.2-alpha-debug.apk` · 84,396,017 bytes ·
 SHA-256 `9823517373c19f9f2f91b22269e26ad1f3a8a2f17a4188182dae074b02a37535`
 （版本化新產物；與 R9.1-alpha 本機 `44ad5eae…`、R9.1 Runner `6a940359…`、R7 `062f6ccd…` 皆不同，絕不混同）
+**Runner APK SHA-256:** `4fd0d2e28d6e76f3e8cd1c1742202316e71bc30fb4d1d3f93375801cc209578b`
+（PR #14 job log `sha256sum`；與本機不同為正常）
+**PR:** https://github.com/juhjuhx/spektrashot-android/pull/14 （OPEN / CI-GREEN；合併順序見 §協調）
+
+## 協調說明
+
+main 仍在 `31b6c2b3d`，因為另一 agent 的 R9.1 draft PR #12 與本專案的 R9.1 PR #13 （CI-green、保持 open）尚待 owner/ChatGPT 選定權威分支。本分支以 `a6a73c0`（R9.1-alpha head）為基底，因此 PR #14 的 diff 目前包含整個 R9.1+R9.2 堆疊；CI 建置的是 head tree，驗證結果不受合併順序影響。**不 unilateral merge**：待 PR #13 先進 main，PR #14 的 diff 會自動縮小為單純 R9.2 切片，再合併即可。
 **日期:** 2026-11-05
 
 ---

@@ -1,10 +1,10 @@
 # SpektraShot R9.1–R9.3 Handoff
 
-**交棒時間：** 2026-11-05 14:52 (+08:00)
-**Mission：** `MISSION=SPEKTRASHOT_R9_FULL_COMPLETION`
-**Baseline main：** `31b6c2b3d9e89ae7d0420dfba5f431768639f744`（CI `41874808913` SUCCESS，98 JVM tests）
-**Branch：** `feat/r9-1-film-roll-camera`（由 main 建立，未 push）
-**Current milestone：** R9.1 — P0 + P1 + ASPECT + DIAG-11 all CODE_DONE (176 JVM tests, Lint 0), R9.1-alpha APK gate in progress
+**交棒時間：** 2026-11-05 19:12 (+08:00)
+**Mission：** `MISSION=SPEKTRASHOT_R9_FULL_COMPLETION` — **DELIVERED**
+**Baseline main：** `31b6c2b3d9e89ae7d0420dfba5f431768639f744`（CI `41874808913` SUCCESS，98 JVM tests；main 刻意未動）
+**Branch：** `feat/r9-3-raw-computational`（HEAD `1f8dab9385504dcd48d06b3dcecc49c8ea358e20`，已 push）
+**Current milestone：** R9.1 / R9.2 / R9.3 全數交付；262 JVM tests / 0 failures / Lint 0 / Native CMake / 三個版本化 APK；PR #13/#14/#15 全部 CI GREEN 且保持 OPEN 待 owner 合併。完整最終報告：`docs/R9_FINAL_REPORT.md`
 
 ## 0. 這個任務在做什麼（30 秒版）
 
@@ -35,12 +35,19 @@
 **PR #13** = feat/r9-1-film-roll-camera → main，CI 全綠至 a84db42；DIAG-11+ASPECT+版本號 + gate 文件一次性推送後更新。
 **平行工作：** owner draft PR #12 仍存在；PR #13 保持 OPEN 不合併（不覆寫他人分支）。
 
-## 0.2 下一步（精確）
+## 0.2 最終狀態（精確）
 
-1. `:app:clean` 獨立 invocation → `:app:testDebugUnitTest :app:lintDebug :app:assembleDebug`
-2. 版本化 `dist/SpektraShot-R9.1-alpha-debug.apk`（versionCode 9 / R9.1.0-alpha），記錄 SHA-256 + 大小
-3. commit（DIAG-11 + version + RUN_STATE/ledger/HANDOFF + 接受度報告）→ push → 確認 PR #13 CI GREEN
-4. 進 R9.2：Post-Print Tone Pipeline / Tone Curve / render cache / shutter latency
+| 里程碑 | APK / 版本 | HEAD | PR / CI |
+| --- | --- | --- | --- |
+| R9.1-alpha | `dist/SpektraShot-R9.1-alpha-debug.apk` 84,346,865 B `44ad5eae…` / v9 | `a6a73c0` | PR #13 · `41984814654` SUCCESS |
+| R9.2-alpha | `dist/SpektraShot-R9.2-alpha-debug.apk` 84,428,785 B `8bba879d…` / v12 | `90a3287` | PR #14 · `42001814324` SUCCESS |
+| R9.3-alpha | `dist/SpektraShot-R9.3-alpha-debug.apk` 84,477,937 B `ac631cc6…` / v13 | `1f8dab9` | PR #15 · `42006342018` / `42011479058` / `42014896534` / `42016294036` SUCCESS |
+
+- R9.1：P0-01/02/03 + P1 AF/Zoom/EV + ASPECT + DIAG-11 + GATE。
+- R9.2：Post-Print Tone（11 參數+曲線）/ 快門佇列+觸覺回饋 / 固定 benchmark fixture / GATE。
+- R9.3：HighResCapabilityPolicy / MAXIMUM_RESOLUTION DNG 驗證 / 能力閘門 Ultra HDR JPEG / GATE。
+- **下一步（owner）**：獨立審查 PR #12/#13/#14/#15，選定 R9.1 權威分支，依序合併 R9.1→R9.2→R9.3；於 X200 Pro + MIAD01 安裝 R9.3 APK 跑 `docs/R9_3_ALPHA_ACCEPTANCE.md` §7 驗收腳本；再進 R9.4 backlog（multi-frame NR/HDR/SR、RAW+JPEG HAL、50MP tiling）。
+- **DEVICE_PENDING**：無實機 HAL 證據，max-res DNG / Ultra HDR 皆 fail-closed / 誠實降級；androidTest RUN_PENDING。
 
 
 ## 2. 三個已確認 P0 缺陷（原始碼證據）

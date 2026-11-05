@@ -1,7 +1,12 @@
 # R9-30 — Opt-in Perf Trace + Bounded Thumbnail Cache
 
-**Status:** CODE_DONE / LOCAL_VERIFIED · CI_PENDING → (fill after PR)
+**Status:** CODE_DONE / CI_VERIFIED / MERGED
 **Branch:** `feat/r9-perf-opt-in` · **Base:** `5a4003746` (R9-12 merge)
+**PR:** https://github.com/juhjuhx/spektrashot-android/pull/11 · **Commit:** `e0d3422`
+**PR CI:** `41873427298` SUCCESS (12/12, job 126726375858) ·
+**Runner APK SHA:** `76930f6e2a30f493d9802c677fc6a4d4398c885b5ac4fc7bb0ced49f476f6f6b`
+**Merge:** `31b6c2b3d9e89ae7d0420dfba5f431768639f744` (main tree `b2faa2ce…` == PR head tree)
+**Main push CI:** `41874808913` (watching)
 **Slice:** 2 pure-Kotlin policies + 3 wiring points. No new dependency, no Room
 schema change, no JNI change, no fabricated performance numbers.
 

@@ -4,3 +4,4 @@ Task R9-00: complete (baseline main 31b6c2b3d verified; branch feat/r9-1-film-ro
 Task R9-01: complete (checkpoint docs written: R9_IMPLEMENTATION_PLAN.md rewrite, R9_RUN_STATE.json schemaVersion 2, R9_HANDOFF.md, this ledger; R9_UPSTREAM_LEDGER.md 238 lines by read-only subagent 567dcc6b; no commit yet)
 Task P0-02: complete (commits 31b6c2b..<head>, tests: :app:testDebugUnitTest → 109 tests / 0 failures / 0 errors; :app:lintDebug → 0 errors; :app:compileDebugAndroidTestKotlin → BUILD SUCCESSFUL)
 Task P0-01: complete (commits 52d7acec..<head>, tests: :app:testDebugUnitTest → 120 tests / 0 failures / 0 errors; :app:lintDebug → 0 errors; :app:compileDebugAndroidTestKotlin → BUILD SUCCESSFUL)
+Task P0-03: complete (commits 81e1c962..<head>, tests: FrameDarkroomPolicyTest 11 tests → GREEN; full suite 131 tests / 0 failures; :app:lintDebug 0 errors; :app:compileDebugAndroidTestKotlin BUILD SUCCESSFUL)

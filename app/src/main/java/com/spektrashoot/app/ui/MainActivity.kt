@@ -294,10 +294,12 @@ class MainActivity : ComponentActivity() {
                             rollId = selectedRollId ?: "",
                             onBack = { openRollList() },
                             onOpenFrame = { photo ->
-                                // 開啟既有照片進入暗房（後續接駁到 Darkroom 的現有照片編輯路徑）
-                                viewModel.resultPhoto = null
-                                viewModel.previewBitmap = null
-                                viewModel.errorMessage = "開啟相片 ${photo.photoId}（暗房接駁待 R8.5 完成）"
+                                // R9.1 / P0-03：以 Photo ID 讀真實原圖 / 成片 / Recipe Snapshot
+                                // 建 PhotoResult 進入真正的 Darkroom；成功後關閉卷畫面，
+                                // 導航自然走到 resultPhoto != null 的 DarkroomScreen 分支。
+                                if (viewModel.openFrameInDarkroom(photo)) {
+                                    closeRollScreens()
+                                }
                             },
                             onContactSheet = { openContactSheet(selectedRollId ?: "") },
                             onResumeCapture = {
@@ -321,6 +323,7 @@ class MainActivity : ComponentActivity() {
                             onRetake = {
                                 viewModel.resultPhoto = null
                                 viewModel.previewBitmap = null
+                                viewModel.clearFrameEdit()
                                 viewModel.renderCoordinator.releaseSession()
                             },
                             onShare = { shareCurrentPhoto() }

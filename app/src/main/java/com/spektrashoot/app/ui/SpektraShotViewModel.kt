@@ -40,6 +40,9 @@ import com.spektrashoot.app.library.FilmRollModePolicy
 import com.spektrashoot.app.library.FilmRollRepository
 import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.FilmRollUseCase
+import com.spektrashoot.app.library.FrameDarkroomPolicy
+import com.spektrashoot.app.library.DurableAssetStore
+import com.spektrashoot.app.library.DurableSaveResult
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
@@ -116,6 +119,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var showSettingsDialog: Boolean by mutableStateOf(false)
     var evIndex: Int by mutableIntStateOf(0)
     var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail
+
+    // R9.1 / P0-03：目前暗房若正在編輯「某一卷的某一格」，記住它的來源，
+    // 讓「儲存」能把成片寫回原卷；null 代表一般單張 / 新拍攝。
+    private var darkroomFrameRef: FrameDarkroomPolicy.FrameRef? = null
 
     // R8 Film Roll Capture Mode
     var captureMode: CaptureMode by mutableStateOf(CaptureMode.SingleShot)
@@ -393,6 +400,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // -----------------------------------------------------------------------
 
     fun processCapturedFile(rawFile: File, context: Context, cameraManager: CameraManager) {
+        // R9.1 / P0-03：進入新的拍攝流程時清除「卷內格編輯」標記，
+        // 避免上一格的存回目標被帶到新照片上。
+        darkroomFrameRef = null
         // R8 Film Roll 模式：不執行 SPECTRAL 顯影，只寫原始檔 + Frame 中繼資料，
         // 然後快速回到相機，讓使用者可連續完成一卷拍攝。
         if (captureMode == CaptureMode.FilmRoll) {
@@ -691,6 +701,120 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    // -----------------------------------------------------------------------
+    // R9.1 / P0-03 — Roll Frame → Darkroom
+    // -----------------------------------------------------------------------
+
+    /**
+     * 從底片卷的某一格（PhotoEntity）開啟真正的暗房。
+     *
+     * 讀真實原圖 / 已有成片 / Recipe Snapshot，建出 PhotoResult；不重新跑完整
+     * 光譜顯影（非破壞式續編）。回傳是否成功，讓呼叫端決定是否切換導航。
+     */
+    fun openFrameInDarkroom(photo: PhotoEntity): Boolean {
+        val ref = FrameDarkroomPolicy.FrameRef(
+            photoId = photo.photoId,
+            rollId = photo.rollId,
+            frameNumber = photo.frameNumber,
+            originalPath = photo.originalAssetUri,
+            processedPath = photo.processedAssetUri,
+            recipeSnapshotJson = photo.recipeSnapshotJson
+        )
+        return when (val r = FrameDarkroomPolicy.resolve(ref)) {
+            is FrameDarkroomPolicy.OpenResult.Failure -> {
+                errorMessage = "無法開啟相片 ${photo.photoId}：${r.reason}"
+                false
+            }
+            is FrameDarkroomPolicy.OpenResult.Ready -> {
+                val recipe = r.recipeSnapshotJson?.let { json ->
+                    try {
+                        FilmRecipe.fromJsonString(json)
+                    } catch (e: Throwable) {
+                        Log.w("SpektraShotVM", "Recipe Snapshot 無法解析，沿用目前配方: ${e.message}")
+                        null
+                    }
+                } ?: currentRecipe
+                currentRecipe = recipe
+                showOriginal = false
+                previewBitmap = decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r)))
+                resultPhoto = PhotoResult(
+                    id = photo.photoId,
+                    sourceKey = PhotoResult.sourceKeyFor(photo.photoId, r.originalFile),
+                    originalFile = r.originalFile,
+                    processedFile = r.processedFile,
+                    filmPresetId = recipe.filmProfileId,
+                    timestampMs = photo.captureTimestamp,
+                    recipe = recipe
+                )
+                isProcessing = false
+                // 只有隸屬卷 / 有格號的幀才記住存回目標。
+                darkroomFrameRef = if (r.canSaveBack) ref else null
+                true
+            }
+        }
+    }
+
+    /** 有界解碼：暗房預覽縮到 2048px 內，避免一次載入 50MP 全圖 OOM。 */
+    private fun decodePreviewForDarkroom(file: File): Bitmap? = try {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        var sample = 1
+        val maxDim = 2048
+        while (bounds.outHeight / sample > maxDim || bounds.outWidth / sample > maxDim) {
+            sample *= 2
+        }
+        BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+            inSampleSize = sample
+        })
+    } catch (e: Throwable) {
+        Log.w("SpektraShotVM", "暗房預覽解碼失敗: ${e.message}")
+        null
+    }
+
+    /** 離開暗房 / 重拍時清除卷內格編輯標記。 */
+    fun clearFrameEdit() {
+        darkroomFrameRef = null
+    }
+
+    /**
+     * 把暗房匯出的成片「存回原卷」。
+     *
+     * 順序：先把 cacheDir/exports 的匯出檔經由 DurableAssetStore 持久化到外部
+     * 目錄 → 成功後才以 FilmRollRepository.commitDevelopedFrame（Room
+     * transaction）同步更新 photos + roll_frames。任何一步失敗都不寫 Room，
+     * 絕不把暫存路徑或 MediaStore 內容 URI 當成永久成片。
+     */
+    private fun persistFrameSaveBack(exportFile: File, ref: FrameDarkroomPolicy.FrameRef) {
+        val back = FrameDarkroomPolicy.saveBackFor(ref, exportFile) ?: return
+        rollScope.launch {
+            withContext(Dispatchers.IO) {
+                try {
+                    val app = getApplication<Application>()
+                    val durable = DurableAssetStore.save(
+                        source = exportFile,
+                        cacheRoot = app.cacheDir,
+                        externalPicturesRoot = app.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                        role = "dev"
+                    )
+                    if (DurableAssetStore.canCommit(durable, app.cacheDir)) {
+                        val path = (durable as DurableSaveResult.Success).file.absolutePath
+                        filmRollRepository.commitDevelopedFrame(
+                            back.rollId, back.frameNumber, path, back.status
+                        )
+                        Log.i("SpektraShotVM", "暗房成片已存回原卷：${back.rollId}#${back.frameNumber}")
+                    } else {
+                        Log.w(
+                            "SpektraShotVM",
+                            "成片已存至相簿，但持久化失敗；未寫回底片卷（不偽裝成功）"
+                        )
+                    }
+                } catch (e: Throwable) {
+                    Log.w("SpektraShotVM", "存回原卷失敗（相簿匯出不受影響）: ${e.message}")
+                }
+            }
+        }
+    }
+
     fun savePhotoToGallery(context: Context, cameraManager: CameraManager, onDone: (Boolean) -> Unit) {
         val photo = resultPhoto ?: run { onDone(false); return }
         val original = photo.originalFile ?: run { onDone(false); return }
@@ -734,6 +858,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     lastRenderEngine = usedEngine
                     lastRenderElapsedMs = elapsedMs
                     lastRenderErrorMsg = err
+                    // R9.1 / P0-03：成片存回原卷（非「儲存原圖」且正在編輯卷內格時）。
+                    val frameRef = darkroomFrameRef
+                    if (saved && frameRef != null) {
+                        persistFrameSaveBack(exportFile, frameRef)
+                    }
                     cameraManager.logState(
                         if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
                         message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): $displayName" else "相簿寫入失敗"

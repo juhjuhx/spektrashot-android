@@ -1,3 +1,15 @@
+/** R9.4-A1: read the real Git HEAD without spawning a subprocess.
+ * Detached HEAD (CI checkout) and symbolic refs are both handled.
+ * Any failure returns "" so BuildIdentityPolicy reports an honest UNKNOWN. */
+fun gitHeadSha(): String = try {
+    val head = File(rootDir, ".git/HEAD").readText().trim()
+    val sha = if (head.startsWith("ref:")) {
+        val ref = head.removePrefix("ref:").trim()
+        File(rootDir, ".git/$ref").readText().trim()
+    } else head
+    sha.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: ""
+} catch (e: Exception) { "" }
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -16,8 +28,10 @@ android {
         applicationId = "com.spektrashoot.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 13
-        versionName = "R9.3.0-alpha"
+        versionCode = 14
+        versionName = "R9.4.0-alpha"
+        // R9.4-A1: real Git HEAD at configure time; empty -> "UNKNOWN" (never fabricated).
+        buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

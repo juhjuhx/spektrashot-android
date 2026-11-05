@@ -1,43 +1,30 @@
 {
   "schemaVersion": 2,
-  "mission": "SPEKTRASHOT_R9_UNIFIED_INTEGRATION",
-  "phase": "R9 UNIFIED OWNER HANDOVER — DELIVERED (CI completed success (job 127250220881, 16/16 steps))",
+  "mission": "SPEKTRASHOT_R9_MAINLINE_AND_R94",
+  "phase": "R9.4-A1 DELIVERED (PR #17 CI SUCCESS); R9.4-A2 build identity display GREEN locally",
   "baselineMainSha": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "baselineCiRun": "41874808913",
   "baselineCiStatus": "SUCCESS",
   "baselineJvmTests": 98,
   "baselineApkSha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
-  "branch": "integration/r9-unified-owner-handover-20261105",
+  "branch": "feat/r9-4-device-diagnostics",
   "localHead": "1f8dab9385504dcd48d06b3dcecc49c8ea358e20",
   "remoteHead": "1f8dab9385504dcd48d06b3dcecc49c8ea358e20",
-  "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
-  "activeTask": "R9_UNIFIED_INTEGRATION — DELIVERED",
+  "mainHead": "2f5bda61e6e743d6e92dbe045a0091aeae0f8064",
+  "activeTask": "R9.4-A1 Build Identity (App Version / Build SHA / applicationId) — GREEN locally",
   "completedTasks": [
-    "R9-00 Bootstrap",
-    "R9-01 checkpoint docs (DAG + Upstream Ledger + RUN_STATE + HANDOFF)",
-    "P0-02 DurableAssetStore (no cacheDir success, Frame Commit after durable save)",
-    "P0-01 Film Roll <-> Camera wiring (selectable 135/120 rolls, mode persistence, no cross-roll capture)",
-    "P0-03 Roll Frame -> real Darkroom + save developed image back to original roll",
-    "P1-01 AF result (isFocusMeteringSupported + Future collection)",
-    "P1-02 continuous zoom (setZoomRatio + real ZoomState + pinch)",
-    "P1-03 capture EV (camera-reported range/step + honest unsupported)",
-    "ASPECT real capture/output ratio (4:3/3:2/1:1/16:9, reproducible crop, recipe persistence)",
-    "DIAG-11 operational event tracking (opt-in, redacted, JSON ring buffer)",
-    "R9.1-GATE (SpektraShot-R9.1-alpha-debug.apk, CI 41984814654 GREEN)",
-    "R9.2-A Post-Print Tone pipeline (11 params + curves, non-destructive)",
-    "R9.2-C shutter experience / capture queue / haptic feedback",
-    "R9.2-B fixed benchmark fixture + opt-in phase timing",
-    "R9.2-GATE (SpektraShot-R9.2-alpha-debug.apk, CI 42001814324 GREEN)",
-    "R9.3-1 HighResCapabilityPolicy + DeviceCapabilityReport v2 + max-res/OEM probe (CI 42006342018 GREEN)",
-    "R9.3-2 capability-gated SENSOR_PIXEL_MODE MAXIMUM_RESOLUTION DNG + CaptureResult verification (CI 42011479058 GREEN)",
-    "R9.3-3 capability-gated Ultra HDR JPEG via public ImageCaptureCapabilities (CI 42014896534 GREEN)",
-    "R9.3-GATE (versionCode 13 / R9.3.0-alpha + acceptance record)",
-    "R9-UNIFY-01: read-only diff ledger + 3 gates resolved + integration branch from live PR15 head 18f5628",
-    "R9-UNIFY-02: INT-01 durable store hardening (9 fault-vector TDD RED→GREEN)",
-    "R9-UNIFY-03: INT-03 Master/R/G/B tone curves (10 fixed-vector TDD RED→GREEN) + UI channel selector",
-    "R9-UNIFY-04: full verification gate PASS (281 tests / Lint 0 / Native CMake / assembleDebug / androidTest compile) + versioned integrated APK",
-    "R9-UNIFY-06: AUDIT_HANDOFF/ in-repo (10 files) + RUN_STATE two-field SHA + §15 final report",
-    "R9-UNIFY-05: push integration branch + DRAFT PR #16 + CI 42028971227 SUCCESS (code head 0d2d180) + CI 42031926354 SUCCESS (final head 99fbe2f)"
+    "R9.1 / R9.2 / R9.3 (all features preserved in PR #16 ancestors)",
+    "PR #16 INT-01 DurableAssetStore hardening + INT-03 Master/R/G/B tone curves",
+    "PR #16 P0-01 filename collision fix (alternateName + no-overwrite publish, 11 tests)",
+    "PR #16 P1-02 persistent-root validation fix (isUnderPersistentRoot, temp paths persisted)",
+    "PR #16 CONDITIONALLY_APPROVED by ChatGPT → Ready → normal merge into main (merge 2f5bda6)",
+    "main CI 42043681340 SUCCESS on merged HEAD",
+    "PR #12-#15 tidied (comments posted; #13-#15 auto-merged, #12 kept as LUNA source)",
+    "R9.4-A1 BuildIdentityPolicy (pure Kotlin, 15 tests) + BuildConfig.GIT_SHA + version 14",
+    "R9.4-A1 full gate: JVM 315/0/0/0, Lint 0 errors, assembleDebug, androidTest compile PASS",
+    "PR #17 (R9.4-A1) opened, CI 42049391103 completed success (12/12 steps, Runner APK 182e9274...)",
+    "R9.4-A2 BuildIdentityDisplay (pure Kotlin, 6 tests) + DiagnosticsDialog UI lines (App version / Build SHA / applicationId)",
+    "R9.4-A2 full gate: JVM 321/0/0/0 (33 classes), Lint 0 errors, assembleDebug, androidTest compile PASS"
   ],
   "inProgressTasks": [],
   "wip": 0,
@@ -56,28 +43,12 @@
   ],
   "upstreamLedgerStatus": "COMPLETE (docs/R9_UPSTREAM_LEDGER.md, 238 lines, read-only subagent 567dcc6b; AGENTS.md untouched; no upstream code copied)",
   "changedFiles": [
-    "docs/R9_IMPLEMENTATION_PLAN.md",
-    ".agent-state/R9_RUN_STATE.json",
-    "docs/R9_HANDOFF.md",
-    "docs/R9_UPSTREAM_LEDGER.md",
-    ".superpowers/sdd/R9_IMPLEMENTATION_PLAN/progress.md",
-    "app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt",
-    "app/src/test/java/com/spektrashoot/app/DurableAssetStoreTest.kt",
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt",
-    "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
-    "app/src/androidTest/java/com/spektrashoot/app/FilmRollJourneyInstrumentedTest.kt",
-    "app/src/main/java/com/spektrashoot/app/diagnostics/OperationTrace.kt",
-    "app/src/test/java/com/spektrashoot/app/OperationTraceTest.kt",
-    "app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt",
-    "app/src/test/java/com/spektrashoot/app/AspectRatioPolicyTest.kt",
-    "app/src/test/java/com/spektrashoot/app/AspectRatioCompositionTest.kt",
-    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt",
-    "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
-    "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt",
-    "app/src/main/java/com/spektrashoot/app/model/FilmRecipe.kt",
-    "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt",
-    "app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt",
-    "app/build.gradle.kts"
+    "app/build.gradle.kts (versionCode 14, versionName R9.4.0-alpha, gitHeadSha()/GIT_SHA)",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/BuildIdentityPolicy.kt (new)",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt (buildIdentity sub-object)",
+    "app/src/test/java/com/spektrashoot/app/BuildIdentityPolicyTest.kt (new, 15 tests)",
+    "AUDIT_HANDOFF/R9_UNIFIED_INTEGRATION/NEXT_TASK.md",
+    ".agent-state/R9_RUN_STATE.json"
   ],
   "localOnlyPreserved": [
     ".github/workflows/ci.yml",
@@ -160,23 +131,15 @@
     "r9_unification_final_head_run": "42031926354 completed success (job 127260283254, 16/16 steps)"
   },
   "apkArtifact": {
-    "path": "dist/SpektraShot-R9-Integrated-debug.apk",
-    "versionCode": 13,
-    "versionName": "R9.3.0-alpha",
-    "sizeBytes": 85273623,
-    "localSha256": "8792cdfb4851e2f18f13749aeb3651ff029257ca9a499169af3c3bc5bc7d4295",
+    "path": "dist/SpektraShot-R9.4-A2-debug.apk",
+    "versionCode": 14,
+    "versionName": "R9.4.0-alpha",
+    "applicationId": "com.spektrashoot.app.debug",
+    "sizeBytes": 85309339,
+    "localSha256": "af10064fbcbebbd4160d8df981bebf66813c8ccfbbdfbbfba961c9958c218ff0",
     "soCount": 4,
-    "soNames": [
-      "lib/arm64-v8a/libandroidx.graphics.path.so",
-      "lib/arm64-v8a/libimage_processing_util_jni.so",
-      "lib/arm64-v8a/libspektrafilm_engine.so",
-      "lib/arm64-v8a/libsurface_util_jni.so"
-    ],
-    "note": "dist/ is gitignored; local artifact only. CI Runner will build its own APK with a different SHA; never conflated.",
-    "runnerCiRun": "42031926354",
-    "runnerApkSha256": "75c8e7005fa74eb3799cb3ef03ce2f8de9ff8d3d36e515aa533152a5c03b4cd0",
-    "runnerApkSha256CodeHead": "0d22fbe74bd0e385a662330a8f6c456e42dea4309a3e7d8cf7cb47c3f74a9a0a",
-    "runnerCiRunCodeHead": "42028971227"
+    "note": "dist/ is gitignored; local artifact only. Built from feat/r9-4-device-diagnostics at base 2f5bda6 + uncommitted R9.4-A1 changes. CI Runner builds its own APK (different SHA); never conflated. aapt2 badging verified applicationId.",
+    "mainRunnerApkSha256": "a2e796f21cb5d54515e4741d62303f9f8a9593ba71b7cc916d692ec1773026a5"
   },
   "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 runtime HAL evidence unavailable)",
   "p0Defects": {
@@ -191,36 +154,58 @@
     "test-driven-development"
   ],
   "blockers": [
-    "WORKFLOW_SCOPE: gho_ OAuth token scopes gist/read:org/repo, no workflow → .github/workflows/ci.yml push 404. User chose to KEEP BLOCKED_BY_PERMISSION; local integration/ci_androidtest_step.yml + .patch provided instead. One-time official re-auth (m04701) remains available, non-blocking.",
-    "PARALLEL_WORK: PR #12 (draft, Luna) / #13 / #14 / #15 all kept OPEN; no unilateral merge, no force push.",
-    "DEVICE_PENDING: no X200 Pro / MIAD01 real-device HAL evidence.",
-    "CI_ANDROIDTEST_STEP_NOT_IN_REMOTE_WORKFLOW: verified gap (PR12 ci.yml has :app:compileDebugAndroidTestKotlin; PR15 does not). Local YAML/patch generated; remote ci.yml unchanged."
+    "WORKFLOW_SCOPE (K-03): gho_ OAuth token scopes gist/read:org/repo, NO workflow → .github/workflows/ci.yml push 404. User chose to KEEP BLOCKED_BY_PERMISSION; local integration/ci_androidtest_step.yml + .patch provided. One-time official re-auth (m04701) available, NON-BLOCKING for code/CI/mainline integration.",
+    "DEVICE_PENDING: no X200 Pro / MIAD01 real-device HAL evidence; one-click JSON export entry exists, adb scripts in docs/R9_3_ALPHA_ACCEPTANCE.md §7.",
+    "CI_ANDROIDTEST_STEP_NOT_IN_REMOTE_WORKFLOW: verified gap; remote ci.yml unchanged (compileDebugAndroidTestKotlin verified LOCALLY on every gate instead)."
   ],
-  "nextAction": "Owner + ChatGPT independent audit; choose authoritative R9.1 branch; resolve K-03 (workflow edit via web UI or workflow-scoped PAT); device acceptance; merge R9.1→R9.2→R9.3→integration.",
-  "nextExactAction": "git push origin HEAD:refs/heads/integration/r9-unified-owner-handover-20261105 → create DRAFT PR integration → main → watch CI run → update integrationCiRun/integrationCiStatus/integrationRunnerApkSha256 + Commit B → hand AUDIT_HANDOFF/R9_UNIFIED_INTEGRATION/ to ChatGPT.",
-  "appVersion": {},
-  "versionCode": 13,
-  "versionName": "R9.3.0-alpha",
+  "nextAction": "Push feat/r9-4-device-diagnostics, open PR, get CI SUCCESS; then R9.4-A2 (camera-page JSON export + UI display), then R9.4-B/C/D slices.",
+  "nextExactAction": "R9.4-A2 commit/push PR #17 update → CI SUCCESS → then R9.4-B Camera Control Reliability (AF/AE/Zoom observed-state reporting); DEVICE_PENDING X200 Pro / MIAD01.",
+  "appVersion": "R9.4.0-alpha (versionCode 14)",
+  "versionCode": 14,
+  "versionName": "R9.4.0-alpha",
   "prs": {
     "r9_1": {
       "number": 13,
-      "state": "open",
-      "ci": "41984814654 SUCCESS",
-      "note": "parallel owner draft PR #12 same topic; no unilateral merge"
+      "state": "closed",
+      "merged": true,
+      "note": "auto-closed as merged when PR #16 merged; integration comment posted"
     },
     "r9_2": {
       "number": 14,
-      "state": "open",
-      "ci": "42001814324 SUCCESS"
+      "state": "closed",
+      "merged": true,
+      "note": "auto-closed as merged when PR #16 merged; integration comment posted"
     },
     "r9_3": {
       "number": 15,
+      "state": "closed",
+      "merged": true,
+      "note": "auto-closed as merged when PR #16 merged; integration comment posted"
+    },
+    "luna_source": {
+      "number": 12,
       "state": "open",
-      "ci": "42006342018 / 42011479058 / 42014896534 / 42016294036 ALL SUCCESS"
+      "draft": true,
+      "note": "kept as LUNA technical source; selective-port comment posted; NOT merged"
+    },
+    "integration": {
+      "number": 16,
+      "state": "closed",
+      "merged": true,
+      "mergeCommit": "2f5bda61e6e743d6e92dbe045a0091aeae0f8064",
+      "ci": "42042063225 SUCCESS",
+      "note": "CONDITIONALLY_APPROVED by ChatGPT; P0-01/P1-02 fixed before merge"
+    },
+    "r9_4_a1": {
+      "number": 17,
+      "state": "open",
+      "ci": "42049391103 SUCCESS",
+      "head": "d4c63c27ed1f",
+      "note": "R9.4-A1 + A2 slices; base main 2f5bda6"
     }
   },
-  "androidTest": "RUN_PENDING (compileDebugAndroidTestKotlin PASS locally; never executed on a device/emulator)",
-  "lastVerifiedCodeCommit": "1f8dab9385504dcd48d06b3dcecc49c8ea358e20",
+  "androidTest": "RUN_PENDING (compileDebugAndroidTestKotlin PASS locally; never run on device/emulator)",
+  "lastVerifiedCodeCommit": "2f5bda61e6e743d6e92dbe045a0091aeae0f8064",
   "handoffDocsCommit": "18f5628b8b9a93cffe49a66319fe9cb16d49eb2e",
   "integrationBaseCommit": "18f5628b8b9a93cffe49a66319fe9cb16d49eb2e",
   "integrationCodeCommit": "0d2d180",
@@ -258,5 +243,29 @@
     "SENSOR_PIXEL_MODE verification",
     "DngCaptureSession RAW_SENSOR hard check",
     "CameraX 1.6.2 Ultra HDR via public ImageCaptureCapabilities"
-  ]
+  ],
+  "integrationMergeSha": "2f5bda61e6e743d6e92dbe045a0091aeae0f8064",
+  "currentBranch": "feat/r9-4-device-diagnostics",
+  "integrationHead": "e433dde6759d1b02c63f2fd0f0afd7277d43c760",
+  "integrationMergeStatus": "MERGED (real 2-parent merge commit; tree == PR16 head tree f207820e)",
+  "pr16CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42042063225",
+  "pr16CiStatus": "completed success (head e433dde, job 127295139118, 12/12 steps)",
+  "mainCiUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42043681340",
+  "mainCiStatus": "completed success (head 2f5bda6, job 127300811733)",
+  "mainCiRunnerApkSha256": "a2e796f21cb5d54515e4741d62303f9f8a9593ba71b7cc916d692ec1773026a5",
+  "currentTask": "R9.4-A2 commit + push PR #17 update + CI SUCCESS",
+  "pendingTasks": [
+    "R9.4-A1 commit + push feat/r9-4-device-diagnostics + PR + CI SUCCESS",
+    "R9.4-A2 camera page JSON export verification + App Version/Build SHA UI display",
+    "R9.4-A device acceptance on X200 Pro / MIAD01 (DEVICE_PENDING)",
+    "R9.4-B Camera Control Reliability (AF/AE/Zoom observed state reporting)",
+    "R9.4-C Film Roll data lifecycle (orphan/partial reconciliation)",
+    "R9.4-D Native Spectral Performance instrumentation (no fabricated numbers)",
+    "R9.4-E Compose / ViewModel 收束 (only touched areas)",
+    "R9.4-F conditional imaging features (RAW+JPEG, Gain Map, etc.)",
+    "K-03 workflow scope: add :app:compileDebugAndroidTestKotlin to remote ci.yml (BLOCKED_BY_PERMISSION)"
+  ],
+  "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42049391103",
+  "apkSha256": "af10064fbcbebbd4160d8df981bebf66813c8ccfbbdfbbfba961c9958c218ff0",
+  "jvmTests": "321 tests / 0 failures / 0 errors / 0 skipped (33 classes)"
 }

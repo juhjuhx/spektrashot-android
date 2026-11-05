@@ -16,8 +16,8 @@ android {
         applicationId = "com.spektrashoot.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 9
-        versionName = "R9.1.0-alpha"
+        versionCode = 10
+        versionName = "R9.2.0-alpha"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

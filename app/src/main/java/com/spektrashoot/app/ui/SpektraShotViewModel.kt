@@ -112,6 +112,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 不寫出新的 JPEG 暫存檔。
      */
     var previewBitmap: Bitmap? by mutableStateOf(null)
+    /** R9.2：Post-Print Tone 狀態（不進 Native，調整時只重算顯示域）。 */
+    var postPrintTone: com.spektrashoot.app.finish.PostPrintTone by mutableStateOf(
+        com.spektrashoot.app.finish.PostPrintTone()
+    )
+    /** 尚未套色調的 SPECTRAL 成片（快取），讓亮度 slider 不必重跑 Vulkan。 */
+    private var basePreviewBitmap: Bitmap? = null
+    @Volatile private var toneGeneration: Int = 0
     var isProcessing: Boolean by mutableStateOf(false)
     var errorMessage: String? by mutableStateOf(null)
     var vulkanWarningDialog: String? by mutableStateOf(null)
@@ -274,6 +281,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
         activeEngine = recipe.engineType
         previewBitmap = null
+        basePreviewBitmap = null
+        postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
+            recipe.postPrintToneJson
+        )
         if (resultPhoto != null) {
             // 新配方可能換底片/相紙，Native 負片失效 → 由 coordinator 重新渲染
             reprocessCurrentPhoto()
@@ -308,6 +319,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             recipeId = currentRecipe.recipeId,
             recipeName = currentRecipe.recipeName
         )
+        postPrintTone = com.spektrashoot.app.finish.PostPrintTone()
         if (resultPhoto != null) reprocessCurrentPhoto()
         recipeToast = "已回復底片預設"
     }
@@ -398,6 +410,44 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    /**
+     * R9.2：更新 Post-Print Tone。
+     *
+     * 關鍵：不呼叫 reprocessCurrentPhoto()，只把色調套用到快取的
+     * [basePreviewBitmap]，因此拖動亮度 slider 不會重新跑 SPECTRAL/Vulkan。
+     * 色調設定同步寫入 currentRecipe（Recipe 存檔與 Frame Snapshot 都會帶著它）。
+     * 以 toneGeneration 合併過時請求：快速拖動時只保留最後一次的結果。
+     */
+    fun updatePostPrintTone(tone: com.spektrashoot.app.finish.PostPrintTone) {
+        postPrintTone = tone
+        currentRecipe = currentRecipe.copy(postPrintToneJson = tone.toJsonString())
+        applyToneToPreview()
+    }
+
+    /** Native 預覽到達時更新「未調色」基準，並立即顯示、隨後非同步套色調。 */
+    private fun setNativePreview(bmp: Bitmap?) {
+        basePreviewBitmap = bmp
+        toneGeneration++
+        previewBitmap = bmp
+        if (bmp != null) applyToneToPreview()
+    }
+
+    private fun applyToneToPreview() {
+        val gen = ++toneGeneration
+        val base = basePreviewBitmap ?: return
+        val tone = postPrintTone
+        ioExecutor.execute {
+            val toned = try {
+                com.spektrashoot.app.finish.PostPrintToneRenderer.apply(base, tone)
+            } catch (e: Throwable) {
+                Log.w("SpektraShotVM", "Post-Print Tone 套用失敗: ${e.message}")
+                base
+            }
+            if (gen != toneGeneration) return@execute
+            mainHandler.post { if (gen == toneGeneration) previewBitmap = toned }
+        }
+    }
+
     private var pendingReprocess: Runnable? = null
 
     private fun scheduleReprocess() {
@@ -436,7 +486,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         renderCoordinator.renderPreviewFromFile(rawFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
             isProcessing = false
-            if (previewBmp != null) previewBitmap = previewBmp
+            if (previewBmp != null) setNativePreview(previewBmp)
             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
             lastRenderTier = tier
@@ -586,7 +636,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
                 renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
                     isProcessing = false
-                    if (previewBmp != null) previewBitmap = previewBmp
+                    if (previewBmp != null) setNativePreview(previewBmp)
                     if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
                     lastRenderTier = tier
@@ -653,7 +703,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         renderCoordinator.renderPreviewFromFile(originalFile, photo.sourceKey, recipe) { bmp, usedEngine, elapsedMs, errorMsg, tier, route ->
             isProcessing = false
-            if (bmp != null) previewBitmap = bmp
+            if (bmp != null) setNativePreview(bmp)
             lastRenderTier = tier
             lastRenderEngine = usedEngine
             lastRenderElapsedMs = elapsedMs
@@ -698,9 +748,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val aspectOption = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(recipe.outputAspectRatio)
         val needsAspectCrop = aspectOption != com.spektrashoot.app.finish.AspectRatioPolicy.Option.STOCK &&
             com.spektrashoot.app.finish.AspectRatioPolicy.needsOutputCrop(aspectOption)
+        val tone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(recipe.postPrintToneJson)
+        val needsTone = !com.spektrashoot.app.finish.PostPrintTonePolicy.isNeutral(tone)
         if (!recipe.filmEdge && !recipe.dateImprint &&
             recipe.borderStyle == "none" && !recipe.frameNumberOverlay &&
-            !needsAspectCrop &&
+            !needsAspectCrop && !needsTone &&
             com.spektrashoot.app.finish.OutputComposition.presetForRecipe(recipe) ==
                 com.spektrashoot.app.finish.OutputComposition.FilmFormatPreset.STOCK
         ) {
@@ -708,8 +760,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
         try {
             val src = BitmapFactory.decodeFile(file.absolutePath) ?: return
+            // R9.2：先套 Post-Print Tone（顯示域），再做邊框/日期/裁切。
+            // 合併成「單次解碼 → 單次編碼」，避免二次 JPEG 品質損失。
+            val toned = com.spektrashoot.app.finish.PostPrintToneRenderer.apply(src, tone)
             val composed = com.spektrashoot.app.finish.OutputComposition.compose(
-                source = src,
+                source = toned,
                 recipe = recipe,
                 captureTimeMs = System.currentTimeMillis(),
                 frameNumber = frameNumber
@@ -718,8 +773,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 FileOutputStream(file).use { out ->
                     composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
-                composed.recycle()
+                if (composed !== toned) composed.recycle()
             }
+            if (toned !== src) toned.recycle()
             src.recycle()
         } catch (e: Throwable) {
             Log.e("SpektraShotVM", "輸出編排失敗（保留未合成成片）: ${e.message}", e)
@@ -766,7 +822,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 } ?: currentRecipe
                 currentRecipe = recipe
                 showOriginal = false
-                previewBitmap = decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r)))
+                postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
+                    recipe.postPrintToneJson
+                )
+                setNativePreview(decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r))))
                 resultPhoto = PhotoResult(
                     id = photo.photoId,
                     sourceKey = PhotoResult.sourceKeyFor(photo.photoId, r.originalFile),

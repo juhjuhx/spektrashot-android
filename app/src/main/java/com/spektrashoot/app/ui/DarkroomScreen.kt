@@ -561,6 +561,108 @@ private fun DetailTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
 }
 
 @Composable
+private fun PostPrintTab(viewModel: SpektraShotViewModel) {
+    val skin = LocalCameraSkin.current
+    val t = viewModel.postPrintTone
+
+    Text(
+        "Post-Print 色調（輸出後調整，不重跑光譜顯影）",
+        style = MaterialTheme.typography.labelSmall,
+        color = skin.secondaryTextColor,
+        modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+    )
+
+    DarkroomSliderRow("曝光", t.exposure, -2f..2f, "%+.2f EV".format(t.exposure)) {
+        viewModel.updatePostPrintTone(t.copy(exposure = it))
+    }
+    DarkroomSliderRow("亮度", t.brightness, -1f..1f, "%+.2f".format(t.brightness)) {
+        viewModel.updatePostPrintTone(t.copy(brightness = it))
+    }
+    DarkroomSliderRow("對比", t.contrast, -1f..1f, "%+.2f".format(t.contrast)) {
+        viewModel.updatePostPrintTone(t.copy(contrast = it))
+    }
+    DarkroomSliderRow("高光", t.highlights, -1f..1f, "%+.2f".format(t.highlights)) {
+        viewModel.updatePostPrintTone(t.copy(highlights = it))
+    }
+    DarkroomSliderRow("陰影", t.shadows, -1f..1f, "%+.2f".format(t.shadows)) {
+        viewModel.updatePostPrintTone(t.copy(shadows = it))
+    }
+    DarkroomSliderRow("白場", t.whites, -1f..1f, "%+.2f".format(t.whites)) {
+        viewModel.updatePostPrintTone(t.copy(whites = it))
+    }
+    DarkroomSliderRow("黑場", t.blacks, -1f..1f, "%+.2f".format(t.blacks)) {
+        viewModel.updatePostPrintTone(t.copy(blacks = it))
+    }
+    DarkroomSliderRow("飽和度", t.saturation, -1f..1f, "%+.2f".format(t.saturation)) {
+        viewModel.updatePostPrintTone(t.copy(saturation = it))
+    }
+    DarkroomSliderRow("自然飽和", t.vibrance, -1f..1f, "%+.2f".format(t.vibrance)) {
+        viewModel.updatePostPrintTone(t.copy(vibrance = it))
+    }
+    DarkroomSliderRow("色溫", t.temperature, -1f..1f, "%+.2f".format(t.temperature)) {
+        viewModel.updatePostPrintTone(t.copy(temperature = it))
+    }
+    DarkroomSliderRow("色調", t.tint, -1f..1f, "%+.2f".format(t.tint)) {
+        viewModel.updatePostPrintTone(t.copy(tint = it))
+    }
+
+    Text(
+        "主色調曲線（Master Tone Curve）",
+        style = MaterialTheme.typography.labelSmall,
+        color = skin.secondaryTextColor,
+        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+    )
+    val curves = listOf(
+        "線性" to emptyList<Float>(),
+        "柔和 S" to listOf(0f, 0.20f, 0.50f, 0.80f, 1f),
+        "強 S" to listOf(0f, 0.10f, 0.50f, 0.90f, 1f),
+        "褪色" to listOf(0.08f, 0.28f, 0.55f, 0.82f, 0.96f)
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        curves.forEach { (label, points) ->
+            val selected = t.curvePoints == points
+            Surface(
+                onClick = { viewModel.updatePostPrintTone(t.copy(curvePoints = points)) },
+                shape = RoundedCornerShape(8.dp),
+                color = if (selected) skin.primaryColor else skin.surfaceHighlightColor,
+                modifier = Modifier.height(30.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) skin.backgroundColor else skin.onSurfaceColor
+                    )
+                }
+            }
+        }
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        TextButton(onClick = {
+            viewModel.updatePostPrintTone(com.spektrashoot.app.finish.PostPrintTone())
+        }) {
+            Text("重置色調", style = MaterialTheme.typography.labelSmall, color = skin.primaryColor)
+        }
+        Text(
+            "長按預覽可比較原圖",
+            style = MaterialTheme.typography.labelSmall,
+            color = skin.secondaryTextColor
+        )
+    }
+}
+
+@Composable
 private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
     val skin = LocalCameraSkin.current
     Row(
@@ -728,7 +830,7 @@ private fun ControlPanel(
                 contentColor = skin.primaryColor,
                 modifier = Modifier.fillMaxWidth().height(34.dp)
             ) {
-                listOf("底片", "沖印", "細節").forEachIndexed { index, title ->
+                listOf("底片", "沖印", "色調", "細節").forEachIndexed { index, title ->
                     Tab(
                         selected = viewModel.currentDarkroomTab == index,
                         onClick = { viewModel.currentDarkroomTab = index },
@@ -752,7 +854,8 @@ private fun ControlPanel(
                 when (viewModel.currentDarkroomTab) {
                     0 -> FilmTab(viewModel, recipe)
                     1 -> PrintTab(viewModel, recipe)
-                    2 -> DetailTab(viewModel, recipe)
+                    2 -> PostPrintTab(viewModel)
+                    3 -> DetailTab(viewModel, recipe)
                 }
             }
 

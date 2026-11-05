@@ -57,7 +57,11 @@ data class FilmRecipe(
     // R9.1: 使用者在相機頁選的輸出畫幅比例（AspectRatioPolicy.Option.id）。
     // 與 filmFormatMm（底片物理片幅 / 容量）刻意分離；存進 Recipe Snapshot，
     // 讓整卷批次顯影與單張匯出都沿用同一決定，重新載入配方也不會走樣。
-    val outputAspectRatio: String = "stock"
+    val outputAspectRatio: String = "stock",
+    // R9.2：Post-Print Tone（輸出後的非破壞式色調），以 JSON 存進 Recipe / Snapshot。
+    // 刻意不加入 imagingFingerprint() / filmFingerprint()：
+    // 調整亮度不該讓 Native 負片失效、也不該觸發完整光譜重新顯影。
+    val postPrintToneJson: String = ""
 ) {
 
     /**
@@ -167,11 +171,14 @@ data class FilmRecipe(
         obj.put("iso", iso)
         obj.put("shutterSpeed", shutterSpeed)
         obj.put("outputAspectRatio", outputAspectRatio)
+        obj.put("postPrintToneJson", postPrintToneJson)
         return obj.toString()
     }
 
     /**
      * 影響最終成像的參數集合（用於判斷是否需要重新渲染）。
+     * R9.2：Post-Print Tone 刻意不列入——它是輸出後的顯示域調整，
+     * 不改變 Native 負片或印相結果，因此不應使 Session / Reprint 失效。
      * 不含 recipeId / recipeName 等純識別欄位。
      */
     fun imagingFingerprint(): Int {
@@ -225,7 +232,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 5
+        const val SCHEMA_VERSION = 6
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)
@@ -273,7 +280,9 @@ data class FilmRecipe(
                 iso = obj.optInt("iso", 400),
                 shutterSpeed = obj.optString("shutterSpeed", "1/125"),
                 // R9.1 舊配方無此欄 → 原始比例（不裁切），向後相容。
-                outputAspectRatio = obj.optString("outputAspectRatio", "stock")
+                outputAspectRatio = obj.optString("outputAspectRatio", "stock"),
+            // R9.2 舊配方無此欄 → 中性色調，向後相容。
+            postPrintToneJson = obj.optString("postPrintToneJson", "")
             )
         }
 

@@ -16,6 +16,7 @@ import android.view.WindowManager
 import androidx.camera.core.CameraSelector
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,6 +35,7 @@ object DeviceDiagnostics {
         root.put("appPackage", context.packageName)
         root.put("appVersionCode", try { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode } catch (e: Exception) { -1 })
         root.put("appVersionName", try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (e: Exception) { "?" })
+        root.put("appBuildSha", BuildShaPolicy.sanitize(BuildConfig.APP_BUILD_SHA))
         root.put("note", "本報告僅在本機產生，未自動上傳。操作事件只包含固定事件代碼、時間及結果，不含照片或檔案路徑。")
 
         root.put("displayAndInsets", collectDisplayAndInsets(context))

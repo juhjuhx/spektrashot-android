@@ -7,6 +7,13 @@ plugins {
     id("org.jetbrains.kotlin.kapt")
 }
 
+val rawAppBuildSha = providers.gradleProperty("spektrashotBuildSha")
+    .orElse(providers.environmentVariable("GITHUB_SHA"))
+    .orNull
+val appBuildSha = rawAppBuildSha
+    ?.takeIf { Regex("^[0-9a-fA-F]{7,40}$").matches(it) }
+    ?: "unknown"
+
 android {
     namespace = "com.spektrashoot.app"
     compileSdk = 36
@@ -18,6 +25,7 @@ android {
         targetSdk = 36
         versionCode = 8
         versionName = "R8.0.0"
+        buildConfigField("String", "APP_BUILD_SHA", "\"$appBuildSha\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {

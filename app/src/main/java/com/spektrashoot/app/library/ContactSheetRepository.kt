@@ -72,16 +72,12 @@ class ContactSheetRepository(
         onProgress(10)
         val photos = getSheetPhotos(rollId, config.columns * config.rows)
 
-        // 依 frameNumber 對齊到格子；缺號會自然變成 null 空格。
-        val byFrame = photos.associateBy { it.frameNumber }
-        val frames = (1..(config.columns * config.rows)).map { frameNo ->
-            val p = byFrame[frameNo]
-            ContactSheetFrame(
-                frameNumber = frameNo,
-                sourcePath = resolveLocalPath(p?.processedAssetUri) ?: resolveLocalPath(p?.originalAssetUri),
-                capturedAt = p?.captureTimestamp ?: 0L
-            )
-        }
+        // 依格號讀取已顯影成片或原始照片；缺號會保留空格。
+        val frames = ContactSheetFramePolicy.createFrames(
+            photos = photos,
+            slotCount = config.columns * config.rows,
+            resolvePath = ::resolveLocalPath
+        )
 
         // 放 app 專屬外部目錄：cacheDir 隨時可能被系統清除，成片不能放那裡。
         val outDir = File(context.getExternalFilesDir("contact_sheets") ?: context.filesDir, rollId)

@@ -294,6 +294,7 @@ class MainActivity : ComponentActivity() {
                             rollId = selectedRollId ?: "",
                             onBack = { openRollList() },
                             onOpenFrame = { photo ->
+                                selectedRollId = null
                                 viewModel.openRollFrameInDarkroom(photo.photoId)
                             },
                             onContactSheet = { openContactSheet(selectedRollId ?: "") },

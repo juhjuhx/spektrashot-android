@@ -45,6 +45,9 @@ jobs:
       - name: JVM Tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon
 
+      - name: Compile Android Instrumentation Tests
+        run: ./gradlew :app:compileDebugAndroidTestKotlin --no-daemon
+
       - name: Lint
         run: ./gradlew :app:lintDebug --no-daemon
 

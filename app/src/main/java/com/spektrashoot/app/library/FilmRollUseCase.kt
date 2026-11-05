@@ -218,7 +218,8 @@ class FilmRollUseCase(
         recipe: FilmRecipe,
         cameraId: String? = null,
         lensId: String? = null,
-        captureTimestampMs: Long = System.currentTimeMillis()
+        captureTimestampMs: Long = System.currentTimeMillis(),
+        rollId: String? = null
     ): CaptureWithoutDevelopmentResult {
         // 即使卷滿或後續 Room 寫入失敗，也先留下可恢復的原圖。
         val persistedOriginal = when (val stored = durableAssetStore.persist(originalFile, "orig")) {
@@ -230,7 +231,15 @@ class FilmRollUseCase(
         }
 
         return try {
-            val roll = ensureActiveRoll(recipe)
+            val roll = if (rollId.isNullOrBlank()) {
+                ensureActiveRoll(recipe)
+            } else {
+                repository.getRoll(rollId)
+                    ?: return CaptureWithoutDevelopmentResult.Failed(
+                        "原圖已安全保存，但指定的底片卷已不存在；請選擇其他卷。",
+                        persistedOriginal
+                    )
+            }
             val can = repository.canExpose(roll.rollId)
             if (!can.first) {
                 val reason = "原圖已安全保存，但此底片卷已滿或不可拍攝；請收卷或換卷後再拍。"

@@ -112,6 +112,7 @@ import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CameraControlPolicy
+import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
 import com.spektrashoot.app.diagnostics.DeviceDiagnostics
@@ -526,6 +527,12 @@ fun CameraScreen(
 ) {
     val context = LocalContext.current
     val skin: CameraSkin = LocalCameraSkin.current
+    // R9.1：預覽外框跟著所選輸出比例走（4:3 / 3:2 / 1:1 / 16:9）。
+    // 縱向取景時 CameraX 的 4:3 是寬:高=3:4，故以 1/ratio 做為高:寬。
+    val aspectOption = AspectRatioPolicy.fromId(viewModel.currentRecipe.outputAspectRatio)
+    val previewAspectRatio = AspectRatioPolicy.ratio(aspectOption)?.let { 1f / it } ?: (3f / 4f)
+    val aspectLabel = if (aspectOption == AspectRatioPolicy.Option.STOCK) "原始比例"
+        else aspectOption.label
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
 
@@ -740,7 +747,7 @@ fun CameraScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
+                    .aspectRatio(previewAspectRatio)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black)
                     .border(1.dp, skin.surfaceHighlightColor, RoundedCornerShape(12.dp))
@@ -797,7 +804,7 @@ fun CameraScreen(
                 // 取景器四角指引線
                 Box(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                     Text(
-                        text = "4:3",
+                        text = aspectLabel,
                         color = skin.secondaryTextColor,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier
@@ -853,6 +860,18 @@ fun CameraScreen(
                     )
                 }
             }
+
+            // R9.1：輸出畫幅比例（真實 crop，不是文字控制）。
+            // 4:3 / 16:9 由 CameraX 原生比例提供；3:2 / 1:1 由 OutputComposition
+            // 的中心裁切提供；stock = 不裁切。選擇存進 Recipe Snapshot。
+            AspectRatioRow(
+                selectedId = viewModel.currentRecipe.outputAspectRatio,
+                skin = skin,
+                onSelect = { option ->
+                    viewModel.setOutputAspectRatio(option.id)
+                    cameraManager.applyAspectRatio(option.id)
+                }
+            )
 
             // M3：多鏡頭變焦檔位。資料來自 CameraCatalog.uiZoomStops()——
             // 每個檔位都是「可直開的實體後置鏡頭」，標籤由真實等效焦距換算，
@@ -1022,7 +1041,6 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
     val zoomMin = cameraManager.zoomMin
     val zoomMax = cameraManager.zoomMax
     val zoomRatio = cameraManager.zoomRatio
-    val evUsable = evState?.let { CameraControlPolicy.isEvUsable(it) } ?: false
     val zoomUsable = zoomMax > zoomMin
 
     Column(
@@ -1077,7 +1095,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
         }
 
         val state = evState
-        if (evUsable && state != null) {
+        if (state != null && CameraControlPolicy.isEvUsable(state)) {
             val minEv = state.lower * state.step
             val maxEv = state.upper * state.step
             val currentEv = CameraControlPolicy.evIndexToOffset(cameraManager.evIndex, state.step)
@@ -1109,6 +1127,42 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
                 color = skin.secondaryTextColor,
                 style = MaterialTheme.typography.labelSmall
             )
+        }
+    }
+}
+
+/**
+ * R9.1 / 實際畫幅切換 — 4:3 / 3:2 / 1:1 / 16:9 / 原始比例。
+ *
+ * 選擇會寫入 FilmRecipe.outputAspectRatio（存進 Recipe Snapshot），因此
+ * 單張匯出與整卷批次顯影都套用同一決定；重新載入配方也不會走樣。
+ */
+@Composable
+private fun AspectRatioRow(
+    selectedId: String,
+    skin: CameraSkin,
+    onSelect: (AspectRatioPolicy.Option) -> Unit
+) {
+    val selected = AspectRatioPolicy.fromId(selectedId)
+    LazyRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        items(AspectRatioPolicy.Option.values().toList()) { option ->
+            val active = option == selected
+            Surface(
+                onClick = { onSelect(option) },
+                color = if (active) skin.primaryColor else skin.surfaceHighlightColor,
+                shape = RoundedCornerShape(4.dp)
+            ) {
+                Text(
+                    text = option.label,
+                    color = if (active) skin.backgroundColor else skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
         }
     }
 }

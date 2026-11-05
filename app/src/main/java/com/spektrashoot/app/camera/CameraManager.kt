@@ -77,6 +77,9 @@ class CameraManager(private val context: Context) {
 
     /** 使用者要求的品質模式。 */
     var qualityMode: QualityMode = QualityMode.AUTO
+    /** R9.1：輸出比例 id（AspectRatioPolicy.Option.id），由 ViewModel 呼叫設定。 */
+    @Volatile var outputAspectRatioId: String = "stock"
+        private set
 
     private val selectionPolicyFor: (CameraCatalog) -> CameraSelectionPolicy =
         { CameraSelectionPolicy(it) }
@@ -142,6 +145,15 @@ class CameraManager(private val context: Context) {
         if (owner != null) {
             bindPreviewAndCapture(owner)
         }
+    }
+
+    /** R9.1：設定輸出比例並重新綁定（原生 4:3 / 16:9 需要重建 ImageCapture）。 */
+    fun applyAspectRatio(id: String) {
+        val option = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(id)
+        if (option.id == outputAspectRatioId) return
+        outputAspectRatioId = option.id
+        val owner = lastLifecycleOwner
+        if (owner != null) bindPreviewAndCapture(owner)
     }
 
     /** 套用品質模式並重新綁定（captureMode 需在 build 時指定）。 */
@@ -348,10 +360,18 @@ class CameraManager(private val context: Context) {
             val decision = qualityPolicy.decide(lens, qualityMode)
             qualityDecision = decision
 
-            imageCapture = ImageCapture.Builder()
+            val captureBuilder = ImageCapture.Builder()
                 .setCaptureMode(decision.captureMode)
                 .setFlashMode(currentFlashMode)
-                .build()
+            // R9.1：CameraX 原生只支援 4:3 / 16:9；3:2 / 1:1 / stock
+            // 交給 OutputComposition 的可重現輸出裁切（不假裝原生支援）。
+            val nativeAspect = com.spektrashoot.app.finish.AspectRatioPolicy.cameraXAspectRatio(
+                com.spektrashoot.app.finish.AspectRatioPolicy.fromId(outputAspectRatioId)
+            )
+            if (nativeAspect != null) {
+                captureBuilder.setTargetAspectRatio(nativeAspect)
+            }
+            imageCapture = captureBuilder.build()
 
             camera = provider.bindToLifecycle(
                 lifecycleOwner,

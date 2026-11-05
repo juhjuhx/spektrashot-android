@@ -146,6 +146,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     init {
         refreshRecipes()
+        // R9.1：還原上次選擇的輸出比例（舊資料沒有 → stock）。
+        currentRecipe = currentRecipe.copy(
+            outputAspectRatio = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(
+                prefs().getString("output_aspect_ratio", "stock")
+            ).id
+        )
         // R9.1 / P0-01：重開 App 後恢復上一次的拍攝模式與作用中卷。
         // 必須查 Room 確認卷仍可拍攝，否則誠實降回 SingleShot。
         rollScope.launch {
@@ -376,6 +382,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /** 更新配方並觸發重新渲染（80ms debounce，拖動 slider 時只渲染最後值）。 */
+    /** R9.1：切換輸出畫幅比例；寫入配方（含 Snapshot）並持久化偏好。 */
+    fun setOutputAspectRatio(id: String) {
+        val option = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(id)
+        currentRecipe = currentRecipe.copy(outputAspectRatio = option.id)
+        prefs().edit().putString("output_aspect_ratio", option.id).apply()
+        resultPhoto?.let { scheduleReprocess() }
+    }
+
     fun updateRecipe(recipe: FilmRecipe) {
         currentRecipe = recipe
         if (resultPhoto != null) {
@@ -673,8 +687,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         frameNumber: Int
     ) {
         // 完全沒有合成需求時不碰檔案（零成本路徑）。
+        val aspectOption = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(recipe.outputAspectRatio)
+        val needsAspectCrop = aspectOption != com.spektrashoot.app.finish.AspectRatioPolicy.Option.STOCK &&
+            com.spektrashoot.app.finish.AspectRatioPolicy.needsOutputCrop(aspectOption)
         if (!recipe.filmEdge && !recipe.dateImprint &&
-            recipe.borderStyle == "none" && !recipe.frameNumberOverlay
+            recipe.borderStyle == "none" && !recipe.frameNumberOverlay &&
+            !needsAspectCrop &&
+            com.spektrashoot.app.finish.OutputComposition.presetForRecipe(recipe) ==
+                com.spektrashoot.app.finish.OutputComposition.FilmFormatPreset.STOCK
         ) {
             return
         }

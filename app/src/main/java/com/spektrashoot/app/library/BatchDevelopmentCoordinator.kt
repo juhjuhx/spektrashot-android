@@ -418,8 +418,13 @@ class CoroutineWorkerCompat(
         // M1-A 關鍵修復：無論配方是否需要 composition，都必須產出 finalOut。
         // 舊版只在 composition 分支寫 finalOut，導致「預設 STOCK 配方」時
         // finalOut 不存在 → 每一格都被誤判 failed → 整卷零成片。
+        val aspectOption = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(
+            recipe.outputAspectRatio
+        )
+        val needsAspectCrop = aspectOption != com.spektrashoot.app.finish.AspectRatioPolicy.Option.STOCK &&
+            com.spektrashoot.app.finish.AspectRatioPolicy.needsOutputCrop(aspectOption)
         val needsComposition = recipe.filmEdge || recipe.dateImprint ||
-            recipe.borderStyle != "none" || recipe.frameNumberOverlay ||
+            recipe.borderStyle != "none" || recipe.frameNumberOverlay || needsAspectCrop ||
             OutputComposition.presetForRecipe(recipe) != OutputComposition.FilmFormatPreset.STOCK
 
         var finalReady = false

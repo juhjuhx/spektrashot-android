@@ -87,19 +87,42 @@ object OutputComposition {
         frameNumber: Int = 0
     ): Bitmap {
         val preset = presetForRecipe(recipe)
+        // R9.1：使用者選的輸出比例（獨立於 filmFormatMm 的物理片幅）。
+        // STOCK / 4:3 / 16:9 交給 CameraX 原生比例；3:2 / 1:1 在此做
+        // 可重現的中心裁切，讓匯出的 JPEG 真的具有所選比例。
+        val aspectOption = AspectRatioPolicy.fromId(recipe.outputAspectRatio)
+        val needsAspectCrop = aspectOption != AspectRatioPolicy.Option.STOCK &&
+            AspectRatioPolicy.needsOutputCrop(aspectOption)
         val border = BorderStyle.fromId(recipe.borderStyle)
         val wantsBorder = border != BorderStyle.NONE
         val wantsDate = recipe.dateImprint
         val wantsEdge = recipe.filmEdge
         val wantsFrameNo = recipe.frameNumberOverlay && frameNumber > 0
-        val wantsCrop = preset != FilmFormatPreset.STOCK
+        val wantsCrop = preset != FilmFormatPreset.STOCK || needsAspectCrop
 
         if (!wantsBorder && !wantsDate && !wantsEdge && !wantsFrameNo && !wantsCrop) {
             return source // 零成本路徑：配方沒有任何輸出修飾
         }
 
         // 1) 構圖裁切（非破壞：從 source 讀，寫到新 Bitmap）
-        val cropped = if (wantsCrop) cropToAspect(source, preset) else source
+        // 先套用底片片幅比例，再套用使用者選的輸出比例（後者是最終決定）。
+        // 所有中間 Bitmap 記入 created，統一在繪製完成後各回收一次，避免
+        // 重複 recycle 或在 drawBitmap 之前就回收來源。
+        val created = mutableListOf<Bitmap>()
+        var working = source
+        if (preset != FilmFormatPreset.STOCK) {
+            val next = cropToAspect(working, preset)
+            if (next !== working) { created.add(next); working = next }
+        }
+        if (needsAspectCrop) {
+            val r = AspectRatioPolicy.centerCrop(working.width, working.height, aspectOption)
+            if (r.width > 0 && r.height > 0 &&
+                (r.width != working.width || r.height != working.height)) {
+                val next = Bitmap.createBitmap(working, r.left, r.top, r.width, r.height)
+                created.add(next); working = next
+            }
+        }
+        val cropped = working
 
         // 2) 邊框寬度：配方指定 > 0 就用指定值，否則依短邊比例給一個好看的值
         val shortSide = min(cropped.width, cropped.height)
@@ -150,7 +173,8 @@ object OutputComposition {
             drawFrameNumber(canvas, outW, outH, baseBorder, ink, frameNumber)
         }
 
-        if (cropped !== source) cropped.recycle()
+        // 中間裁切 Bitmap 統一回收（out 有自己的像素，source 由呼叫端回收）。
+        created.forEach { if (!it.isRecycled) it.recycle() }
         Log.d(
             TAG,
             "compose ${source.width}x${source.height} -> ${outW}x$outH " +

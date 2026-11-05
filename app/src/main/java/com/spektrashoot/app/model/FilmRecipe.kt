@@ -53,7 +53,11 @@ data class FilmRecipe(
     val frameNumberOverlay: Boolean = false,
     // R8.4: Exposure metadata captured at shutter time (Film Roll mode records these per frame).
     val iso: Int = 400,
-    val shutterSpeed: String = "1/125"
+    val shutterSpeed: String = "1/125",
+    // R9.1: 使用者在相機頁選的輸出畫幅比例（AspectRatioPolicy.Option.id）。
+    // 與 filmFormatMm（底片物理片幅 / 容量）刻意分離；存進 Recipe Snapshot，
+    // 讓整卷批次顯影與單張匯出都沿用同一決定，重新載入配方也不會走樣。
+    val outputAspectRatio: String = "stock"
 ) {
 
     /**
@@ -162,6 +166,7 @@ data class FilmRecipe(
         // R8.4 exposure metadata
         obj.put("iso", iso)
         obj.put("shutterSpeed", shutterSpeed)
+        obj.put("outputAspectRatio", outputAspectRatio)
         return obj.toString()
     }
 
@@ -220,7 +225,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 4
+        const val SCHEMA_VERSION = 5
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)
@@ -266,7 +271,9 @@ data class FilmRecipe(
                 frameNumberOverlay = obj.optBoolean("frameNumberOverlay", false),
                 // R8.4 exposure metadata (backward-compatible defaults)
                 iso = obj.optInt("iso", 400),
-                shutterSpeed = obj.optString("shutterSpeed", "1/125")
+                shutterSpeed = obj.optString("shutterSpeed", "1/125"),
+                // R9.1 舊配方無此欄 → 原始比例（不裁切），向後相容。
+                outputAspectRatio = obj.optString("outputAspectRatio", "stock")
             )
         }
 

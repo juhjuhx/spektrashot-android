@@ -11,7 +11,7 @@
   "localHead": "895d0dbc3503746e20959124e93c09287512c4de",
   "remoteHead": "895d0dbc3503746e20959124e93c09287512c4de",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
-  "activeTask": "P1-01",
+  "activeTask": "ASPECT",
   "completedTasks": [
     "R9-00",
     "R9-01",
@@ -20,14 +20,15 @@
     "P0-03",
     "P1-01",
     "P1-02",
-    "P1-03"
+    "P1-03",
+    "ASPECT"
   ],
   "inProgressTasks": [
     "DIAG-11",
-    "ASPECT"
+    "R9.1-GATE"
   ],
   "wip": 2,
-  "checkpointAt": "2026-11-05T13:50:00+08:00",
+  "checkpointAt": "2026-11-05T14:22:00+08:00",
   "checkpointFiles": {
     "plan": "docs/R9_IMPLEMENTATION_PLAN.md",
     "upstreamLedger": "docs/R9_UPSTREAM_LEDGER.md",
@@ -62,13 +63,15 @@
     "baseline": "98 JVM tests / 0 failures, Lint 0 errors, native CMake arm64-v8a (from R9-30, CI 41874808913)",
     "p0_02_red": "BUILD FAILED — Unresolved reference 'DurableAssetStore'/'DurableSaveResult' (correct reason: no production code yet)",
     "p0_02_green": "DurableAssetStoreTest 11 tests / 0 failures / 0 errors",
-    "current": "148 JVM tests / 0 failures / 0 errors / 0 skipped; Lint 0 errors (81 Warning / 2 Hint); :app:compileDebugKotlin + :app:compileDebugAndroidTestKotlin BUILD SUCCESSFUL",
+    "current": "167 JVM tests / 0 failures / 0 errors; Lint 0 errors (82 Warning / 2 Hint); compileDebugAndroidTestKotlin BUILD SUCCESSFUL",
     "p0_01_red": "BUILD FAILED — Unresolved reference 'FilmRollModePolicy' (correct reason)",
     "p0_01_green": "FilmRollModePolicyTest 11 tests / 0 failures; full suite 120 tests / 0 failures / 0 errors; Lint 0 errors; compileDebugAndroidTestKotlin BUILD SUCCESSFUL",
     "p0_03_red": "BUILD FAILED — Unresolved reference 'FrameDarkroomPolicy' (correct reason)",
     "p0_03_green": "FrameDarkroomPolicyTest 11 tests / 0 failures; full suite 131 tests / 0 failures / 0 errors; :app:compileDebugAndroidTestKotlin + :app:lintDebug BUILD SUCCESSFUL (0 errors)",
     "p1_red": "BUILD FAILED — Unresolved reference 'CameraControlPolicy' (correct reason: no production code)",
-    "p1_green": "CameraControlPolicyTest 17 tests → GREEN (test bug: 0.2 clamped into [0.5,8] = 0.5 not 0.6, expectation fixed)"
+    "p1_green": "CameraControlPolicyTest 17 tests → GREEN (test bug: 0.2 clamped into [0.5,8] = 0.5 not 0.6, expectation fixed)",
+    "aspect_red": "BUILD FAILED — Unresolved reference 'AspectRatioPolicy' (correct reason)",
+    "aspect_green": "AspectRatioPolicyTest 12 + AspectRatioCompositionTest 7 → GREEN"
   },
   "ci": {
     "baselineRun": "41874808913",
@@ -78,7 +81,9 @@
     "note": "ci.yml only push:[main] / pull_request:[main]; bare feature push does NOT trigger CI → must open PR",
     "r9_1_p0_pr": "https://github.com/juhjuhx/spektrashot-android/pull/13",
     "r9_1_p0_run": "41973330345",
-    "r9_1_p0_status": "completed success (job 127066368789, all 12 steps)"
+    "r9_1_p0_status": "completed success (job 127066368789, all 12 steps)",
+    "r9_1_p1_run": "41976593939",
+    "r9_1_p1_status": "completed success (head a84db42, PR #13)"
   },
   "apkArtifact": {
     "path": null,
@@ -103,6 +108,6 @@
     "No physical device → all real-device acceptance is DEVICE_PENDING",
     "PARALLEL_WORK: owner draft PR #12 (feat/r9-1-camera-roll-durable-darkroom, 34 commits, CI still running) implements the same R9.1 P0 topic from another agent. PR #13 is kept OPEN/CI-GREEN and NOT merged to avoid clobbering the parallel branch; owner chooses which branch is authoritative. No force push, PR #12 untouched."
   ],
-  "nextAction": "R9.1 remaining: aspect-ratio switch (4:3/3:2/1:1/16:9 with real crop), DIAG-11 operational events, versioned SpektraShot-R9.1-alpha-debug.apk + SHA-256, PR/CI GREEN; then R9.2 / R9.3",
-  "nextExactAction": "TDD RED→GREEN for pure-Kotlin AspectRatioPolicy; wire real ImageCapture crop + OutputComposition metadata; then commit/push"
+  "nextAction": "R9.1 gate: DIAG-11 operational events + versioned SpektraShot-R9.1-alpha-debug.apk with SHA-256, then PR #13 CI + final R9.1 checkpoint",
+  "nextExactAction": "Implement DIAG-11 operational event ring buffer (reuse PerfTraceBuffer opt-in pattern) into DeviceCapabilityReport, add Copy/Export on camera page; then clean build + versioned APK"
 }

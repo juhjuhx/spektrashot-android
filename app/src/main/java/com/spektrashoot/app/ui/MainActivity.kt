@@ -1827,6 +1827,10 @@ fun DiagnosticsDialog(
     val diag = remember { DeviceDiagnostics.collect(context, cameraManager) }
     val displayObj = diag.optJSONObject("displayAndInsets")
     val camObj = diag.optJSONObject("cameraRuntimeState")
+    // R9.4-A2：顯示真實 App 版本 / Build SHA / applicationId（唯一資料來源為診斷 JSON）。
+    val buildIdentity = com.spektrashoot.app.diagnostics.BuildIdentityDisplay.fromJson(
+        diag.optJSONObject("buildIdentity")
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1846,6 +1850,20 @@ fun DiagnosticsDialog(
                     .height(360.dp)
             ) {
                 item {
+                    // R9.4-A2：App 版本 / Build SHA / 套件 ID 顯示於診斷最上方。
+                    Text(
+                        text = "【應用程式與建置資訊】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    buildIdentity.summaryLines().forEach { line ->
+                        Text(
+                            text = line,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.secondaryTextColor
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "設備型號: ${diag.optJSONObject("system")?.optString("brand")} ${diag.optJSONObject("system")?.optString("model")} (${diag.optJSONObject("system")?.optString("device")})",
                         style = MaterialTheme.typography.bodySmall,

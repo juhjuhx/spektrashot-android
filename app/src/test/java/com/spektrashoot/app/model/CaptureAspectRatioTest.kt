@@ -9,7 +9,7 @@ class CaptureAspectRatioTest {
     fun captureRatiosUsePortraitPreviewButKeepLandscapeIds() {
         assertEquals(0.75f, CaptureAspectRatio.FOUR_THREE.previewAspectRatio(true), 0.0001f)
         assertEquals(4f / 3f, CaptureAspectRatio.FOUR_THREE.previewAspectRatio(false), 0.0001f)
-        assertEquals(0.5f, CaptureAspectRatio.SIXTEEN_NINE.previewAspectRatio(true), 0.0001f)
+        assertEquals(9f / 16f, CaptureAspectRatio.SIXTEEN_NINE.previewAspectRatio(true), 0.0001f)
         assertEquals(CaptureAspectRatio.FOUR_THREE, CaptureAspectRatio.fromId("unknown"))
     }
 

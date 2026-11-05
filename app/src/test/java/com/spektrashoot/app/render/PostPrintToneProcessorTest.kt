@@ -25,7 +25,7 @@ class PostPrintToneProcessorTest {
     @Test
     fun `zero saturation produces neutral gray while preserving alpha`() {
         val output = PostPrintToneProcessor.transformArgb(
-            0x8040a0e0,
+            0x8040a0e0.toInt(),
             PostPrintTone(saturation = -1f)
         )
         val red = output shr 16 and 0xff

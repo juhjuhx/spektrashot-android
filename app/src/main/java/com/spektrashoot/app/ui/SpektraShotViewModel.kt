@@ -632,11 +632,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun savePhotoToGallery(context: Context, cameraManager: CameraManager, onDone: (Boolean) -> Unit) {
         val photo = resultPhoto ?: run { onDone(false); return }
         val original = photo.originalFile ?: run { onDone(false); return }
-
+        val recipeForExport = currentRecipe
         isProcessing = true
 
         if (showOriginal) {
-            saveFileToMediaStore(context, original, "SpektraShot_orig_${System.currentTimeMillis()}.jpg") { success ->
+            val isDng = original.extension.equals("dng", ignoreCase = true)
+            val displayName = "SpektraShot_orig_${System.currentTimeMillis()}.${if (isDng) "dng" else "jpg"}"
+            saveFileToMediaStore(
+                context = context,
+                sourceFile = original,
+                displayName = displayName,
+                mimeType = if (isDng) "image/x-adobe-dng" else "image/jpeg"
+            ) { success ->
                 isProcessing = false
                 cameraManager.logState(
                     if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
@@ -652,31 +659,50 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         renderCoordinator.renderExport(
             sourceFile = original,
-            recipe = currentRecipe,
+            recipe = recipeForExport,
             outputFile = exportFile
         ) { success, usedEngine, elapsedMs, err, tier ->
-            // 這個回呼在 main thread（RenderCoordinator 用 mainHandler post）。
-            // 合成是解碼+重編碼，絕不能在這裡做；交給 saveFileToMediaStore
-            // 的 transform 在同一條背景任務內、複製之前完成。
             if (success && exportFile.exists() && exportFile.length() > 0) {
-                val frameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
-                val displayName = "SpektraShot_${currentRecipe.filmProfileId}_${System.currentTimeMillis()}.jpg"
-                saveFileToMediaStore(
-                    context = context,
-                    sourceFile = exportFile,
-                    displayName = displayName,
-                    transform = { composeFileInPlace(exportFile, currentRecipe, frameNo) }
-                ) { saved ->
-                    isProcessing = false
-                    lastRenderTier = tier
-                    lastRenderEngine = usedEngine
-                    lastRenderElapsedMs = elapsedMs
-                    lastRenderErrorMsg = err
-                    cameraManager.logState(
-                        if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
-                        message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): $displayName" else "相簿寫入失敗"
-                    )
-                    onDone(saved)
+                val displayName = "SpektraShot_${recipeForExport.filmProfileId}_${System.currentTimeMillis()}.jpg"
+                rollScope.launch {
+                    val frame = runCatching { filmRollRepository.getPhotoById(photo.id) }.getOrNull()
+                    val frameNo = frame?.frameNumber
+                        ?: currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber
+                        ?: 0
+                    // 同一份已完成邊框／日期合成的 JPEG 同時寫入 Roll 與 MediaStore。
+                    composeFileInPlace(exportFile, recipeForExport, frameNo)
+                    val frameSave = runCatching {
+                        filmRollUseCase.persistDevelopedFrame(photo.id, exportFile, recipeForExport)
+                    }.getOrElse { e ->
+                        DevelopedFrameSaveResult.Failed(
+                            "暗房成片保存失敗：${e.message ?: "資料庫錯誤"}",
+                            exportFile
+                        )
+                    }
+
+                    withContext(Dispatchers.Main) {
+                        when (frameSave) {
+                            is DevelopedFrameSaveResult.Failed -> errorMessage = frameSave.reason
+                            is DevelopedFrameSaveResult.Saved -> frame?.rollId?.let(::openRoll)
+                            DevelopedFrameSaveResult.NotInRoll -> Unit
+                        }
+                        saveFileToMediaStore(
+                            context = context,
+                            sourceFile = exportFile,
+                            displayName = displayName
+                        ) { saved ->
+                            isProcessing = false
+                            lastRenderTier = tier
+                            lastRenderEngine = usedEngine
+                            lastRenderElapsedMs = elapsedMs
+                            lastRenderErrorMsg = err
+                            cameraManager.logState(
+                                if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
+                                message = if (saved) "成片已儲存至相簿 ($usedEngine, ${elapsedMs}ms): $displayName" else "相簿寫入失敗"
+                            )
+                            onDone(saved)
+                        }
+                    }
                 }
             } else {
                 isProcessing = false
@@ -700,6 +726,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         context: Context,
         sourceFile: File,
         displayName: String,
+        mimeType: String = "image/jpeg",
         transform: (() -> Unit)? = null,
         onDone: (Boolean) -> Unit
     ) {
@@ -712,7 +739,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             val success = try {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.MIME_TYPE, mimeType)
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SpektraShot")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(MediaStore.Images.Media.IS_PENDING, 1)

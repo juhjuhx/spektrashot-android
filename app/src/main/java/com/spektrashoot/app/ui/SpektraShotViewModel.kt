@@ -38,6 +38,7 @@ import com.spektrashoot.app.library.FilmRollDatabase
 import com.spektrashoot.app.library.FilmRollEntity
 import com.spektrashoot.app.library.FilmRollRepository
 import com.spektrashoot.app.library.FilmRollStatus
+import com.spektrashoot.app.library.CaptureWithoutDevelopmentResult
 import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.perf.PerfLog
@@ -418,36 +419,37 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         cameraManager: CameraManager
     ) {
         val recipe = currentRecipe
-        val photoId = "capture_${System.currentTimeMillis()}"
+        val captureTimestampMs = System.currentTimeMillis()
 
         rollScope.launch {
-            val frame = try {
+            val result = try {
                 filmRollUseCase.captureWithoutDevelopment(
                     originalFile = rawFile,
                     recipe = recipe,
                     cameraId = cameraManager.activeLens?.cameraId,
-                    lensId = cameraManager.activeLens?.cameraId
+                    lensId = cameraManager.activeLens?.cameraId,
+                    captureTimestampMs = captureTimestampMs
                 )
             } catch (e: Throwable) {
                 Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)
-                null
+                CaptureWithoutDevelopmentResult.Failed(
+                    "底片卷寫入失敗；拍攝原圖仍保留，請重試。",
+                    rawFile
+                )
             }
 
             withContext(Dispatchers.Main) {
                 isProcessing = false
-                if (frame != null) {
-                    // 更新 UI 顯示的卷資訊
-                    val roll = currentRoll
-                    if (roll != null) {
-                        rollExposedFrames = roll.exposedCount
-                        rollRemainingFrames = roll.remainingCount
+                when (result) {
+                    is CaptureWithoutDevelopmentResult.Committed -> {
+                        cameraManager.logState(
+                            com.spektrashoot.app.camera.CameraState.CAPTURE_SUCCEEDED,
+                            message = "Film Roll 第 ${result.frameNumber} 格已寫入（未顯影）"
+                        )
                     }
-                    cameraManager.logState(
-                        com.spektrashoot.app.camera.CameraState.CAPTURE_SUCCEEDED,
-                        message = "Film Roll 第 $frame 格已寫入（未顯影，剩餘 ${rollRemainingFrames}）"
-                    )
-                } else {
-                    errorMessage = "底片卷已滿或寫入失敗（原始照片仍已保存）"
+                    is CaptureWithoutDevelopmentResult.Failed -> {
+                        errorMessage = result.reason
+                    }
                 }
                 refreshRolls()
             }

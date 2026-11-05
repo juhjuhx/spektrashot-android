@@ -156,7 +156,7 @@ class FilmRollUseCase(
                 processedAssetUri = processed?.absolutePath,
                 recipeSnapshot = recipe,
                 captureTimestamp = photo.timestampMs,
-                renderStatus = if (photo.processedFile != null && processed != null) "rendered" else "raw_only",
+                renderStatus = if (photo.processedFile != null && processed != null && !sameAsset) "rendered" else "raw_only",
                 mimeType = if (original.extension.equals("dng", ignoreCase = true)) "image/dng" else "image/jpeg",
                 fileSize = processed?.length() ?: original.length(),
                 cameraId = roll.cameraId,

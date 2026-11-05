@@ -40,6 +40,7 @@ import com.spektrashoot.app.library.FilmRollRepository
 import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.CaptureWithoutDevelopmentResult
 import com.spektrashoot.app.library.DevelopedFrameSaveResult
+import com.spektrashoot.app.library.FilmRollPresetCatalogue
 import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.perf.PerfLog
@@ -847,15 +848,31 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun createRoll(name: String, filmStockId: String, onDone: (String?) -> Unit) {
+    fun createRoll(
+        name: String,
+        filmStockId: String,
+        presetId: String? = null,
+        onDone: (String?) -> Unit
+    ) {
         val stock = FilmStockCatalogue.byId(filmStockId)
-        val format = filmRollUseCase.formatLabelFor(currentRecipe.filmFormatMm)
+        val preset = presetId?.let { FilmRollPresetCatalogue.byId(it) }
+        val fallbackFormat = filmRollUseCase.formatLabelFor(currentRecipe.filmFormatMm)
+        val selectedFormat = preset?.filmFormat ?: fallbackFormat
+        val selectedRecipe = if (preset != null) {
+            currentRecipe.copy(filmFormat = preset.filmFormat, filmFormatMm = preset.filmFormatMm)
+                .also { currentRecipe = it }
+        } else {
+            currentRecipe
+        }
+        val capacity = preset?.defaultCapacity ?: FilmRollPresetCatalogue.defaultFor(selectedFormat).defaultCapacity
         filmRollUseCase.createRoll(
             name = name.ifBlank { "新底片卷" },
             filmStock = filmStockId,
             iso = stock?.boxIso ?: 400,
-            filmFormat = format,
-            recipeId = currentRecipe.recipeId
+            filmFormat = selectedFormat,
+            recipeId = selectedRecipe.recipeId,
+            capacity = capacity,
+            presetId = preset?.id
         ) { rollId ->
             if (rollId != null) {
                 refreshRolls()

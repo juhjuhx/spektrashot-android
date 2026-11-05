@@ -8,7 +8,10 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.Log
+import com.spektrashoot.app.model.CaptureAspectRatio
 import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.PaperAspectRatio
+import com.spektrashoot.app.model.PaperFitMode
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -86,20 +89,33 @@ object OutputComposition {
         captureTimeMs: Long = System.currentTimeMillis(),
         frameNumber: Int = 0
     ): Bitmap {
-        val preset = presetForRecipe(recipe)
+        val paperAspect = PaperAspectRatio.fromId(recipe.paperAspectRatioId)
+        val targetAspect = paperAspect.aspectRatioForSource(
+            sourceWidth = source.width,
+            sourceHeight = source.height,
+            captureAspectRatioId = recipe.captureAspectRatioId,
+            filmFormat = recipe.filmFormat
+        )
+        val fitMode = PaperFitMode.fromId(recipe.paperFitModeId)
+        val currentAspect = source.width.toFloat() / source.height.toFloat()
+        val wantsPaperLayout = targetAspect != null &&
+            kotlin.math.abs(currentAspect - targetAspect) >= 0.001f
         val border = BorderStyle.fromId(recipe.borderStyle)
         val wantsBorder = border != BorderStyle.NONE
         val wantsDate = recipe.dateImprint
         val wantsEdge = recipe.filmEdge
         val wantsFrameNo = recipe.frameNumberOverlay && frameNumber > 0
-        val wantsCrop = preset != FilmFormatPreset.STOCK
 
-        if (!wantsBorder && !wantsDate && !wantsEdge && !wantsFrameNo && !wantsCrop) {
+        if (!wantsBorder && !wantsDate && !wantsEdge && !wantsFrameNo && !wantsPaperLayout) {
             return source // 零成本路徑：配方沒有任何輸出修飾
         }
 
-        // 1) 構圖裁切（非破壞：從 source 讀，寫到新 Bitmap）
-        val cropped = if (wantsCrop) cropToAspect(source, preset) else source
+        // 紙張 Fill 中心裁切；Fit 保留完整畫面並在紙張比例內留白。
+        val cropped = when {
+            !wantsPaperLayout -> source
+            fitMode == PaperFitMode.FILL -> cropToAspect(source, targetAspect!!)
+            else -> fitToAspect(source, targetAspect!!)
+        }
 
         // 2) 邊框寬度：配方指定 > 0 就用指定值，否則依短邊比例給一個好看的值
         val shortSide = min(cropped.width, cropped.height)
@@ -154,41 +170,71 @@ object OutputComposition {
         Log.d(
             TAG,
             "compose ${source.width}x${source.height} -> ${outW}x$outH " +
-                "(preset=${preset.id} border=${border.id} edge=$wantsEdge date=$wantsDate)"
+                "(paper=${paperAspect.id} fit=${fitMode.id} border=${border.id} edge=$wantsEdge date=$wantsDate)"
         )
         return out
     }
 
-    /** 依配方推斷構圖比例；配方未指定時看 filmFormatMm。 */
+    /** 舊配方的實體底片比例對照；新配方使用獨立的 PaperAspectRatio。 */
     fun presetForRecipe(recipe: FilmRecipe): FilmFormatPreset {
-        // Frame 比例直接由感光介質尺寸決定，這比使用者手動選更不容易錯。
-        return when (val mm = recipe.filmFormatMm) {
-            in 0.1f..20f -> FilmFormatPreset.HALF_FRAME
-            in 20.1f..40f -> FilmFormatPreset.FRAME_35MM
-            in 40.1f..60f -> FilmFormatPreset.MEDIUM_66
-            in 60.1f..65f -> FilmFormatPreset.MEDIUM_645
-            else -> FilmFormatPreset.MEDIUM_67
+        val key = recipe.filmFormat.lowercase(Locale.US).filter { it.isLetterOrDigit() }
+        return when (key) {
+            "half", "halfframe" -> FilmFormatPreset.HALF_FRAME
+            "35mm", "135" -> FilmFormatPreset.FRAME_35MM
+            "645", "6x45" -> FilmFormatPreset.MEDIUM_645
+            "6x6" -> FilmFormatPreset.MEDIUM_66
+            "6x7" -> FilmFormatPreset.MEDIUM_67
+            else -> FilmFormatPreset.STOCK
         }
     }
 
-    /** 中心裁切到指定比例（保持最大可用面積，不變形）。 */
-    fun cropToAspect(source: Bitmap, preset: FilmFormatPreset): Bitmap {
-        if (preset == FilmFormatPreset.STOCK) return source
-        val target = preset.aspectW / preset.aspectH
-        val cur = source.width.toFloat() / source.height.toFloat()
-        if (kotlin.math.abs(cur - target) < 0.01f) return source
+    /** 中心裁切到指定構圖比例（保持最大可用面積，不變形）。 */
+    fun cropToAspect(source: Bitmap, preset: FilmFormatPreset): Bitmap =
+        if (preset == FilmFormatPreset.STOCK) source
+        else cropToAspect(source, preset.aspectW / preset.aspectH)
 
-        return if (cur > target) {
-            // 太寬 -> 裁左右
-            val w = (source.height * target).roundToInt().coerceIn(1, source.width)
-            val x = (source.width - w) / 2
-            Bitmap.createBitmap(source, x, 0, w, source.height)
+    fun cropToAspect(source: Bitmap, targetAspect: Float): Bitmap {
+        require(targetAspect.isFinite() && targetAspect > 0f)
+        val current = source.width.toFloat() / source.height.toFloat()
+        if (kotlin.math.abs(current - targetAspect) < 0.001f) return source
+
+        return if (current > targetAspect) {
+            val width = (source.height * targetAspect).roundToInt().coerceIn(1, source.width)
+            val left = (source.width - width) / 2
+            Bitmap.createBitmap(source, left, 0, width, source.height)
         } else {
-            // 太高 -> 裁上下
-            val h = (source.width / target).roundToInt().coerceIn(1, source.height)
-            val y = (source.height - h) / 2
-            Bitmap.createBitmap(source, 0, y, source.width, h)
+            val height = (source.width / targetAspect).roundToInt().coerceIn(1, source.height)
+            val top = (source.height - height) / 2
+            Bitmap.createBitmap(source, 0, top, source.width, height)
         }
+    }
+
+    /** 完整保留來源像素，置中放入目標紙張比例的白色畫布。 */
+    fun fitToAspect(source: Bitmap, targetAspect: Float): Bitmap {
+        require(targetAspect.isFinite() && targetAspect > 0f)
+        val current = source.width.toFloat() / source.height.toFloat()
+        if (kotlin.math.abs(current - targetAspect) < 0.001f) return source
+
+        val outputWidth: Int
+        val outputHeight: Int
+        if (current > targetAspect) {
+            outputWidth = source.width
+            outputHeight = (source.width / targetAspect).roundToInt().coerceAtLeast(source.height)
+        } else {
+            outputWidth = (source.height * targetAspect).roundToInt().coerceAtLeast(source.width)
+            outputHeight = source.height
+        }
+        val output = Bitmap.createBitmap(outputWidth, outputHeight, Bitmap.Config.ARGB_8888)
+        Canvas(output).apply {
+            drawColor(Color.WHITE)
+            drawBitmap(
+                source,
+                (outputWidth - source.width) / 2f,
+                (outputHeight - source.height) / 2f,
+                Paint(Paint.FILTER_BITMAP_FLAG)
+            )
+        }
+        return output
     }
 
     private fun drawFilmEdge(

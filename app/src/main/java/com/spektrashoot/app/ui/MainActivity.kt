@@ -117,6 +117,7 @@ import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
 import com.spektrashoot.app.diagnostics.DeviceDiagnostics
+import com.spektrashoot.app.model.CaptureAspectRatio
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
 import com.spektrashoot.app.model.FilmStock
@@ -526,6 +527,12 @@ fun CameraScreen(
 ) {
     val context = LocalContext.current
     val skin: CameraSkin = LocalCameraSkin.current
+    val captureAspectRatio = CaptureAspectRatio.fromId(viewModel.currentRecipe.captureAspectRatioId)
+    val isPortraitView = context.resources.configuration.orientation !=
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    LaunchedEffect(captureAspectRatio.id) {
+        cameraManager.setCaptureAspectRatio(captureAspectRatio.id)
+    }
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var lastFocusPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
     var focusResult by remember { mutableStateOf<CameraFocusResult?>(null) }
@@ -726,7 +733,7 @@ fun CameraScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(3f / 4f)
+                    .aspectRatio(captureAspectRatio.previewAspectRatio(isPortraitView))
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black)
                     .border(1.dp, skin.surfaceHighlightColor, RoundedCornerShape(12.dp))
@@ -791,7 +798,7 @@ fun CameraScreen(
                 // 取景器四角指引線
                 Box(modifier = Modifier.fillMaxSize().padding(12.dp)) {
                     Text(
-                        text = "4:3",
+                        text = captureAspectRatio.label,
                         color = skin.secondaryTextColor,
                         style = MaterialTheme.typography.labelSmall,
                         modifier = Modifier
@@ -934,6 +941,40 @@ fun CameraScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 2.dp)
                 )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "拍攝畫幅",
+                    color = skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                CaptureAspectRatio.values().forEach { ratio ->
+                    val selected = ratio == captureAspectRatio
+                    Surface(
+                        onClick = {
+                            viewModel.updateRecipe(
+                                viewModel.currentRecipe.copy(captureAspectRatioId = ratio.id)
+                            )
+                            cameraManager.setCaptureAspectRatio(ratio.id)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (selected) skin.accentColor else skin.surfaceColor
+                    ) {
+                        Text(
+                            ratio.label,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                            color = skin.onSurfaceColor,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
             }
 
             // M3：多鏡頭變焦檔位。資料來自 CameraCatalog.uiZoomStops()——

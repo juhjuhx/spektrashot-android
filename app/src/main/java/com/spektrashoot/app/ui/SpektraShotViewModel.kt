@@ -23,6 +23,7 @@ import androidx.lifecycle.AndroidViewModel
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.model.CaptureAspectRatio
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
 import com.spektrashoot.app.model.FilmRecipe
@@ -97,7 +98,25 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     // 底片風格與配方狀態
     var currentStock: FilmStock by mutableStateOf(loadLastStock())
-    var currentRecipe: FilmRecipe by mutableStateOf(FilmRecipe.defaultFor(currentStock))
+    var currentRecipe: FilmRecipe by mutableStateOf(
+        FilmRecipe.defaultFor(currentStock).copy(
+            captureAspectRatioId = loadLastCaptureAspectRatioId()
+        )
+    )
+
+    private fun loadLastCaptureAspectRatioId(): String {
+        val prefs = getApplication<Application>()
+            .getSharedPreferences("spektrashot_capture", Context.MODE_PRIVATE)
+        return CaptureAspectRatio.fromId(prefs.getString("capture_aspect_ratio", "4:3")).id
+    }
+
+    private fun saveLastCaptureAspectRatioId(id: String) {
+        getApplication<Application>()
+            .getSharedPreferences("spektrashot_capture", Context.MODE_PRIVATE)
+            .edit()
+            .putString("capture_aspect_ratio", CaptureAspectRatio.fromId(id).id)
+            .apply()
+    }
     var activeEngine: EngineType by mutableStateOf(
         if (SpectralEngine.isVulkanAvailable) EngineType.SPECTRAL else EngineType.FAST
     )
@@ -213,6 +232,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     fun loadRecipe(recipe: FilmRecipe) {
         currentRecipe = recipe
+        saveLastCaptureAspectRatioId(recipe.captureAspectRatioId)
         FilmStockCatalogue.byId(recipe.filmProfileId)?.let { stock ->
             currentStock = stock
             saveLastStock(stock.id)
@@ -329,9 +349,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     /** 更新配方並觸發重新渲染（80ms debounce，拖動 slider 時只渲染最後值）。 */
     fun updateRecipe(recipe: FilmRecipe) {
+        val previous = currentRecipe
         currentRecipe = recipe
-        if (resultPhoto != null) {
+        if (previous.captureAspectRatioId != recipe.captureAspectRatioId) {
+            saveLastCaptureAspectRatioId(recipe.captureAspectRatioId)
+        }
+        val photo = resultPhoto ?: return
+        if (previous.imagingFingerprint() != recipe.imagingFingerprint()) {
             scheduleReprocess()
+        } else {
+            // Crop / paper fit / edge overlays are post-render settings.
+            resultPhoto = photo.copy(recipe = recipe)
         }
     }
 

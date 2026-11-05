@@ -6,6 +6,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -77,6 +78,8 @@ import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmCategory
 import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.PaperAspectRatio
+import com.spektrashoot.app.model.PaperFitMode
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PaperCatalogue
 import com.spektrashoot.app.model.RecipeRepository
@@ -441,6 +444,52 @@ private fun PrintTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
         }
     }
 
+    Text(
+        "成片畫幅",
+        style = MaterialTheme.typography.labelSmall,
+        color = skin.secondaryTextColor,
+        modifier = Modifier.padding(top = 4.dp)
+    )
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        items(PaperAspectRatio.userChoices) { aspect ->
+            val selected = recipe.paperAspectRatioId == aspect.id
+            Surface(
+                onClick = { viewModel.updateRecipe(recipe.copy(paperAspectRatioId = aspect.id)) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) skin.primaryColor else skin.surfaceHighlightColor
+            ) {
+                Text(
+                    aspect.label,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    color = skin.onSurfaceColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("紙張適配", color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
+        PaperFitMode.values().forEach { mode ->
+            val selected = recipe.paperFitModeId == mode.id
+            Surface(
+                onClick = { viewModel.updateRecipe(recipe.copy(paperFitModeId = mode.id)) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (selected) skin.primaryColor else skin.surfaceHighlightColor
+            ) {
+                Text(
+                    mode.label,
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                    color = skin.onSurfaceColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+    }
+
     if (recipe.paperProfileId == "scan_direct") {
         Text(
             "Direct Scan：此相紙跳過放大機，直接掃描底片",
@@ -591,7 +640,7 @@ private fun PreviewPane(
     skin: CameraSkin,
     modifier: Modifier = Modifier
 ) {
-    Box(
+    BoxWithConstraints(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
@@ -606,12 +655,37 @@ private fun PreviewPane(
                     )
                 }
                 preview != null -> {
-                    Image(
-                        bitmap = preview.asImageBitmap(),
-                        contentDescription = "暗房預覽",
-                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(8.dp)),
-                        contentScale = ContentScale.Fit
-                    )
+                    val recipe = viewModel.currentRecipe
+                    val targetAspect = PaperAspectRatio.fromId(recipe.paperAspectRatioId)
+                        .aspectRatioForSource(
+                            sourceWidth = preview.width,
+                            sourceHeight = preview.height,
+                            captureAspectRatioId = recipe.captureAspectRatioId,
+                            filmFormat = recipe.filmFormat
+                        ) ?: (preview.width.toFloat() / preview.height.toFloat())
+                    val availableAspect = maxWidth.value / maxHeight.value.coerceAtLeast(1f)
+                    val frameModifier = if (targetAspect >= availableAspect) {
+                        Modifier.fillMaxWidth().aspectRatio(targetAspect)
+                    } else {
+                        Modifier.fillMaxHeight().aspectRatio(targetAspect)
+                    }
+                    val fitMode = PaperFitMode.fromId(recipe.paperFitModeId)
+                    Box(
+                        modifier = frameModifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (fitMode == PaperFitMode.FIT) Color.White else Color.Black)
+                    ) {
+                        Image(
+                            bitmap = preview.asImageBitmap(),
+                            contentDescription = "暗房預覽",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = if (fitMode == PaperFitMode.FIT) {
+                                ContentScale.Fit
+                            } else {
+                                ContentScale.Crop
+                            }
+                        )
+                    }
                 }
                 photo.processedFile != null && photo.processedFile.exists() -> {
                     AsyncImage(

@@ -2,10 +2,13 @@ package com.spektrashoot.app.camera
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Rational
+import android.view.Surface
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
@@ -15,11 +18,14 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
+import androidx.camera.core.ViewPort
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.library.CaptureAssetPolicy
+import com.spektrashoot.app.model.CaptureAspectRatio
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
@@ -68,7 +74,7 @@ class CameraManager(private val context: Context) {
     val previewView: PreviewView by lazy {
         PreviewView(context).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-            scaleType = PreviewView.ScaleType.FIT_CENTER
+            scaleType = PreviewView.ScaleType.FILL_CENTER
         }
     }
 
@@ -106,6 +112,23 @@ class CameraManager(private val context: Context) {
     private var rawProbedFacing: Int? = null
 
     private var lastLifecycleOwner: LifecycleOwner? = null
+
+    @Volatile
+    var captureAspectRatio: CaptureAspectRatio = CaptureAspectRatio.FOUR_THREE
+        private set
+
+    /** Updates the live CameraX viewport so preview and saved capture share one crop. */
+    fun setCaptureAspectRatio(id: String) {
+        val selected = CaptureAspectRatio.fromId(id)
+        if (selected == captureAspectRatio) return
+        captureAspectRatio = selected
+        val owner = lastLifecycleOwner
+        if (owner != null && cameraProvider != null) {
+            bindPreviewAndCapture(owner)
+        } else {
+            logState(currentState, message = "待套用拍攝畫幅：${selected.id}")
+        }
+    }
 
     /**
      * 掃描所有鏡頭能力。必須在背景執行緒呼叫（同步阻塞讀 characteristics）。
@@ -332,23 +355,45 @@ class CameraManager(private val context: Context) {
 
             val (cameraSelector, lens) = buildCameraSelector()
 
-            preview = Preview.Builder().build().also {
+            val previewUseCase = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
+            preview = previewUseCase
 
             val decision = qualityPolicy.decide(lens, qualityMode)
             qualityDecision = decision
 
-            imageCapture = ImageCapture.Builder()
+            val captureUseCase = ImageCapture.Builder()
                 .setCaptureMode(decision.captureMode)
                 .setFlashMode(currentFlashMode)
+                .build()
+            imageCapture = captureUseCase
+
+            val isPortrait = when (context.resources.configuration.orientation) {
+                Configuration.ORIENTATION_PORTRAIT -> true
+                Configuration.ORIENTATION_LANDSCAPE -> false
+                else -> previewView.height >= previewView.width
+            }
+            val viewPortWidth = if (isPortrait) captureAspectRatio.height else captureAspectRatio.width
+            val viewPortHeight = if (isPortrait) captureAspectRatio.width else captureAspectRatio.height
+            val rotation = previewView.display?.rotation ?: Surface.ROTATION_0
+            val viewPort = ViewPort.Builder(
+                Rational(viewPortWidth, viewPortHeight),
+                rotation
+            )
+                .setScaleType(ViewPort.FILL_CENTER)
+                .setLayoutDirection(previewView.layoutDirection)
+                .build()
+            val useCaseGroup = UseCaseGroup.Builder()
+                .addUseCase(previewUseCase)
+                .addUseCase(captureUseCase)
+                .setViewPort(viewPort)
                 .build()
 
             camera = provider.bindToLifecycle(
                 lifecycleOwner,
                 cameraSelector,
-                preview,
-                imageCapture
+                useCaseGroup
             )
 
             activeLens = lens
@@ -362,7 +407,7 @@ class CameraManager(private val context: Context) {
                 CameraState.SESSION_CONFIGURED,
                 cameraId = lens?.cameraId,
                 message = "預覽與捕獲會話已綁定（鏡頭=${lens?.displayName ?: lens?.cameraId ?: "default"} " +
-                    "格式=${decision.outputFormatLabel}）"
+                    "格式=${decision.outputFormatLabel} 畫幅=${captureAspectRatio.id}）"
             )
 
             // 監聽預覽畫面實時狀態

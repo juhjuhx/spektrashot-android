@@ -10,9 +10,9 @@ enum class EngineType(val label: String) {
 /**
  * 底片與暗房配方。
  *
- * 所有欄位都會寫入 Native `spk_set_params()` JSON（見 [toSpektraLabParamsJson]），
- * 也會被 [toJsonString] 保存成本地 Recipe。新增欄位時請提升 [SCHEMA_VERSION]
- * 並在 [fromJsonString] 補上向後相容的預設值。
+ * Film／Print 渲染參數會寫入 Native `spk_set_params()`；輸出構圖欄位只保存在
+ * [toJsonString] Recipe。新增欄位時請提升 [SCHEMA_VERSION] 並在 [fromJsonString]
+ * 補上向後相容的預設值。
  */
 data class FilmRecipe(
     val recipeId: String = "recipe_${System.currentTimeMillis()}",
@@ -53,7 +53,11 @@ data class FilmRecipe(
     val frameNumberOverlay: Boolean = false,
     // R8.4: Exposure metadata captured at shutter time (Film Roll mode records these per frame).
     val iso: Int = 400,
-    val shutterSpeed: String = "1/125"
+    val shutterSpeed: String = "1/125",
+    // R9.1 geometry is downstream of the spectral engine.
+    val captureAspectRatioId: String = CaptureAspectRatio.FOUR_THREE.id,
+    val paperAspectRatioId: String = PaperAspectRatio.CAPTURE.id,
+    val paperFitModeId: String = PaperFitMode.FILL.id
 ) {
 
     /**
@@ -162,6 +166,9 @@ data class FilmRecipe(
         // R8.4 exposure metadata
         obj.put("iso", iso)
         obj.put("shutterSpeed", shutterSpeed)
+        obj.put("captureAspectRatioId", captureAspectRatioId)
+        obj.put("paperAspectRatioId", paperAspectRatioId)
+        obj.put("paperFitModeId", paperFitModeId)
         return obj.toString()
     }
 
@@ -220,7 +227,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 4
+        const val SCHEMA_VERSION = 5
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)
@@ -266,7 +273,17 @@ data class FilmRecipe(
                 frameNumberOverlay = obj.optBoolean("frameNumberOverlay", false),
                 // R8.4 exposure metadata (backward-compatible defaults)
                 iso = obj.optInt("iso", 400),
-                shutterSpeed = obj.optString("shutterSpeed", "1/125")
+                shutterSpeed = obj.optString("shutterSpeed", "1/125"),
+                // Old recipes preserve their physical-film crop until the user changes it.
+                captureAspectRatioId = CaptureAspectRatio.fromId(
+                    obj.optString("captureAspectRatioId", CaptureAspectRatio.FOUR_THREE.id)
+                ).id,
+                paperAspectRatioId = PaperAspectRatio.fromId(
+                    obj.optString("paperAspectRatioId", PaperAspectRatio.LEGACY_FILM.id)
+                ).id,
+                paperFitModeId = PaperFitMode.fromId(
+                    obj.optString("paperFitModeId", PaperFitMode.FILL.id)
+                ).id
             )
         }
 

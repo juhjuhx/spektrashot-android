@@ -246,7 +246,8 @@ fun RollDetailScreen(
     rollId: String,
     onBack: () -> Unit,
     onOpenFrame: (PhotoEntity) -> Unit,
-    onContactSheet: () -> Unit
+    onContactSheet: () -> Unit,
+    onContinueShooting: () -> Unit
 ) {
     var renaming by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
@@ -326,6 +327,17 @@ fun RollDetailScreen(
                         style = MaterialTheme.typography.labelMedium,
                         fontFamily = FontFamily.Monospace
                     )
+                }
+            }
+
+            if (roll != null && FilmRollStatus.canExpose(roll.status)) {
+                Button(
+                    onClick = onContinueShooting,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(if (roll.exposedCount > 0) "繼續拍攝" else "開始拍攝這卷")
                 }
             }
 

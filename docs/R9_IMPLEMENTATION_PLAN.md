@@ -215,7 +215,7 @@ Files: ui/MainActivity.kt, ui/FilmRollScreen.kt, ui/SpektraShotViewModel.kt, ui/
 - [x] Load the frame's Recipe Snapshot and open the existing Darkroom; Film Roll capture still skips spectral development.
 - [x] Save durable developed output and recipe to the same Photo/Frame; the source original URI and bytes remain unchanged.
 - [x] Reopen the same Photo ID through Room and restore its saved recipe snapshot.
-- [ ] Contact Sheet decodes actual source/developed photos, never placeholder frames.
+- [x] Contact Sheet resolves each PhotoEntity by frame number and decodes processedAssetUri then durable originalAssetUri; focused JVM regression tests pass.
 
 #### F/Z/E/A — Camera controls and capture geometry
 
@@ -229,13 +229,14 @@ Files: camera/CameraManager.kt, camera capability policy/catalog, ui/MainActivit
 
 #### J — Diagnostics and R9.1 release
 
-- [x] Add bounded local operation ring (256 events) to Diagnostics JSON: camera discovery/bind, focus, zoom, EV, shutter/capture, durable asset, roll/frame and render/export results. Events contain fixed enum codes and timestamps only. [ ] Add APP_BUILD_SHA to the report.
+- [x] Add bounded local operation ring (256 events) to Diagnostics JSON: camera discovery/bind, focus, zoom, EV, shutter/capture, durable asset, roll/frame and render/export results. Events contain fixed enum codes and timestamps only.
+- [x] Add sanitized APP_BUILD_SHA to the report; unknown for local/malformed builds.
 - [x] Reuse existing Diagnostics JSON copy/export actions; recentOperations is included in the exported report.
 - [ ] Prepare adb acceptance steps and instrumented capture→durable save→roll→reopen flow. Existing R9-12 scaffold compiles but was not executed; preserve DEVICE_PENDING until hardware/emulator evidence.
 - [ ] PR CI must pass :app:testDebugUnitTest, lint, Native CMake and assembleDebug. Record APK SHA/size/artifact from that exact branch SHA.
 - [ ] Device reports for vivo X200 Pro and MOONDROP MIAD01 are separate; unattached devices stay DEVICE_PENDING.
 
-R9.1 acceptance remains open: create 135/36 roll → shoot 3 originals → restart → recover all originals → continue shooting → close roll → batch develop → real Contact Sheet → open frame in Darkroom → edit/preview/export → reopen and continue. MediaStore backup, aspect code and operation diagnostics now pass CI at the checkpoint SHA. Contact Sheet content and device/emulator acceptance remain DEVICE_PENDING.
+R9.1 acceptance remains open: create 135/36 roll → shoot 3 originals → restart → recover all originals → continue shooting → close roll → batch develop → real Contact Sheet → open frame in Darkroom → edit/preview/export → reopen and continue. Contact Sheet now resolves real frame assets and its mapping tests pass. Device/emulator execution remains DEVICE_PENDING.
 
 
 
@@ -246,12 +247,12 @@ R9.1 acceptance remains open: create 135/36 roll → shoot 3 originals → resta
 | Film Roll capture, durable originals, frame-to-darkroom | Implemented in the existing app | PR #12 CI builds; original write precedes Room commit | Run capture/restart/develop flow on emulator and vivo X200 Pro / MIAD01 |
 | Roll original MediaStore backup | Implemented | Completed-stream publish path; JPEG/DNG MIME preserved; CI 41979068583 | Verify with device gallery/file manager |
 | Capture and paper aspect | Implemented in code | CameraX UseCaseGroup + ViewPort, recipe-persisted paper aspect/Fit-Fill, JVM tests and CI 41979068583 | Verify preview crop, saved JPEG and edge/date geometry on devices |
-| Operation diagnostics | Implemented in code | Bounded local event ring, fixed event/result codes, JSON export, CI 41979068583 | Add APP_BUILD_SHA, then device reports |
-| R9.2 Post-Print tone | Not started | Spektrafilm sources audited; no GPL code copied | Build SpektraShot-owned recipe and pipeline |
+| Operation diagnostics | Implemented in code | Bounded local event ring, fixed event/result codes, APP_BUILD_SHA, JSON export, CI 41981138513 | Device reports |
+| R9.2 Post-Print tone | Not started | Spektrafilm sources audited; no GPL code copied | Build SpektraShot-owned recipe and cached-preview pipeline |
 | R9.3 advanced capture | Not started | Public APIs remain capability-gated | Continue after R9.1/R9.2 with device evidence |
 
 Dependency order:
-1. Add APP_BUILD_SHA to Diagnostics and verify Contact Sheet uses real roll photos.
+1. [x] Add APP_BUILD_SHA and test real Contact Sheet frame-to-asset selection.
 2. Complete actual Camera2 CaptureResult/EXIF exposure metadata and device acceptance.
 3. Add persisted Post-Print tone recipe, global controls, curves and full-size export.
 4. Measure preview/export latency and memory before changing scheduling or adding dependencies.
@@ -281,3 +282,12 @@ R9.3 completion requires CI APK hash/size and separate device capability reports
 
 - The main baseline contains existing R9-10/11/12/20/30 work; those are preserved as completed and are not rebuilt.
 - No local checkout is present in this environment, so the feature branch is being updated through the authenticated GitHub connector. Local dirty-worktree state and local Gradle/APK verification are therefore unavailable; preserve this limitation until a local checkout is restored.
+
+
+## Checkpoint — 2026-11-05 (Build SHA + Contact Sheet source validation)
+
+- Code head: `14547e16b3497aaa6fd9ef18da557fd49d8eae17`; CI [#41981138513](https://github.com/juhjuhx/spektrashot-android/actions/runs/41981138513) SUCCESS.
+- Diagnostics BuildConfig embeds a validated hexadecimal `GITHUB_SHA`; local/malformed builds report `unknown`.
+- Contact Sheet maps actual PhotoEntity frames to numbered slots, prefers a valid developed asset and falls back to the durable original; gaps remain empty. JVM tests passed.
+- Generic intermediate APK SHA-256: `2c07cccc0c634ebfe7a66d57f2356b7aa0574c3c99834767992fb0db382ffcfd`; artifact ID `13394367511`, ZIP 31,043,116 bytes. It remains R8.0.0 / not R9.1 Alpha; device execution is pending.
+- Next: persist Post-Print tone controls, apply them from the cached untoned preview without invalidating the Native film/print fingerprints, then add full-size export support.

@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
@@ -120,6 +121,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     private var basePreviewBitmap: Bitmap? = null
     @Volatile private var toneGeneration: Int = 0
     var isProcessing: Boolean by mutableStateOf(false)
+    private val captureIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
     var errorMessage: String? by mutableStateOf(null)
     var vulkanWarningDialog: String? by mutableStateOf(null)
     var showOriginal: Boolean by mutableStateOf(false)
@@ -477,7 +479,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         isProcessing = true
         PerfLog.mark("process_capture_start", rawFile.name)
-        val photoId = "capture_${System.currentTimeMillis()}"
+        val photoId = CaptureQueuePolicy.photoId("capture", System.currentTimeMillis(), captureIdSequence.incrementAndGet())
         val sourceKey = PhotoResult.sourceKeyFor(photoId, rawFile)
 
         val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
@@ -486,7 +488,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         renderCoordinator.renderPreviewFromFile(rawFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
             isProcessing = false
-            if (previewBmp != null) setNativePreview(previewBmp)
+            if (previewBmp != null) {
+                setNativePreview(previewBmp)
+                cameraManager.notifyCaptureCommitted()
+            } else {
+                cameraManager.notifyCaptureFailed()
+            }
             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
             lastRenderTier = tier
@@ -566,7 +573,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         cameraManager: CameraManager
     ) {
         val recipe = currentRecipe
-        val photoId = "capture_${System.currentTimeMillis()}"
+        val photoId = CaptureQueuePolicy.photoId("capture", System.currentTimeMillis(), captureIdSequence.incrementAndGet())
 
         rollScope.launch {
             val outcome = try {
@@ -585,6 +592,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             withContext(Dispatchers.Main) {
                 isProcessing = false
                 if (outcome.isSuccess) {
+                    cameraManager.notifyCaptureCommitted()
                     OperationTrace.mark("roll", "frame_commit", "success", "frame=${outcome.frameNumber}")
                     // 更新 UI 顯示的卷資訊
                     val roll = currentRoll
@@ -597,6 +605,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         message = "Film Roll 第 ${outcome.frameNumber} 格已寫入（未顯影，剩餘 ${rollRemainingFrames}）"
                     )
                 } else {
+                    cameraManager.notifyCaptureFailed()
                     // R9.1 / P0-02：明確錯誤，不再謊報「原始照片仍已保存」。
                     // 持久化失敗時來源仍在 cache，可重試；Frame 尚未 Commit，容量未消耗。
                     OperationTrace.mark("roll", "frame_commit", "failure", outcome.failureReason ?: "UNKNOWN")

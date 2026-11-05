@@ -26,6 +26,7 @@ import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 enum class CameraState {
     INITIALIZING,
@@ -54,7 +55,6 @@ class CameraManager(private val context: Context) {
 
     companion object {
         private const val TAG = "SpektraCameraManager"
-        private const val SHUTTER_DEBOUNCE_MS = 600L
     }
 
     val previewView: PreviewView by lazy {
@@ -219,8 +219,32 @@ class CameraManager(private val context: Context) {
     val stateHistory = mutableListOf<CameraStateRecord>()
     var onStateChanged: ((CameraState) -> Unit)? = null
 
-    private var lastShutterMs: Long = 0L
     private var frameReceivedEmitted = false
+
+    // R9.2-C：以「待處理擷取數」做 backpressure，取代會默默丟掉連續點擊的 600ms debounce。
+    private val captureLock = Any()
+    @Volatile private var pendingCaptures: Int = 0
+    private val captureSequence = AtomicLong(0L)
+
+    /** 擷取回饋狀態（與 SPECTRAL / 檔案存檔狀態分離）；Compose 透過 callback 觀察。 */
+    @Volatile var captureFeedback: CaptureQueuePolicy.Feedback = CaptureQueuePolicy.Feedback.IDLE
+        private set
+    var onCaptureFeedbackChanged: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
+
+    private fun setCaptureFeedback(state: CaptureQueuePolicy.Feedback) {
+        captureFeedback = state
+        mainHandler.post { onCaptureFeedbackChanged?.invoke(state) }
+    }
+
+    private fun releaseCaptureSlot() {
+        synchronized(captureLock) {
+            if (pendingCaptures > 0) pendingCaptures--
+        }
+    }
+
+    /** ViewModel 在 Frame Commit / 預覽完成後呼叫，讓快門回到可再按狀態。 */
+    fun notifyCaptureCommitted() = setCaptureFeedback(CaptureQueuePolicy.Feedback.COMMITTED)
+    fun notifyCaptureFailed() = setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
 
     // ------------------------------------------------------------------
     // R9.1 / P1：對焦 / 連續變焦 / 曝光補償的「誠實狀態」
@@ -607,14 +631,22 @@ class CameraManager(private val context: Context) {
         onSuccess: (File) -> Unit,
         onError: (String) -> Unit
     ) {
-        val now = System.currentTimeMillis()
-        if (now - lastShutterMs < SHUTTER_DEBOUNCE_MS) {
+        // R9.2-C：明確的佇列 backpressure，不再以時間 debounce 默默丟事件。
+        val pendingBefore = synchronized(captureLock) { pendingCaptures }
+        val admission = CaptureQueuePolicy.admit(pendingBefore)
+        if (!admission.accepted) {
+            OperationTrace.mark("camera", "shutter_press", "rejected", "CAPTURE_QUEUE_FULL")
+            onError("快門過於頻繁：同時最多 ${CaptureQueuePolicy.MAX_PENDING} 張正在存檔，請稍候再按")
             return
         }
-        lastShutterMs = now
+        synchronized(captureLock) { pendingCaptures = admission.pendingAfter }
+        OperationTrace.mark("camera", "shutter_press", "admitted", "pending=${admission.pendingAfter}")
+        setCaptureFeedback(CaptureQueuePolicy.Feedback.PRESSED)
 
         val capture = imageCapture
         if (capture == null) {
+            releaseCaptureSlot()
+            setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
             val msg = "相機尚未就緒"
             logState(CameraState.ERROR, errorCode = "CAPTURE_NOT_READY", message = msg)
             onError(msg)
@@ -626,13 +658,31 @@ class CameraManager(private val context: Context) {
         // M4-C：品質決策要求真 DNG 時，絕不呼叫 CameraX takePicture（那只會
         // 產 JPEG）。改走 Camera2 + DngCreator 的 RAW_SENSOR 路徑。
         if (qualityDecision?.requiresDngPath == true) {
-            captureRawDng(onSuccess, onError)
+            captureRawDng(
+                onSuccess = { f ->
+                    setCaptureFeedback(CaptureQueuePolicy.Feedback.SAVING)
+                    releaseCaptureSlot()
+                    onSuccess(f)
+                },
+                onError = { e ->
+                    setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
+                    releaseCaptureSlot()
+                    onError(e)
+                }
+            )
             return
         }
 
         val targetDir = File(context.cacheDir, "camera_captures")
         targetDir.mkdirs()
-        val outputFile = File(targetDir, "spektra_raw_${System.currentTimeMillis()}.jpg")
+        // R9.2-C：單調序號讓同一毫秒內的連續快門也不會互相覆蓋。
+        val outputFile = File(
+            targetDir,
+            CaptureQueuePolicy.fileName(
+                "spektra_raw", System.currentTimeMillis(),
+                captureSequence.incrementAndGet(), "jpg"
+            )
+        )
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
 
         capture.takePicture(
@@ -641,6 +691,8 @@ class CameraManager(private val context: Context) {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     mainHandler.post {
+                        setCaptureFeedback(CaptureQueuePolicy.Feedback.SAVING)
+                        releaseCaptureSlot()
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
                             message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)"
@@ -651,6 +703,8 @@ class CameraManager(private val context: Context) {
 
                 override fun onError(exception: ImageCaptureException) {
                     mainHandler.post {
+                        setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
+                        releaseCaptureSlot()
                         val errMsg = "快門拍攝失敗: ${exception.message}"
                         logState(
                             CameraState.ERROR,
@@ -727,7 +781,13 @@ class CameraManager(private val context: Context) {
                 ?: context.filesDir
             val outDir = CaptureAssetPolicy.persistentDir(picturesRoot)
             outDir.mkdirs()
-            val outFile = File(outDir, "frame_${System.currentTimeMillis()}_orig.dng")
+            val outFile = File(
+                outDir,
+                CaptureQueuePolicy.fileName(
+                    "frame", System.currentTimeMillis(),
+                    captureSequence.incrementAndGet(), "dng"
+                )
+            )
 
             // ── 4. 背景執行真正的 Camera2 + DngCreator 擷取（阻塞，最長 15s）──
             val outcome = try {

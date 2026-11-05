@@ -90,7 +90,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -112,6 +114,7 @@ import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CameraControlPolicy
+import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
@@ -552,6 +555,8 @@ fun CameraScreen(
         else aspectOption.label
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
+    // R9.2-C：擷取回饋（觸覺 + 視覺）與 SPECTRAL 顯影狀態分離，立即回應快門。
+    var captureFeedback by remember { mutableStateOf(CaptureQueuePolicy.Feedback.IDLE) }
 
     // M3：CameraManager 的 catalog / activeLens 是 plain var（非 Compose observable）。
     // logState() 一律會觸發 onStateChanged，而 scanCapabilities()/selectLens()/綁定完成
@@ -560,8 +565,13 @@ fun CameraScreen(
     var cameraRevision by remember { mutableIntStateOf(0) }
     DisposableEffect(cameraManager) {
         val previous = cameraManager.onStateChanged
+        val previousFeedback = cameraManager.onCaptureFeedbackChanged
         cameraManager.onStateChanged = { cameraRevision++ }
-        onDispose { cameraManager.onStateChanged = previous }
+        cameraManager.onCaptureFeedbackChanged = { captureFeedback = it }
+        onDispose {
+            cameraManager.onStateChanged = previous
+            cameraManager.onCaptureFeedbackChanged = previousFeedback
+        }
     }
     // 讀取 revision 以建立訂閱關係（值本身不用；關鍵是它變化時重跑整個 composable）。
     @Suppress("UNUSED_VARIABLE")
@@ -955,6 +965,10 @@ fun CameraScreen(
                 }
 
                 // 中央：大型快門按鈕 (78dp)
+                // R9.2-C：按下立即給觸覺 + 變色回饋，不再被 viewModel.isProcessing
+                // （SPECTRAL 顯影）鎖住；連續點擊交給 CameraManager 擷取佇列做
+                // backpressure，超過上限才明確回報，不再默默丟事件。
+                val haptic = LocalHapticFeedback.current
                 Box(
                     modifier = Modifier
                         .size(78.dp)
@@ -963,9 +977,11 @@ fun CameraScreen(
                         .padding(5.dp)
                         .clip(CircleShape)
                         .background(
-                            if (viewModel.isProcessing) skin.secondaryTextColor else skin.shutterInnerColor
+                            if (captureFeedback == CaptureQueuePolicy.Feedback.PRESSED) skin.accentColor
+                            else skin.shutterInnerColor
                         )
-                        .clickable(enabled = !viewModel.isProcessing) {
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             cameraManager.takePhoto(
                                 onSuccess = { file ->
                                     viewModel.processCapturedFile(file, context, cameraManager)
@@ -977,7 +993,7 @@ fun CameraScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (viewModel.isProcessing) {
+                    if (CaptureQueuePolicy.isBusy(captureFeedback)) {
                         CircularProgressIndicator(
                             modifier = Modifier.size(36.dp),
                             color = skin.backgroundColor,

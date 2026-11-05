@@ -8,8 +8,8 @@
   "baselineJvmTests": 98,
   "baselineApkSha256": "ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1",
   "branch": "feat/r9-2-post-print-tone",
-  "localHead": "a6a73c0365c287bb3adc47b639756442842ddc8a",
-  "remoteHead": "a6a73c0365c287bb3adc47b639756442842ddc8a",
+  "localHead": "3d13c5f1be8ba18039c2953ba790a2e4eded78f2",
+  "remoteHead": "3d13c5f1be8ba18039c2953ba790a2e4eded78f2",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "activeTask": "R9.2-A",
   "completedTasks": [
@@ -24,13 +24,12 @@
     "ASPECT",
     "DIAG-11",
     "R9.1-GATE",
-    "R9.2-A (code + local verification)"
+    "R9.2-A (code + local verification)",
+    "R9.2-A (CI GREEN, versioned APK)"
   ],
-  "inProgressTasks": [
-    "R9.2-A"
-  ],
-  "wip": 1,
-  "checkpointAt": "2026-11-05T16:01:00+08:00",
+  "inProgressTasks": [],
+  "wip": 0,
+  "checkpointAt": "2026-11-05T16:22:00+08:00",
   "checkpointFiles": {
     "plan": "docs/R9_IMPLEMENTATION_PLAN.md",
     "upstreamLedger": "docs/R9_UPSTREAM_LEDGER.md",
@@ -97,8 +96,8 @@
   "ci": {
     "baselineRun": "41874808913",
     "baselineStatus": "SUCCESS",
-    "currentRun": "41984814654",
-    "currentStatus": "completed success (PR #13 head a6a73c0, job 127102968253, all 12 steps)",
+    "currentRun": "41992485275",
+    "currentStatus": "completed success (PR #14 head 3d13c5f, job 127127744156, 16/16 steps)",
     "note": "ci.yml only push:[main] / pull_request:[main]; bare feature push does NOT trigger CI → must open PR",
     "r9_1_p0_pr": "https://github.com/juhjuhx/spektrashot-android/pull/13",
     "r9_1_p0_run": "41973330345",
@@ -107,10 +106,12 @@
     "r9_1_p1_status": "completed success (head a84db42, PR #13)",
     "r9_1_diag_aspect_run": "41976593939 (P1 head a84db42) SUCCESS; DIAG-11+ASPECT pushed together → new run pending",
     "r9_1_gate_run": "41984814654",
-    "r9_1_gate_status": "completed success"
+    "r9_1_gate_status": "completed success",
+    "r9_2_a_run": "41992485275",
+    "r9_2_a_status": "completed success"
   },
   "apkArtifact": {
-    "path": "dist/SpektraShot-R9.1-alpha-debug.apk",
+    "path": "dist/SpektraShot-R9.2-alpha-debug.apk",
     "sha256": "44ad5eae41817ecd403f86133bc88df33d7492e08f547343bd0dad204e37fe92",
     "size": 84346865,
     "versionCode": 9,
@@ -118,8 +119,10 @@
     "build": ":app:clean (separate) → :app:testDebugUnitTest :app:lintDebug :app:assembleDebug — BUILD SUCCESSFUL 5m11s, 59 tasks executed",
     "nativeLibPackaged": "lib/arm64-v8a/libspektrafilm_engine.so + 3 others (packaging proof only, not device correctness)",
     "note": "fresh clean build, never a renamed old APK",
-    "ciNote": "Local 44ad5eae... vs Runner 6a940359... differ by design (different signer/time/env). Both valid. NEVER conflate with R7 062f6ccd...",
-    "runnerApkSha256": "6a94035948f975b063aac36292b32b8fec3f5ad31266bc12b45fd50106170ecf"
+    "ciNote": "Local 98235173... vs Runner 4fd0d2e2... differ by design (different signer/time/env). Both valid; never rename an old APK.",
+    "runnerApkSha256": "4fd0d2e28d6e76f3e8cd1c1742202316e71bc30fb4d1d3f93375801cc209578b",
+    "localSha256": "9823517373c19f9f2f91b22269e26ad1f3a8a2f17a4188182dae074b02a37535",
+    "sizeBytes": 84396017
   },
   "deviceStatus": "DEVICE_PENDING (vivo X200 Pro / MOONDROP MIAD01 not attached; androidTest RUN_PENDING)",
   "p0Defects": {
@@ -138,9 +141,19 @@
     "No physical device → all real-device acceptance is DEVICE_PENDING",
     "PARALLEL_WORK: owner draft PR #12 (feat/r9-1-camera-roll-durable-darkroom, 34 commits, CI still running) implements the same R9.1 P0 topic from another agent. PR #13 is kept OPEN/CI-GREEN and NOT merged to avoid clobbering the parallel branch; owner chooses which branch is authoritative. No force push, PR #12 untouched."
   ],
-  "nextAction": "Confirm clean build + versioned R9.2-alpha APK + SHA; commit; push; open PR; watch CI GREEN. Then R9.2-B/C.",
-  "nextExactAction": "Collect background job bash-f545bea7fe07460e (clean+test+lint+assemble), copy APK to dist/, record SHA-256, then commit/push/PR.",
+  "nextAction": "R9.2-A DELIVERED (code + CI GREEN + versioned APK). PR #14 kept OPEN/CI-GREEN, NOT merged — consistent with PR #13 decision; owner/ChatGPT chooses authoritative R9.1 branch. Once PR #13 lands on main, PR #14 diff shrinks to just the R9.2 slice and can be merged. Then R9.2-B (perf instrumentation / fixed benchmark) and R9.2-C (shutter latency / capture queue).",
+  "nextExactAction": "Continue R9.2-B: fixed benchmark fixture + GPU/CPU timing instrumentation (opt-in, no fabricated numbers) OR R9.2-C shutter feedback separation; each as a TDD vertical slice on feat/r9-2-post-print-tone.",
   "appVersion": {},
   "versionCode": 10,
-  "versionName": "R9.2.0-alpha"
+  "versionName": "R9.2.0-alpha",
+  "prs": {
+    "r9_2_a": {
+      "number": 14,
+      "url": "https://github.com/juhjuhx/spektrashot-android/pull/14",
+      "head": "3d13c5f",
+      "base": "main",
+      "state": "open",
+      "ci": "41992485275 SUCCESS"
+    }
+  }
 }

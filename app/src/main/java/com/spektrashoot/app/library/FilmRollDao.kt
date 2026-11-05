@@ -101,19 +101,23 @@ interface FilmRollDao {
     )
     suspend fun completeDevelopment(rollId: String, status: String, developedAt: Long)
 
-    /** 原子增加 exposedCount 並減少 remainingCount；首次曝光時若為 NEW/LOADED 則設為 EXPOSING。 */
+    /** 原子增加 exposedCount / 減少 remainingCount，最後一格同時將狀態改為 FULL。 */
     @Query(
         "UPDATE film_rolls " +
         "SET exposedCount = exposedCount + 1, " +
         "    remainingCount = MAX(0, remainingCount - 1), " +
         "    status = CASE " +
-        "        WHEN status = 'NEW' THEN 'EXPOSING' " +
-        "        WHEN status = 'LOADED' THEN 'EXPOSING' " +
+        "        WHEN remainingCount <= 1 THEN 'FULL' " +
+        "        WHEN status IN ('NEW', 'LOADED') THEN 'EXPOSING' " +
         "        ELSE status " +
+        "    END, " +
+        "    finishedAt = CASE " +
+        "        WHEN remainingCount <= 1 THEN :captureTimestamp " +
+        "        ELSE finishedAt " +
         "    END " +
         "WHERE rollId = :rollId"
     )
-    suspend fun incrementExposedCount(rollId: String)
+    suspend fun incrementExposedCount(rollId: String, captureTimestamp: Long)
 
     // ---- Photo ----
 

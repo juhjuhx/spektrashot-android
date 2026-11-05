@@ -12,6 +12,7 @@ import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.FocusMeteringResult
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -20,10 +21,12 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.library.CaptureAssetPolicy
+import com.spektrashoot.app.diagnostics.OperationTrace
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 enum class CameraState {
     INITIALIZING,
@@ -52,7 +55,6 @@ class CameraManager(private val context: Context) {
 
     companion object {
         private const val TAG = "SpektraCameraManager"
-        private const val SHUTTER_DEBOUNCE_MS = 600L
     }
 
     val previewView: PreviewView by lazy {
@@ -76,6 +78,9 @@ class CameraManager(private val context: Context) {
 
     /** 使用者要求的品質模式。 */
     var qualityMode: QualityMode = QualityMode.AUTO
+    /** R9.1：輸出比例 id（AspectRatioPolicy.Option.id），由 ViewModel 呼叫設定。 */
+    @Volatile var outputAspectRatioId: String = "stock"
+        private set
 
     private val selectionPolicyFor: (CameraCatalog) -> CameraSelectionPolicy =
         { CameraSelectionPolicy(it) }
@@ -83,6 +88,16 @@ class CameraManager(private val context: Context) {
 
     /** 目前品質決策（供 UI 顯示降級原因）。 */
     var qualityDecision: CaptureQualityDecision? = null
+        private set
+
+    /** R9.3: real CameraX supportedOutputFormats from the last bind (null = never queried). */
+    @Volatile
+    var lastSupportedOutputFormats: Set<Int>? = null
+        private set
+
+    /** R9.3: honest status of the last Ultra HDR resolution (APPLIED / UNSUPPORTED / QUERY_FAILED / ...). */
+    @Volatile
+    var outputFormatDiagnostic: String = "NOT_REQUESTED"
         private set
 
     /**
@@ -143,6 +158,15 @@ class CameraManager(private val context: Context) {
         }
     }
 
+    /** R9.1：設定輸出比例並重新綁定（原生 4:3 / 16:9 需要重建 ImageCapture）。 */
+    fun applyAspectRatio(id: String) {
+        val option = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(id)
+        if (option.id == outputAspectRatioId) return
+        outputAspectRatioId = option.id
+        val owner = lastLifecycleOwner
+        if (owner != null) bindPreviewAndCapture(owner)
+    }
+
     /** 套用品質模式並重新綁定（captureMode 需在 build 時指定）。 */
     fun applyQualityMode(mode: QualityMode) {
         qualityMode = mode
@@ -152,8 +176,15 @@ class CameraManager(private val context: Context) {
         }
     }
 
-    /** M4：該鏡頭在 UI 上可出示的品質模式（無 RAW 能力就不會出現 RAW）。 */
-    fun availableQualityModes(): List<QualityMode> = qualityPolicy.availableModes(activeLens)
+    /** M4：該鏡頭在 UI 上可出示的品質模式（無 RAW 能力就不會出現 RAW）。
+     *  R9.3: ULTRA_HDR is filtered against the REAL bind-time capability —
+     *  never offered when the pipeline did not advertise JPEG_ULTRA_HDR. */
+    fun availableQualityModes(): List<QualityMode> {
+        val modes = qualityPolicy.availableModes(activeLens)
+        val supported = lastSupportedOutputFormats
+            ?.contains(OutputFormatPolicy.OUTPUT_FORMAT_JPEG_ULTRA_HDR) == true
+        return if (supported) modes else modes.filter { it != QualityMode.ULTRA_HDR }
+    }
 
     /** M4：循環切換品質模式，回傳切換後的模式。真實呼叫 applyQualityMode → 重新 bind。 */
     fun cycleQualityMode(): QualityMode {
@@ -205,8 +236,52 @@ class CameraManager(private val context: Context) {
     val stateHistory = mutableListOf<CameraStateRecord>()
     var onStateChanged: ((CameraState) -> Unit)? = null
 
-    private var lastShutterMs: Long = 0L
     private var frameReceivedEmitted = false
+
+    // R9.2-C：以「待處理擷取數」做 backpressure，取代會默默丟掉連續點擊的 600ms debounce。
+    private val captureLock = Any()
+    @Volatile private var pendingCaptures: Int = 0
+    private val captureSequence = AtomicLong(0L)
+
+    /** 擷取回饋狀態（與 SPECTRAL / 檔案存檔狀態分離）；Compose 透過 callback 觀察。 */
+    @Volatile var captureFeedback: CaptureQueuePolicy.Feedback = CaptureQueuePolicy.Feedback.IDLE
+        private set
+    var onCaptureFeedbackChanged: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
+
+    private fun setCaptureFeedback(state: CaptureQueuePolicy.Feedback) {
+        captureFeedback = state
+        mainHandler.post { onCaptureFeedbackChanged?.invoke(state) }
+    }
+
+    private fun releaseCaptureSlot() {
+        synchronized(captureLock) {
+            if (pendingCaptures > 0) pendingCaptures--
+        }
+    }
+
+    /** ViewModel 在 Frame Commit / 預覽完成後呼叫，讓快門回到可再按狀態。 */
+    fun notifyCaptureCommitted() = setCaptureFeedback(CaptureQueuePolicy.Feedback.COMMITTED)
+    fun notifyCaptureFailed() = setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
+
+    // ------------------------------------------------------------------
+    // R9.1 / P1：對焦 / 連續變焦 / 曝光補償的「誠實狀態」
+    // 全部由真實 CameraX 1.6.2 API 探測，不捏造倍率 / EV step。
+    // ------------------------------------------------------------------
+    @Volatile var focusStatus: CameraControlPolicy.FocusStatus =
+        CameraControlPolicy.FocusStatus.IDLE
+        private set
+    @Volatile var afSupported: Boolean = false
+        private set
+    @Volatile var zoomMin: Float = 1.0f
+        private set
+    @Volatile var zoomMax: Float = 1.0f
+        private set
+    @Volatile var zoomRatio: Float = 1.0f
+        private set
+    @Volatile var evState: CameraControlPolicy.EvState? = null
+        private set
+    @Volatile var evIndex: Int = 0
+        private set
 
     init {
         logState(CameraState.INITIALIZING, message = "CameraManager 初始化")
@@ -219,6 +294,13 @@ class CameraManager(private val context: Context) {
         errorCode: String? = null,
         message: String? = null
     ) {
+        // R9.1 / DIAG-11：集中式操作事件（opt-in、有界、去識別化）。
+        // errorCode 是簡碼；message 可能含路徑/裝置描述，故不寫入追蹤。
+        OperationTrace.mark(
+            "camera", state.name,
+            if (state == CameraState.ERROR) "failure" else "event",
+            errorCode ?: ""
+        )
         currentState = state
         val rec = CameraStateRecord(
             state = state,
@@ -320,17 +402,58 @@ class CameraManager(private val context: Context) {
 
             val (cameraSelector, lens) = buildCameraSelector()
 
+            // R9.3 slice 3: query the REAL CameraX output-format capability from
+            // the CameraInfo of the selector we are about to bind (public default
+            // CameraProvider.getCameraInfo). This is independent of Camera2
+            // characteristics and is the only authority for Ultra HDR support.
+            val advertisedFormats: Set<Int>? = try {
+                ImageCapture.getImageCaptureCapabilities(provider.getCameraInfo(cameraSelector))
+                    .supportedOutputFormats
+            } catch (_: Throwable) { null }
+            lastSupportedOutputFormats = advertisedFormats
+
             preview = Preview.Builder().build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
-            val decision = qualityPolicy.decide(lens, qualityMode)
-            qualityDecision = decision
+            val requestedDecision = qualityPolicy.decide(lens, qualityMode)
 
-            imageCapture = ImageCapture.Builder()
+            // R9.3: resolve the requested Ultra HDR against the real capability.
+            // The effective decision's label is the TRUTH (jpeg on downgrade),
+            // never the pending request. RAW/DNG path always takes precedence.
+            val ofResolution = OutputFormatPolicy.resolve(
+                requested = requestedDecision.requestsUltraHdr,
+                advertisedFormats = advertisedFormats,
+                queryFailed = advertisedFormats == null,
+                requiresDngPath = requestedDecision.requiresDngPath
+            )
+            outputFormatDiagnostic = ofResolution.status.name +
+                (ofResolution.reason?.let { ": $it" } ?: "")
+            val decision = requestedDecision.copy(
+                outputFormatLabel = if (requestedDecision.requestsUltraHdr)
+                    ofResolution.label else requestedDecision.outputFormatLabel,
+                downgradeReason = requestedDecision.downgradeReason ?: ofResolution.reason
+            )
+            qualityDecision = decision
+            if (ofResolution.reason != null && ofResolution.status != OutputFormatPolicy.Status.NOT_REQUESTED) {
+                logState(CameraState.SESSION_CONFIGURED,
+                    message = "Ultra HDR: ${ofResolution.status.name} — ${ofResolution.reason}")
+            }
+
+            val captureBuilder = ImageCapture.Builder()
                 .setCaptureMode(decision.captureMode)
                 .setFlashMode(currentFlashMode)
-                .build()
+            // Only setOutputFormat when the capability REALLY advertised it.
+            ofResolution.builderOutputFormat?.let { captureBuilder.setOutputFormat(it) }
+            // R9.1：CameraX 原生只支援 4:3 / 16:9；3:2 / 1:1 / stock
+            // 交給 OutputComposition 的可重現輸出裁切（不假裝原生支援）。
+            val nativeAspect = com.spektrashoot.app.finish.AspectRatioPolicy.cameraXAspectRatio(
+                com.spektrashoot.app.finish.AspectRatioPolicy.fromId(outputAspectRatioId)
+            )
+            if (nativeAspect != null) {
+                captureBuilder.setTargetAspectRatio(nativeAspect)
+            }
+            imageCapture = captureBuilder.build()
 
             camera = provider.bindToLifecycle(
                 lifecycleOwner,
@@ -340,6 +463,7 @@ class CameraManager(private val context: Context) {
             )
 
             activeLens = lens
+            refreshCameraControls()
             if (decision.downgradeReason != null) {
                 logState(
                     CameraState.SESSION_CONFIGURED,
@@ -408,6 +532,10 @@ class CameraManager(private val context: Context) {
      * 回傳值是能力字串，不是布林：UNSUPPORTED 與 NOT_BOUND / QUERY_FAILED
      * 必須區分，避免把「沒查到」說成「硬體不支援」。
      */
+    /** R9.3: human-readable, honest list for Diagnostics JSON. */
+    fun getSupportedOutputFormatsLabel(): String =
+        OutputFormatPolicy.supportedFormatsLabel(lastSupportedOutputFormats)
+
     fun getRawJpegCapabilityStatus(): String {
         val info = camera?.cameraInfo ?: return "CAMERA_INFO_NOT_BOUND"
         return try {
@@ -423,6 +551,12 @@ class CameraManager(private val context: Context) {
         }
     }
 
+    /**
+     * R9.1 / P1-01（上游 A1 FocusMetering.kt）：
+     * 先探測 isFocusMeteringSupported，不支援就誠實標 UNSUPPORTED；
+     * 支援才 startFocusAndMetering，並收集 ListenableFuture 結果
+     * （SUCCESS / FAILURE / CANCELLED），不再「呼叫完就當成功」。
+     */
     fun focusAndMeter(normX: Float, normY: Float) {
         val cam = camera ?: return
         try {
@@ -430,20 +564,114 @@ class CameraManager(private val context: Context) {
             val height = previewView.height.coerceAtLeast(1)
             val factory = previewView.meteringPointFactory
             val point = factory.createPoint(normX * width, normY * height)
-            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                .build()
-            cam.cameraControl.startFocusAndMetering(action)
-        } catch (e: Exception) {
+            val action = FocusMeteringAction.Builder(
+                point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+            ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+
+            val info = cam.cameraInfo
+            val supported = try {
+                info.isFocusMeteringSupported(action)
+            } catch (e: Throwable) {
+                Log.w(TAG, "AF 能力探測失敗: ${e.message}")
+                false
+            }
+            afSupported = supported
+            if (!supported) {
+                focusStatus = CameraControlPolicy.FocusStatus.UNSUPPORTED
+                logState(currentState, message = "本鏡頭不支援點擊對焦 / 測光")
+                return
+            }
+
+            focusStatus = CameraControlPolicy.FocusStatus.RUNNING
+            logState(currentState, message = "對焦中…")
+            val future = cam.cameraControl.startFocusAndMetering(action)
+            // Future 在主執行緒完成後讀結果；不阻塞、不假設成功。
+            future.addListener({
+                val status = try {
+                    if (future.isCancelled) {
+                        CameraControlPolicy.FocusStatus.CANCELLED
+                    } else {
+                        val result: FocusMeteringResult = future.get()
+                        if (result.isFocusSuccessful) CameraControlPolicy.FocusStatus.SUCCESS
+                        else CameraControlPolicy.FocusStatus.FAILURE
+                    }
+                } catch (e: Throwable) {
+                    CameraControlPolicy.FocusStatus.FAILURE
+                }
+                focusStatus = status
+                logState(currentState, message = "對焦結果：${CameraControlPolicy.focusLabel(status)}")
+            }, ContextCompat.getMainExecutor(context))
+        } catch (e: Throwable) {
+            focusStatus = CameraControlPolicy.FocusStatus.FAILURE
             Log.w(TAG, "對焦失敗: ${e.message}")
         }
     }
 
-    fun setExposureCompensation(index: Int) {
+    /**
+     * R9.1 / P1-02（上游 A2 ZoomStateManager.kt）：
+     * 連續 setZoomRatio，倍率夾在真實 min/max；pinch scale 也走同一路徑。
+     * 0.5/1/2/3× 只是 UI 捷徑，不是硬體假設。
+     */
+    fun setZoomRatio(requested: Float) {
+        val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
         try {
-            camera?.cameraControl?.setExposureCompensationIndex(index)
-        } catch (e: Exception) {
+            camera?.cameraControl?.setZoomRatio(clamped)
+            zoomRatio = clamped
+            logState(currentState, message = "變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
+        } catch (e: Throwable) {
+            Log.w(TAG, "變焦失敗: ${e.message}")
+        }
+    }
+
+    fun applyPinchZoom(scale: Float) {
+        val next = CameraControlPolicy.pinchZoom(zoomRatio, scale, zoomMin, zoomMax)
+        setZoomRatio(next)
+    }
+
+    /**
+     * R9.1 / P1-03（上游 B1 CameraXExposureController.kt）：
+     * EV offset（例如 +1.5）→ 相機 index（套用真實 step）→ setExposureCompensationIndex。
+     */
+    fun setEvOffset(offsetEv: Float) {
+        val state = evState ?: return
+        if (!CameraControlPolicy.isEvUsable(state)) return
+        val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
+        try {
+            camera?.cameraControl?.setExposureCompensationIndex(idx)
+            evIndex = idx
+            logState(currentState, message = "曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
+        } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
+        }
+    }
+
+    /** 綁定完成後，從真實 CameraInfo 讀取 zoom / EV 能力（不捏造）。 */
+    private fun refreshCameraControls() {
+        val info = camera?.cameraInfo ?: return
+        try {
+            val zs = info.zoomState.value
+            if (zs != null) {
+                zoomMin = zs.minZoomRatio
+                zoomMax = zs.maxZoomRatio
+                zoomRatio = zs.zoomRatio
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "ZoomState 讀取失敗: ${e.message}")
+        }
+        try {
+            val es = info.exposureState
+            val range = es.exposureCompensationRange
+            val rational = es.exposureCompensationStep
+            evState = CameraControlPolicy.EvState(
+                lower = range.lower,
+                upper = range.upper,
+                step = CameraControlPolicy.normalizeStep(rational.numerator, rational.denominator),
+                supported = es.isExposureCompensationSupported
+            )
+            evIndex = es.exposureCompensationIndex
+        } catch (e: Throwable) {
+            evState = null
+            Log.w(TAG, "ExposureState 讀取失敗: ${e.message}")
         }
     }
 
@@ -457,14 +685,22 @@ class CameraManager(private val context: Context) {
         onSuccess: (File) -> Unit,
         onError: (String) -> Unit
     ) {
-        val now = System.currentTimeMillis()
-        if (now - lastShutterMs < SHUTTER_DEBOUNCE_MS) {
+        // R9.2-C：明確的佇列 backpressure，不再以時間 debounce 默默丟事件。
+        val pendingBefore = synchronized(captureLock) { pendingCaptures }
+        val admission = CaptureQueuePolicy.admit(pendingBefore)
+        if (!admission.accepted) {
+            OperationTrace.mark("camera", "shutter_press", "rejected", "CAPTURE_QUEUE_FULL")
+            onError("快門過於頻繁：同時最多 ${CaptureQueuePolicy.MAX_PENDING} 張正在存檔，請稍候再按")
             return
         }
-        lastShutterMs = now
+        synchronized(captureLock) { pendingCaptures = admission.pendingAfter }
+        OperationTrace.mark("camera", "shutter_press", "admitted", "pending=${admission.pendingAfter}")
+        setCaptureFeedback(CaptureQueuePolicy.Feedback.PRESSED)
 
         val capture = imageCapture
         if (capture == null) {
+            releaseCaptureSlot()
+            setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
             val msg = "相機尚未就緒"
             logState(CameraState.ERROR, errorCode = "CAPTURE_NOT_READY", message = msg)
             onError(msg)
@@ -476,13 +712,31 @@ class CameraManager(private val context: Context) {
         // M4-C：品質決策要求真 DNG 時，絕不呼叫 CameraX takePicture（那只會
         // 產 JPEG）。改走 Camera2 + DngCreator 的 RAW_SENSOR 路徑。
         if (qualityDecision?.requiresDngPath == true) {
-            captureRawDng(onSuccess, onError)
+            captureRawDng(
+                onSuccess = { f ->
+                    setCaptureFeedback(CaptureQueuePolicy.Feedback.SAVING)
+                    releaseCaptureSlot()
+                    onSuccess(f)
+                },
+                onError = { e ->
+                    setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
+                    releaseCaptureSlot()
+                    onError(e)
+                }
+            )
             return
         }
 
         val targetDir = File(context.cacheDir, "camera_captures")
         targetDir.mkdirs()
-        val outputFile = File(targetDir, "spektra_raw_${System.currentTimeMillis()}.jpg")
+        // R9.2-C：單調序號讓同一毫秒內的連續快門也不會互相覆蓋。
+        val outputFile = File(
+            targetDir,
+            CaptureQueuePolicy.fileName(
+                "spektra_raw", System.currentTimeMillis(),
+                captureSequence.incrementAndGet(), "jpg"
+            )
+        )
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
 
         capture.takePicture(
@@ -491,6 +745,8 @@ class CameraManager(private val context: Context) {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     mainHandler.post {
+                        setCaptureFeedback(CaptureQueuePolicy.Feedback.SAVING)
+                        releaseCaptureSlot()
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
                             message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)"
@@ -501,6 +757,8 @@ class CameraManager(private val context: Context) {
 
                 override fun onError(exception: ImageCaptureException) {
                     mainHandler.post {
+                        setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
+                        releaseCaptureSlot()
                         val errMsg = "快門拍攝失敗: ${exception.message}"
                         logState(
                             CameraState.ERROR,
@@ -577,11 +835,21 @@ class CameraManager(private val context: Context) {
                 ?: context.filesDir
             val outDir = CaptureAssetPolicy.persistentDir(picturesRoot)
             outDir.mkdirs()
-            val outFile = File(outDir, "frame_${System.currentTimeMillis()}_orig.dng")
+            val outFile = File(
+                outDir,
+                CaptureQueuePolicy.fileName(
+                    "frame", System.currentTimeMillis(),
+                    captureSequence.incrementAndGet(), "dng"
+                )
+            )
 
             // ── 4. 背景執行真正的 Camera2 + DngCreator 擷取（阻塞，最長 15s）──
             val outcome = try {
-                DngCaptureSession(context).capture(outFile, facing, preferredId)
+                DngCaptureSession(context).capture(
+                    outFile, facing, preferredId,
+                    requestMaximumResolution = qualityDecision?.requiresMaxResolution == true,
+                    maxResRawSize = qualityDecision?.maxResRawSize
+                )
             } catch (e: Throwable) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")
             }
@@ -626,7 +894,9 @@ class CameraManager(private val context: Context) {
                         CameraState.CAPTURE_SUCCEEDED,
                         cameraId = preferredId,
                         message = "RAW_SENSOR → DNG 成功: ${deliverFile.name} (${deliverFile.length()} bytes, " +
-                            "線性 RAW ISP 為 DEVICE_PENDING)"
+                            "線性 RAW ISP 為 DEVICE_PENDING" +
+                                (if (deliverFile != null && qualityDecision?.requiresMaxResolution == true)
+                                    ", SENSOR_PIXEL_MODE=MAXIMUM_RESOLUTION(verified)" else "") + ")"
                     )
                     onSuccess(deliverFile)
                 } else {

@@ -37,6 +37,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.spektrashoot.app.library.FilmRollEntity
+import com.spektrashoot.app.library.FilmRollModePolicy
 import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.PhotoEntity
 import java.io.File
@@ -78,9 +80,11 @@ fun FilmRollListScreen(
     viewModel: SpektraShotViewModel,
     onBack: () -> Unit,
     onOpenRoll: (String) -> Unit,
-    onCreateRoll: () -> Unit
+    onCreateRoll: (name: String, presetId: String) -> Unit
 ) {
     val rolls = viewModel.rollList
+    // R9.1 / P0-01：建立前先選畫幅 / 容量，不再直接 createRoll 寫死 36 格。
+    var showCreateDialog by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { viewModel.refreshRolls() }
 
     Scaffold(
@@ -101,7 +105,7 @@ fun FilmRollListScreen(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
-                onClick = onCreateRoll,
+                onClick = { showCreateDialog = true },
                 containerColor = Color(0xFFD9663D),
                 contentColor = Color.White,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -126,6 +130,17 @@ fun FilmRollListScreen(
                 item { Spacer(modifier = Modifier.height(72.dp)) }
             }
         }
+    }
+
+    if (showCreateDialog) {
+        CreateRollDialog(
+            defaultFilmStock = viewModel.currentStock.displayName,
+            onDismiss = { showCreateDialog = false },
+            onConfirm = { name, presetId ->
+                showCreateDialog = false
+                onCreateRoll(name, presetId)
+            }
+        )
     }
 }
 
@@ -246,7 +261,8 @@ fun RollDetailScreen(
     rollId: String,
     onBack: () -> Unit,
     onOpenFrame: (PhotoEntity) -> Unit,
-    onContactSheet: () -> Unit
+    onContactSheet: () -> Unit,
+    onResumeCapture: () -> Unit = {}
 ) {
     var renaming by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
@@ -282,6 +298,15 @@ fun RollDetailScreen(
                     }
                 },
                 actions = {
+                    // R9.1 / P0-01：直接從卷內容回到相機繼續拍這一卷。
+                    val resumable = roll?.let { r ->
+                        FilmRollModePolicy.canResume(r.status, r.remainingCount)
+                    } == true
+                    if (resumable) {
+                        TextButton(onClick = onResumeCapture) {
+                            Text("繼續拍攝", color = Color(0xFFD9663D))
+                        }
+                    }
                     IconButton(onClick = {
                         renameText = roll?.rollName ?: ""
                         renaming = true
@@ -586,9 +611,12 @@ private fun statusLabel(status: String): String = when (status) {
 fun CreateRollDialog(
     defaultFilmStock: String,
     onDismiss: () -> Unit,
-    onConfirm: (String) -> Unit
+    onConfirm: (name: String, presetId: String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
+    // 預設 135 36 格；使用者可改選 120 6×6 12 格或其它真實容量。
+    var selectedPresetId by remember { mutableStateOf("135_36") }
+    val presets = remember { FilmRollModePolicy.selectablePresets() }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新底片卷") },
@@ -601,16 +629,44 @@ fun CreateRollDialog(
                     label = { Text("卷名（可留空自動命名）") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "底片：$defaultFilmStock\n使用目前的暗房配方作為這一卷的起點。",
+                    text = "底片：$defaultFilmStock",
                     color = Color(0xFF8A8A8A),
                     style = MaterialTheme.typography.bodySmall
                 )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "畫幅 / 容量（決定這一卷能拍幾格）：",
+                    color = Color(0xFF8A8A8A),
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                // 真實容量來自 FilmRollPresetCatalogue，不是寫死 36。
+                presets.forEach { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selectedPresetId = preset.id }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = selectedPresetId == preset.id,
+                            onClick = null
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "${preset.name} · ${preset.description}",
+                            color = Color(0xFFEDEDED),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(name) }) { Text("建立") }
+            TextButton(onClick = { onConfirm(name, selectedPresetId) }) { Text("建立") }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text("取消") }

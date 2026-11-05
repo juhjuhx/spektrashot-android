@@ -1,145 +1,112 @@
-# SpektraShot R9 Fast Engineering Implementation Plan
+# SpektraShot R9.1–R9.3 Implementation Plan (Full Camera Completion)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (inline, FAST lane) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Only 2–4 skills per task; deep review belongs to ChatGPT after GitHub delivery.
+> **For agentic workers:** REQUIRED SUB-SKILL: `executing-plans` (inline, FAST lane) to implement task-by-task. Steps use checkbox (`- [ ]`) syntax. Only 2–4 skills per slice; deep independent Code Review belongs to ChatGPT after GitHub delivery. Resume from `.agent-state/R9_RUN_STATE.json` + this plan + `docs/R9_HANDOFF.md`; do NOT re-read whole history or redo done features.
 
-**Goal:** Deliver R9 as short, dependency-ordered, user-visible vertical slices starting from verified R8 main `92591c43aae5`, keeping CI green — no R8 re-audit, no full rewrite.
+**Announce:** "I'm using the writing-plans skill to create the implementation plan." (writing-plans); execution supplied inline by the mission → no review pause.
 
-**Architecture:** Keep the R8 layering; add high-cohesion, low-coupling modules at real seams. Platform-neutral models (no `Context`, no Android classes) stay JVM-testable; Android collection stays in adapters. Single source of truth, one-way flow, no second native engine.
+**Goal:** Repair the *user-operable* photography flow on vivo X200 Pro / MOONDROP MIAD01. Deliver a usable film camera + darkroom + installable APK. **Progress is measured by complete user-operable camera features, not new DAO/ViewModel/interface placeholders/reports.**
 
-**Tech Stack:** Kotlin 2.3.0, Compose M3, CameraX **1.6.2** (R9-20, was 1.4.0) + Camera2, Room 2.8.5/KAPT, WorkManager 2.10.1, org.json (platform + `testImplementation("org.json:json:20240303")`), JUnit4.
+**Architecture (§12, gradual — no separate Gradle projects):** CameraScreen→CameraViewModel→CameraUseCase→CameraBackend→CameraX/Camera2; FilmRollScreen→FilmRollViewModel→FilmRollUseCase→FilmRollRepository→Room + **DurableAssetStore**; DarkroomScreen→DarkroomViewModel→Development/Tone UseCases→RenderCoordinator→SpektraLab/Vulkan→Post-Print Tone Pipeline→OutputWriter. Extract only features being modified from `MainActivity.kt` / `SpektraShotViewModel.kt`. Interfaces only with real users. Reserve iOS/external-USB/new-backend ports but Android is the only deliverable.
 
----
+**Tech Stack:** Kotlin 2.3.0, Compose M3, CameraX 1.6.2 + Camera2 interop, Room 2.8.5/KAPT, WorkManager 2.10.1, C++20/Vulkan/JNI (SpektraLab), org.json, JUnit4. **No whole Fork, no rewrite of SpektraLab, no mixing two native spectral models, no giant new deps, no cloud/login.**
 
-## Dependency DAG
+**Spec / Global Constraints:**
+- Baseline main `31b6c2b3d9e89ae7d0420dfba5f431768639f744` (CI `41874808913` SUCCESS, 98 JVM tests). Branch `feat/r9-1-film-roll-camera`.
+- `DurableAssetStore`: durable save THEN Frame Commit; NEVER mark a cacheDir file as permanent success; explicit error + recoverable source on failure; preserve EXIF/timestamp/cameraId; user-accessible MediaStore backup; never delete existing user photos/Room data.
+- Single Shot preserved; Film Roll mode = NO per-shot full spectral compute; NEVER fake SPECTRAL_FULL with FAST/LUT.
+- Originals survive failed development / app restart / cache clear.
+- Skills per slice: using-superpowers (route), executing-plans (inline), test-driven-development (RED→GREEN), systematic-debugging (only on real faults). `finishing-a-development-branch` at PR.
+- TDD: NO production code without a failing test first. High-risk Camera/Room/Native data-correctness tests mandatory. Full JVM/Lint/Native/APK gate at each PR. No static Python checker as substitute for real Android compile.
+- Shared-file single Owner: `MainActivity.kt`, `SpektraShotViewModel.kt`, `FilmRollUseCase.kt`, `FilmRollRepository.kt`/`FilmRollDao.kt`, `CameraManager.kt`, Room schema, JNI, Gradle, `R9_RUN_STATE.json` = **Coordinator only**.
+- Bare `feat/*` push does NOT trigger CI (ci.yml only `push:[main]` / `pull_request:[main]`) → open PR. `git commit -F <file>` (backticks in `-m` get shell-substituted). `:app:clean` must be its own Gradle invocation. EOL: `diff <(git diff --cached --numstat) <(git diff --cached --ignore-cr-at-eol --numstat)`.
 
-| Task | Intent | Depends on | Owner (single writer) | Acceptance |
-| --- | --- | --- | --- | --- |
-| R9-00 | Skill route, reconcile main, preserve local mods, branch | — | Coordinator | branch `feat/r9-device-diagnostics` from `92591c43` |
-| R9-01 | This plan + seed `R9_RUN_STATE.json` | R9-00 | Coordinator | 2 files exist, JSON valid |
-| **R9-10** | **Typed `DeviceCapabilityReport` + advertised-vs-observed + secret mask + schema test** | R9-01 | Coordinator | JVM test RED→GREEN |
-| **R9-11** | **Wire report into `DeviceDiagnostics.collect()` + Copy-to-clipboard action** | R9-10 | Coordinator | App path builds; Copy + Share both work |
-| R9-70 | Focused check → commit → push → PR → CI green | R9-11 | Coordinator | CI SUCCESS, PR merged |
-| R9-12 | Instrumented/emulator E2E scaffold + NEW-roll exposure fix | R9-02 | Android Test | ✅ DONE: androidTest compiles, 85 JVM tests, `RUN_PENDING` w/o device |
-| R9-20 | CameraX >=1.6 stable eval on isolated branch + real lens routing | R9-02 | Camera | ✅ DONE: 1.6.2 on `feat/r9-camerax-162`, PR #9 CI GREEN, merged `01106bc43` |
-| R9-30 | Opt-in perf trace + bounded thumbnail/batch memory | R9-02 | Native/UI | ✅ DONE: 98 JVM tests / 0 failures, clean APK `ca55ad5c…`, no fabricated % |
-| R9-40 | Feature-state modularity + responsive UI | R9-10 + R9-20 | UI | user journey preserved |
-| R9-50 | GrainScale / recipe I/O / local edits / portable ports | R9 core | by scope | working slice / ADR |
-| R9-60 | PR/CI/APK/handoff per milestone | milestone | Coordinator | CI URL + SHA-256 |
-
-**WIP <= 2.** Shared files (`build.gradle.kts`, Room schema, JNI, `MainActivity.kt`, `RUN_STATE`) single-owner. Bare `feat/*` push does not trigger CI (ci.yml only `push:[main]` / `pull_request:[main]`) → open PR.
+**Review Focus (ChatGPT after GitHub):** DurableAssetStore failure semantics, Room Frame Commit ordering, Single Shot/Film Roll isolation, camera capability honesty (no fake manual/RAW), Native result-slot concurrency.
 
 ---
 
-## Task 1 (R9-10 + R9-11): Device Capability Report & Diagnostics (CURRENT BATCH)
+## Dependency DAG (R9.1 → R9.2 → R9.3)
+
+| Task | Intent (user-visible slice) | Depends on | Owner (single writer) | Acceptance | Milestone |
+| --- | --- | --- | --- | --- | --- |
+| R9-00 | Skills read, baseline verified, branch from main, local mods preserved | — | Coordinator | ✅ DONE: branch `feat/r9-1-film-roll-camera` @ `31b6c2b3d` | R9.1 |
+| R9-01 | Checkpoint docs: this plan, `R9_UPSTREAM_LEDGER.md`, `R9_RUN_STATE.json`, `R9_HANDOFF.md` + SDD ledger | R9-00 | Coordinator (+ subagent for ledger) | 4 files valid, JSON valid, DAG + Owner + acceptance | R9.1 |
+| **P0-02** | **DurableAssetStore**: replace `persistAsset` cache fallback; durable save→Frame Commit; honest failure | R9-01 | Coordinator | JVM test RED→GREEN (null root / copy fail / zero-length / dedup); no cache path committed | R9.1 |
+| **P0-01** | **Film Roll ↔ Camera wiring**: mode switch UI, activeRollId+captureMode persistence, 135 36 / 120 6×6 12 presets, roll name/remaining on camera page, "繼續拍攝" in RollDetail, SingleShot must NOT join roll | P0-02 | Coordinator | JVM test for prefs/mode/preset; user path: create roll→capture→restart→resume | R9.1 |
+| **P0-03** | **Roll Frame → Darkroom**: replace TODO; PhotoEntity→PhotoResult + Recipe Snapshot; real Darkroom; save developed image back to roll atomically; reopen continues editing | P0-01 | Coordinator | Focused test for frame→PhotoResult mapping + recipe snapshot; no TODO left | R9.1 |
+| P1-01 | Focus: AF capability probe, `isFocusMeteringSupported`, collect MeteringPoint/FocusMeteringResult (SUCCESS/FAILURE/CANCELLED), touch-focus UI, honest unsupported | P0-03 | Coordinator | Focused test for result mapping; no fake AF | R9.1 |
+| P1-02 | Continuous zoom: `setZoomRatio`, real ZoomState min/max, pinch + slider, shortcuts only, save real zoom/cameraId | P1-01 | Coordinator | Focused test for zoom clamping | R9.1 |
+| P1-03 | EV + capture aspect: EV slider from camera-reported range/step, current EV; 4:3/3:2/1:1/16:9 composition; preview+crop+export consistent | P1-02 | Coordinator | Focused test for EV clamp + aspect crop rect | R9.1 |
+| DIAG-11 | Diagnostics JSON operational event ring buffer (camera/bind/focus/zoom/EV/shutter/persist/frame/render/export), no PII; camera-page Export/Copy | P1-03 | Coordinator | Focused test for event schema + ring bounds | R9.1 |
+| **R9.1-GATE** | Full JVM/Lint/Native/APK; PR→CI GREEN→merge; `SpektraShot-R9.1-alpha-debug.apk` + SHA-256/size/manifest | DIAG-11 | Coordinator | CI SUCCESS + versioned APK (fresh clean build) | **R9.1 APK** |
+| R9.2-A | Post-Print Tone Pipeline (non-destructive brightness/contrast/highlights/shadows/whites/blacks/sat/vibrance/temp/tint + master & RGB tone curves + reset + before/after + recipe persistence + full-size export) | R9.1-GATE | Coordinator (+ upstream D selective port) | Focused tone tests; Brightness-only does NOT re-run Negative | R9.2 |
+| R9.2-B | Render cache invalidation by changed layer, coalesce stale previews, reuse Negative/Print session, buffer/thumbnail reuse; no fabricated % | R9.2-A | Coordinator | Benchmark fixture; JSON timing export | R9.2 |
+| R9.2-C | Shutter latency: immediate feedback, capture state ≠ save state, MINIMIZE_LATENCY, capture queue backpressure, atomic frame number, failure doesn't consume capacity | R9.2-B | Coordinator | Focused queue/atomicity test | R9.2 |
+| **R9.2-GATE** | PR→CI GREEN→merge; `SpektraShot-R9.2-alpha-debug.apk` | R9.2-C | Coordinator | CI SUCCESS + APK | **R9.2 APK** |
+| R9.3 | High-quality/computational (RAW/RAW+JPEG via public APIs, OEM Extensions HDR/Night, Ultra High Res SENSOR_PIXEL_MODE, conditional multi-frame) — per-device gated, never fake OEM private algos | R9.2-GATE | Coordinator | DEVICE_PENDING markers; no regression to JPEG shutter | **R9.3 APK** |
+
+**WIP <= 2.** Each slice: READ CHECKPOINT → READ RELEVANT SOURCE/SKILL → IMPLEMENT REAL FEATURE → FOCUSED TEST → COMMIT → PUSH/PR → CI → UPDATE STATE → NEXT TASK.
+
+**R9.1 first completion criterion (must satisfy to claim Film Roll done):** 建立 135 36 格 → 拍 3 張 → 重新開 App → 原卷及 3 張原圖存在 → 回卷繼續拍攝 → 收卷 → 選配方沖印 → 查看成片 → 點開一格進暗房. (DEVICE_PENDING where no physical device; workspace implements + builds + tests all code paths.)
+
+---
+
+## Slice T1 (P0-02): DurableAssetStore
 
 **Files:**
-- Create: `app/src/main/java/com/spektrashoot/app/diagnostics/DeviceCapabilityReport.kt` — pure Kotlin data model, no Android classes.
-- Create: `app/src/test/java/com/spektrashoot/app/DeviceCapabilityReportTest.kt` — JUnit4 schema/honesty tests.
-- Modify: `app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt` — add `capabilityReport` sub-object via a `fun buildCapabilityReport(...)` adapter that translates existing `collectCameras`/`collectVulkan`/`collectCameraRuntimeState`/`collectSystem`/`collectMemory` JSON into the typed model.
-- Modify: `app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt` — `DiagnosticsDialog` gains a `onCopyJson: () -> Unit`; Activity copies `DeviceDiagnostics.collect(...).toString(2)` to clipboard; add a "複製 JSON" TextButton beside "匯出 JSON".
+- Create: `app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt` — pure-Kotlin result type `sealed class DurableSaveResult { data class Success(file: File); data class Failure(reason, recoverableSource: File?) }` + `object DurableAssetStore` with `fun save(cacheSource: File, externalPicturesRoot: File?, role: String): DurableSaveResult` (null root → Failure; copy → verify exists+nonzero+length match; on any failure delete partial target, keep source, return Failure with reason). NO cache fallback returning success.
+- Create: `app/src/test/java/com/spektrashoot/app/DurableAssetStoreTest.kt` — JUnit4: success copies to persistent dir; null Pictures root → Failure (never a cache "success"); copy failure / zero-length → Failure + partial deleted; source outside cache passes through as already-durable Success; .dng extension preserved; validation rejects incomplete URIs.
+- Modify: `app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt` — `persistAsset` → use DurableAssetStore; `captureWithoutDevelopment()` and `recordPhoto()` abort Frame Commit on `Failure` (keep recoverable source, surface explicit error), commit only `Success` path with the durable absolute path.
+- Modify (if needed): `README`/in-code doc for the app-originals location.
 
-**Design (binding):**
-- `DeviceCapabilityReport` holds: `schemaVersion=1`, `generatedAtMs`, app identity, android build, `lenses: List<LensCapability>` (advertised, from CameraCharacteristics), `observed: ObservedBinding` (actual bound camera/state/quality/raw diagnostic), `vulkan: VulkanCapability`, `deviceStatus`.
-- `LensCapability`: cameraId, facing, physicalCameraIds, focalLengthsMm, equivalentFocalLengthMm, sensorPhysicalSizeMm, hardwareLevel, advertisedCapabilities, supportsRawSensor, rawSensorSizes, jpegSizes, hasAf, hasOis, isLogicalCamera.
-- `toJson(): JSONObject` — deterministic, org.json only.
-- `validate(): List<String>` — returns schema violations; empty = valid. Invariants enforced:
-  - `generatedAtMs > 0`
-  - cameraId unique across lenses
-  - if `observed.boundCameraId != null` it MUST appear in `lenses` (`ORPHAN_BOUND_CAMERA`) — advertised-vs-observed honesty
-  - a lens with `supportsRawSensor=true` MUST have `rawSensorSizes.isNotEmpty()` (`RAW_WITHOUT_SIZES`)
-  - `schemaVersion == SCHEMA_VERSION`
-- `sanitizeSecret(raw: String?): String` — NEVER emits raw value; returns `"REDACTED"` for null/blank, else `"sha256:<first12hex>"` of SHA-256 (MessageDigest, try/catch → `"REDACTED"`). Build.FINGERPRINT/serial go through this.
-- No gson. No cloud. No new dependency. Existing `exportToJsonFile()` share path preserved; new Copy path added.
+**Interfaces/Consumes/Produces:** consumes `CaptureAssetPolicy.resolveTarget/persistentName/isUnderCache`; produces a validated durable `File` or an explicit failure. `FilmRollUseCase` is the only caller (single owner).
 
-- [ ] **Step 1: Write the failing test** — `DeviceCapabilityReportTest.kt` with 5 tests:
-  1. `toJson emits schemaVersion and separates advertised lenses from observed binding`
-  2. `validate rejects an observed bound camera that is not advertised` (honesty)
-  3. `validate accepts a fully consistent report` (empty violations)
-  4. `validate flags RAW declared without RAW sizes`
-  5. `sanitizeSecret never returns the raw secret`
-- [ ] **Step 2: Run RED** — `./gradlew :app:testDebugUnitTest --tests '*DeviceCapabilityReportTest' --no-daemon` → FAIL (unresolved reference / feature missing).
-- [ ] **Step 3: Implement minimal** `DeviceCapabilityReport.kt` to satisfy tests.
-- [ ] **Step 4: Run GREEN** — same command → PASS; then full `:app:testDebugUnitTest` (suite must stay green).
-- [ ] **Step 5: Wire** `DeviceDiagnostics.buildCapabilityReport()` + `collect()` adds `capabilityReport`; `MainActivity` Copy action.
-- [ ] **Step 6: Focused check** — `./gradlew :app:testDebugUnitTest :app:compileDebugKotlin :app:lintDebug --no-daemon` → BUILD SUCCESSFUL, Lint 0.
-- [ ] **Step 7: Commit** — `git add` the 4 files + state/plan; commit with `-F` message file.
-- [ ] **Step 8: Push + PR + CI** — single push, open PR to main, watch to SUCCESS, merge.
-- [ ] **Step 9: Checkpoint** — update `.agent-state/R9_RUN_STATE.json` + `docs/R9_HANDOFF.md`.
+**Steps:**
+- [ ] Write `DurableAssetStoreTest.kt`; run `./gradlew :app:testDebugUnitTest --tests '*DurableAssetStoreTest'` → **watch RED** (`Unresolved reference 'DurableAssetStore'`).
+- [ ] Implement `DurableAssetStore.kt`; run focused test → **GREEN**.
+- [ ] Refactor `FilmRollUseCase` to abort-on-Failure + durable-only commit; run focused + full JVM suite → GREEN.
+- [ ] Commit `feat(r9.1): P0-02 DurableAssetStore — no cacheDir success, Frame Commit after durable save`.
 
-**Global Constraints:** Preserve the 135/120 roll user path. Never claim JPEG is RAW or FAST output is SPECTRAL_FULL. No fabricated performance numbers. `DEVICE_PENDING` without X200 Pro. `ci.yml` is NOT pushed (gho_ token lacks `workflow` scope; already raised once). Local-only R8 files (`.github/workflows/ci.yml` mod, `SPEKTRASHOT_R8_建制報告.md`) are preserved and never staged.
+## Slice T2 (P0-01): Film Roll ↔ Camera
 
-**Self-Review:** Spec coverage — R9-10/11 items map to Task 1 Steps 1–6; R9-00/01/70 map to bootstrap/delivery rows. No placeholders: all 5 tests named with expected assertions; exact paths and commands given. Type consistency: `DeviceCapabilityReport.validate()` / `sanitizeSecret()` / `SCHEMA_VERSION` used identically in test and impl below.
+**Files:**
+- Modify: `app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt` — persist `captureMode` + `activeRollId` in `prefs()` ("spektrashoot"); restore in `init`; `createRoll(name, filmStockId, presetId, onDone)` accepts `FilmRollPreset` (135_36 / 120_6x6_12 selectable) → `filmRollUseCase.createRoll(capacity=preset.defaultCapacity, presetId=preset.id, filmFormat=preset.filmFormat)`; `enterFilmRollMode(rollId)` sets activeRollId + switchCaptureMode(FilmRoll); `exitToSingleShot()`; **SingleShot path MUST NOT call `recordPhotoToRoll`** (guard by captureMode); expose `activeRollName` / `remainingFrames` helpers.
+- Modify: `app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt` — CameraScreen top row: Single Shot / Film Roll switch chip + roll name + "剩餘 N 格"; roll created → offer "開始拍攝"→enterFilmRollMode→close roll screens→Camera; Roll Detail "繼續拍攝" button.
+- Modify: `app/src/main/java/com/spektrashoot/app/ui/FilmRollScreen.kt` — `CreateRollDialog` preset picker (135 36 / 120 6×6 12) via `FilmRollPresetCatalogue`; `FilmRollListScreen`/`RollDetailScreen` "繼續拍攝" callback.
+- Create: `app/src/test/java/com/spektrashoot/app/FilmRollModePolicyTest.kt` — pure policy test for mode persistence keys, preset→capacity mapping, SingleShot-isolation invariant.
 
----
+**Steps:** failing test → RED → implement → GREEN → full JVM + Lint → commit.
 
-## Checkpoint 2026-11-04 23:30 (+08:00) — first two slices delivered
+## Slice T3 (P0-03): Roll Frame → Darkroom
 
-| Slice | Branch | PR | CI | main |
-| --- | --- | --- | --- | --- |
-| R9-10/11 DeviceCapabilityReport + Copy JSON | `feat/r9-device-diagnostics` | #8 | `41849618192` success (12/12) + main push `41850821118` success | `0f000cb8` |
-| R9-20 CameraX 1.6.2 + stable RAW capability API | `feat/r9-camerax-162` | #9 | `41856960685` success (12/12) + main push `41858353281` (watching) | `01106bc43` |
+**Files:**
+- Create: `app/src/main/java/com/spektrashoot/app/library/FrameToDarkroom.kt` — pure mapping `fun frameToPhotoResult(entity: PhotoEntity): FrameOpenResult?` (validates durable original/processed path existence, parses `recipeSnapshotJson` via `FilmRecipe.fromJsonString` with `defaultFor` fallback, builds `PhotoResult`), plus `fun recipeForFrame(entity): FilmRecipe`.
+- Create: `app/src/test/java/com/spektrashoot/app/FrameToDarkroomTest.kt` — path validation, recipe snapshot parse, missing-file → null, processed-preferred.
+- Modify: `app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt` — `fun openFrameForEditing(photo: PhotoEntity): Boolean` loads via FrameToDarkroom, sets `resultPhoto` + `currentRecipe` from snapshot + `editingFrameId` marker; `savePhotoToGallery` on a frame writes the developed image back via `FilmRollRepository.commitDevelopedFrame(rollId, frameNumber, processedUri, "developed")` (existing `withTransaction` path) so reopening continues editing.
+- Modify: `app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt` — replace `onOpenFrame` TODO with `viewModel.openFrameForEditing(photo)` → navigate to Darkroom when true, else honest error.
+- Verify ContactSheetRepository already uses real roll photos (no fake frames).
 
-- JVM tests: 74 (R8) → 80 (R9-10) → **81** (R9-20), 0 failures / Lint 0.
-- `main tree 121db3de66c88bd0e3087e5cb49ea676d1915faa == PR #9 head tree` (authoritative).
-- R9-20 clean APK `dist/SpektraShot-R9-CameraX162-debug.apk` 84,215,793 bytes, SHA `819e6fef…`.
-- **Lesson:** incremental `assembleDebug` after a dependency bump produced a bogus
-  108,312,303-byte APK (~24 MB stale dex padding). Always `:app:clean :app:assembleDebug`
-  before reporting a versioned SHA. Same class of trap as the CRLF false-diff and
-  the Runner-vs-local SHA distinction.
-- **Lesson:** `curl -o file` empty ≠ request failed (PR creation returned 201 but no
-  file); always confirm via the list endpoint before retrying (M4/R9 shared).
-- **DEFERRED:** 1.7.0-rc01 physical-camera `CameraSelector` (RC only).
-- **DEVICE_PENDING:** X200 Pro preview/JPEG shutter/lens-switch/RAW DNG rebind under
-  CameraPipe. No emulator here → `androidTest` still empty; R9-12 remains RUN_PENDING.
+**Steps:** failing test → RED → implement → GREEN → full JVM + Lint → commit.
 
-**Next exact action:** after the main push CI confirm, start R9-12 (instrumented E2E
-scaffold with `androidTest` deps already present) OR R9-30 (opt-in perf trace with
-bounded thumbnail memory), whichever is dependency-ready first. Do not re-audit R8.
+## Slices T4–T6 (P1-01/02/03 + DIAG-11): focus, zoom, EV/aspect, diagnostics events
+
+Each: focused JVM test for the pure policy/mapping part → real CameraManager/Compose wiring → full JVM/Lint → commit. Selective upstream ports recorded in `R9_UPSTREAM_LEDGER.md` (GrapheneOS/ImageSaver durability, jetpack-camera-app FocusMetering/ZoomController, camera-samples EV/Zoom). Device-only capability honest DEVICE_PENDING.
+
+## Gate (R9.1-GATE)
+
+- [ ] `./gradlew :app:testDebugUnitTest :app:lintDebug :app:compileDebugAndroidTestKotlin --no-daemon` → all green, record test count.
+- [ ] `./gradlew :app:clean` (separate) then `./gradlew :app:assembleDebug --no-daemon` → fresh APK.
+- [ ] Copy to `dist/SpektraShot-R9.1-alpha-debug.apk`; compute SHA-256 + size; write manifest with Git SHA / CI URL / features / DEVICE_PENDING / unsupported items.
+- [ ] Push branch → open PR → CI GREEN (12 steps) → merge → verify main tree == PR tree → update RUN_STATE → checkpoint reply.
 
 ---
 
-## Checkpoint 2026-11-05 00:04 (+08:00) — R9-12
+## Notes / Rulings (executing-plans "Rulings, not stalls")
 
-- **Real bug fixed (TDD RED→GREEN):** `createRoll()` persists `NEW` but
-  `canExpose()` accepted only `LOADED`/`EXPOSING`, and no UI calls
-  `loadRoll()`/`startExposing()` → every new roll silently rejected capture.
-  DAO's `incrementExposedCount` already had `WHEN status='NEW' THEN 'EXPOSING'`,
-  proving design intent. Fixed `FilmRollEntity.kt:272`; 4 regression tests.
-- **Instrumented E2E scaffold:** `FilmRollJourneyInstrumentedTest.kt` covers
-  create → captureWithoutDevelopment → persist-outside-cacheDir → atomic
-  `commitDevelopedFrame` → Contact Sheet record, on an in-memory Room DB.
-  `:app:compileDebugAndroidTestKotlin` BUILD SUCCESSFUL. **RUN_PENDING** —
-  no emulator/X200 Pro here; run `connectedDebugAndroidTest` on a device.
-- 85 JVM tests / 0 failures / Lint 0 / clean native-CMake assemble.
-- Versioned APK `dist/SpektraShot-R9-E2E-Scaffold-debug.apk`, SHA
-  `8c573564e264fc0ae62c5391ef286f710a631f74809a63787e63ee1f95dbf85f`.
-- **Lesson:** `:app:clean` combined with test/lint/assemble in ONE Gradle
-  invocation deadlocks (`Unable to make progress running work`). Run clean
-  separately.
-- Next: PR #10 → CI → merge; then R9-30 (opt-in perf trace) or R9-40
-  (feature-state modularity). See `docs/R9_12_E2E_SCAFFOLD.md`.
-- **Delivered:** PR #10 CI `41864198588` SUCCESS (12/12; ~11 min queued on
-  GitHub-hosted runner, job-level concluded before run-level), merged
-  `5a4003746`; main tree `0dc85927…` == PR head tree; main push CI
-  `41867758214` SUCCESS. **Lesson:** a `queued` run for many minutes is runner
-  availability, not a code failure; watcher timeout ≠ failure, query the job.
+- **Ruling:** P0-02 first — because P0-01/P0-03 all persist/read originals; fixing durability first prevents the other two from cementing cache paths. Cost if wrong: rework of two call sites (small).
+- **Ruling:** Reuse existing `commitDevelopedFrame` (proven `withTransaction`) for P0-03 save-back instead of new DAO — one less Room change. Cost if wrong: none (already atomic).
+- **Ruling:** Pure-Kotlin policies (DurableAssetStore, FrameToDarkroom, mode/preset/EV/zoom policies) get JVM tests; Android camera capability plumbing is compile+Lint gated only (can't unit-test CameraX Futures without Robolectric, out of scope). Cost if wrong: device-only bugs surface in DEVICE_PENDING.
+- **Ruling:** Upstream survey delegated to ONE read-only subagent (dispatching-parallel-agents, independent task) while Coordinator investigates P0 source locally — no shared-file conflict.
 
----
+## Superseded
 
-## Checkpoint 2026-11-05 00:58 (+08:00) — R9-30
-
-- **Two real defects fixed (TDD RED→GREEN, 13 new pure-Kotlin tests):**
-  `PerfLog` was always-on + unbounded (`ConcurrentLinkedQueue<JSONObject>`);
-  `ContactSheetRepository.materializeContentUri` left one file per distinct
-  `content://` URI forever. Now `PerfTraceBuffer(256)` is opt-in (default OFF,
-  zero allocation when off, honest `droppedEntries`/`traceTruncated` in export)
-  and `ThumbnailCachePolicy.prunePlan` bounds `sheet_sources` to
-  64 entries / 16 MiB, always keeping at least the newest file.
-- Diagnostics dialog has an explicit 效能追蹤 Switch persisted in
-  `SharedPreferences`; no new dependency, no Room/JNI change.
-- **98 JVM tests / 0 failures**, Lint 0 errors, clean native-CMake assemble.
-- Versioned APK `dist/SpektraShot-R9-PerfOptIn-debug.apk`, SHA
-  `ca55ad5c837136c6d20113cdfe6a9cb401d8dccbea79ca4bfdf4202494e487d1`.
-- No fabricated speed/memory %; no device measurement. See
-  `docs/R9_30_PERF_OPT_IN.md`.
-- Next: PR → CI → merge; then R9-40 (feature-state modularity) or R9-50.
+The previous `R9 Fast Engineering` plan (R9-00/01/10/11/20/12/30/70) is COMPLETE and merged through PR #11 (main `31b6c2b3d`). Its checkpoints remain in `CHANGELOG.md` / `R8_FINAL_REPORT.md` / git history. This plan replaces it for the R9.1–R9.3 mission (`MISSION=SPEKTRASHOT_R9_FULL_COMPLETION`).

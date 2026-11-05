@@ -12,6 +12,7 @@ import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStockCatalogue
+import com.spektrashoot.app.perf.PerfLog
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
@@ -37,6 +38,20 @@ import java.util.concurrent.atomic.AtomicLong
  * 完整交易，因此整個交易都在這個 worker 上執行。
  */
 class RenderCoordinator(private val context: Context) {
+
+    /**
+     * R9.2-B：opt-in 階段計時。關閉時完全不取 nanoTime、不配置 JSONObject；
+     * 開啟時把 decode / native_compute / encode / total 記進既有的
+     * PerfTraceBuffer（有界、本機、不上傳）。統計由 RenderBenchmarkFixture
+     * 負責，這裡只誠實記原始毫秒，不計算也不宣稱任何「提升 %」。
+     */
+    private inline fun timedPhase(phase: String, block: () -> Unit) {
+        if (!PerfLog.enabled) { block(); return }
+        val t0 = System.nanoTime()
+        block()
+        val ms = (System.nanoTime() - t0) / 1_000_000L
+        PerfLog.mark("bench_$phase", "${ms}ms")
+    }
 
     companion object {
         private const val TAG = "RenderCoordinator"
@@ -346,9 +361,13 @@ class RenderCoordinator(private val context: Context) {
         currentTask?.cancel(true)
         val task = renderExecutor.submit {
             if (requestId != requestCounter.get()) return@submit
-            val bitmap = obtainSource(sourceKey) {
-                decodePreview(sourceFile, policy().previewMaxLongEdge)
+            var decoded: Bitmap? = null
+            timedPhase("decode") {
+                decoded = obtainSource(sourceKey) {
+                    decodePreview(sourceFile, policy().previewMaxLongEdge)
+                }
             }
+            val bitmap = decoded
             if (bitmap == null) {
                 mainHandler.post {
                     onComplete(null, EngineType.FAST, 0L, "無法解碼來源檔案: ${sourceFile.name}", RenderTier.FAST, RenderRoute.FAST)
@@ -464,6 +483,10 @@ class RenderCoordinator(private val context: Context) {
         val elapsed = System.currentTimeMillis() - t0
         stats.lastRenderMs = elapsed
         stats.lastRoute = route
+        if (PerfLog.enabled) {
+            PerfLog.mark("bench_native_compute", "${elapsed}ms engine=${usedEngine.name} route=${route.name}")
+            PerfLog.mark("bench_total", "${elapsed}ms tier=${usedTier.name}")
+        }
 
         if (requestId == requestCounter.get()) {
             mainHandler.post {
@@ -605,13 +628,19 @@ class RenderCoordinator(private val context: Context) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
                     try {
                         // 完整品質輸出走原始解析度，但受裝置像素預算限制（R8-F06）。
-                        val bitmap = decodeForExport(sourceFile)
+                        var decodedExport: Bitmap? = null
+                        timedPhase("decode") { decodedExport = decodeForExport(sourceFile) }
+                        val bitmap = decodedExport
                         if (bitmap != null) {
                             val fullSession = SpectralEngine.openSession(bitmap)
                             if (fullSession != null) {
                                 fullSession.use { s ->
                                     s.applyRecipe(recipe)
-                                    val statsArr = s.exportJpeg(outputFile, quality = 95, tier = "full")
+                                    var exportStats: IntArray? = null
+                                    timedPhase("native_compute") {
+                                        exportStats = s.exportJpeg(outputFile, quality = 95, tier = "full")
+                                    }
+                                    val statsArr = exportStats
                                     if (statsArr != null && outputFile.exists() && outputFile.length() > 0) {
                                         success = true
                                         Log.i(
@@ -673,6 +702,10 @@ class RenderCoordinator(private val context: Context) {
             }
 
             val elapsed = System.currentTimeMillis() - t0
+            if (PerfLog.enabled) {
+                PerfLog.mark("bench_encode", "${elapsed}ms total")
+                PerfLog.mark("bench_total", "${elapsed}ms tier=${usedTier.name} success=$success")
+            }
             mainHandler.post {
                 onComplete(success, usedEngine, elapsed, errorMsg, usedTier)
             }

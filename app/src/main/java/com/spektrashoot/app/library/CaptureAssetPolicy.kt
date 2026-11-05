@@ -22,12 +22,27 @@ object CaptureAssetPolicy {
     /** 相對於 getExternalFilesDir(DIRECTORY_PICTURES) 的子目錄。 */
     const val ORIGINALS_SUBDIR = "SpektraShot/originals"
 
-    /** 來源是否位於 cacheRoot 之內（含 cacheRoot 本身）。 */
-    fun isUnderCache(source: File, cacheRoot: File): Boolean {
-        val src = source.absolutePath
-        val root = cacheRoot.absolutePath.trimEnd(File.separatorChar)
-        return src == root || src.startsWith(root + File.separatorChar)
+    /** P0-01: 同名衝突時最多嘗試的替代檔名數量，避免無限迴圈。 */
+    const val MAX_NAME_ATTEMPTS = 64
+
+    /** 共用前綴守衛：/cache_evil 不能被 /cache 誤判為子目錄。 */
+    private fun isUnder(file: File, root: File): Boolean {
+        val src = file.absolutePath
+        val base = root.absolutePath.trimEnd(File.separatorChar)
+        return src == base || src.startsWith(base + File.separatorChar)
     }
+
+    /** 來源是否位於 cacheRoot 之內（含 cacheRoot 本身）。 */
+    fun isUnderCache(source: File, cacheRoot: File): Boolean =
+        isUnder(source, cacheRoot)
+
+    /**
+     * P1-02 — 只有位於明確允許的持久根目錄（getExternalFilesDir(PICTURES) 或
+     * app filesDir，含其子目錄）的檔案才能視為已持久化並直接通過。
+     * externalCacheDir、其他暫存目錄、同名前綴的相鄰目錄一律回 false。
+     */
+    fun isUnderPersistentRoot(file: File, roots: List<File>): Boolean =
+        roots.any { isUnder(file, it) }
 
     /** 永久存放目錄（app 專屬外部 Pictures；卸載 App 才會清除，cache trim 不會）。 */
     fun persistentDir(externalPicturesRoot: File): File =
@@ -41,6 +56,20 @@ object CaptureAssetPolicy {
         val ext = source.extension
         val base = "frame_${stamp}_$role"
         return if (ext.isEmpty()) base else "$base.$ext"
+    }
+
+    /**
+     * P0-01 — 在最後一個副檔名之前插入 _$attempt，產生不可覆寫的替代名稱。
+     * 保留 .dng / .jpg 副檔名；無副檔名則直接附加；base 中間的點不受影響。
+     */
+    fun alternateName(baseName: String, attempt: Int): String {
+        require(attempt > 0) { "attempt must be positive" }
+        val lastDot = baseName.lastIndexOf('.')
+        return if (lastDot > 0) {
+            "${baseName.substring(0, lastDot)}_${attempt}${baseName.substring(lastDot)}"
+        } else {
+            "${baseName}_${attempt}"
+        }
     }
 
     fun resolveTarget(

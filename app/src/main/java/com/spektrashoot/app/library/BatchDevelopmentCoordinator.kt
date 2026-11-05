@@ -418,8 +418,16 @@ class CoroutineWorkerCompat(
         // M1-A 關鍵修復：無論配方是否需要 composition，都必須產出 finalOut。
         // 舊版只在 composition 分支寫 finalOut，導致「預設 STOCK 配方」時
         // finalOut 不存在 → 每一格都被誤判 failed → 整卷零成片。
+        val aspectOption = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(
+            recipe.outputAspectRatio
+        )
+        val needsAspectCrop = aspectOption != com.spektrashoot.app.finish.AspectRatioPolicy.Option.STOCK &&
+            com.spektrashoot.app.finish.AspectRatioPolicy.needsOutputCrop(aspectOption)
+        val tone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(recipe.postPrintToneJson)
+        val needsTone = !com.spektrashoot.app.finish.PostPrintTonePolicy.isNeutral(tone)
         val needsComposition = recipe.filmEdge || recipe.dateImprint ||
-            recipe.borderStyle != "none" || recipe.frameNumberOverlay ||
+            recipe.borderStyle != "none" || recipe.frameNumberOverlay || needsAspectCrop ||
+            needsTone ||
             OutputComposition.presetForRecipe(recipe) != OutputComposition.FilmFormatPreset.STOCK
 
         var finalReady = false
@@ -433,9 +441,13 @@ class CoroutineWorkerCompat(
                         captureTimeMs = photo.captureTimestamp,
                         frameNumber = photo.frameNumber
                     )
+                    // R9.2：整卷批次顯影沿用 Recipe Snapshot 的 Post-Print Tone，
+                    // 在 OutputComposition 之後、單次 JPEG 編碼之前套用。
+                    val toned = com.spektrashoot.app.finish.PostPrintToneRenderer.apply(composed, tone)
                     FileOutputStream(finalOut).use { out ->
-                        composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        toned.compress(Bitmap.CompressFormat.JPEG, 95, out)
                     }
+                    if (toned !== composed) toned.recycle()
                     if (composed !== sourceBmp) sourceBmp.recycle()
                     composed.recycle()
                     finalReady = finalOut.exists() && finalOut.length() > 0L

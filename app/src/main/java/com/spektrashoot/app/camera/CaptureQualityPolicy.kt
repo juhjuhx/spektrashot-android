@@ -28,7 +28,11 @@ enum class QualityMode {
     MAX_QUALITY,
     RAW,
     RAW_PLUS_JPEG,
-    MANUAL
+    MANUAL,
+    /** R9.3: SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION RAW capture, capability-gated. */
+    MAX_RESOLUTION,
+    /** R9.3 slice 3: CameraX OUTPUT_FORMAT_JPEG_ULTRA_HDR, verified at bind time. */
+    ULTRA_HDR
 }
 
 data class CaptureQualityDecision(
@@ -44,7 +48,13 @@ data class CaptureQualityDecision(
      * CameraManager.takePhoto() 看到此旗標時不得呼叫 CameraX takePicture，
      * 否則就是「JPEG 標成 RAW」的詐欺。
      */
-    val requiresDngPath: Boolean = false
+    val requiresDngPath: Boolean = false,
+    /** R9.3: request SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION + verify CaptureResult. */
+    val requiresMaxResolution: Boolean = false,
+    val maxResRawSize: String? = null,
+    /** R9.3 slice 3: request OUTPUT_FORMAT_JPEG_ULTRA_HDR; CameraManager MUST
+     *  resolve the real ImageCaptureCapabilities before claiming it applied. */
+    val requestsUltraHdr: Boolean = false
 )
 
 class CaptureQualityPolicy {
@@ -106,6 +116,38 @@ class CaptureQualityPolicy {
                     downgradeReason = "RAW+JPEG 需要鏡頭宣告 RAW；已退回最大品質 JPEG"
                 )
             }
+            QualityMode.MAX_RESOLUTION -> {
+                val maxSize = MaxResolutionCapturePolicy.largestMaxResRawSize(
+                    lens?.maximumResolutionRawSizes ?: emptyList()
+                )
+                if (supportsRaw && (lens?.supportsUltraHighRes == true) && maxSize != null) {
+                    CaptureQualityDecision(
+                        mode = QualityMode.MAX_RESOLUTION,
+                        captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+                        outputFormatLabel = "dng(max-res $maxSize)",
+                        requiresDngPath = true,
+                        requiresMaxResolution = true,
+                        maxResRawSize = maxSize
+                    )
+                } else {
+                    CaptureQualityDecision(
+                        mode = QualityMode.MAX_QUALITY,
+                        captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+                        outputFormatLabel = "jpeg(max)",
+                        downgradeReason = "MAX_RESOLUTION 需要 ULTRA_HIGH_RESOLUTION_SENSOR + 最大解析度 RAW 尺寸；此鏡頭未同時宣告（DEVICE_PENDING）"
+                    )
+                }
+            }
+            // R9.3 slice 3: the mode only REQUESTS Ultra HDR. The real output
+            // format capability is verified in CameraManager.bindPreviewAndCapture()
+            // via ImageCapture.getImageCaptureCapabilities(); the effective label
+            // is overwritten there with the honest result ("jpeg" on downgrade).
+            QualityMode.ULTRA_HDR -> CaptureQualityDecision(
+                mode = QualityMode.ULTRA_HDR,
+                captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+                outputFormatLabel = "jpeg(ultra-hdr-pending)",
+                requestsUltraHdr = true
+            )
             QualityMode.MANUAL -> if (supportsManual) {
                 CaptureQualityDecision(
                     mode = QualityMode.MANUAL,
@@ -134,5 +176,15 @@ class CaptureQualityPolicy {
         if (lens?.hardwareLevel?.let { it != "LEGACY" && it != "EXTERNAL_OR_UNKNOWN" } == true) {
             add(QualityMode.MANUAL)
         }
+        // R9.3: only offer max-res when capability AND real max-res RAW sizes exist.
+        if (lens?.supportsUltraHighRes == true &&
+            MaxResolutionCapturePolicy.largestMaxResRawSize(lens.maximumResolutionRawSizes) != null
+        ) {
+            add(QualityMode.MAX_RESOLUTION)
+        }
+        // Ultra HDR availability is a CameraX pipeline capability (only known
+        // after a bind), so CameraManager filters this entry against the cached
+        // real supportedOutputFormats. Never offered on an unqueried pipeline.
+        add(QualityMode.ULTRA_HDR)
     }
 }

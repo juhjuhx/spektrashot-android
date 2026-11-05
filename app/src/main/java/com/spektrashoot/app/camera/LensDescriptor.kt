@@ -48,7 +48,11 @@ data class LensDescriptor(
     /** 是否可直接綁定 Preview + ImageCapture（CameraX 能否成功 bind） */
     val bindable: Boolean = false,
     /** 鏡頭描述（偵測時的備註） */
-    val description: String? = null
+    val description: String? = null,
+    /** R9.3: ULTRA_HIGH_RESOLUTION_SENSOR capability (CameraMetadata 16). */
+    val supportsUltraHighRes: Boolean = false,
+    /** R9.3: real max-resolution RAW_SENSOR output sizes from the max-res stream map. */
+    val maximumResolutionRawSizes: List<String> = emptyList()
 ) {
 
     /** 回傳簡短標籤，用於 UI 顯示 */

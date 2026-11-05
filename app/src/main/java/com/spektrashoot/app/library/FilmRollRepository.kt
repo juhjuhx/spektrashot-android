@@ -20,6 +20,8 @@ import kotlinx.coroutines.withContext
  * "same frame number never gets written twice" guarantee is enforced at the
  * data layer, not just in the UI.
  */
+data class FilmRollFrameCommit(val frameNumber: Int, val remainingCount: Int)
+
 class FilmRollRepository(private val database: FilmRollDatabase) {
 
     private val dao = database.filmRollDao()
@@ -174,19 +176,23 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
 
     // ---- Photos / Frames ----
 
-    suspend fun addPhotoToRoll(
+    /**
+     * Atomically choose the next frame and commit Photo, RollFrame, recipe snapshot,
+     * exposed count and roll status. A null result means the roll is missing, full,
+     * or no longer exposable. Storage must be durable before this transaction begins.
+     */
+    suspend fun commitNextPhotoToRoll(
         rollId: String,
         photoId: String,
-        frameNumber: Int,
         originalAssetUri: String?,
         processedAssetUri: String?,
-        recipeSnapshot: com.spektrashoot.app.model.FilmRecipe?,
+        recipeSnapshot: FilmRecipe?,
         captureTimestamp: Long,
-        renderStatus: String = "pending",
+        renderStatus: String = "raw_only",
         width: Int = 0,
         height: Int = 0,
         mimeType: String = "image/jpeg",
-        fileSize: Long = 0,
+        fileSize: Long = 0L,
         sha256: String? = null,
         cameraId: String? = null,
         lensId: String? = null,
@@ -194,16 +200,23 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         equivalentFocalLengthMm: Float? = null,
         iso: Int? = null,
         shutterSpeed: String? = null
-    ) {
-        val recipeJson = recipeSnapshot?.toJsonString()
+    ): FilmRollFrameCommit? = database.withTransaction {
+        val roll = dao.getRoll(rollId) ?: return@withTransaction null
+        if (!FilmRollStatus.canExpose(roll.status) || roll.remainingCount <= 0) {
+            return@withTransaction null
+        }
+        if (originalAssetUri.isNullOrBlank()) return@withTransaction null
 
-        val photo = PhotoEntity(
-            photoId = photoId,
+        val nextFrame = (dao.getFramesByRoll(rollId).maxOfOrNull { it.frameNumber } ?: 0) + 1
+        if (nextFrame > roll.capacity) return@withTransaction null
+
+        insertPhotoFrame(
             rollId = rollId,
-            frameNumber = frameNumber,
+            photoId = photoId,
+            frameNumber = nextFrame,
             originalAssetUri = originalAssetUri,
             processedAssetUri = processedAssetUri,
-            recipeSnapshotJson = recipeJson,
+            recipeSnapshot = recipeSnapshot,
             captureTimestamp = captureTimestamp,
             renderStatus = renderStatus,
             width = width,
@@ -218,40 +231,188 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
             iso = iso,
             shutterSpeed = shutterSpeed
         )
-        dao.insertPhoto(photo)
-
-        val frame = RollFrameEntity(
-            rollId = rollId,
-            frameNumber = frameNumber,
-            photoId = photoId,
-            originalAssetReference = originalAssetUri,
-            processedAssetReference = processedAssetUri,
-            recipeSnapshotJson = recipeJson,
-            captureTimestamp = captureTimestamp,
-            renderStatus = renderStatus
+        FilmRollFrameCommit(
+            frameNumber = nextFrame,
+            remainingCount = (roll.remainingCount - 1).coerceAtLeast(0)
         )
-        dao.insertFrame(frame)
+    }
 
-        // 更新卷的 exposedCount / remainingCount / status（若首次曝光 → EXPOSING）
-        dao.incrementExposedCount(rollId)
-
-        // Recipe snapshot for historical reference
-        recipeSnapshot?.let { recipe ->
-            val snap = RecipeSnapshotEntity(
-                recipeId = recipe.recipeId,
+    /**
+     * Compatibility path for callers that already have a frame number. It now
+     * revalidates allocation and commits every related Room row in one transaction.
+     */
+    suspend fun addPhotoToRoll(
+        rollId: String,
+        photoId: String,
+        frameNumber: Int,
+        originalAssetUri: String?,
+        processedAssetUri: String?,
+        recipeSnapshot: FilmRecipe?,
+        captureTimestamp: Long,
+        renderStatus: String = "pending",
+        width: Int = 0,
+        height: Int = 0,
+        mimeType: String = "image/jpeg",
+        fileSize: Long = 0,
+        sha256: String? = null,
+        cameraId: String? = null,
+        lensId: String? = null,
+        focalLengthMm: Float? = null,
+        equivalentFocalLengthMm: Float? = null,
+        iso: Int? = null,
+        shutterSpeed: String? = null
+    ) {
+        database.withTransaction {
+            val roll = dao.getRoll(rollId) ?: error("底片卷不存在")
+            check(FilmRollStatus.canExpose(roll.status) && roll.remainingCount > 0) {
+                "底片卷已滿或不可拍攝"
+            }
+            val nextFrame = (dao.getFramesByRoll(rollId).maxOfOrNull { it.frameNumber } ?: 0) + 1
+            check(frameNumber == nextFrame && frameNumber <= roll.capacity) {
+                "底片格已被其他拍攝佔用，請重新預約"
+            }
+            check(!originalAssetUri.isNullOrBlank()) { "缺少已持久保存的原圖 URI" }
+            insertPhotoFrame(
                 rollId = rollId,
-                recipeJson = recipe.toJsonString(),
-                capturedAt = captureTimestamp
+                photoId = photoId,
+                frameNumber = frameNumber,
+                originalAssetUri = originalAssetUri,
+                processedAssetUri = processedAssetUri,
+                recipeSnapshot = recipeSnapshot,
+                captureTimestamp = captureTimestamp,
+                renderStatus = renderStatus,
+                width = width,
+                height = height,
+                mimeType = mimeType,
+                fileSize = fileSize,
+                sha256 = sha256,
+                cameraId = cameraId,
+                lensId = lensId,
+                focalLengthMm = focalLengthMm,
+                equivalentFocalLengthMm = equivalentFocalLengthMm,
+                iso = iso,
+                shutterSpeed = shutterSpeed
             )
-            dao.insertRecipeSnapshot(snap)
         }
     }
+
+    private suspend fun insertPhotoFrame(
+        rollId: String,
+        photoId: String,
+        frameNumber: Int,
+        originalAssetUri: String,
+        processedAssetUri: String?,
+        recipeSnapshot: FilmRecipe?,
+        captureTimestamp: Long,
+        renderStatus: String,
+        width: Int,
+        height: Int,
+        mimeType: String,
+        fileSize: Long,
+        sha256: String?,
+        cameraId: String?,
+        lensId: String?,
+        focalLengthMm: Float?,
+        equivalentFocalLengthMm: Float?,
+        iso: Int?,
+        shutterSpeed: String?
+    ) {
+        check(dao.getPhoto(photoId) == null) { "照片 ID 已存在" }
+        check(dao.getFramesByRoll(rollId).none { it.frameNumber == frameNumber }) { "底片格已被佔用" }
+        val recipeJson = recipeSnapshot?.toJsonString()
+        dao.insertPhoto(
+            PhotoEntity(
+                photoId = photoId,
+                rollId = rollId,
+                frameNumber = frameNumber,
+                originalAssetUri = originalAssetUri,
+                processedAssetUri = processedAssetUri,
+                recipeSnapshotJson = recipeJson,
+                captureTimestamp = captureTimestamp,
+                renderStatus = renderStatus,
+                width = width,
+                height = height,
+                mimeType = mimeType,
+                fileSize = fileSize,
+                sha256 = sha256,
+                cameraId = cameraId,
+                lensId = lensId,
+                focalLengthMm = focalLengthMm,
+                equivalentFocalLengthMm = equivalentFocalLengthMm,
+                iso = iso,
+                shutterSpeed = shutterSpeed
+            )
+        )
+        dao.insertFrame(
+            RollFrameEntity(
+                rollId = rollId,
+                frameNumber = frameNumber,
+                photoId = photoId,
+                originalAssetReference = originalAssetUri,
+                processedAssetReference = processedAssetUri,
+                recipeSnapshotJson = recipeJson,
+                captureTimestamp = captureTimestamp,
+                renderStatus = renderStatus
+            )
+        )
+        dao.incrementExposedCount(rollId, captureTimestamp)
+        recipeSnapshot?.let { recipe ->
+            dao.insertRecipeSnapshot(
+                RecipeSnapshotEntity(
+                    recipeId = recipe.recipeId,
+                    rollId = rollId,
+                    recipeJson = recipe.toJsonString(),
+                    capturedAt = captureTimestamp
+                )
+            )
+        }
+    }
+
+    suspend fun getPhotoById(photoId: String): PhotoEntity? = dao.getPhoto(photoId)
 
     suspend fun getPhotosByRoll(rollId: String): List<PhotoEntity> = dao.getPhotosByRoll(rollId)
 
     suspend fun getFramesByRoll(rollId: String): List<RollFrameEntity> = dao.getFramesByRoll(rollId)
 
     suspend fun getUnassignedPhotos(): List<PhotoEntity> = dao.getUnassignedPhotos()
+
+    /** 原子保存暗房成片與 Recipe Snapshot，不更動原始檔路徑。 */
+    suspend fun updateEditedFrame(
+        photoId: String,
+        processedUri: String,
+        recipe: FilmRecipe,
+        fileSize: Long,
+        renderStatus: String = "developed"
+    ): Boolean {
+        val recipeJson = recipe.toJsonString()
+        return database.withTransaction {
+            val photo = dao.getPhoto(photoId) ?: return@withTransaction false
+            val rollId = photo.rollId ?: return@withTransaction false
+            val photoRows = dao.updatePhotoEdit(
+                photoId = photoId,
+                processedUri = processedUri,
+                recipeSnapshotJson = recipeJson,
+                renderStatus = renderStatus,
+                fileSize = fileSize
+            )
+            val frameRows = dao.updateFrameEdit(
+                photoId = photoId,
+                processedUri = processedUri,
+                recipeSnapshotJson = recipeJson,
+                renderStatus = renderStatus
+            )
+            check(photoRows == 1 && frameRows == 1) { "Photo / RollFrame 更新不完整" }
+            dao.insertRecipeSnapshot(
+                RecipeSnapshotEntity(
+                    recipeId = recipe.recipeId,
+                    rollId = rollId,
+                    recipeJson = recipeJson,
+                    capturedAt = System.currentTimeMillis()
+                )
+            )
+            true
+        }
+    }
 
     /** 批次顯影：更新單格 renderStatus（"developing" / "developed" / "failed" / "developed_fast"）。 */
     suspend fun updateFrameRenderStatus(rollId: String, frameNumber: Int, status: String) {

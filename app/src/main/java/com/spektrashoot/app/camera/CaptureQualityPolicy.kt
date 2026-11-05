@@ -28,7 +28,9 @@ enum class QualityMode {
     MAX_QUALITY,
     RAW,
     RAW_PLUS_JPEG,
-    MANUAL
+    MANUAL,
+    /** R9.3: SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION RAW capture, capability-gated. */
+    MAX_RESOLUTION
 }
 
 data class CaptureQualityDecision(
@@ -44,7 +46,10 @@ data class CaptureQualityDecision(
      * CameraManager.takePhoto() 看到此旗標時不得呼叫 CameraX takePicture，
      * 否則就是「JPEG 標成 RAW」的詐欺。
      */
-    val requiresDngPath: Boolean = false
+    val requiresDngPath: Boolean = false,
+    /** R9.3: request SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION + verify CaptureResult. */
+    val requiresMaxResolution: Boolean = false,
+    val maxResRawSize: String? = null
 )
 
 class CaptureQualityPolicy {
@@ -106,6 +111,28 @@ class CaptureQualityPolicy {
                     downgradeReason = "RAW+JPEG 需要鏡頭宣告 RAW；已退回最大品質 JPEG"
                 )
             }
+            QualityMode.MAX_RESOLUTION -> {
+                val maxSize = MaxResolutionCapturePolicy.largestMaxResRawSize(
+                    lens?.maximumResolutionRawSizes ?: emptyList()
+                )
+                if (supportsRaw && (lens?.supportsUltraHighRes == true) && maxSize != null) {
+                    CaptureQualityDecision(
+                        mode = QualityMode.MAX_RESOLUTION,
+                        captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+                        outputFormatLabel = "dng(max-res $maxSize)",
+                        requiresDngPath = true,
+                        requiresMaxResolution = true,
+                        maxResRawSize = maxSize
+                    )
+                } else {
+                    CaptureQualityDecision(
+                        mode = QualityMode.MAX_QUALITY,
+                        captureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+                        outputFormatLabel = "jpeg(max)",
+                        downgradeReason = "MAX_RESOLUTION 需要 ULTRA_HIGH_RESOLUTION_SENSOR + 最大解析度 RAW 尺寸；此鏡頭未同時宣告（DEVICE_PENDING）"
+                    )
+                }
+            }
             QualityMode.MANUAL -> if (supportsManual) {
                 CaptureQualityDecision(
                     mode = QualityMode.MANUAL,
@@ -133,6 +160,12 @@ class CaptureQualityPolicy {
         }
         if (lens?.hardwareLevel?.let { it != "LEGACY" && it != "EXTERNAL_OR_UNKNOWN" } == true) {
             add(QualityMode.MANUAL)
+        }
+        // R9.3: only offer max-res when capability AND real max-res RAW sizes exist.
+        if (lens?.supportsUltraHighRes == true &&
+            MaxResolutionCapturePolicy.largestMaxResRawSize(lens.maximumResolutionRawSizes) != null
+        ) {
+            add(QualityMode.MAX_RESOLUTION)
         }
     }
 }

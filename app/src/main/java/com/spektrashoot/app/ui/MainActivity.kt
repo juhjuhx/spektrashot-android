@@ -1045,6 +1045,7 @@ private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin) {
         QualityMode.RAW -> "RAW"
         QualityMode.RAW_PLUS_JPEG -> "RAW+J"
         QualityMode.MANUAL -> "MANUAL"
+        QualityMode.MAX_RESOLUTION -> "MAX-RES"
     }
     val isRaw = d?.requiresDngPath == true
     Surface(

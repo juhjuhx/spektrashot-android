@@ -791,7 +791,11 @@ class CameraManager(private val context: Context) {
 
             // ── 4. 背景執行真正的 Camera2 + DngCreator 擷取（阻塞，最長 15s）──
             val outcome = try {
-                DngCaptureSession(context).capture(outFile, facing, preferredId)
+                DngCaptureSession(context).capture(
+                    outFile, facing, preferredId,
+                    requestMaximumResolution = qualityDecision?.requiresMaxResolution == true,
+                    maxResRawSize = qualityDecision?.maxResRawSize
+                )
             } catch (e: Throwable) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")
             }
@@ -836,7 +840,9 @@ class CameraManager(private val context: Context) {
                         CameraState.CAPTURE_SUCCEEDED,
                         cameraId = preferredId,
                         message = "RAW_SENSOR → DNG 成功: ${deliverFile.name} (${deliverFile.length()} bytes, " +
-                            "線性 RAW ISP 為 DEVICE_PENDING)"
+                            "線性 RAW ISP 為 DEVICE_PENDING" +
+                                (if (deliverFile != null && qualityDecision?.requiresMaxResolution == true)
+                                    ", SENSOR_PIXEL_MODE=MAXIMUM_RESOLUTION(verified)" else "") + ")"
                     )
                     onSuccess(deliverFile)
                 } else {

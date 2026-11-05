@@ -16,6 +16,7 @@ import android.media.ImageReader
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
+import android.util.Size
 import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
@@ -56,7 +57,10 @@ class DngCaptureSession(private val context: Context) {
     fun capture(
         outputFile: File,
         lensFacing: Int = CameraCharacteristics.LENS_FACING_BACK,
-        preferredCameraId: String? = null
+        preferredCameraId: String? = null,
+        /** R9.3: request SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION (capability-gated by caller). */
+        requestMaximumResolution: Boolean = false,
+        maxResRawSize: String? = null
     ): DngCaptureOutcome {
         // Camera2 openCamera() 需要 CAMERA 權限。此 public API 是阻塞式背景呼叫，
         // 無法在此要求執行期授權；明確回報失敗，避免 SecurityException 崩潰（lint MissingPermission）。
@@ -112,7 +116,29 @@ class DngCaptureSession(private val context: Context) {
             ?.getOutputSizes(ImageFormat.RAW_SENSOR)
             ?.sortedByDescending { it.width.toLong() * it.height.toLong() }
             ?: emptyList()
-        val size = sizes.firstOrNull()
+        // R9.3: max-res mode uses the MAXIMUM_RESOLUTION stream map's largest RAW
+        // size, never a fabricated dimension. All API-31 keys are SDK-guarded so
+        // lint NewApi stays clean and binned sensors never get a false label.
+        val maxResCapability = try {
+            chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                ?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR) == true
+        } catch (_: Throwable) { false }
+        val maxResSizes: List<Size> = if (android.os.Build.VERSION.SDK_INT >= 31 && maxResCapability) {
+            try {
+                chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION)
+                    ?.getOutputSizes(ImageFormat.RAW_SENSOR)
+                    ?.sortedByDescending { it.width.toLong() * it.height.toLong() }
+                    ?: emptyList()
+            } catch (_: Throwable) { emptyList() }
+        } else emptyList()
+        val maxResSize = if (requestMaximumResolution) maxResSizes.firstOrNull() else null
+        if (requestMaximumResolution) {
+            Log.i(TAG, "MAX_RES request: hint=$maxResRawSize realSizes=${maxResSizes.size}")
+        }
+        if (requestMaximumResolution && maxResSize == null) {
+            return DngCaptureOutcome.Failure("MAX_RES_RAW_SIZE_UNAVAILABLE / DEVICE_PENDING")
+        }
+        val size = maxResSize ?: sizes.firstOrNull()
             ?: return DngCaptureOutcome.Failure("NO_RAW_SENSOR_SIZE")
 
         val thread = HandlerThread("SpektraDngCapture").apply { start() }
@@ -195,6 +221,17 @@ class DngCaptureSession(private val context: Context) {
                 set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                 set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
                 set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE)
+                // R9.3: request the pixel mode ONLY when capability + sizes were
+                // verified above AND the platform is API 31+. The constant comes
+                // from the real SDK, not a vendor guess.
+                if (requestMaximumResolution && maxResSize != null &&
+                    android.os.Build.VERSION.SDK_INT >= 31
+                ) {
+                    set(
+                        CaptureRequest.SENSOR_PIXEL_MODE,
+                        MaxResolutionCapturePolicy.SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION
+                    )
+                }
             }.build()
 
             activeSession.capture(request, object : CameraCaptureSession.CaptureCallback() {
@@ -223,6 +260,19 @@ class DngCaptureSession(private val context: Context) {
             val result = resultRef.get() ?: return DngCaptureOutcome.Failure("NO_CAPTURE_RESULT")
             val image = imageRef.get() ?: return DngCaptureOutcome.Failure("NO_RAW_IMAGE")
 
+            // R9.3: the CaptureResult is the ONLY authority on the actual pixel
+            // mode. If the HAL stayed in DEFAULT (binned), do NOT claim max-res.
+            val resultPixelMode = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                try { result.get(CaptureResult.SENSOR_PIXEL_MODE) } catch (_: Throwable) { null }
+            } else null
+            val verification = MaxResolutionCapturePolicy.verifyCaptureResult(
+                requestedMax = requestMaximumResolution,
+                resultPixelMode = resultPixelMode
+            )
+            if (!verification.verified) {
+                return DngCaptureOutcome.Failure("MAX_RES_NOT_VERIFIED: ${verification.reason}")
+            }
+
             // 關鍵正確性檢查：影像格式必須真的是 RAW_SENSOR。
             if (image.format != ImageFormat.RAW_SENSOR) {
                 return DngCaptureOutcome.Failure("NOT_RAW_FORMAT_${image.format}")
@@ -246,7 +296,8 @@ class DngCaptureSession(private val context: Context) {
                 file = outputFile,
                 width = size.width,
                 height = size.height,
-                bytes = outputFile.length()
+                bytes = outputFile.length(),
+                pixelModeVerified = requestMaximumResolution
             )
         } catch (e: Throwable) {
             Log.w(TAG, "RAW 擷取失敗", e)
@@ -265,7 +316,9 @@ sealed class DngCaptureOutcome {
         val file: File,
         val width: Int,
         val height: Int,
-        val bytes: Long
+        val bytes: Long,
+        /** true only when CaptureResult confirmed SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION. */
+        val pixelModeVerified: Boolean = false
     ) : DngCaptureOutcome()
 
     data class Failure(val reason: String) : DngCaptureOutcome()

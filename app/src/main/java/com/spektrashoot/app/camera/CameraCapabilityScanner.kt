@@ -120,6 +120,28 @@ object CameraCapabilityScanner {
         } catch (_: Throwable) {
             emptyList()
         }
+        // R9.3: ULTRA_HIGH_RESOLUTION_SENSOR + maximum-resolution stream map.
+        // SDK>=31 guarded; a HAL throwing on an unknown key stays honest (false).
+        var hasUltraHigh = false
+        var maxResRawSizes: List<String> = emptyList()
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            try {
+                hasUltraHigh = caps.any {
+                    it == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_ULTRA_HIGH_RESOLUTION_SENSOR
+                }
+                val maxMap = chars.get(
+                    CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP_MAXIMUM_RESOLUTION
+                )
+                maxResRawSizes = try {
+                    maxMap?.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR)
+                        ?.map { "${it.width}x${it.height}" } ?: emptyList()
+                } catch (_: Throwable) { emptyList() }
+            } catch (_: Throwable) {
+                hasUltraHigh = false
+                maxResRawSizes = emptyList()
+            }
+        }
+
         val rawSizes: List<String> = try {
             configMap?.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR)
                 ?.map { "${it.width}x${it.height}" } ?: emptyList()
@@ -170,12 +192,15 @@ object CameraCapabilityScanner {
             extensionsAvailable = false, // 由 CameraX Extensions 初始化後回報
             displayName = displayNameFor(facing, equivalentMm),
             bindable = bindable,
+            supportsUltraHighRes = hasUltraHigh,
+            maximumResolutionRawSizes = maxResRawSizes,
             description = buildString {
                 append(if (isLogical) "logical" else "physical")
                 focalLengths?.let { append(" fl=${it.joinToString(",")}") } ?: append(" fl=?")
                 append(" eq=${equivalentMm?.let { "%.1fmm".format(it) } ?: "?"}")
                 append(" raw=$hasRaw manual=$hasManualSensor hw=$hardwareLevel")
                 append(" phys=${physicalIds.size}")
+                append(" ultra=$hasUltraHigh maxRes=${maxResRawSizes.size}")
             }
         )
     }

@@ -21,6 +21,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.library.CaptureAssetPolicy
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.CancellationException
@@ -588,6 +589,18 @@ class CameraManager(private val context: Context) {
         }
     }
 
+    private fun persistentCaptureDir(): File {
+        val roots = listOfNotNull(
+            context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+            context.filesDir
+        ).distinctBy { it.absolutePath }
+        for (root in roots) {
+            val dir = CaptureAssetPolicy.persistentDir(root)
+            if ((dir.isDirectory || dir.mkdirs()) && dir.canWrite()) return dir
+        }
+        throw IOException("持久化原圖目錄不可寫入")
+    }
+
     fun takePhoto(
         onSuccess: (File) -> Unit,
         onError: (String) -> Unit
@@ -615,9 +628,18 @@ class CameraManager(private val context: Context) {
             return
         }
 
-        val targetDir = File(context.cacheDir, "camera_captures")
-        targetDir.mkdirs()
-        val outputFile = File(targetDir, "spektra_raw_${System.currentTimeMillis()}.jpg")
+        val targetDir = try {
+            persistentCaptureDir()
+        } catch (e: IOException) {
+            val msg = "無法建立原圖持久化位置，快門已取消；請檢查裝置儲存空間。"
+            logState(CameraState.ERROR, errorCode = "ORIGINAL_STORAGE_UNAVAILABLE", message = msg)
+            onError(msg)
+            return
+        }
+        val outputFile = File(
+            targetDir,
+            "spektra_raw_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}.jpg"
+        )
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
 
         capture.takePicture(
@@ -626,9 +648,16 @@ class CameraManager(private val context: Context) {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     mainHandler.post {
+                        if (!outputFile.isFile || outputFile.length() <= 0L) {
+                            val msg = "相機回報完成，但原圖檔案為空；請重拍。"
+                            logState(CameraState.ERROR, errorCode = "CAPTURE_EMPTY_FILE", message = msg)
+                            outputFile.delete()
+                            onError(msg)
+                            return@post
+                        }
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
-                            message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)"
+                            message = "原圖已寫入持久化位置: ${outputFile.name} (${outputFile.length()} bytes)"
                         )
                         onSuccess(outputFile)
                     }
@@ -637,6 +666,7 @@ class CameraManager(private val context: Context) {
                 override fun onError(exception: ImageCaptureException) {
                     mainHandler.post {
                         val errMsg = "快門拍攝失敗: ${exception.message}"
+                        outputFile.delete()
                         logState(
                             CameraState.ERROR,
                             errorCode = "CAPTURE_ERR_${exception.imageCaptureError}",
@@ -708,11 +738,19 @@ class CameraManager(private val context: Context) {
             }
 
             // ── 3. DNG 直接落在持久化目錄（不是 cacheDir）──
-            val picturesRoot = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-                ?: context.filesDir
-            val outDir = CaptureAssetPolicy.persistentDir(picturesRoot)
-            outDir.mkdirs()
-            val outFile = File(outDir, "frame_${System.currentTimeMillis()}_orig.dng")
+            val outDir = try {
+                persistentCaptureDir()
+            } catch (e: IOException) {
+                mainHandler.post {
+                    if (owner != null) bindPreviewAndCapture(owner)
+                    onError("無法建立 RAW 原圖持久化位置；請檢查裝置儲存空間。")
+                }
+                return@execute
+            }
+            val outFile = File(
+                outDir,
+                "frame_${System.currentTimeMillis()}_${java.util.UUID.randomUUID()}_orig.dng"
+            )
 
             // ── 4. 背景執行真正的 Camera2 + DngCreator 擷取（阻塞，最長 15s）──
             val outcome = try {

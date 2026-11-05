@@ -46,7 +46,7 @@ sealed interface CaptureWithoutDevelopmentResult {
 sealed interface DevelopedFrameSaveResult {
     data class Saved(val file: File) : DevelopedFrameSaveResult
     data class Failed(val reason: String, val sourceFile: File?) : DevelopedFrameSaveResult
-    data object NotInRoll : DevelopedFrameSaveResult
+    object NotInRoll : DevelopedFrameSaveResult
 }
 
 class FilmRollUseCase(

@@ -126,6 +126,29 @@ interface FilmRollDao {
     @Query("SELECT * FROM photos WHERE photoId = :photoId")
     suspend fun getPhoto(photoId: String): PhotoEntity?
 
+    @Query(
+        "UPDATE photos SET processedAssetUri = :processedUri, recipeSnapshotJson = :recipeSnapshotJson, " +
+            "renderStatus = :renderStatus, fileSize = :fileSize WHERE photoId = :photoId"
+    )
+    suspend fun updatePhotoEdit(
+        photoId: String,
+        processedUri: String,
+        recipeSnapshotJson: String,
+        renderStatus: String,
+        fileSize: Long
+    ): Int
+
+    @Query(
+        "UPDATE roll_frames SET processedAssetReference = :processedUri, " +
+            "recipeSnapshotJson = :recipeSnapshotJson, renderStatus = :renderStatus WHERE photoId = :photoId"
+    )
+    suspend fun updateFrameEdit(
+        photoId: String,
+        processedUri: String,
+        recipeSnapshotJson: String,
+        renderStatus: String
+    ): Int
+
     @Query("SELECT * FROM photos WHERE rollId IS NULL ORDER BY captureTimestamp DESC")
     suspend fun getUnassignedPhotos(): List<PhotoEntity>
 

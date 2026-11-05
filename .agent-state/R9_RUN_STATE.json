@@ -11,11 +11,18 @@
   "localHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "remoteHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
-  "activeTask": "P0-02",
-  "completedTasks": ["R9-00", "R9-01", "P0-02"],
-  "inProgressTasks": ["P0-01"],
+  "activeTask": "P0-01",
+  "completedTasks": [
+    "R9-00",
+    "R9-01",
+    "P0-02",
+    "P0-01"
+  ],
+  "inProgressTasks": [
+    "P0-03"
+  ],
   "wip": 1,
-  "checkpointAt": "2026-11-05T12:07:00+08:00",
+  "checkpointAt": "2026-11-05T12:48:00+08:00",
   "checkpointFiles": {
     "plan": "docs/R9_IMPLEMENTATION_PLAN.md",
     "upstreamLedger": "docs/R9_UPSTREAM_LEDGER.md",
@@ -49,7 +56,9 @@
     "baseline": "98 JVM tests / 0 failures, Lint 0 errors, native CMake arm64-v8a (from R9-30, CI 41874808913)",
     "p0_02_red": "BUILD FAILED — Unresolved reference 'DurableAssetStore'/'DurableSaveResult' (correct reason: no production code yet)",
     "p0_02_green": "DurableAssetStoreTest 11 tests / 0 failures / 0 errors",
-    "current": "109 JVM tests / 0 failures / 0 errors / 0 skipped; :app:compileDebugKotlin + :app:compileDebugAndroidTestKotlin BUILD SUCCESSFUL; :app:lintDebug 0 errors (80 Warning / 2 Hint)"
+    "current": "120 JVM tests / 0 failures / 0 errors / 0 skipped; Lint 0 errors (81 Warning / 2 Hint); +1 instrumented multi-roll targeting test (RUN_PENDING, compiled)",
+    "p0_01_red": "BUILD FAILED — Unresolved reference 'FilmRollModePolicy' (correct reason)",
+    "p0_01_green": "FilmRollModePolicyTest 11 tests / 0 failures; full suite 120 tests / 0 failures / 0 errors; Lint 0 errors; compileDebugAndroidTestKotlin BUILD SUCCESSFUL"
   },
   "ci": {
     "baselineRun": "41874808913",
@@ -70,11 +79,16 @@
     "P0-02": "FilmRollUseCase.persistAsset returns cacheDir source on ANY failure (null Pictures root / copy fail / zero-length / catch) → captureWithoutDevelopment/recordPhoto commit cache path into Room as durable success",
     "P0-03": "MainActivity RollDetailScreen.onOpenFrame is a literal TODO error message; no frame→Darkroom path"
   },
-  "skillsLoaded": ["using-superpowers", "writing-plans", "executing-plans", "test-driven-development"],
+  "skillsLoaded": [
+    "using-superpowers",
+    "writing-plans",
+    "executing-plans",
+    "test-driven-development"
+  ],
   "blockers": [
     "gho_ token lacks workflow scope → .github/workflows/ci.yml cannot be pushed (404). One-time official re-auth request already raised (m04701); user may supply PAT or edit via GitHub web UI. NON-BLOCKING: CI works on main/PR.",
     "No physical device → all real-device acceptance is DEVICE_PENDING"
   ],
-  "nextAction": "Slice T2 (P0-01): Film Roll ↔ Camera wiring — mode switch UI, captureMode+activeRollId persistence, 135 36 / 120 6x6 12 presets, roll name/remaining on camera page, SingleShot must NOT join roll (TDD)",
-  "nextExactAction": "Write app/src/test/java/com/spektrashoot/app/FilmRollModePolicyTest.kt (mode/preset/SingleShot-isolation), watch RED, implement a pure FilmRollModePolicy + wire ViewModel (prefs restore, createRoll(presetId), enterFilmRollMode, guard recordPhotoToRoll) + CameraScreen mode chip / roll info + CreateRollDialog preset picker + RollDetail 繼續拍攝"
+  "nextAction": "Slice T3 (P0-03): Roll Frame → Darkroom — replace MainActivity TODO with real PhotoResult from PhotoEntity + Recipe Snapshot, save edited developed image back to original roll",
+  "nextExactAction": "Wire MainActivity onOpenFrame: build PhotoResult(originalFile=originalAssetUri, processedFile=processedAssetUri, recipe=FilmRecipe.fromJsonString(recipeSnapshotJson)), set viewModel.resultPhoto + previewBitmap (decode), open DarkroomScreen; save-back via FilmRollRepository.commitDevelopedFrame(rollId, frameNumber, processedUri, \"developed\")"
 }

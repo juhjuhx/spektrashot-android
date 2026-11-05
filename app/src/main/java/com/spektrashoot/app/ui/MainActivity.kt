@@ -138,6 +138,7 @@ import com.spektrashoot.app.ui.theme.CameraSkinCatalog
 import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
 import com.spektrashoot.app.ui.LocalCameraSkin
 import com.spektrashoot.app.library.FilmRollEntity
+import com.spektrashoot.app.library.FilmRollModePolicy
 import com.spektrashoot.app.library.PhotoEntity
 import kotlinx.coroutines.delay
 import java.io.File
@@ -270,13 +271,15 @@ class MainActivity : ComponentActivity() {
                             viewModel = viewModel,
                             onBack = { closeRollScreens() },
                             onOpenRoll = { rollId -> openRollDetail(rollId) },
-                            onCreateRoll = {
+                            onCreateRoll = { name, presetId ->
                                 viewModel.createRoll(
-                                    name = "",
+                                    name = name,
                                     filmStockId = viewModel.currentStock.id,
+                                    presetId = presetId,
                                     onDone = { newRollId ->
                                         if (newRollId != null) {
-                                            openRollDetail(newRollId)
+                                            // 建立後直接回到相機，以該卷的底片卷模式繼續拍攝。
+                                            closeRollScreens()
                                         } else {
                                             closeRollScreens()
                                             openRollList()
@@ -296,7 +299,14 @@ class MainActivity : ComponentActivity() {
                                 viewModel.previewBitmap = null
                                 viewModel.errorMessage = "開啟相片 ${photo.photoId}（暗房接駁待 R8.5 完成）"
                             },
-                            onContactSheet = { openContactSheet(selectedRollId ?: "") }
+                            onContactSheet = { openContactSheet(selectedRollId ?: "") },
+                            onResumeCapture = {
+                                val id = selectedRollId
+                                if (id != null) {
+                                    viewModel.enterFilmRollMode(id)
+                                    closeRollScreens()
+                                }
+                            }
                         )
                     } else if (showContactSheet) {
                         ContactSheetScreen(
@@ -333,7 +343,8 @@ class MainActivity : ComponentActivity() {
                             onRequestPermission = {
                                 permissionLauncher.launch(Manifest.permission.CAMERA)
                             },
-                            onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) }
+                            onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) },
+                            onOpenRollList = { openRollList() }
                         )
                     }
 
@@ -505,7 +516,8 @@ fun CameraScreen(
     onPickGallery: () -> Unit,
     onLaunchOem: () -> Unit,
     onRequestPermission: () -> Unit,
-    onCycleSkin: () -> Unit
+    onCycleSkin: () -> Unit,
+    onOpenRollList: () -> Unit
 ) {
     val context = LocalContext.current
     val skin: CameraSkin = LocalCameraSkin.current
@@ -581,15 +593,27 @@ fun CameraScreen(
                     color = skin.onSurfaceColor
                 )
                 Spacer(modifier = Modifier.width(6.dp))
+                // R9.1 / P0-01：單張 / 底片卷模式切換。
+                // 過去 ViewModel.switchCaptureMode() 沒有任何 UI 呼叫者。
+                val rollMode = viewModel.captureMode == CaptureMode.FilmRoll
                 Surface(
-                    color = skin.surfaceHighlightColor,
+                    onClick = {
+                        if (rollMode) {
+                            viewModel.switchCaptureMode(CaptureMode.SingleShot)
+                        } else if (viewModel.hasResumableRoll()) {
+                            viewModel.activeRollId?.let { viewModel.enterFilmRollMode(it) }
+                        } else {
+                            onOpenRollList()
+                        }
+                    },
+                    color = if (rollMode) skin.primaryColor else skin.surfaceHighlightColor,
                     shape = RoundedCornerShape(4.dp)
                 ) {
                     Text(
-                        text = "35mm",
-                        color = skin.accentColor,
+                        text = if (rollMode) "底片卷" else "單張",
+                        color = if (rollMode) skin.backgroundColor else skin.accentColor,
                         style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -669,6 +693,34 @@ fun CameraScreen(
                         tint = skin.primaryColor
                     )
                 }
+            }
+        }
+
+        // R9.1 / P0-01：底片卷模式顯示卷名與剩餘格數；沒有可拍卷時給出明確入口。
+        if (viewModel.captureMode == CaptureMode.FilmRoll) {
+            val roll = viewModel.currentRoll
+            val banner = roll?.let { r ->
+                FilmRollModePolicy.rollBanner(r.rollName, r.capacity, r.exposedCount, r.remainingCount)
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenRollList() }
+                    .padding(horizontal = horizontalPadding, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = banner ?: "未選擇底片卷 · 點此選擇或建立",
+                    color = skin.onSurfaceColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
+                )
+                Text(
+                    text = "底片卷清單 ›",
+                    color = skin.accentColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
 

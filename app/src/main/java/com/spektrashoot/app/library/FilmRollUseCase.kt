@@ -230,10 +230,19 @@ class FilmRollUseCase(
         originalFile: java.io.File,
         recipe: FilmRecipe,
         cameraId: String? = null,
-        lensId: String? = null
+        lensId: String? = null,
+        rollId: String? = null
     ): CaptureOutcome {
         return try {
-            val roll = ensureActiveRoll(recipe)
+            // R9.1 / P0-01：快門必須寫入「使用者選定的卷」，不能用
+            // ensureActiveRoll() 取 getActiveRolls().firstOrNull()——多卷時會寫錯卷。
+            // rollId 由 ViewModel.activeRollId 傳入；null 才退回自動建立/挑選。
+            val roll = if (rollId != null) {
+                repository.getRoll(rollId)
+                    ?: return CaptureOutcome(null, "SELECTED_ROLL_NOT_FOUND")
+            } else {
+                ensureActiveRoll(recipe)
+            }
 
             val can = repository.canExpose(roll.rollId)
             if (!can.first) {

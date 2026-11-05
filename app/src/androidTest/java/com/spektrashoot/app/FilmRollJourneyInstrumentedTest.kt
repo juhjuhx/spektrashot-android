@@ -152,4 +152,45 @@ class FilmRollJourneyInstrumentedTest {
         assertEquals(rollId, sheet!!.rollId)
         assertEquals("pending", sheet.status)
     }
+
+    /**
+     * R9.1 / P0-01 資料正確性：同時有多個可拍攝卷時，快門必須寫入
+     * 「使用者選定的卷」（rollId 參數），而不是 getActiveRolls().firstOrNull()。
+     * 沒有這條保證，選了 B 卷卻會把 Frame 加到 A 卷——實機最嚴重的靜默資料錯置。
+     */
+    @Test
+    fun capture_targetsTheSelectedRoll_whenMultipleRollsExist() = runBlocking {
+        val ts = System.currentTimeMillis()
+        val rollA = "e2e_rollA_$ts"
+        val rollB = "e2e_rollB_$ts"
+        for ((id, name) in listOf(rollA to "A", rollB to "B")) {
+            repo.createRoll(
+                rollId = id, rollName = name, filmStock = "kodak_portra_400",
+                iso = 400, filmFormat = "35mm", recipeId = null, capacity = 3
+            )
+        }
+        val recipe = FilmRecipe(recipeName = "E2E", filmFormatMm = 35.0f)
+
+        // Two captures on the EXPLICITLY selected roll B.
+        for (i in 0..1) {
+            val staged = File(context.cacheDir, "e2e_sel_${ts}_$i.jpg")
+                .apply { writeBytes(ByteArray(512) { (it % 97).toByte() }) }
+            generatedFiles += staged
+            val out = useCase.captureWithoutDevelopment(staged, recipe, rollId = rollB)
+            assertTrue("selected roll capture $i must succeed", out.isSuccess)
+        }
+        assertEquals("only the selected roll B gains frames", 2, repo.getPhotosByRoll(rollB).size)
+        assertEquals("the other roll A must stay untouched", 0, repo.getPhotosByRoll(rollA).size)
+        assertEquals(2, repo.getRoll(rollB)!!.exposedCount)
+        assertEquals(0, repo.getRoll(rollA)!!.exposedCount)
+
+        // An unknown selected roll id must fail honestly, never silently create/choose another.
+        val staged = File(context.cacheDir, "e2e_unknown_$ts.jpg")
+            .apply { writeBytes(ByteArray(256) { 1 }) }
+        generatedFiles += staged
+        val bad = useCase.captureWithoutDevelopment(staged, recipe, rollId = "no_such_roll")
+        assertFalse("unknown roll must not succeed", bad.isSuccess)
+        assertEquals("SELECTED_ROLL_NOT_FOUND", bad.failureReason)
+        assertEquals("failed capture must not touch any roll", 2, repo.getPhotosByRoll(rollB).size)
+    }
 }

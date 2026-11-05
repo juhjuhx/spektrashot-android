@@ -7,7 +7,7 @@
 - Baseline CI: https://github.com/juhjuhx/spektrashot-android/actions/runs/41874808913 — SUCCESS, matching head SHA.
 - Existing R9-10/11/12/20/30 work is present in history/main. The prior .agent-state/R9_RUN_STATE.json and docs/R9_IMPLEMENTATION_PLAN.md were restored and merged into this branch; prior checkpoint is embedded in previousR9FastCheckpoint.
 - Feature branch: feat/r9-1-camera-roll-durable-darkroom; PR #12 is an open draft.
-- Current branch at this checkpoint: b089874f7f046ffbadb8d29bb332eb35c39ad135 (the run-state records the preceding code head aa0088ef663d42593a20cecf44ca8cb404292f68).
+- Branch head when this handoff update began: f22ae11235836f098bb96217ac2c1ca030bf039b; state checkpoint records its parent head 7b0245896813f16ed5d0ca53379cff463bb555ff. Each GitHub contents update advances the branch, so query PR #12 before the next write.
 - PR #12 CI run 41970204857 succeeded at code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9: JVM Tests, Lint, Native CMake, Assemble Debug APK, SHA-256 and artifact upload all green. A later instrumentation assertion update and this checkpoint commit require a fresh latest-head run.
 - No local SpektraShot checkout was found in the scoped Desktop/Documents/Downloads/tools/Sites search. Local working-tree dirty state is unavailable; no local edits were observed.
 - Local gh token is invalid and shell DNS to GitHub is blocked. The authenticated GitHub connector can read/write this private repo and PR CI remains available.

@@ -1,7 +1,8 @@
 package com.spektrashoot.app.library
 
 /**
- * Maps persisted roll photos to their numbered contact-sheet slots.
+ * Maps persisted roll photos to numbered slots, preferring a rendered asset and
+ * falling back to the durable original while a frame has not been developed.
  * The resolver materializes file/content URIs for the bitmap compositor.
  */
 object ContactSheetFramePolicy {

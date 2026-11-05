@@ -43,6 +43,12 @@ sealed interface CaptureWithoutDevelopmentResult {
     data class Failed(val reason: String, val recoverableFile: File?) : CaptureWithoutDevelopmentResult
 }
 
+sealed interface DevelopedFrameSaveResult {
+    data class Saved(val file: File) : DevelopedFrameSaveResult
+    data class Failed(val reason: String, val sourceFile: File?) : DevelopedFrameSaveResult
+    data object NotInRoll : DevelopedFrameSaveResult
+}
+
 class FilmRollUseCase(
     context: Context,
     private val repository: FilmRollRepository
@@ -120,24 +126,8 @@ class FilmRollUseCase(
         val recipe = photo.recipe ?: return null
         return try {
             val roll = ensureActiveRoll(recipe)
-
-            // 容量檢查：若卷已滿或狀態不可拍攝，拒絕寫入
-            val can = repository.canExpose(roll.rollId)
-            if (!can.first) {
-                Log.w(TAG, "底片卷 ${roll.rollId} 已滿或不可拍攝（剩餘 ${can.second}）")
-                return null
-            }
-
-            // 原子預約下一個格號
-            val reservation = repository.reserveNextFrame(roll.rollId) ?: return null
-            val nextFrame = reservation.first
-            val remainingAfter = reservation.second
-
-            // 成片優先；沒有成片（渲染失敗）就用原圖，至少不丟失使用者的拍攝。
-            // M4-A：先持久化再記進 DB；同一檔案（渲染失敗時 original==processed）
-            // 只複製一次，兩個 URI 指向同一個永久檔。
-            val rawProcessed = photo.processedFile ?: photo.originalFile
             val rawOriginal = photo.originalFile ?: photo.processedFile
+            val rawProcessed = photo.processedFile ?: photo.originalFile
             val original = when (val stored = durableAssetStore.persist(rawOriginal, "orig")) {
                 is DurableAssetStore.Result.Stored -> stored.file
                 is DurableAssetStore.Result.Failed -> {
@@ -145,60 +135,53 @@ class FilmRollUseCase(
                     return null
                 }
             }
-            val processed = if (rawProcessed == null ||
-                (rawOriginal != null && rawProcessed.absolutePath == rawOriginal.absolutePath)
-            ) {
-                if (rawProcessed == null) null else original
-            } else {
-                when (val stored = durableAssetStore.persist(rawProcessed, "proc")) {
+            val sameAsset = rawOriginal != null && rawProcessed != null &&
+                rawOriginal.canonicalFile == rawProcessed.canonicalFile
+            val processed = when {
+                rawProcessed == null -> null
+                sameAsset -> original
+                else -> when (val stored = durableAssetStore.persist(rawProcessed, "proc")) {
                     is DurableAssetStore.Result.Stored -> stored.file
                     is DurableAssetStore.Result.Failed -> {
-                        // 原圖已安全保存；沖印副本失敗時仍保留可沖印的原圖格。
-                        Log.w(TAG, "成片持久化失敗，保留原圖並以 raw-only 入卷：${stored.reason}")
+                        Log.w(TAG, "成片保存失敗，以已保存原圖入卷：${stored.reason}")
                         null
                     }
                 }
             }
 
-            repository.addPhotoToRoll(
+            val commit = repository.commitNextPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photo.id,
-                frameNumber = nextFrame,
                 originalAssetUri = original.absolutePath,
                 processedAssetUri = processed?.absolutePath,
                 recipeSnapshot = recipe,
                 captureTimestamp = photo.timestampMs,
                 renderStatus = if (photo.processedFile != null && processed != null) "rendered" else "raw_only",
-                width = 0,
-                height = 0,
-                mimeType = "image/jpeg",
+                mimeType = if (original.extension.equals("dng", ignoreCase = true)) "image/dng" else "image/jpeg",
                 fileSize = processed?.length() ?: original.length(),
                 cameraId = roll.cameraId,
-                lensId = roll.lensId
-            )
+                lensId = roll.lensId,
+                iso = recipe.iso,
+                shutterSpeed = recipe.shutterSpeed
+            ) ?: run {
+                Log.w(TAG, "底片卷 ${roll.rollId} 已滿或不可拍攝；原圖已安全保存")
+                return null
+            }
 
-            // 第一格自動當封面
             if (roll.coverImageUri.isNullOrBlank()) {
-                processed?.absolutePath?.let {
-                    repository.updateRollCover(roll.rollId, it, nextFrame)
+                (processed ?: original).absolutePath.let {
+                    repository.updateRollCover(roll.rollId, it, commit.frameNumber)
                 }
             }
-
-            // 若剩餘格數歸零，自動標記為 FULL（卷滿）
-            val updatedRoll = repository.getRoll(roll.rollId)
-            if (updatedRoll != null && updatedRoll.remainingCount <= 0) {
-                repository.finishRoll(roll.rollId, early = false)
-                Log.i(TAG, "底片卷 ${roll.rollId} 已滿（${updatedRoll.capacity}/${updatedRoll.capacity}），自動標記 FULL")
-            }
-
-            Log.i(TAG, "已加入第 $nextFrame 格到 ${roll.rollId}（剩餘 $remainingAfter）")
-            nextFrame
+            if (commit.remainingCount <= 0) repository.finishRoll(roll.rollId, early = false)
+            Log.i(TAG, "已原子提交第 ${commit.frameNumber} 格到 ${roll.rollId}（剩餘 ${commit.remainingCount}）")
+            commit.frameNumber
         } catch (e: Throwable) {
-            // 底片卷寫入失敗不應讓使用者失去剛拍的照片。
             Log.e(TAG, "加入底片卷失敗: ${e.message}", e)
             null
         }
     }
+
 
     /**
      * Film Roll Capture Mode 專用：不執行 SPECTRAL 顯影，只寫原始檔與 Frame 中繼資料。
@@ -240,56 +223,78 @@ class FilmRollUseCase(
                         persistedOriginal
                     )
             }
-            val can = repository.canExpose(roll.rollId)
-            if (!can.first) {
-                val reason = "原圖已安全保存，但此底片卷已滿或不可拍攝；請收卷或換卷後再拍。"
-                Log.w(TAG, "底片卷 ${roll.rollId} 不可拍攝（剩餘 ${can.second}）")
-                return CaptureWithoutDevelopmentResult.Failed(reason, persistedOriginal)
-            }
 
-            val reservation = repository.reserveNextFrame(roll.rollId)
-                ?: return CaptureWithoutDevelopmentResult.Failed(
-                    "原圖已安全保存，但無法預約底片格；請重試或選擇其他底片卷。",
-                    persistedOriginal
-                )
-            val nextFrame = reservation.first
-
-            repository.addPhotoToRoll(
+            val commit = repository.commitNextPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = "capture_${java.util.UUID.randomUUID()}",
-                frameNumber = nextFrame,
                 originalAssetUri = persistedOriginal.absolutePath,
                 processedAssetUri = null,
                 recipeSnapshot = recipe,
                 captureTimestamp = captureTimestampMs,
                 renderStatus = "raw_only",
-                width = 0,
-                height = 0,
-                mimeType = if (persistedOriginal.name.lowercase().endsWith(".dng")) "image/dng" else "image/jpeg",
+                mimeType = if (persistedOriginal.extension.equals("dng", ignoreCase = true)) "image/dng" else "image/jpeg",
                 fileSize = persistedOriginal.length(),
                 cameraId = cameraId ?: roll.cameraId,
                 lensId = lensId ?: roll.lensId,
                 iso = recipe.iso,
                 shutterSpeed = recipe.shutterSpeed
+            ) ?: return CaptureWithoutDevelopmentResult.Failed(
+                "原圖已安全保存，但此底片卷已滿或不可拍攝；請收卷或換卷後再拍。",
+                persistedOriginal
             )
 
             if (roll.coverImageUri.isNullOrBlank()) {
-                repository.updateRollCover(roll.rollId, persistedOriginal.absolutePath, nextFrame)
+                repository.updateRollCover(roll.rollId, persistedOriginal.absolutePath, commit.frameNumber)
             }
+            if (commit.remainingCount <= 0) repository.finishRoll(roll.rollId, early = false)
 
-            val updatedRoll = repository.getRoll(roll.rollId)
-            if (updatedRoll != null && updatedRoll.remainingCount <= 0) {
-                repository.finishRoll(roll.rollId, early = false)
-                Log.i(TAG, "底片卷 ${roll.rollId} 已滿，自動標記 FULL")
-            }
-
-            Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入已持久保存的原始檔 ${persistedOriginal.name}（未顯影）")
-            CaptureWithoutDevelopmentResult.Committed(nextFrame)
+            Log.i(TAG, "Film Roll Capture: 第 ${commit.frameNumber} 格已原子寫入（剩餘 ${commit.remainingCount}，未顯影）")
+            CaptureWithoutDevelopmentResult.Committed(commit.frameNumber)
         } catch (e: Throwable) {
             Log.e(TAG, "Film Roll Capture 寫入失敗: ${e.message}", e)
             CaptureWithoutDevelopmentResult.Failed(
                 "原圖已安全保存，但底片格寫入失敗；可保留此原圖並重試。",
                 persistedOriginal
+            )
+        }
+    }
+
+
+    /** 保存 Roll Darkroom 的成片與配方；原始檔 URI 永遠不變。 */
+    suspend fun persistDevelopedFrame(
+        photoId: String,
+        renderedFile: File,
+        recipe: FilmRecipe
+    ): DevelopedFrameSaveResult {
+        val existing = repository.getPhotoById(photoId) ?: return DevelopedFrameSaveResult.NotInRoll
+        if (existing.rollId == null) return DevelopedFrameSaveResult.NotInRoll
+
+        val storedFile = when (val stored = durableAssetStore.persist(renderedFile, "proc")) {
+            is DurableAssetStore.Result.Stored -> stored.file
+            is DurableAssetStore.Result.Failed -> {
+                return DevelopedFrameSaveResult.Failed(stored.reason, stored.source)
+            }
+        }
+        return try {
+            val updated = repository.updateEditedFrame(
+                photoId = photoId,
+                processedUri = storedFile.absolutePath,
+                recipe = recipe,
+                fileSize = storedFile.length()
+            )
+            if (!updated) {
+                DevelopedFrameSaveResult.Failed(
+                    "成片已安全保存，但原底片格更新失敗；原始照片仍保留。",
+                    storedFile
+                )
+            } else {
+                DevelopedFrameSaveResult.Saved(storedFile)
+            }
+        } catch (e: Throwable) {
+            Log.e(TAG, "保存暗房成片到原卷失敗: ${e.message}", e)
+            DevelopedFrameSaveResult.Failed(
+                "成片已安全保存，但原底片格更新失敗；原始照片仍保留。",
+                storedFile
             )
         }
     }

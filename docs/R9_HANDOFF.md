@@ -1,36 +1,38 @@
 # R9 交接紀錄
 
-## 最新檢查點
+## 最新驗證檢查點
 
-- 專案：SpektraShot Android，私有 GitHub 儲存庫 `juhjuhx/spektrashot-android`
-- 基線 main：`31b6c2b3d9e89ae7d0420dfba5f431768639f744`；基線 CI #41874808913 SUCCESS。
-- 工作分支：`feat/r9-1-camera-roll-durable-darkroom`，PR [#12](https://github.com/juhjuhx/spektrashot-android/pull/12) 仍為 draft。
-- 最新已驗證程式碼：`0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71`。
-- CI [#110 / 41974012229](https://github.com/juhjuhx/spektrashot-android/actions/runs/41974012229) SUCCESS：JVM tests、Android instrumentation 編譯、Lint、Native CMake、assembleDebug、APK SHA-256、artifact upload。
-- 該次 APK SHA-256：`0c29d0142be11113ed89641ffd3a9eaccbab065e6266aedad0d5b8057e6f8233`；artifact ZIP ID `13390214316`，ZIP SHA-256 `fe8309b313ab25b022a4a04ccc050298260fd754c71b99a39810e4cad9e8ee21`。這是中間 debug 建置，不能標為 R9.1 Alpha。
-- Instrumentation 測試只完成編譯，未在模擬器或實機執行。vivo X200 Pro 與 MOONDROP MIAD01 均為 `DEVICE_PENDING`。
-- 本環境沒有本機 SpektraShot checkout；本地 Gradle、LSP 及 dirty worktree 狀態不可用。透過 GitHub Connector 更新私有分支並以 Actions 驗證。
+- 專案：SpektraShot Android，私有 GitHub juhjuhx/spektrashot-android。
+- 基線 main：31b6c2b3d9e89ae7d0420dfba5f431768639f744；基線 CI #41874808913 SUCCESS。
+- 工作分支：feat/r9-1-camera-roll-durable-darkroom；PR [#12](https://github.com/juhjuhx/spektrashot-android/pull/12) 為 draft。
+- 最新 CI 驗證 SHA：3e4ef9a1046a21776d294750937c5a44af0b3514。
+- CI [#41979068583](https://github.com/juhjuhx/spektrashot-android/actions/runs/41979068583) SUCCESS：JVM Tests、Android instrumentation 編譯、Lint、Native CMake、Assemble Debug APK、APK SHA-256、artifact upload。
+- 中間 debug APK SHA-256：8b78298b4fadb8f0534368fbb28fd41a51808749057247bb7ea669af637b8ae0。artifact ID 13393282261，名稱 spektrashot-debug-apk，ZIP 31,041,916 bytes，digest a232323acca5ac1280befcb6eea0371f23ae0ba2bc59553bca5dd8ad91b2863e。不是 R9.1 Alpha；workflow 尚未輸出未壓縮 APK 大小。
+- Instrumentation 測試只完成編譯；沒有 emulator 或 vivo X200 Pro／MOONDROP MIAD01，均為 DEVICE_PENDING。
+- 本工作環境沒有本機 SpektraShot checkout；透過 GitHub Connector 更新 PR。不可宣稱本機 Gradle/LSP/dirty-worktree 已核驗。
 
-## 已完成的可操作程式路徑
+## 已完成的可操作程式切片
 
-- Camera 頁可以切換「單張／底片卷」；Single Shot 不會寫進選取的卷。建立新卷可選 135/36 或 120/6×6/12，建卷後回到相機。
-- 可續拍卷 ID 和拍攝模式保存到偏好設定；重啟後若該卷仍可拍，恢復 Film Roll；已收卷時退回 Single Shot。
-- JPEG/DNG 快門輸出直接寫入 app 持久原圖目錄，外部 Pictures 不可用時採用 app 內部 filesDir。空檔或儲存錯誤會回報失敗；Room 不會引用 cache/未完成來源。
-- Room 交易同時檢查卷狀態與容量、分配下一格、寫入 Photo/Frame/Recipe Snapshot 並更新計數；並行一格容量測試驗證只有一個提交成功。
-- Roll Detail 的格子會依 Photo ID 回讀原圖與 Recipe Snapshot，開啟現有暗房；匯出成片與 recipe 回寫同一格，保留原始 URI/位元組。
-- 相機頁增加 AF 能力探測與成功/失敗結果、AF 鎖定、依 ZoomState 的連續變焦滑桿/雙指縮放，以及依相機 EV 範圍/步進生成的 EV 控制。
+- Camera 頁可切換 Single Shot／Film Roll；建立 135/36 或 120/6×6/12 卷後進入拍攝；單張拍攝不寫入選取卷；重啟可還原可續拍卷。
+- JPEG/DNG 快門輸出寫到 App 持久原圖位置；DurableAssetStore 驗證完整資料後才允許 Room 提交 Frame。失敗時保留可救回來源，不引用 cache 檔。
+- Roll Detail 格子依 Photo ID 回讀原圖與 Recipe Snapshot，開啟既有 Darkroom；成片與配方回寫同一格，原圖不變。
+- Roll Detail 可將原始 JPEG/DNG 備份到 MediaStore，完整寫入後才發布相簿項目。
+- CameraX AF 結果與 AF lock、ZoomState 連續 zoom／pinch、依實際 EV 範圍／步進的 EV 控制已接線。
+- CameraX UseCaseGroup/ViewPort 對齊預覽與 JPEG crop；底片物理格式與 paper ratio／Fit-Fill 獨立持久化。裝置上的預覽與輸出幾何仍待驗收。
+- Diagnostics JSON 現含 256 筆本機 operation ring；事件只含固定名稱、結果碼與 timestamp，不含照片、路徑或任意使用者輸入。現有複製／匯出按鈕可匯出該欄位。
 
-## 尚未完成與驗收界線
+## 尚未完成
 
-- Roll 原圖逐格匯出 MediaStore 的備份入口仍待補（特別是未支援 RAW 暗房解碼的 DNG）。
-- 4:3／3:2／1:1／16:9 實際取景與輸出裁切、相紙 Fit/Fill、曝光 CaptureResult/EXIF metadata、診斷操作事件 ring buffer 尚未完成。
-- 手動 ISO／快門／對焦距離只在實際相機能力有公開支援時呈現；目前未做完相應 capability gate。
-- Film Roll 完整驗收流程尚未在裝置執行，不能宣稱 R9.1 完成或 Alpha 已交付。
+- Diagnostics APP_BUILD_SHA 欄位、實際 Camera2 CaptureResult/EXIF 曝光 metadata，以及公開能力 gate 的 AE lock／手動 ISO／快門／對焦距離。
+- 確認 Contact Sheet 取用真實照片資產；實際 135/36 三格流程（重啟、續拍、收卷、沖印、暗房、匯出）。
+- vivo X200 Pro 與 MOONDROP MIAD01 的相機／鏡頭／RAW 分別驗收；維持 DEVICE_PENDING。
+- R9.2 Post-Print tone recipe/editor/full-size export 與固定影像效能基準尚未開始；R9.3 高解析 RAW／計算攝影尚未開始。
+- 因此不能宣稱 R9.1 Alpha 或 R9 全任務完成。PR 仍為 draft。
 
 ## 下一個精確動作
 
-新增底片卷原圖 MediaStore 匯出/備份入口，逐檔保留 JPEG/DNG MIME 與原始位元組；寫入失敗時不發布 MediaStore 項目，並提供可見成功/失敗結果。接著處理相機構圖比例與 OutputComposition 的可重現中心裁切及配方持久化。
+在 app/build.gradle.kts 增加只接受 hex 的 APP_BUILD_SHA BuildConfig 欄位（CI 用 GITHUB_SHA；本機無值時為 unknown），加入 DeviceDiagnostics；再檢查 Contact Sheet 的 photo asset 來源並補 focused check。
 
 ## 恢復規則
 
-原 R9 Fast checkpoint 已保存在 `.agent-state/R9_RUN_STATE.json` 的 `previousR9FastCheckpoint`。不要刪除或覆寫該巢狀內容。
+原 R9 Fast checkpoint 保存在 .agent-state/R9_RUN_STATE.json 的 previousR9FastCheckpoint；不要移除或覆寫該巢狀物件。

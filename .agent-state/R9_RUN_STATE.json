@@ -7,10 +7,10 @@
   "branch": "feat/r9-1-camera-roll-durable-darkroom",
   "previousBranch": "feat/r9-perf-opt-in",
   "localHead": null,
-  "remoteHead": "0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71",
+  "remoteHead": "3e4ef9a1046a21776d294750937c5a44af0b3514",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "mainHeadTree": "b2faa2ce21eb61c9f6d1c0a6a447ca65eb154be9",
-  "activeTask": "R9.1 P0 已完成程式路徑，接續補原圖 MediaStore 匯出、分離相機構圖比例與底片物理片幅、操作事件診斷。",
+  "activeTask": "R9.1 MediaStore original backup, CameraX capture/paper aspect and privacy-safe operation diagnostics are implemented and CI-verified; next add APP_BUILD_SHA and verify real Contact Sheet sources.",
   "completedTasks": [
     "R9-00",
     "R9-01",
@@ -33,17 +33,23 @@
     "R9.1 P0-03：Photo ID 回讀原圖與 Recipe Snapshot、開啟既有暗房、成片及配方保存回同一格且保留原圖",
     "R9.1 Room 原子 Frame/Photo/Recipe/計數提交；並行容量測試與格式目錄測試",
     "R9.1 CameraX 控制切片：AF 能力查詢及非阻塞成功結果/鎖焦、ZoomState 連續滑桿與雙指變焦、依 EV 範圍/步進生成 EV 控制",
-    "CI run 41974012229 對程式碼 head 0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71 全綠並產生中間 Debug APK"
+    "CI run 41974012229 對程式碼 head 0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71 全綠並產生中間 Debug APK",
+    "R9.1 P0-02: Roll Detail MediaStore backup streams JPEG/DNG originals and publishes only complete writes",
+    "R9.1 aspect: CameraX UseCaseGroup/ViewPort shares preview and capture crop; physical film and paper Fit/Fill are persisted separately",
+    "R9.1 diagnostics: bounded 256-event local ring records fixed-code camera, capture, storage, roll/frame and render/export operations",
+    "R9.1 CI run 41979068583 SUCCESS at 3e4ef9a1046a21776d294750937c5a44af0b3514"
   ],
   "inProgressTasks": [
-    "P0-02：Roll 原圖 MediaStore 批次匯出/備份入口（目前持久 app 目錄已可保存，顯影頁有單張匯出）",
-    "P1：相機 4:3/3:2/1:1/16:9 構圖、實際輸出裁切與相紙 Fit/Fill",
-    "P1：實際 CaptureResult/EXIF 曝光 metadata、AE lock/manual ISO/shutter capability gate",
-    "R9 Diagnostics 操作事件 ring buffer 與匯出入口",
-    "DEVICE_PENDING：X200 Pro / MIAD01 真機操作、Instrumentation 執行與相機能力報告"
+    "R9.1: add APP_BUILD_SHA to the diagnostics report",
+    "R9.1: verify Contact Sheet renders real roll photos and add/confirm an instrumented capture→durable save→Room→reopen flow",
+    "R9.1 P1: use actual Camera2 CaptureResult/EXIF exposure metadata; capability-gate AE lock/manual ISO/shutter/focus distance",
+    "R9.1 device acceptance: 135/36 three-frame restart/continue/develop/darkroom/export on emulator and X200 Pro / MIAD01",
+    "R9.2: persisted non-destructive Post-Print tone pipeline, global controls and Master/R/G/B curves",
+    "R9.2: preview replacement/caching, fixed benchmark fixture and measured p50/p95/peak-memory evidence",
+    "R9.3: capability-gated RAW/high-resolution and multi-frame capture after R9.1/R9.2"
   ],
   "wip": 1,
-  "checkpointAt": "2026-11-05T13:35:09+08:00",
+  "checkpointAt": "2026-11-05T14:26:01+08:00",
   "changedFiles": [
     ".agent-state/R9_RUN_STATE.json",
     ".github/workflows/ci.yml",
@@ -61,7 +67,17 @@
     "docs/R9_DESIGN.md",
     "docs/R9_HANDOFF.md",
     "docs/R9_IMPLEMENTATION_PLAN.md",
-    "docs/R9_UPSTREAM_LEDGER.md"
+    "docs/R9_UPSTREAM_LEDGER.md",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/OperationEventRingBuffer.kt",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/OperationEventTrace.kt",
+    "app/src/test/java/com/spektrashoot/app/OperationEventRingBufferTest.kt",
+    "app/src/main/java/com/spektrashoot/app/model/CaptureAspectRatio.kt",
+    "app/src/main/java/com/spektrashoot/app/model/FilmRecipe.kt",
+    "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt",
+    "app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt",
+    "app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/DeviceDiagnostics.kt",
+    "app/src/test/java/com/spektrashoot/app/CaptureAspectRatioTest.kt"
   ],
   "testEvidence": {
     "r8JvmTests": 74,
@@ -83,15 +99,18 @@
       "headSha": "31b6c2b3d9e89ae7d0420dfba5f431768639f744"
     },
     "durableAssetStoreTests": "Run 41970204857 passed JVM Tests, Lint, Native CMake, assembleDebug, SHA-256 and artifact upload at code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9; latest branch head has a test expectation and documentation update, so wait for its CI.",
-    "r9_1FilmRollUi": "PR CI run 41970204857: JVM Tests, Lint, Native CMake Build, Assemble Debug APK, APK SHA-256, Upload Artifact all succeeded at 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9. Current head includes only the updated instrumentation expectation; latest-head CI pending.",
+    "r9_1FilmRollUi": "PR #12 run 41979068583 passed all CI steps at 3e4ef9a1046a21776d294750937c5a44af0b3514; no device execution.",
     "instrumentationCaptureResult": "FilmRollJourneyInstrumentedTest now asserts CaptureWithoutDevelopmentResult.Committed and byte-identical original content; not executed because no device/emulator is attached.",
-    "latestPrCiRun": "41974012229",
-    "latestPrCiStatus": "SUCCESS — JVM Tests, Compile Android Instrumentation Tests, Lint, Native CMake, Assemble Debug APK, APK SHA-256, Upload Artifact",
-    "latestPrCiHead": "0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71",
-    "latestPrCiUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41974012229",
-    "deviceExecution": "DEVICE_PENDING — instrumentation sources compile, but no emulator/X200 Pro/MIAD01 was attached",
+    "latestPrCiRun": "41979068583",
+    "latestPrCiStatus": "SUCCESS — JVM Tests, Android instrumentation compile, Lint, Native CMake, Assemble Debug APK, APK SHA-256, Upload APK Artifact",
+    "latestPrCiHead": "3e4ef9a1046a21776d294750937c5a44af0b3514",
+    "latestPrCiUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41979068583",
+    "deviceExecution": "DEVICE_PENDING — instrumentation sources compile, no emulator/X200 Pro/MIAD01 attached.",
     "formatPresetTests": "FilmRollPresetCatalogueTest verifies 135_36 = 35mm/36 and 120_6x6_12 = 6x6/12",
-    "latestCiNotes": "Run 41974012229 verifies code head 0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71. It is the current implementation head before this documentation-only checkpoint commit."
+    "latestCiNotes": "Run 41979068583 SUCCESS at 3e4ef9a1046a21776d294750937c5a44af0b3514: JVM Tests, Android instrumentation compile, Lint, Native CMake, Assemble Debug APK, APK SHA-256 and Upload APK Artifact. APK SHA-256 8b78298b4fadb8f0534368fbb28fd41a51808749057247bb7ea669af637b8ae0; artifact ZIP 31,041,916 bytes. Device acceptance remains pending.",
+    "aspectRatioCode": "CaptureAspectRatio and PaperAspectRatio/FitMode JVM tests passed; preview/capture geometry on devices remains DEVICE_PENDING.",
+    "operationTrace": "OperationEventRingBufferTest passed in JVM suite; event snapshots are bounded and fixed-vocabulary.",
+    "formatAspectTests": "CaptureAspectRatioTest verifies 4:3/3:2/1:1/16:9 orientation, legacy 6x4.5 mapping, and paper Fit/Fill defaults; passed in the full JVM suite."
   },
   "r9_12Findings": {
     "bug": "createRoll persists status NEW but FilmRollStatus.canExpose accepted only LOADED/EXPOSING; no UI calls loadRoll/startExposing → captureWithoutDevelopment returned null for every new roll. DAO incrementExposedCount already had WHEN status='NEW' THEN 'EXPOSING', proving design intent.",
@@ -111,15 +130,15 @@
     "note": "Same size as R9-20 (no main-APK code change beyond a status check + KDoc); SHA differs by build time/signer. Combining :app:clean with test/lint/assemble in one invocation deadlocks Gradle ('Unable to make progress running work') — run clean separately.",
     "r9_1Alpha": null,
     "intermediateDebug": {
-      "commit": "0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71",
-      "run": "41974012229",
-      "artifactId": "13390214316",
+      "commit": "3e4ef9a1046a21776d294750937c5a44af0b3514",
+      "run": "41979068583",
+      "artifactId": "13393282261",
       "artifactName": "spektrashot-debug-apk",
-      "artifactZipSize": 31004196,
-      "artifactZipSha256": "fe8309b313ab25b022a4a04ccc050298260fd754c71b99a39810e4cad9e8ee21",
-      "apkSha256": "0c29d0142be11113ed89641ffd3a9eaccbab065e6266aedad0d5b8057e6f8233",
+      "artifactZipSize": 31041916,
+      "artifactZipSha256": "a232323acca5ac1280befcb6eea0371f23ae0ba2bc59553bca5dd8ad91b2863e",
+      "apkSha256": "8b78298b4fadb8f0534368fbb28fd41a51808749057247bb7ea669af637b8ae0",
       "apkSizeBytes": null,
-      "note": "CI-built intermediate debug APK; not named R9.1 Alpha. APK size is not emitted by the current workflow; artifact ZIP size is reported. No device run."
+      "note": "CI-built intermediate debug APK, not R9.1 Alpha. Workflow does not emit uncompressed APK byte size; no device run."
     }
   },
   "ci": {
@@ -147,18 +166,21 @@
     "baselineMainCiRun": "41874808913 SUCCESS",
     "currentPr": 12,
     "currentPrUrl": "https://github.com/juhjuhx/spektrashot-android/pull/12",
-    "currentPrCi": "41974012229 SUCCESS at code head 0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71",
+    "currentPrCi": "41979068583 SUCCESS",
     "codeCommitVerified": "6a85bd8af8dc1232b36c85f46b7efa67d92e49a9",
-    "verifiedCiRun": "41974012229",
-    "verifiedCiStatus": "SUCCESS (JVM tests, instrumentation compile, lint, Native CMake, debug assemble, SHA, artifact upload)",
-    "latestBranchHead": "0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71",
-    "latestBranchHeadCi": "SUCCESS; documentation checkpoint follows verified code head"
+    "verifiedCiRun": "41979068583",
+    "verifiedCiStatus": "SUCCESS — JVM Tests, instrumentation compile, lint, Native CMake, assembleDebug, SHA-256, artifact upload",
+    "latestBranchHead": "3e4ef9a1046a21776d294750937c5a44af0b3514",
+    "latestBranchHeadCi": "SUCCESS; current implementation was validated at the branch head before this documentation checkpoint.",
+    "latestR9_1CiRun": "41979068583",
+    "latestR9_1CiStatus": "SUCCESS",
+    "latestR9_1CiHead": "3e4ef9a1046a21776d294750937c5a44af0b3514",
+    "latestR9_1CiUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/41979068583",
+    "currentPrCiHead": "3e4ef9a1046a21776d294750937c5a44af0b3514"
   },
   "blockers": [
-    "vivo X200 Pro 與 MOONDROP MIAD01 未接入，實機驗收為 DEVICE_PENDING。",
-    "Instrumentation 測試已編譯但未在裝置/模擬器執行。",
-    "目前環境沒有 SpektraShot 本機 checkout；無法本機 Gradle/LSP，也無法核對本機 dirty worktree。GitHub Connector 可更新遠端分支及讀取 Actions。",
-    "Roll 原圖 MediaStore 批次備份入口、相機比例裁切幾何、相機 CaptureResult metadata、診斷事件 ring buffer 尚未完成。"
+    "vivo X200 Pro and MOONDROP MIAD01 are not connected; device acceptance remains DEVICE_PENDING.",
+    "No local SpektraShot checkout is available, so local Gradle/LSP and dirty-worktree checks are unavailable; GitHub Actions verifies pushed source."
   ],
   "skillsLoaded": [
     "using-superpowers (user-invoked)",
@@ -178,7 +200,7 @@
     "dispatching-parallel-agents",
     "addyosmani-performance-optimization"
   ],
-  "nextExactAction": "實作底片卷原圖匯出至 MediaStore 的逐格備份入口（JPEG 與 DNG MIME 正確、成功後才發布），加入 ViewModel/Repository 測試；再處理 Capture Aspect Ratio 與 OutputComposition 的單一中心裁切幾何。",
+  "nextExactAction": "Add a sanitized APP_BUILD_SHA BuildConfig field (GITHUB_SHA in CI; unknown for local builds) to DeviceDiagnostics, then inspect Contact Sheet's source path and add a focused check that it decodes real Photo assets.",
   "previousR9FastCheckpoint": {
     "schemaVersion": 1,
     "mission": "SPEKTRASHOT_R9_FAST_ENGINEERING",
@@ -289,12 +311,12 @@
     ],
     "nextExactAction": "Commit 10 R9-30 files (exclude ci.yml + 建制報告), push feat/r9-perf-opt-in, open PR #11, watch CI to GREEN, merge, then R9-40 (feature-state modularity) or R9-50. Do not re-audit R8."
   },
-  "latestCodeHead": "0fefbc0bd517bf632ba6c3d93c9a0fa6ff831a71",
+  "latestCodeHead": "3e4ef9a1046a21776d294750937c5a44af0b3514",
   "upstreamSourcesUsed": [
     {
       "id": "A",
       "commit": "f671a2d86a6c6ee08e4b0a64ff276cc59d9f82f7",
-      "use": "CameraX AF capability/result Future pattern and ZoomState-driven control; no source copied verbatim."
+      "use": "CameraX AF/Zoom patterns plus UseCaseGroup/ViewPort crop matching for preview and capture; no source copied."
     },
     {
       "id": "B",
@@ -304,11 +326,11 @@
     {
       "id": "C",
       "commit": "025cb421366cd322d64d2044481c014c6468ed1a",
-      "use": "Capture/save integrity separation and preserving recoverable source on durable-write failure; implementation is a local adaptation, not copied file."
+      "use": "Durable original-before-DB ordering and recoverable writes; MediaStore backup publishes only after stream completion; local implementation, no copied code."
     }
   ],
   "upstreamSourcesDeferred": [
-    "D Spektrafilm GPL-3.0-only tone code: audited, no code port yet; NOTICE and license impact must be handled before copying.",
+    "D Spektrafilm GPLv3-only: audited README/LICENSE and target sources at 15fb120; behavior informs an independent tone pipeline, no GPL code copied.",
     "E SpektraLab v1.5.0e: existing matching implementation reused; no Native delta port in this slice.",
     "F–M: audit/defer until a concrete R9.2/R9.3 bottleneck or feature justifies integration."
   ]

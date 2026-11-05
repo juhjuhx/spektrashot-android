@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (inline, FAST lane) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Only 2–4 skills per task; deep review belongs to ChatGPT after GitHub delivery.
 
-**Goal:** Deliver R9 as short, dependency-ordered, user-visible vertical slices starting from verified R8 main `92591c43aae5`, keeping CI green — no R8 re-audit, no full rewrite.
+**Goal:** Deliver R9 as short, dependency-ordered, user-visible vertical slices from verified main `31b6c2b3d9e89ae7d0420dfba5f431768639f744`, keeping CI green — no R8 re-audit, no full rewrite.
 
 **Architecture:** Keep the R8 layering; add high-cohesion, low-coupling modules at real seams. Platform-neutral models (no `Context`, no Android classes) stay JVM-testable; Android collection stays in adapters. Single source of truth, one-way flow, no second native engine.
 
@@ -30,7 +30,7 @@
 
 ---
 
-## Task 1 (R9-10 + R9-11): Device Capability Report & Diagnostics (CURRENT BATCH)
+## Task 1 (R9-10 + R9-11): Device Capability Report & Diagnostics (COMPLETED IN BASELINE; preserved)
 
 **Files:**
 - Create: `app/src/main/java/com/spektrashoot/app/diagnostics/DeviceCapabilityReport.kt` — pure Kotlin data model, no Android classes.
@@ -224,18 +224,38 @@ Files: camera/CameraManager.kt, camera capability policy/catalog, ui/MainActivit
 - [x] AF tap uses PreviewView metering coordinates, AF-only support query, non-blocking FocusMeteringResult, RUNNING/SUCCESS/FAILURE/CANCELLED UI and an AF-lock action. Manual focus distance remains pending.
 - [x] Continuous zoom uses CameraControl.setZoomRatio clamped by ZoomState min/max, a slider and pinch gestures; physical lens binding verification/metadata remains pending.
 - [x] Camera EV slider is generated only from the bound CameraInfo EV range and step. AE lock, manual ISO/shutter and real CaptureResult/EXIF metadata remain pending.
-- [ ] Aspect: separate capture crop, physical film format and paper layout; apply one deterministic crop to preview and exported pixels; verify 4:3/3:2/1:1/16:9, Paper Fit/Fill and edge/date placement.
+- [x] R9.1 aspect code: CameraX UseCaseGroup/ViewPort shares the selected crop between preview and capture; capture ratio, physical film format and paper Fit/Fill are separate recipe fields. JVM aspect tests pass; device visual/capture verification remains DEVICE_PENDING.
 - [ ] Each control has unsupported/fallback tests; no fake sliders and no OEM-private claims.
 
 #### J — Diagnostics and R9.1 release
 
-- [ ] Extend the existing Diagnostics JSON/ring buffer with binding, requested/applied zoom, AF outcome, EV, shutter/capture, original persistence, roll/frame, render/export and error events. Keep bounded, local and free of pixels/tokens/private paths.
-- [ ] Add camera-screen export/copy actions if the existing R9-10/11 UI does not expose the required JSON from that route.
+- [x] Add bounded local operation ring (256 events) to Diagnostics JSON: camera discovery/bind, focus, zoom, EV, shutter/capture, durable asset, roll/frame and render/export results. Events contain fixed enum codes and timestamps only. [ ] Add APP_BUILD_SHA to the report.
+- [x] Reuse existing Diagnostics JSON copy/export actions; recentOperations is included in the exported report.
 - [ ] Prepare adb acceptance steps and instrumented capture→durable save→roll→reopen flow. Existing R9-12 scaffold compiles but was not executed; preserve DEVICE_PENDING until hardware/emulator evidence.
 - [ ] PR CI must pass :app:testDebugUnitTest, lint, Native CMake and assembleDebug. Record APK SHA/size/artifact from that exact branch SHA.
 - [ ] Device reports for vivo X200 Pro and MOONDROP MIAD01 are separate; unattached devices stay DEVICE_PENDING.
 
-R9.1 acceptance remains open: create 135/36 roll → shoot 3 originals → restart → recover all originals → continue shooting → close roll → batch develop → real Contact Sheet → open frame in Darkroom → edit/preview/export → reopen and continue. Current CI proves compilation/build and JVM tests only; no end-to-end device run has occurred. Direct durable capture now covers JPEG/DNG, but MediaStore roll backup, crop geometry, operation diagnostics and device acceptance remain.
+R9.1 acceptance remains open: create 135/36 roll → shoot 3 originals → restart → recover all originals → continue shooting → close roll → batch develop → real Contact Sheet → open frame in Darkroom → edit/preview/export → reopen and continue. MediaStore backup, aspect code and operation diagnostics now pass CI at the checkpoint SHA. Contact Sheet content and device/emulator acceptance remain DEVICE_PENDING.
+
+
+
+## Checkpoint — 2026-11-05 (R9.1 camera/diagnostics slice)
+
+| Slice | Status | Evidence | Remaining gate |
+|---|---|---|---|
+| Film Roll capture, durable originals, frame-to-darkroom | Implemented in the existing app | PR #12 CI builds; original write precedes Room commit | Run capture/restart/develop flow on emulator and vivo X200 Pro / MIAD01 |
+| Roll original MediaStore backup | Implemented | Completed-stream publish path; JPEG/DNG MIME preserved; CI 41979068583 | Verify with device gallery/file manager |
+| Capture and paper aspect | Implemented in code | CameraX UseCaseGroup + ViewPort, recipe-persisted paper aspect/Fit-Fill, JVM tests and CI 41979068583 | Verify preview crop, saved JPEG and edge/date geometry on devices |
+| Operation diagnostics | Implemented in code | Bounded local event ring, fixed event/result codes, JSON export, CI 41979068583 | Add APP_BUILD_SHA, then device reports |
+| R9.2 Post-Print tone | Not started | Spektrafilm sources audited; no GPL code copied | Build SpektraShot-owned recipe and pipeline |
+| R9.3 advanced capture | Not started | Public APIs remain capability-gated | Continue after R9.1/R9.2 with device evidence |
+
+Dependency order:
+1. Add APP_BUILD_SHA to Diagnostics and verify Contact Sheet uses real roll photos.
+2. Complete actual Camera2 CaptureResult/EXIF exposure metadata and device acceptance.
+3. Add persisted Post-Print tone recipe, global controls, curves and full-size export.
+4. Measure preview/export latency and memory before changing scheduling or adding dependencies.
+5. Add RAW/high-resolution/multi-frame capture only when returned CameraCharacteristics and CaptureResult prove support.
 
 ### R9.2 Tasks
 

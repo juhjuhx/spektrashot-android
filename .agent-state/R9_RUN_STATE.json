@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "mission": "SPEKTRASHOT_R9_MAINLINE_AND_R94",
-  "phase": "R9.4 MAINLINE MERGED (c05359c, main CI 42053807811 SUCCESS); R9.4-B bound-camera honesty GREEN locally",
+  "phase": "DELIVERED — mainline 7c63a835affe (R9.1-R9.3 + LUNA + P0-01/P1-02 + R9.4-A1/A2/B); final main CI 42059118582 SUCCESS",
   "baselineMainSha": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "baselineCiRun": "41874808913",
   "baselineCiStatus": "SUCCESS",
@@ -10,7 +10,7 @@
   "branch": "feat/r9-4-device-diagnostics",
   "localHead": "1f8dab9385504dcd48d06b3dcecc49c8ea358e20",
   "remoteHead": "1f8dab9385504dcd48d06b3dcecc49c8ea358e20",
-  "mainHead": "c05359c671b6041f2237c8b7042c0b2c6218b7c6",
+  "mainHead": "7c63a835affe2935c02d2949fd724951c6b5c2e0",
   "activeTask": "R9.4-A1 Build Identity (App Version / Build SHA / applicationId) — GREEN locally",
   "completedTasks": [
     "R9.1 / R9.2 / R9.3 (all features preserved in PR #16 ancestors)",
@@ -28,7 +28,9 @@
     "PR #17 (R9.4-A1/A2) merged to main as c05359c (2 parents 2f5bda6+751e8fb, tree==PR head tree); main CI 42053807811 SUCCESS",
     "R9.4-B BoundCameraDisplay (pure Kotlin, 11 tests): VERIFIED only on read-back Camera2 ID, FALLBACK_UNKNOWN never leaks stale lens name, REQUESTED_UNVERIFIED honest",
     "R9.4-B wiring: CameraManager reads back bound Camera2CameraInfo.cameraId into boundCameraFacts; DeviceDiagnostics emits boundCamera sub-object; DiagnosticsDialog renders summaryLines",
-    "R9.4-B full gate: JVM 332/0/0/0 (34 classes), Lint 0 errors, assembleDebug, androidTest compile PASS"
+    "R9.4-B full gate: JVM 332/0/0/0 (34 classes), Lint 0 errors, assembleDebug, androidTest compile PASS",
+    "PR #18 (R9.4-B) opened, CI 42058051349 completed success (12/12 steps, Runner APK e1405585...)",
+    "PR #18 merged to main as 7c63a835affe2935c02d2949fd724951c6b5c2e0 (real 2-parent merge); final main CI 42059118582 triggered"
   ],
   "inProgressTasks": [],
   "wip": 0,
@@ -136,10 +138,13 @@
   },
   "apkArtifact": {
     "path": "dist/SpektraShot-R9.4-B-debug.apk",
+    "sizeBytes": 85309827,
     "localSha256": "779bb8bd684849fe2b3019f2c89b13cc404f5068f5d62462f150ecbdf0defaa8",
-    "sizeBytes": 85309827
+    "finalMainRunnerSha256": "a397004c06facba36ff551b561b3fccc25ef3704811ec5ece838619cd7456935",
+    "versionCode": 14,
+    "versionName": "R9.4.0-alpha"
   },
-  "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 runtime HAL evidence unavailable)",
+  "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01)",
   "p0Defects": {
     "P0-01": "switchCaptureMode has ZERO UI callers; captureMode resets to SingleShot on restart; createRoll hardcodes capacity 36 (no 135/120 preset); SingleShot calls recordPhotoToRoll → wrongly joins active roll",
     "P0-02": "FilmRollUseCase.persistAsset returns cacheDir source on ANY failure (null Pictures root / copy fail / zero-length / catch) → captureWithoutDevelopment/recordPhoto commit cache path into Room as durable success",
@@ -152,12 +157,13 @@
     "test-driven-development"
   ],
   "blockers": [
-    "WORKFLOW_SCOPE (K-03): gho_ OAuth token scopes gist/read:org/repo, NO workflow → .github/workflows/ci.yml push 404. User chose to KEEP BLOCKED_BY_PERMISSION; local integration/ci_androidtest_step.yml + .patch provided. One-time official re-auth (m04701) available, NON-BLOCKING for code/CI/mainline integration.",
-    "DEVICE_PENDING: no X200 Pro / MIAD01 real-device HAL evidence; one-click JSON export entry exists, adb scripts in docs/R9_3_ALPHA_ACCEPTANCE.md §7.",
-    "CI_ANDROIDTEST_STEP_NOT_IN_REMOTE_WORKFLOW: verified gap; remote ci.yml unchanged (compileDebugAndroidTestKotlin verified LOCALLY on every gate instead)."
+    "WORKFLOW_SCOPE (K-03, BLOCKED_BY_PERMISSION, non-blocking)",
+    "DEVICE_PENDING (X200 Pro / MIAD01)",
+    "ANDROID_TEST_RUN_PENDING",
+    "CI_ANDROIDTEST_STEP_NOT_IN_REMOTE_WORKFLOW"
   ],
   "nextAction": "Push feat/r9-4-device-diagnostics, open PR, get CI SUCCESS; then R9.4-A2 (camera-page JSON export + UI display), then R9.4-B/C/D slices.",
-  "nextExactAction": "R9.4-B commit/push → open PR → CI SUCCESS → then R9.4-C Film Roll orphan/partial reconciliation or R9.4-D Native perf instrumentation; DEVICE_PENDING X200 Pro / MIAD01.",
+  "nextExactAction": "Mainline objective DELIVERED. Owner/next agent: continue R9.4 DAG (B AF/AE/Zoom observed-state; C orphan/partial reconciliation; D measured Native perf; E Compose 收束; F capability-gated imaging) via TDD + full gate + PR + CI GREEN + merge. Device acceptance DEVICE_PENDING (X200 Pro / MIAD01, one-click diagnostic JSON). K-03: edit ci.yml via GitHub web UI with integration/ci_androidtest_step.patch or supply workflow-scoped PAT. Never commit ci.yml / 建制報告 / token; no force push; keep two preserved uncommitted files. See AUDIT_HANDOFF/R9_UNIFIED_INTEGRATION/NEXT_TASK.md.",
   "appVersion": "R9.4.0-alpha (versionCode 14)",
   "versionCode": 14,
   "versionName": "R9.4.0-alpha",
@@ -198,12 +204,22 @@
       "number": 17,
       "state": "closed",
       "merged": true,
-      "ci": "42051957361 SUCCESS",
-      "note": "merged as c05359c"
+      "ci": [
+        "42049391103",
+        "42051957361"
+      ],
+      "note": "R9.4-A1/A2 merged as c05359c"
+    },
+    "r9_4_b": {
+      "number": 18,
+      "state": "closed",
+      "merged": true,
+      "ci": "42058051349",
+      "note": "R9.4-B bound-camera honesty merged as 7c63a83"
     }
   },
-  "androidTest": "RUN_PENDING (compileDebugAndroidTestKotlin PASS locally; never run on device/emulator)",
-  "lastVerifiedCodeCommit": "c05359c671b6041f2237c8b7042c0b2c6218b7c6",
+  "androidTest": "RUN_PENDING (compileDebugAndroidTestKotlin PASS; no device run)",
+  "lastVerifiedCodeCommit": "7c63a835affe2935c02d2949fd724951c6b5c2e0",
   "handoffDocsCommit": "18f5628b8b9a93cffe49a66319fe9cb16d49eb2e",
   "integrationBaseCommit": "18f5628b8b9a93cffe49a66319fe9cb16d49eb2e",
   "integrationCodeCommit": "0d2d180",
@@ -243,15 +259,15 @@
     "CameraX 1.6.2 Ultra HDR via public ImageCaptureCapabilities"
   ],
   "integrationMergeSha": "2f5bda61e6e743d6e92dbe045a0091aeae0f8064",
-  "currentBranch": "feat/r9-4-b-camera-binding",
+  "currentBranch": "docs/r9-4-final-handoff",
   "integrationHead": "e433dde6759d1b02c63f2fd0f0afd7277d43c760",
   "integrationMergeStatus": "MERGED (real 2-parent merge commit; tree == PR16 head tree f207820e)",
   "pr16CiRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42042063225",
   "pr16CiStatus": "completed success (head e433dde, job 127295139118, 12/12 steps)",
-  "mainCiUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42053807811",
-  "mainCiStatus": "SUCCESS (head c05359c671b6041f2237c8b7042c0b2c6218b7c6)",
-  "mainCiRunnerApkSha256": "a2e796f21cb5d54515e4741d62303f9f8a9593ba71b7cc916d692ec1773026a5",
-  "currentTask": "R9.4-B: commit + push + DRAFT/PR + CI SUCCESS",
+  "mainCiUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42059118582",
+  "mainCiStatus": "completed success",
+  "mainCiRunnerApkSha256": "a397004c06facba36ff551b561b3fccc25ef3704811ec5ece838619cd7456935",
+  "currentTask": "R9.4-B merged; final main CI verification + handoff report",
   "pendingTasks": [
     "R9.4-A1 commit + push feat/r9-4-device-diagnostics + PR + CI SUCCESS",
     "R9.4-A2 camera page JSON export verification + App Version/Build SHA UI display",
@@ -263,7 +279,9 @@
     "R9.4-F conditional imaging features (RAW+JPEG, Gain Map, etc.)",
     "K-03 workflow scope: add :app:compileDebugAndroidTestKotlin to remote ci.yml (BLOCKED_BY_PERMISSION)"
   ],
-  "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42049391103",
+  "ciRun": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42058051349",
   "apkSha256": "779bb8bd684849fe2b3019f2c89b13cc404f5068f5d62462f150ecbdf0defaa8",
-  "jvmTests": "332 tests / 0 failures / 0 errors / 0 skipped (34 classes)"
+  "jvmTests": "332 tests / 0 failures / 0 errors / 0 skipped (34 classes)",
+  "r94A1A2MergeSha": "c05359c671b6041f2237c8b7042c0b2c6218b7c6",
+  "r94BMergeSha": "7c63a835affe2935c02d2949fd724951c6b5c2e0"
 }

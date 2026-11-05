@@ -23,6 +23,7 @@ import com.spektrashoot.app.library.CaptureAssetPolicy
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
 
 enum class CameraState {
@@ -47,6 +48,14 @@ data class CameraStateRecord(
     val errorCode: String? = null,
     val message: String? = null
 )
+
+enum class CameraFocusResult(val label: String) {
+    RUNNING("對焦中"),
+    SUCCESS("對焦成功"),
+    FAILURE("對焦未鎖定"),
+    CANCELLED("對焦已取消"),
+    UNSUPPORTED("此鏡頭不支援 AF")
+}
 
 class CameraManager(private val context: Context) {
 
@@ -207,6 +216,8 @@ class CameraManager(private val context: Context) {
 
     private var lastShutterMs: Long = 0L
     private var frameReceivedEmitted = false
+    @Volatile private var focusAttempts = 0
+    @Volatile private var focusSuccesses = 0
 
     init {
         logState(CameraState.INITIALIZING, message = "CameraManager 初始化")
@@ -423,34 +434,154 @@ class CameraManager(private val context: Context) {
         }
     }
 
-    fun focusAndMeter(normX: Float, normY: Float) {
-        val cam = camera ?: return
-        try {
-            val width = previewView.width.coerceAtLeast(1)
-            val height = previewView.height.coerceAtLeast(1)
-            val factory = previewView.meteringPointFactory
-            val point = factory.createPoint(normX * width, normY * height)
-            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                .build()
-            cam.cameraControl.startFocusAndMetering(action)
+    fun isFocusMeteringSupported(): Boolean? {
+        val cam = camera ?: return null
+        return try {
+            val point = previewView.meteringPointFactory.createPoint(
+                previewView.width.coerceAtLeast(1) / 2f,
+                previewView.height.coerceAtLeast(1) / 2f
+            )
+            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF).build()
+            cam.cameraInfo.isFocusMeteringSupported(action)
         } catch (e: Exception) {
-            Log.w(TAG, "對焦失敗: ${e.message}")
+            Log.w(TAG, "查詢 AF 能力失敗: ${e.message}")
+            null
         }
     }
 
+    fun focusSuccessSummary(): String = "$focusSuccesses/$focusAttempts"
+
+    fun focusAndMeter(
+        normX: Float,
+        normY: Float,
+        lock: Boolean = false,
+        onResult: (CameraFocusResult) -> Unit = {}
+    ): Boolean {
+        val cam = camera ?: run {
+            onResult(CameraFocusResult.CANCELLED)
+            return false
+        }
+        return try {
+            val width = previewView.width.coerceAtLeast(1)
+            val height = previewView.height.coerceAtLeast(1)
+            val point = previewView.meteringPointFactory.createPoint(normX * width, normY * height)
+            val builder = FocusMeteringAction.Builder(
+                point,
+                FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+            )
+            if (lock) {
+                builder.disableAutoCancel()
+            } else {
+                // 先解除前一個鎖定，避免點按重新對焦仍沿用永久鎖。
+                cam.cameraControl.cancelFocusAndMetering()
+                builder.setAutoCancelDuration(3, TimeUnit.SECONDS)
+            }
+            val action = builder.build()
+            if (!cam.cameraInfo.isFocusMeteringSupported(action)) {
+                onResult(CameraFocusResult.UNSUPPORTED)
+                return false
+            }
+
+            focusAttempts += 1
+            onResult(CameraFocusResult.RUNNING)
+            val future = cam.cameraControl.startFocusAndMetering(action)
+            future.addListener({
+                val result = try {
+                    if (future.get().isFocusSuccessful) {
+                        focusSuccesses += 1
+                        CameraFocusResult.SUCCESS
+                    } else {
+                        CameraFocusResult.FAILURE
+                    }
+                } catch (_: CancellationException) {
+                    CameraFocusResult.CANCELLED
+                } catch (e: Exception) {
+                    Log.w(TAG, "讀取 AF 結果失敗: ${e.message}")
+                    CameraFocusResult.FAILURE
+                }
+                Log.i(TAG, "Touch focus: ${result.name}, success rate=${focusSuccessSummary()}")
+                onResult(result)
+            }, ContextCompat.getMainExecutor(context))
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "對焦失敗: ${e.message}")
+            onResult(CameraFocusResult.FAILURE)
+            false
+        }
+    }
+
+    fun getZoomState(): androidx.camera.core.ZoomState? =
+        camera?.cameraInfo?.zoomState?.value
+
+    fun setZoomRatio(requestedRatio: Float): Float? {
+        val cam = camera ?: return null
+        val state = cam.cameraInfo.zoomState.value ?: return null
+        if (!requestedRatio.isFinite()) return state.zoomRatio
+        val applied = requestedRatio.coerceIn(state.minZoomRatio, state.maxZoomRatio)
+        return try {
+            val future = cam.cameraControl.setZoomRatio(applied)
+            future.addListener({
+                try {
+                    future.get()
+                    val actual = cam.cameraInfo.zoomState.value?.zoomRatio ?: applied
+                    logState(
+                        CameraState.SESSION_CONFIGURED,
+                        cameraId = activeLens?.cameraId,
+                        message = "Zoom 已套用 ${"%.2f".format(java.util.Locale.US, actual)}×"
+                    )
+                } catch (e: Exception) {
+                    logState(
+                        CameraState.ERROR,
+                        cameraId = activeLens?.cameraId,
+                        errorCode = "ZOOM_APPLY_FAILED",
+                        message = "變焦設定失敗: ${e.message}"
+                    )
+                }
+            }, ContextCompat.getMainExecutor(context))
+            applied
+        } catch (e: Exception) {
+            Log.w(TAG, "設定 Zoom 失敗: ${e.message}")
+            null
+        }
+    }
+
+    fun getExposureCompensationRange(): android.util.Range<Int>? =
+        camera?.cameraInfo?.exposureState?.exposureCompensationRange
+
+    fun getExposureCompensationIndex(): Int? =
+        camera?.cameraInfo?.exposureState?.exposureCompensationIndex
+
+    fun getExposureCompensationStepEv(): Float? =
+        camera?.cameraInfo?.exposureState?.exposureCompensationStep?.toFloat()
+            ?.takeIf { it.isFinite() && it > 0f }
+
     fun setExposureCompensation(index: Int) {
+        val cam = camera ?: return
+        val range = cam.cameraInfo.exposureState.exposureCompensationRange
+        val requested = index.coerceIn(range.lower, range.upper)
         try {
-            camera?.cameraControl?.setExposureCompensationIndex(index)
+            val future = cam.cameraControl.setExposureCompensationIndex(requested)
+            future.addListener({
+                try {
+                    val applied = future.get()
+                    val step = getExposureCompensationStepEv() ?: 0f
+                    logState(
+                        CameraState.SESSION_CONFIGURED,
+                        cameraId = activeLens?.cameraId,
+                        message = "曝光補償已套用 ${applied * step} EV"
+                    )
+                } catch (e: Exception) {
+                    logState(
+                        CameraState.ERROR,
+                        cameraId = activeLens?.cameraId,
+                        errorCode = "EXPOSURE_APPLY_FAILED",
+                        message = "曝光補償設定失敗: ${e.message}"
+                    )
+                }
+            }, ContextCompat.getMainExecutor(context))
         } catch (e: Exception) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
         }
-    }
-
-    fun getExposureCompensationRange(): android.util.Range<Int>? {
-        return try {
-            camera?.cameraInfo?.exposureState?.exposureCompensationRange
-        } catch (_: Exception) { null }
     }
 
     fun takePhoto(

@@ -149,12 +149,13 @@ class FilmRollUseCase(
                 }
             }
 
+            val rollRecipe = recipeForRoll(recipe, roll)
             val commit = repository.commitNextPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photo.id,
                 originalAssetUri = original.absolutePath,
                 processedAssetUri = processed?.absolutePath,
-                recipeSnapshot = recipe,
+                recipeSnapshot = rollRecipe,
                 captureTimestamp = photo.timestampMs,
                 renderStatus = if (photo.processedFile != null && processed != null && !sameAsset) "rendered" else "raw_only",
                 mimeType = if (original.extension.equals("dng", ignoreCase = true)) "image/dng" else "image/jpeg",
@@ -182,6 +183,15 @@ class FilmRollUseCase(
         }
     }
 
+
+    private fun recipeForRoll(recipe: FilmRecipe, roll: FilmRollEntity): FilmRecipe {
+        val preset = FilmRollPresetCatalogue.byFormatAndCapacity(roll.filmFormat, roll.capacity)
+        return if (preset != null) {
+            recipe.copy(filmFormat = preset.filmFormat, filmFormatMm = preset.filmFormatMm)
+        } else {
+            recipe.copy(filmFormat = roll.filmFormat)
+        }
+    }
 
     /**
      * Film Roll Capture Mode 專用：不執行 SPECTRAL 顯影，只寫原始檔與 Frame 中繼資料。
@@ -224,12 +234,13 @@ class FilmRollUseCase(
                     )
             }
 
+            val rollRecipe = recipeForRoll(recipe, roll)
             val commit = repository.commitNextPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = "capture_${java.util.UUID.randomUUID()}",
                 originalAssetUri = persistedOriginal.absolutePath,
                 processedAssetUri = null,
-                recipeSnapshot = recipe,
+                recipeSnapshot = rollRecipe,
                 captureTimestamp = captureTimestampMs,
                 renderStatus = "raw_only",
                 mimeType = if (persistedOriginal.extension.equals("dng", ignoreCase = true)) "image/dng" else "image/jpeg",

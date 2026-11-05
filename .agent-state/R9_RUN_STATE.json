@@ -7,10 +7,10 @@
   "branch": "feat/r9-1-camera-roll-durable-darkroom",
   "previousBranch": "feat/r9-perf-opt-in",
   "localHead": null,
-  "remoteHead": "aa0088ef663d42593a20cecf44ca8cb404292f68",
+  "remoteHead": "7b0245896813f16ed5d0ca53379cff463bb555ff",
   "mainHead": "31b6c2b3d9e89ae7d0420dfba5f431768639f744",
   "mainHeadTree": "b2faa2ce21eb61c9f6d1c0a6a447ca65eb154be9",
-  "activeTask": "R9.1 P0-03 Roll Frame → Darkroom: load the Room photo by ID, restore its recipe snapshot, render it, then persist edits/exports back to the same frame.",
+  "activeTask": "R9.1 P0-03: implement Roll Frame Photo ID → Room reload → recipe snapshot restore → existing Darkroom preview; persist edited exports back to the same roll.",
   "completedTasks": [
     "R9-00",
     "R9-01",
@@ -24,14 +24,18 @@
     "R9 feature branch from latest main",
     "R9 plan and upstream ledger created; prior checkpoint preserved",
     "R9.1 P0-02: DurableAssetStore writes verified durable copies, falls back to app filesDir, and blocks Room commit on failure",
-    "R9.1 P0-01 slice: CameraScreen Single Shot/Film Roll switch, roll-list entry, continue-shooting route, selected-roll persistence, Single Shot no longer auto-commits to a roll"
+    "R9.1 P0-01 slice: CameraScreen Single Shot/Film Roll switch, roll-list entry, continue-shooting route, selected-roll persistence, Single Shot no longer auto-commits to a roll",
+    "R9.1 P0-02 core durable asset store integrated; verified copies and failure gating",
+    "R9.1 P0-01 camera mode entry, single-shot isolation, selected-roll restore, continue-shooting route, remaining-count display"
   ],
   "inProgressTasks": [
-    "R9.1 P0-03 Roll Frame → Darkroom",
-    "R9.1 P0-02 user-accessible MediaStore original export/backup"
+    "R9.1 P0-03 Roll Frame → Darkroom + edit/export persistence",
+    "R9.1 P0-01 selectable 135/36 and 120/6×6/12 roll formats",
+    "R9.1 P0-02 MediaStore original export/backup path",
+    "R9.1 Room atomic frame allocation and commit"
   ],
   "wip": 1,
-  "checkpointAt": "2026-11-05T05:00:00+08:00",
+  "checkpointAt": "2026-11-05T05:04:00+08:00",
   "changedFiles": [
     ".agent-state/R9_RUN_STATE.json",
     "app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt",
@@ -65,8 +69,9 @@
       "status": "SUCCESS",
       "headSha": "31b6c2b3d9e89ae7d0420dfba5f431768639f744"
     },
-    "durableAssetStoreTests": "JVM tests + lint + native CMake + assembleDebug succeeded in PR CI run 41970204857 at 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9. Instrumentation assertion updated at current branch head and requires fresh CI; device execution remains pending.",
-    "r9_1FilmRollUi": "PR CI run 41970204857: JVM Tests, Lint, Native CMake Build, Assemble Debug APK, APK SHA-256, Upload Artifact all succeeded at 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9. Current head includes only the updated instrumentation expectation; latest-head CI pending."
+    "durableAssetStoreTests": "Run 41970204857 passed JVM Tests, Lint, Native CMake, assembleDebug, SHA-256 and artifact upload at code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9; latest branch head has a test expectation and documentation update, so wait for its CI.",
+    "r9_1FilmRollUi": "PR CI run 41970204857: JVM Tests, Lint, Native CMake Build, Assemble Debug APK, APK SHA-256, Upload Artifact all succeeded at 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9. Current head includes only the updated instrumentation expectation; latest-head CI pending.",
+    "instrumentationCaptureResult": "FilmRollJourneyInstrumentedTest now asserts CaptureWithoutDevelopmentResult.Committed and byte-identical original content; not executed because no device/emulator is attached."
   },
   "r9_12Findings": {
     "bug": "createRoll persists status NEW but FilmRollStatus.canExpose accepted only LOADED/EXPOSING; no UI calls loadRoll/startExposing → captureWithoutDevelopment returned null for every new roll. DAO incrementExposedCount already had WHEN status='NEW' THEN 'EXPOSING', proving design intent.",
@@ -125,8 +130,8 @@
     "codeCommitVerified": "6a85bd8af8dc1232b36c85f46b7efa67d92e49a9",
     "verifiedCiRun": "41970204857",
     "verifiedCiStatus": "SUCCESS (JVM Tests, Lint, Native CMake, Assemble Debug APK, SHA-256, artifact upload)",
-    "latestBranchHead": "aa0088ef663d42593a20cecf44ca8cb404292f68",
-    "latestBranchHeadCi": "pending"
+    "latestBranchHead": "7b0245896813f16ed5d0ca53379cff463bb555ff",
+    "latestBranchHeadCi": "pending; previous code head 6a85bd8af8dc1232b36c85f46b7efa67d92e49a9 is green in run 41970204857"
   },
   "blockers": [
     "X200 Pro device DEVICE_PENDING",
@@ -135,7 +140,8 @@
     "Local gh token is invalid and shell GitHub DNS is blocked; GitHub connector can read/write the private repo, so remote branch/PR CI work remains available.",
     "vivo X200 Pro and MOONDROP MIAD01 are unattached; DEVICE_PENDING.",
     "No local SpektraShot checkout/working tree; code changes are made through the GitHub connector and validated in Actions.",
-    "R9.1 current PR head has not yet completed CI after the instrumentation test expectation update."
+    "No local SpektraShot checkout; local Gradle/LSP and dirty-worktree inspection unavailable.",
+    "Latest PR head needs a fresh CI run after the instrumentation test update and checkpoint."
   ],
   "skillsLoaded": [
     "using-superpowers (user-invoked)",
@@ -155,7 +161,7 @@
     "dispatching-parallel-agents",
     "addyosmani-performance-optimization"
   ],
-  "nextExactAction": "Implement Photo ID → Room reload → recipe snapshot restore → render preview in Darkroom; keep original file intact and connect successful full export to durable processed asset + Room recipe snapshot update. Then run latest-head PR CI.",
+  "nextExactAction": "Implement Room Photo ID lookup and recipe snapshot restore in ViewModel; open the persisted source in existing Darkroom and make successful full export update the same roll/frame transactionally without replacing the original.",
   "previousR9FastCheckpoint": {
     "schemaVersion": 1,
     "mission": "SPEKTRASHOT_R9_FAST_ENGINEERING",

@@ -120,7 +120,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail
 
     // R8 Film Roll Capture Mode
-    var captureMode: CaptureMode by mutableStateOf(CaptureMode.SingleShot)
+    private var validateRestoredCaptureMode = true
+    var captureMode: CaptureMode by mutableStateOf(loadLastCaptureMode())
     var rollExposedFrames: Int by mutableIntStateOf(0)
     var rollRemainingFrames: Int by mutableIntStateOf(0)
 
@@ -172,6 +173,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun loadLastRollId(): String? = prefs().getString("last_active_roll_id", null)
+
+    private fun loadLastCaptureMode(): CaptureMode =
+        if (prefs().getString("capture_mode", "SingleShot") == "FilmRoll") {
+            CaptureMode.FilmRoll
+        } else {
+            CaptureMode.SingleShot
+        }
+
+    private fun saveLastCaptureMode(mode: CaptureMode) {
+        prefs().edit().putString("capture_mode", mode.name).apply()
+    }
 
     private fun saveLastRollId(rollId: String?) {
         prefs().edit().apply {
@@ -845,6 +857,23 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 saveLastRollId(activeRollId)
             }
             selected?.let { openRoll(it.rollId) }
+
+            if (validateRestoredCaptureMode) {
+                validateRestoredCaptureMode = false
+                if (captureMode == CaptureMode.FilmRoll) {
+                    val resumable = rolls.firstOrNull {
+                        it.rollId == activeRollId && FilmRollStatus.canExpose(it.status)
+                    } ?: rolls.firstOrNull { FilmRollStatus.canExpose(it.status) }
+                    if (resumable != null) {
+                        activeRollId = resumable.rollId
+                        saveLastRollId(resumable.rollId)
+                        openRoll(resumable.rollId)
+                    } else {
+                        captureMode = CaptureMode.SingleShot
+                        saveLastCaptureMode(captureMode)
+                    }
+                }
+            }
         }
     }
 
@@ -977,7 +1006,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * UI 切換模式請呼叫本函式（不要直接指派 captureMode）。
      */
     fun switchCaptureMode(mode: CaptureMode) {
+        validateRestoredCaptureMode = false
         captureMode = mode
+        saveLastCaptureMode(mode)
         refreshRolls()
         if (mode == CaptureMode.SingleShot) {
             rollExposedFrames = 0
@@ -1002,6 +1033,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 activeRollId = rollId
                 saveLastRollId(rollId)
                 captureMode = CaptureMode.FilmRoll
+                validateRestoredCaptureMode = false
+                saveLastCaptureMode(captureMode)
                 openRoll(rollId)
             } else {
                 errorMessage = "無法載入此底片卷，請返回卷列表後重試。"

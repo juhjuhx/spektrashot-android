@@ -22,6 +22,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -91,6 +93,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -108,6 +111,7 @@ import androidx.camera.core.CameraSelector
 import com.spektrashoot.app.camera.LensDescriptor
 import com.spektrashoot.app.ui.theme.CameraSkin
 import java.util.Locale
+import com.spektrashoot.app.camera.CameraFocusResult
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.OemCamera
@@ -523,6 +527,15 @@ fun CameraScreen(
     val context = LocalContext.current
     val skin: CameraSkin = LocalCameraSkin.current
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
+    var lastFocusPoint by remember { mutableStateOf(Offset(0.5f, 0.5f)) }
+    var focusResult by remember { mutableStateOf<CameraFocusResult?>(null) }
+    var focusLocked by remember { mutableStateOf(false) }
+    var zoomRatio by remember(cameraManager) {
+        mutableStateOf(cameraManager.getZoomState()?.zoomRatio ?: 1f)
+    }
+    var exposureIndex by remember(cameraManager) {
+        mutableStateOf(cameraManager.getExposureCompensationIndex()?.toFloat() ?: 0f)
+    }
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
 
     // M3：CameraManager 的 catalog / activeLens 是 plain var（非 Compose observable）。
@@ -538,6 +551,20 @@ fun CameraScreen(
     // 讀取 revision 以建立訂閱關係（值本身不用；關鍵是它變化時重跑整個 composable）。
     @Suppress("UNUSED_VARIABLE")
     val observedRevision = cameraRevision
+    val latestZoomRatio = rememberUpdatedState(zoomRatio)
+    val zoomState = cameraManager.getZoomState()
+    val exposureRange = cameraManager.getExposureCompensationRange()
+    val exposureStepEv = cameraManager.getExposureCompensationStepEv()
+    val focusSupported = cameraManager.isFocusMeteringSupported()
+
+    LaunchedEffect(cameraRevision) {
+        cameraManager.getZoomState()?.let { zoomRatio = it.zoomRatio }
+        cameraManager.getExposureCompensationIndex()?.let { exposureIndex = it.toFloat() }
+        if (focusSupported == false && focusResult == null) {
+            focusResult = CameraFocusResult.UNSUPPORTED
+        }
+    }
+
     val catalog = cameraManager.catalog
     val activeLens = cameraManager.activeLens
     val isBackFacing = cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK
@@ -708,7 +735,21 @@ fun CameraScreen(
                             tapFocusOffset = offset
                             val normX = (offset.x / size.width).coerceIn(0f, 1f)
                             val normY = (offset.y / size.height).coerceIn(0f, 1f)
-                            cameraManager.focusAndMeter(normX, normY)
+                            lastFocusPoint = Offset(normX, normY)
+                            cameraManager.focusAndMeter(normX, normY, lock = focusLocked) {
+                                focusResult = it
+                            }
+                        }
+                    }
+                    .pointerInput(cameraManager) {
+                        detectTransformGestures { _, _, zoomChange, _ ->
+                            val state = cameraManager.getZoomState()
+                            if (state != null && zoomChange != 1f) {
+                                val requested = (latestZoomRatio.value * zoomChange)
+                                    .coerceIn(state.minZoomRatio, state.maxZoomRatio)
+                                zoomRatio = requested
+                                cameraManager.setZoomRatio(requested)?.let { zoomRatio = it }
+                            }
                         }
                     }
             ) {
@@ -847,6 +888,38 @@ fun CameraScreen(
                 }
             }
 
+            val focusLabel = focusResult?.label ?: when (focusSupported) {
+                true -> "點按取景畫面對焦"
+                false -> "此鏡頭不支援 AF"
+                null -> "AF 能力偵測中"
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "$focusLabel · 成功 ${cameraManager.focusSuccessSummary()}",
+                    color = skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+                TextButton(
+                    enabled = focusSupported == true,
+                    onClick = {
+                        focusLocked = !focusLocked
+                        cameraManager.focusAndMeter(
+                            lastFocusPoint.x,
+                            lastFocusPoint.y,
+                            lock = focusLocked
+                        ) { focusResult = it }
+                    }
+                ) {
+                    Text(if (focusLocked) "解除鎖焦" else "鎖定 AF")
+                }
+            }
+
             if (viewModel.captureMode == CaptureMode.FilmRoll) {
                 val selectedRoll = viewModel.rollList.firstOrNull { it.rollId == viewModel.activeRollId }
                     ?: viewModel.currentRoll?.takeIf { it.rollId == viewModel.activeRollId }
@@ -885,6 +958,49 @@ fun CameraScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 2.dp),
                     textAlign = TextAlign.Center
+                )
+            }
+
+            val currentZoom = zoomState
+            if (currentZoom != null && currentZoom.maxZoomRatio > currentZoom.minZoomRatio) {
+                DarkroomSliderRow(
+                    label = "連續變焦",
+                    value = zoomRatio.coerceIn(currentZoom.minZoomRatio, currentZoom.maxZoomRatio),
+                    valueRange = currentZoom.minZoomRatio..currentZoom.maxZoomRatio,
+                    valueDisplay = String.format(java.util.Locale.US, "%.2f×", zoomRatio),
+                    onValueChange = { requested ->
+                        zoomRatio = requested
+                        cameraManager.setZoomRatio(requested)?.let { zoomRatio = it }
+                    }
+                )
+            }
+
+            val currentExposureRange = exposureRange
+            val currentExposureStep = exposureStepEv
+            if (
+                currentExposureRange != null &&
+                currentExposureRange.lower < currentExposureRange.upper &&
+                currentExposureStep != null
+            ) {
+                DarkroomSliderRow(
+                    label = "相機 EV",
+                    value = exposureIndex.coerceIn(
+                        currentExposureRange.lower.toFloat(),
+                        currentExposureRange.upper.toFloat()
+                    ),
+                    valueRange = currentExposureRange.lower.toFloat()..currentExposureRange.upper.toFloat(),
+                    valueDisplay = String.format(
+                        java.util.Locale.US,
+                        "%+.1f EV",
+                        exposureIndex * currentExposureStep
+                    ),
+                    onValueChange = { requested ->
+                        val index = requested.roundToInt()
+                        if (index.toFloat() != exposureIndex) {
+                            exposureIndex = index.toFloat()
+                            cameraManager.setExposureCompensation(index)
+                        }
+                    }
                 )
             }
 

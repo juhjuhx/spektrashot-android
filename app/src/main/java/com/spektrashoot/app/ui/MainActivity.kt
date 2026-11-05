@@ -23,6 +23,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -110,6 +111,7 @@ import com.spektrashoot.app.ui.theme.CameraSkin
 import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.camera.CameraControlPolicy
 import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
 import com.spektrashoot.app.diagnostics.DeviceDiagnostics
@@ -750,6 +752,12 @@ fun CameraScreen(
                             cameraManager.focusAndMeter(normX, normY)
                         }
                     }
+                    // R9.1 / P1-02：雙指 pinch → 連續變焦（真實 min/max 夾限）。
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, _, zoom, _ ->
+                            cameraManager.applyPinchZoom(zoom)
+                        }
+                    }
             ) {
                 // 真正的 CameraX PreviewView
                 AndroidView(
@@ -870,6 +878,9 @@ fun CameraScreen(
                     textAlign = TextAlign.Center
                 )
             }
+
+            // R9.1 / P1：對焦結果 + 連續變焦 + EV 控制（皆來自真實 CameraX 能力）。
+            CameraControlStrip(cameraManager = cameraManager, skin = skin)
 
             // 快門操作列
             Row(
@@ -995,6 +1006,110 @@ private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin) {
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
         )
+    }
+}
+
+/**
+ * R9.1 / P1 — 對焦 / 連續變焦 / 曝光補償控制列。
+ *
+ * 全部讀 [CameraManager] 的真實能力；不支援時誠實顯示，不顯示假 slider。
+ * 變動由 cameraManager.logState() → onStateChanged → cameraRevision 驅動重組。
+ */
+@Composable
+private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
+    val focusStatus = cameraManager.focusStatus
+    val evState = cameraManager.evState
+    val zoomMin = cameraManager.zoomMin
+    val zoomMax = cameraManager.zoomMax
+    val zoomRatio = cameraManager.zoomRatio
+    val evUsable = evState?.let { CameraControlPolicy.isEvUsable(it) } ?: false
+    val zoomUsable = zoomMax > zoomMin
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 2.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = CameraControlPolicy.focusLabel(focusStatus),
+                color = when (focusStatus) {
+                    CameraControlPolicy.FocusStatus.SUCCESS -> Color(0xFF81C784)
+                    CameraControlPolicy.FocusStatus.FAILURE,
+                    CameraControlPolicy.FocusStatus.UNSUPPORTED -> skin.errorColor
+                    else -> skin.secondaryTextColor
+                },
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace
+            )
+            if (zoomUsable) {
+                Text(
+                    text = "${CameraControlPolicy.zoomLabel(zoomRatio)} " +
+                        "(${CameraControlPolicy.zoomLabel(zoomMin)}~${CameraControlPolicy.zoomLabel(zoomMax)})",
+                    color = skin.accentColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace
+                )
+            } else {
+                Text(
+                    text = "變焦：裝置未提供範圍",
+                    color = skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
+        }
+
+        if (zoomUsable) {
+            Slider(
+                value = zoomRatio,
+                onValueChange = { cameraManager.setZoomRatio(it) },
+                valueRange = zoomMin..zoomMax,
+                colors = SliderDefaults.colors(
+                    thumbColor = skin.primaryColor,
+                    activeTrackColor = skin.primaryColor
+                ),
+                modifier = Modifier.fillMaxWidth().height(24.dp)
+            )
+        }
+
+        val state = evState
+        if (evUsable && state != null) {
+            val minEv = state.lower * state.step
+            val maxEv = state.upper * state.step
+            val currentEv = CameraControlPolicy.evIndexToOffset(cameraManager.evIndex, state.step)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "曝光 ${CameraControlPolicy.evLabel(cameraManager.evIndex, state.step)}",
+                    color = skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.width(96.dp)
+                )
+                Slider(
+                    value = currentEv,
+                    onValueChange = { cameraManager.setEvOffset(it) },
+                    valueRange = minEv..maxEv,
+                    colors = SliderDefaults.colors(
+                        thumbColor = skin.accentColor,
+                        activeTrackColor = skin.accentColor
+                    ),
+                    modifier = Modifier.weight(1f).height(24.dp)
+                )
+            }
+        } else {
+            Text(
+                text = "曝光補償：本鏡頭不支援（AE 自動）",
+                color = skin.secondaryTextColor,
+                style = MaterialTheme.typography.labelSmall
+            )
+        }
     }
 }
 

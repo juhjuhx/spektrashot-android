@@ -12,6 +12,7 @@ import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.FocusMeteringResult
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -208,6 +209,26 @@ class CameraManager(private val context: Context) {
     private var lastShutterMs: Long = 0L
     private var frameReceivedEmitted = false
 
+    // ------------------------------------------------------------------
+    // R9.1 / P1：對焦 / 連續變焦 / 曝光補償的「誠實狀態」
+    // 全部由真實 CameraX 1.6.2 API 探測，不捏造倍率 / EV step。
+    // ------------------------------------------------------------------
+    @Volatile var focusStatus: CameraControlPolicy.FocusStatus =
+        CameraControlPolicy.FocusStatus.IDLE
+        private set
+    @Volatile var afSupported: Boolean = false
+        private set
+    @Volatile var zoomMin: Float = 1.0f
+        private set
+    @Volatile var zoomMax: Float = 1.0f
+        private set
+    @Volatile var zoomRatio: Float = 1.0f
+        private set
+    @Volatile var evState: CameraControlPolicy.EvState? = null
+        private set
+    @Volatile var evIndex: Int = 0
+        private set
+
     init {
         logState(CameraState.INITIALIZING, message = "CameraManager 初始化")
     }
@@ -340,6 +361,7 @@ class CameraManager(private val context: Context) {
             )
 
             activeLens = lens
+            refreshCameraControls()
             if (decision.downgradeReason != null) {
                 logState(
                     CameraState.SESSION_CONFIGURED,
@@ -423,6 +445,12 @@ class CameraManager(private val context: Context) {
         }
     }
 
+    /**
+     * R9.1 / P1-01（上游 A1 FocusMetering.kt）：
+     * 先探測 isFocusMeteringSupported，不支援就誠實標 UNSUPPORTED；
+     * 支援才 startFocusAndMetering，並收集 ListenableFuture 結果
+     * （SUCCESS / FAILURE / CANCELLED），不再「呼叫完就當成功」。
+     */
     fun focusAndMeter(normX: Float, normY: Float) {
         val cam = camera ?: return
         try {
@@ -430,20 +458,114 @@ class CameraManager(private val context: Context) {
             val height = previewView.height.coerceAtLeast(1)
             val factory = previewView.meteringPointFactory
             val point = factory.createPoint(normX * width, normY * height)
-            val action = FocusMeteringAction.Builder(point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                .build()
-            cam.cameraControl.startFocusAndMetering(action)
-        } catch (e: Exception) {
+            val action = FocusMeteringAction.Builder(
+                point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
+            ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+
+            val info = cam.cameraInfo
+            val supported = try {
+                info.isFocusMeteringSupported(action)
+            } catch (e: Throwable) {
+                Log.w(TAG, "AF 能力探測失敗: ${e.message}")
+                false
+            }
+            afSupported = supported
+            if (!supported) {
+                focusStatus = CameraControlPolicy.FocusStatus.UNSUPPORTED
+                logState(currentState, message = "本鏡頭不支援點擊對焦 / 測光")
+                return
+            }
+
+            focusStatus = CameraControlPolicy.FocusStatus.RUNNING
+            logState(currentState, message = "對焦中…")
+            val future = cam.cameraControl.startFocusAndMetering(action)
+            // Future 在主執行緒完成後讀結果；不阻塞、不假設成功。
+            future.addListener({
+                val status = try {
+                    if (future.isCancelled) {
+                        CameraControlPolicy.FocusStatus.CANCELLED
+                    } else {
+                        val result: FocusMeteringResult = future.get()
+                        if (result.isFocusSuccessful) CameraControlPolicy.FocusStatus.SUCCESS
+                        else CameraControlPolicy.FocusStatus.FAILURE
+                    }
+                } catch (e: Throwable) {
+                    CameraControlPolicy.FocusStatus.FAILURE
+                }
+                focusStatus = status
+                logState(currentState, message = "對焦結果：${CameraControlPolicy.focusLabel(status)}")
+            }, ContextCompat.getMainExecutor(context))
+        } catch (e: Throwable) {
+            focusStatus = CameraControlPolicy.FocusStatus.FAILURE
             Log.w(TAG, "對焦失敗: ${e.message}")
         }
     }
 
-    fun setExposureCompensation(index: Int) {
+    /**
+     * R9.1 / P1-02（上游 A2 ZoomStateManager.kt）：
+     * 連續 setZoomRatio，倍率夾在真實 min/max；pinch scale 也走同一路徑。
+     * 0.5/1/2/3× 只是 UI 捷徑，不是硬體假設。
+     */
+    fun setZoomRatio(requested: Float) {
+        val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
         try {
-            camera?.cameraControl?.setExposureCompensationIndex(index)
-        } catch (e: Exception) {
+            camera?.cameraControl?.setZoomRatio(clamped)
+            zoomRatio = clamped
+            logState(currentState, message = "變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
+        } catch (e: Throwable) {
+            Log.w(TAG, "變焦失敗: ${e.message}")
+        }
+    }
+
+    fun applyPinchZoom(scale: Float) {
+        val next = CameraControlPolicy.pinchZoom(zoomRatio, scale, zoomMin, zoomMax)
+        setZoomRatio(next)
+    }
+
+    /**
+     * R9.1 / P1-03（上游 B1 CameraXExposureController.kt）：
+     * EV offset（例如 +1.5）→ 相機 index（套用真實 step）→ setExposureCompensationIndex。
+     */
+    fun setEvOffset(offsetEv: Float) {
+        val state = evState ?: return
+        if (!CameraControlPolicy.isEvUsable(state)) return
+        val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
+        try {
+            camera?.cameraControl?.setExposureCompensationIndex(idx)
+            evIndex = idx
+            logState(currentState, message = "曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
+        } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
+        }
+    }
+
+    /** 綁定完成後，從真實 CameraInfo 讀取 zoom / EV 能力（不捏造）。 */
+    private fun refreshCameraControls() {
+        val info = camera?.cameraInfo ?: return
+        try {
+            val zs = info.zoomState.value
+            if (zs != null) {
+                zoomMin = zs.minZoomRatio
+                zoomMax = zs.maxZoomRatio
+                zoomRatio = zs.zoomRatio
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "ZoomState 讀取失敗: ${e.message}")
+        }
+        try {
+            val es = info.exposureState
+            val range = es.exposureCompensationRange
+            val rational = es.exposureCompensationStep
+            evState = CameraControlPolicy.EvState(
+                lower = range.lower,
+                upper = range.upper,
+                step = CameraControlPolicy.normalizeStep(rational.numerator, rational.denominator),
+                supported = es.isExposureCompensationSupported
+            )
+            evIndex = es.exposureCompensationIndex
+        } catch (e: Throwable) {
+            evState = null
+            Log.w(TAG, "ExposureState 讀取失敗: ${e.message}")
         }
     }
 

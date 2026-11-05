@@ -4,6 +4,8 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import java.nio.file.FileAlreadyExistsException
+import java.nio.file.Files
 
 /**
  * R9.1 / P0-02 — 持久化結果（純 Kotlin，可 JVM 單元測試）。
@@ -43,6 +45,9 @@ sealed class DurableSaveResult {
  */
 object DurableAssetStore {
 
+    /** P0-01：序列化發布交易，讓並行拍攝的名稱分配與 atomic move 不交錯。 */
+    private val publishLock = Any()
+
     const val REASON_SOURCE_NULL = "SOURCE_NULL"
     const val REASON_SOURCE_MISSING = "SOURCE_MISSING_OR_EMPTY"
     const val REASON_EXTERNAL_UNAVAILABLE = "EXTERNAL_PICTURES_UNAVAILABLE"
@@ -74,13 +79,16 @@ object DurableAssetStore {
             return DurableSaveResult.Failure(REASON_SOURCE_MISSING, source)
         }
 
-        // 已在持久位置：直接通過（不重複複製，也不改寫既有路徑）。
-        if (!CaptureAssetPolicy.isUnderCache(source, cacheRoot)) {
+        // P1-02：明確的持久根目錄白名單（外部 Pictures / app 內部 filesDir）。
+        // 只有落在這些根目錄之內的來源才可直接視為已持久化。
+        val allowedRoots = listOfNotNull(externalPicturesRoot, appFilesRoot)
+            .distinctBy { it.absolutePath }
+        if (CaptureAssetPolicy.isUnderPersistentRoot(source, allowedRoots)) {
             return DurableSaveResult.Success(source)
         }
 
         // R9 INT-01：外部 Pictures 不可用（或寫入失敗）時，退回 app 內部 filesDir。
-        // 兩者都不可用才回報 EXTERNAL_PICTURES_UNAVAILABLE，絕不回傳 cache 來源。
+        // 兩者都不可用才回報 EXTERNAL_PICTURES_UNAVAILABLE，絕不回傳暫存來源。
         val roots = buildList {
             externalPicturesRoot?.let { add(CaptureAssetPolicy.persistentDir(it)) }
             appFilesRoot?.let { add(File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR)) }
@@ -90,54 +98,81 @@ object DurableAssetStore {
         }
 
         val expectedLength = source.length()
+        val preferredName = CaptureAssetPolicy.persistentName(source, stamp, role)
         var lastFailure: String = REASON_COPY_FAILED
-        for (root in roots) {
-            var target: File? = null
-            var temp: File? = null
-            try {
+
+        // P0-01：整段「選名 → 複製 → 驗證 → 原子發布」在同一把鎖內完成，
+        // 讓並行拍攝也可以安全重新分配名稱，不會把不同照片寫到同一 URI。
+        synchronized(publishLock) {
+            for (root in roots) {
                 if (!root.exists() && !root.mkdirs()) {
-                    throw IllegalStateException("cannot create ${root.name}")
+                    lastFailure = "$REASON_COPY_FAILED: cannot create root"
+                    continue
                 }
                 if (!root.isDirectory || !root.canWrite()) {
-                    throw IllegalStateException("root not writable")
+                    lastFailure = "$REASON_COPY_FAILED: root not writable"
+                    continue
                 }
-                // root 本身就是 persistentDir（CaptureAssetPolicy.persistentDir 已套過
-                // ORIGINALS_SUBDIR），直接用 persistentName 計算最終檔名，避免重複套子目錄。
-                target = File(root, CaptureAssetPolicy.persistentName(source, stamp, role))
-                temp = File.createTempFile(".spektrashot-", ".partial", root)
+                for (attempt in 0 until CaptureAssetPolicy.MAX_NAME_ATTEMPTS) {
+                    // root 本身已是 persistentDir，直接取檔名，避免重複套子目錄。
+                    val name = if (attempt == 0) preferredName
+                    else CaptureAssetPolicy.alternateName(preferredName, attempt)
+                    val target = File(root, name)
+                    if (target.exists()) continue // 已有成品：換名，絕不覆寫
 
-                val copiedDigest = copyAndSync(source, temp, expectedLength)
-                // 測試 seam：模擬來源改變、暫存檔毀損、零位元組、寫入中斷等故障。
-                if (copyFaultHook != null) copyFaultHook.invoke(temp)
+                    var temp: File? = null
+                    try {
+                        temp = File.createTempFile(".spektrashot-", ".partial", root)
+                        val copiedDigest = copyAndSync(source, temp, expectedLength)
+                        // 測試 seam：模擬來源改變、暫存檔毀損、零位元組、寫入中斷等故障。
+                        if (copyFaultHook != null) copyFaultHook.invoke(temp)
 
-                if (temp.length() != expectedLength) {
-                    throw IllegalStateException("length mismatch after copy")
-                }
-                if (!MessageDigest.isEqual(copiedDigest, sha256(temp))) {
-                    throw IllegalStateException("SHA-256 verification failed")
-                }
-                if (source.length() != expectedLength) {
-                    throw IllegalStateException("source changed during copy")
-                }
-                // 原子發布：rename 之前最終檔名不存在，半成品永遠不可見。
-                if (!temp.renameTo(target)) {
-                    throw IllegalStateException("atomic rename failed")
-                }
-                temp = null
+                        if (temp.length() != expectedLength) {
+                            throw IllegalStateException("length mismatch after copy")
+                        }
+                        if (!MessageDigest.isEqual(copiedDigest, sha256(temp))) {
+                            throw IllegalStateException("SHA-256 verification failed")
+                        }
+                        if (source.length() != expectedLength) {
+                            throw IllegalStateException("source changed during copy")
+                        }
 
-                val verified = target.exists() &&
-                    target.length() > 0L &&
-                    target.length() == expectedLength &&
-                    !CaptureAssetPolicy.isUnderCache(target, cacheRoot)
-                if (verified) return DurableSaveResult.Success(target)
+                        // 複製完成後再查一次：copyFaultHook / 外部寫入者可能在此期間
+                        // 建立了同名檔。先換名，避免任何覆寫。
+                        if (target.exists()) {
+                            temp?.let { deletePartial(it) }
+                            temp = null
+                            lastFailure = "$REASON_COPY_FAILED: name collision, reallocating"
+                            continue
+                        }
 
-                deletePartial(target)
-                lastFailure = REASON_VERIFY_FAILED
-            } catch (e: Throwable) {
-                temp?.let { deletePartial(it) }
-                // 只清 0-byte 的名稱佔位，不刪既有使用者檔案。
-                target?.takeIf { it.isFile && it.length() == 0L }?.let { deletePartial(it) }
-                lastFailure = "$REASON_COPY_FAILED: ${e.javaClass.simpleName}: ${e.message ?: "unknown"}"
+                        // 原子且不可覆寫的發布：同一目錄下的 rename，且**不帶**
+                        // REPLACE_EXISTING / ATOMIC_MOVE（後者在部分平台會覆寫既有目標）。
+                        // 目標若被搶先建立，plain move 會拋 FileAlreadyExistsException，
+                        // 由 catch 重新分配替代名稱，既有成品絲毫不受影響。
+                        Files.move(temp.toPath(), target.toPath())
+                        temp = null
+
+                        val verified = target.exists() &&
+                            target.length() > 0L &&
+                            target.length() == expectedLength &&
+                            !CaptureAssetPolicy.isUnderCache(target, cacheRoot)
+                        if (verified) return DurableSaveResult.Success(target)
+
+                        deletePartial(target)
+                        throw IllegalStateException("post-publish verification failed")
+                    } catch (e: FileAlreadyExistsException) {
+                        temp?.let { deletePartial(it) }
+                        lastFailure = "$REASON_COPY_FAILED: name collision, reallocating"
+                        continue // 換下一個替代名稱
+                    } catch (e: Throwable) {
+                        temp?.let { deletePartial(it) }
+                        // 只清 0-byte 的名稱佔位，不刪既有使用者檔案。
+                        target.takeIf { it.isFile && it.length() == 0L }?.let { deletePartial(it) }
+                        lastFailure = "$REASON_COPY_FAILED: ${e.javaClass.simpleName}: ${e.message ?: "unknown"}"
+                        break // 真實複製／驗證失敗：換下一個持久根目錄
+                    }
+                }
             }
         }
         return DurableSaveResult.Failure(lastFailure, source)

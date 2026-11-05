@@ -850,7 +850,7 @@ fun CameraScreen(
                     ?: viewModel.currentRoll?.takeIf { it.rollId == viewModel.activeRollId }
                 Text(
                     text = selectedRoll?.let {
-                        "${it.rollName} · ${it.exposedCount}/${it.capacity} 格"
+                        "${it.rollName} · ${it.exposedCount}/${it.capacity} 格 · 剩 ${it.remainingCount} 格"
                     } ?: "尚未選擇底片卷；拍攝時會建立新卷",
                     color = skin.secondaryTextColor,
                     style = MaterialTheme.typography.labelSmall,

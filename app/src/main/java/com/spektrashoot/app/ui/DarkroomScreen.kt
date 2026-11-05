@@ -78,6 +78,7 @@ import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmCategory
 import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.PostPrintTone
 import com.spektrashoot.app.model.PaperAspectRatio
 import com.spektrashoot.app.model.PaperFitMode
 import com.spektrashoot.app.model.FilmStockCatalogue
@@ -89,9 +90,9 @@ import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
 import com.spektrashoot.app.ui.LocalCameraSkin
 
 /**
- * R7 暗房：FILM / PRINT / DETAIL 三個控制頁，全部連動 Native 渲染。
+ * R7 暗房：FILM / PRINT / DETAIL / POST-PRINT 四個分層控制頁。
  *
- * UI State → FilmRecipe → Native Params → RenderCoordinator → Native Result → Bitmap。
+ * Film/Print → Native RenderCoordinator → Post-Print pixel stage → preview/export。
  */
 @Composable
 fun DarkroomScreen(
@@ -545,6 +546,109 @@ private fun PrintTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
 }
 
 // ---------------------------------------------------------------------------
+// POST-PRINT tab
+// ---------------------------------------------------------------------------
+@Composable
+private fun PostPrintTab(viewModel: SpektraShotViewModel, recipe: FilmRecipe) {
+    val tone = recipe.postPrintTone
+    val resetColor = LocalCameraSkin.current.primaryColor
+    Text(
+        "套用在底片與相紙渲染之後；只更新色調預覽，不重跑底片顯影。",
+        style = MaterialTheme.typography.labelSmall,
+        color = LocalCameraSkin.current.secondaryTextColor,
+        modifier = Modifier.padding(vertical = 4.dp)
+    )
+    TextButton(
+        onClick = { viewModel.updateRecipe(recipe.copy(postPrintTone = PostPrintTone.DEFAULT)) }
+    ) {
+        Text("重置後製", color = resetColor)
+    }
+    DarkroomSliderRow(
+        label = "後製曝光",
+        value = tone.exposureEv,
+        valueRange = -3f..3f,
+        valueDisplay = "%+.2f EV".format(tone.exposureEv),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(exposureEv = it))) }
+    )
+    DarkroomSliderRow(
+        label = "亮度",
+        value = tone.brightness,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.brightness),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(brightness = it))) }
+    )
+    DarkroomSliderRow(
+        label = "對比",
+        value = tone.contrast,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.contrast),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(contrast = it))) }
+    )
+    DarkroomSliderRow(
+        label = "高光",
+        value = tone.highlights,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.highlights),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(highlights = it))) }
+    )
+    DarkroomSliderRow(
+        label = "陰影",
+        value = tone.shadows,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.shadows),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(shadows = it))) }
+    )
+    DarkroomSliderRow(
+        label = "白階",
+        value = tone.whites,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.whites),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(whites = it))) }
+    )
+    DarkroomSliderRow(
+        label = "黑階",
+        value = tone.blacks,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.blacks),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(blacks = it))) }
+    )
+    DarkroomSliderRow(
+        label = "飽和度",
+        value = tone.saturation,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.saturation),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(saturation = it))) }
+    )
+    DarkroomSliderRow(
+        label = "鮮豔度",
+        value = tone.vibrance,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.vibrance),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(vibrance = it))) }
+    )
+    DarkroomSliderRow(
+        label = "色溫",
+        value = tone.temperature,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.temperature),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(temperature = it))) }
+    )
+    DarkroomSliderRow(
+        label = "色調",
+        value = tone.tint,
+        valueRange = -1f..1f,
+        valueDisplay = "%+.2f".format(tone.tint),
+        onValueChange = { viewModel.updateRecipe(recipe.copy(postPrintTone = tone.copy(tint = it))) }
+    )
+    Text(
+        "色調預覽更新：${viewModel.postPrintPreviewElapsedMs} ms",
+        style = MaterialTheme.typography.labelSmall,
+        color = LocalCameraSkin.current.secondaryTextColor,
+        modifier = Modifier.padding(vertical = 4.dp)
+    )
+}
+
+// ---------------------------------------------------------------------------
 // DETAIL tab
 // ---------------------------------------------------------------------------
 @Composable
@@ -644,7 +748,7 @@ private fun PreviewPane(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
-            val preview = viewModel.previewBitmap
+            val preview = if (viewModel.showPostPrintBefore) viewModel.untonedPreviewBitmap else viewModel.previewBitmap
             when {
                 viewModel.showOriginal && photo.originalFile != null -> {
                     AsyncImage(
@@ -740,8 +844,11 @@ private fun PreviewPane(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                viewModel.showOriginal = true
+                                val comparePostPrint = viewModel.currentRecipe.postPrintTone != PostPrintTone.DEFAULT
+                                if (comparePostPrint) viewModel.showPostPrintBefore = true
+                                else viewModel.showOriginal = true
                                 tryAwaitRelease()
+                                viewModel.showPostPrintBefore = false
                                 viewModel.showOriginal = false
                             }
                         )
@@ -756,12 +863,12 @@ private fun PreviewPane(
                     Icon(
                         Icons.Default.Compare,
                         contentDescription = "比較",
-                        tint = if (viewModel.showOriginal) skin.accentColor else Color.White,
+                        tint = if (viewModel.showOriginal || viewModel.showPostPrintBefore) skin.accentColor else Color.White,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (viewModel.showOriginal) "原圖" else "按住看原圖",
+                        text = when { viewModel.showPostPrintBefore -> "後製前"; viewModel.showOriginal -> "原圖"; else -> "按住比較" },
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall
                     )
@@ -802,7 +909,7 @@ private fun ControlPanel(
                 contentColor = skin.primaryColor,
                 modifier = Modifier.fillMaxWidth().height(34.dp)
             ) {
-                listOf("底片", "沖印", "細節").forEachIndexed { index, title ->
+                listOf("底片", "沖印", "細節", "後製").forEachIndexed { index, title ->
                     Tab(
                         selected = viewModel.currentDarkroomTab == index,
                         onClick = { viewModel.currentDarkroomTab = index },
@@ -827,6 +934,7 @@ private fun ControlPanel(
                     0 -> FilmTab(viewModel, recipe)
                     1 -> PrintTab(viewModel, recipe)
                     2 -> DetailTab(viewModel, recipe)
+                    3 -> PostPrintTab(viewModel, recipe)
                 }
             }
 

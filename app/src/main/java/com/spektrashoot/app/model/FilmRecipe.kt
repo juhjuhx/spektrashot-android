@@ -8,11 +8,66 @@ enum class EngineType(val label: String) {
 }
 
 /**
+ * 全域 Post-Print 調色參數。這些值只作用於完成底片／相紙渲染後的影像，
+ * 不寫入 SpektraLab Native 參數。
+ */
+data class PostPrintTone(
+    val exposureEv: Float = 0f,
+    val brightness: Float = 0f,
+    val contrast: Float = 0f,
+    val highlights: Float = 0f,
+    val shadows: Float = 0f,
+    val whites: Float = 0f,
+    val blacks: Float = 0f,
+    val saturation: Float = 0f,
+    val vibrance: Float = 0f,
+    val temperature: Float = 0f,
+    val tint: Float = 0f
+) {
+    val isNeutral: Boolean get() = this == DEFAULT
+
+    fun toJsonObject(): JSONObject = JSONObject().apply {
+        put("exposureEv", exposureEv.toDouble())
+        put("brightness", brightness.toDouble())
+        put("contrast", contrast.toDouble())
+        put("highlights", highlights.toDouble())
+        put("shadows", shadows.toDouble())
+        put("whites", whites.toDouble())
+        put("blacks", blacks.toDouble())
+        put("saturation", saturation.toDouble())
+        put("vibrance", vibrance.toDouble())
+        put("temperature", temperature.toDouble())
+        put("tint", tint.toDouble())
+    }
+
+    companion object {
+        val DEFAULT = PostPrintTone()
+
+        fun fromJsonObject(json: JSONObject?): PostPrintTone {
+            if (json == null) return DEFAULT
+            return PostPrintTone(
+                exposureEv = json.optDouble("exposureEv", 0.0).toFloat().coerceIn(-5f, 5f),
+                brightness = json.optDouble("brightness", 0.0).toFloat().coerceIn(-1f, 1f),
+                contrast = json.optDouble("contrast", 0.0).toFloat().coerceIn(-1f, 1f),
+                highlights = json.optDouble("highlights", 0.0).toFloat().coerceIn(-1f, 1f),
+                shadows = json.optDouble("shadows", 0.0).toFloat().coerceIn(-1f, 1f),
+                whites = json.optDouble("whites", 0.0).toFloat().coerceIn(-1f, 1f),
+                blacks = json.optDouble("blacks", 0.0).toFloat().coerceIn(-1f, 1f),
+                saturation = json.optDouble("saturation", 0.0).toFloat().coerceIn(-1f, 1f),
+                vibrance = json.optDouble("vibrance", 0.0).toFloat().coerceIn(-1f, 1f),
+                temperature = json.optDouble("temperature", 0.0).toFloat().coerceIn(-1f, 1f),
+                tint = json.optDouble("tint", 0.0).toFloat().coerceIn(-1f, 1f)
+            )
+        }
+    }
+}
+
+/**
  * 底片與暗房配方。
  *
- * Film／Print 渲染參數會寫入 Native `spk_set_params()`；輸出構圖欄位只保存在
- * [toJsonString] Recipe。新增欄位時請提升 [SCHEMA_VERSION] 並在 [fromJsonString]
- * 補上向後相容的預設值。
+ * Film／Print 渲染參數會寫入 Native `spk_set_params()`；Post-Print 色調與輸出構圖
+ * 保存在 Recipe 並套用於 Native 輸出之後。新增欄位時請提升 [SCHEMA_VERSION]，
+ * 並在 [fromJsonString] 補上向後相容的預設值。
  */
 data class FilmRecipe(
     val recipeId: String = "recipe_${System.currentTimeMillis()}",
@@ -57,7 +112,8 @@ data class FilmRecipe(
     // R9.1 geometry is downstream of the spectral engine.
     val captureAspectRatioId: String = CaptureAspectRatio.FOUR_THREE.id,
     val paperAspectRatioId: String = PaperAspectRatio.CAPTURE.id,
-    val paperFitModeId: String = PaperFitMode.FILL.id
+    val paperFitModeId: String = PaperFitMode.FILL.id,
+    val postPrintTone: PostPrintTone = PostPrintTone.DEFAULT
 ) {
 
     /**
@@ -169,6 +225,7 @@ data class FilmRecipe(
         obj.put("captureAspectRatioId", captureAspectRatioId)
         obj.put("paperAspectRatioId", paperAspectRatioId)
         obj.put("paperFitModeId", paperFitModeId)
+        obj.put("postPrintTone", postPrintTone.toJsonObject())
         return obj.toString()
     }
 
@@ -227,7 +284,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 5
+        const val SCHEMA_VERSION = 6
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)
@@ -283,7 +340,8 @@ data class FilmRecipe(
                 ).id,
                 paperFitModeId = PaperFitMode.fromId(
                     obj.optString("paperFitModeId", PaperFitMode.FILL.id)
-                ).id
+                ).id,
+                postPrintTone = PostPrintTone.fromJsonObject(obj.optJSONObject("postPrintTone"))
             )
         }
 

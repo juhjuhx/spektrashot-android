@@ -338,6 +338,44 @@ class RenderCoordinator(private val context: Context) {
     }
 
     /**
+     * Reprocesses a cached spectral/print preview with Post-Print controls only.
+     * It shares the serialized worker and replaces stale slider requests.
+     */
+    fun renderPostPrintPreview(
+        sourceBitmap: Bitmap,
+        recipe: FilmRecipe,
+        onComplete: (bitmap: Bitmap?, elapsedMs: Long, errorMessage: String?) -> Unit
+    ) {
+        val requestId = requestCounter.incrementAndGet()
+        currentTask?.cancel(true)
+        currentTask = renderExecutor.submit {
+            val startedAt = System.currentTimeMillis()
+            var output: Bitmap? = null
+            var error: String? = null
+            try {
+                output = PostPrintToneProcessor.applyToPreview(sourceBitmap, recipe.postPrintTone)
+                if (output == null && !Thread.currentThread().isInterrupted) {
+                    error = "無法建立 Post-Print 預覽（記憶體或像素處理錯誤）"
+                }
+            } catch (failure: Throwable) {
+                error = "Post-Print 預覽失敗：${failure.message ?: failure.javaClass.simpleName}"
+            }
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (requestId == requestCounter.get() && !Thread.currentThread().isInterrupted) {
+                mainHandler.post {
+                    if (requestId == requestCounter.get()) {
+                        onComplete(output, elapsed, error)
+                    } else if (output != null && output !== sourceBitmap && !output.isRecycled) {
+                        output.recycle()
+                    }
+                }
+            } else if (output != null && output !== sourceBitmap && !output.isRecycled) {
+                output.recycle()
+            }
+        }
+    }
+
+    /**
      * 由來源檔渲染預覽：解碼只在快取未命中時發生一次。
      * 同一張照片連續調整參數時不會重複解碼。
      */
@@ -621,24 +659,28 @@ class RenderCoordinator(private val context: Context) {
                         // 完整品質輸出走原始解析度，但受裝置像素預算限制（R8-F06）。
                         val bitmap = decodeForExport(sourceFile)
                         if (bitmap != null) {
-                            val fullSession = SpectralEngine.openSession(bitmap)
-                            if (fullSession != null) {
-                                fullSession.use { s ->
-                                    s.applyRecipe(recipe)
-                                    val statsArr = s.exportJpeg(outputFile, quality = 95, tier = "full")
-                                    if (statsArr != null && outputFile.exists() && outputFile.length() > 0) {
-                                        success = true
-                                        Log.i(
-                                            TAG,
-                                            "Native 4:4:4 JPEG 輸出成功: ${outputFile.name} " +
-                                                "(${statsArr[0]}x${statsArr[1]}, ${statsArr[3]}ms)"
-                                        )
-                                    } else {
-                                        errorMsg = "Native exportJpeg 輸出失敗或輸出檔長度為 0"
+                            try {
+                                val fullSession = SpectralEngine.openSession(bitmap)
+                                if (fullSession != null) {
+                                    fullSession.use { s ->
+                                        s.applyRecipe(recipe)
+                                        val statsArr = s.exportJpeg(outputFile, quality = 95, tier = "full")
+                                        if (statsArr != null && outputFile.exists() && outputFile.length() > 0) {
+                                            success = true
+                                            Log.i(
+                                                TAG,
+                                                "Native 4:4:4 JPEG 輸出成功: ${outputFile.name} " +
+                                                    "(${statsArr[0]}x${statsArr[1]}, ${statsArr[3]}ms)"
+                                            )
+                                        } else {
+                                            errorMsg = "Native exportJpeg 輸出失敗或輸出檔長度為 0"
+                                        }
                                     }
+                                } else {
+                                    errorMsg = "SpectralEngine.openSession 失敗 (full tier)"
                                 }
-                            } else {
-                                errorMsg = "SpectralEngine.openSession 失敗 (full tier)"
+                            } finally {
+                                if (!bitmap.isRecycled) bitmap.recycle()
                             }
                         } else {
                             errorMsg = "無法解碼來源檔案: ${sourceFile.name}"
@@ -672,17 +714,31 @@ class RenderCoordinator(private val context: Context) {
                         strength = 1.0f,
                         iso = stock?.boxIso ?: 400
                     )
-                    val processed = GlesFilmRenderer.applyFilm(bitmap, preset, 1.0f)
-                    val parent = outputFile.parentFile
-                    if (parent != null && !parent.exists()) parent.mkdirs()
+                    var processed: Bitmap? = null
+                    try {
+                        val rendered = GlesFilmRenderer.applyFilm(bitmap, preset, 1.0f)
+                        processed = rendered
+                        val parent = outputFile.parentFile
+                        if (parent != null && !parent.exists()) parent.mkdirs()
 
-                    FileOutputStream(outputFile).use { out ->
-                        processed.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        FileOutputStream(outputFile).use { out ->
+                            rendered.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                        }
+                        success = outputFile.exists() && outputFile.length() > 0
+                    } finally {
+                        if (processed != null && processed !== bitmap && !processed.isRecycled) processed.recycle()
+                        if (!bitmap.isRecycled) bitmap.recycle()
                     }
-                    success = outputFile.exists() && outputFile.length() > 0
                 } catch (t: Throwable) {
                     Log.e(TAG, "FAST 輸出亦發生錯誤: ${t.message}", t)
                     errorMsg = (errorMsg?.let { "$it; " } ?: "") + "FAST 輸出錯誤: ${t.message}"
+                }
+            }
+
+            if (success && !recipe.postPrintTone.isNeutral) {
+                success = PostPrintToneProcessor.applyToJpegInPlace(outputFile, recipe.postPrintTone)
+                if (!success) {
+                    errorMsg = "Post-Print 色調輸出失敗；原始照片仍未變更"
                 }
             }
 

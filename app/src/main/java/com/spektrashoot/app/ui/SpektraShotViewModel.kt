@@ -27,6 +27,7 @@ import com.spektrashoot.app.model.CaptureAspectRatio
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
 import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.PostPrintTone
 import com.spektrashoot.app.model.FilmStock
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
@@ -132,6 +133,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 不寫出新的 JPEG 暫存檔。
      */
     var previewBitmap: Bitmap? by mutableStateOf(null)
+    var untonedPreviewBitmap: Bitmap? by mutableStateOf(null)
+        private set
+    var showPostPrintBefore: Boolean by mutableStateOf(false)
+    var postPrintPreviewElapsedMs: Long by mutableStateOf(0L)
     var isProcessing: Boolean by mutableStateOf(false)
     var errorMessage: String? by mutableStateOf(null)
     var vulkanWarningDialog: String? by mutableStateOf(null)
@@ -139,7 +144,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var recentPhotoFile: File? by mutableStateOf(loadLastCapturedPhoto())
     var showSettingsDialog: Boolean by mutableStateOf(false)
     var evIndex: Int by mutableIntStateOf(0)
-    var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail
+    var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail, 3: Post-Print
 
     // R8 Film Roll Capture Mode
     private var validateRestoredCaptureMode = true
@@ -239,6 +244,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
         activeEngine = recipe.engineType
         previewBitmap = null
+                    untonedPreviewBitmap = null
         if (resultPhoto != null) {
             // 新配方可能換底片/相紙，Native 負片失效 → 由 coordinator 重新渲染
             reprocessCurrentPhoto()
@@ -347,6 +353,28 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         errorMessage = "渲染已取消"
     }
 
+    private fun setBasePreviewBitmap(bitmap: Bitmap, recipe: FilmRecipe) {
+        untonedPreviewBitmap = bitmap
+        previewBitmap = bitmap
+        renderPostPrintPreview(recipe)
+    }
+
+    private fun renderPostPrintPreview(recipe: FilmRecipe) {
+        val base = untonedPreviewBitmap ?: return
+        renderCoordinator.renderPostPrintPreview(base, recipe) { toned, elapsedMs, renderError ->
+            if (untonedPreviewBitmap !== base || currentRecipe.postPrintTone != recipe.postPrintTone) {
+                if (toned != null && toned !== base && !toned.isRecycled) toned.recycle()
+                return@renderPostPrintPreview
+            }
+            postPrintPreviewElapsedMs = elapsedMs
+            if (toned != null) {
+                previewBitmap = toned
+            } else if (renderError != null) {
+                errorMessage = renderError
+            }
+        }
+    }
+
     /** 更新配方並觸發重新渲染（80ms debounce，拖動 slider 時只渲染最後值）。 */
     fun updateRecipe(recipe: FilmRecipe) {
         val previous = currentRecipe
@@ -358,8 +386,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         if (previous.imagingFingerprint() != recipe.imagingFingerprint()) {
             scheduleReprocess()
         } else {
-            // Crop / paper fit / edge overlays are post-render settings.
+            // Paper geometry and Post-Print tone are downstream of Native film/print.
             resultPhoto = photo.copy(recipe = recipe)
+            if (previous.postPrintTone != recipe.postPrintTone) {
+                renderPostPrintPreview(recipe)
+            }
         }
     }
 
@@ -398,7 +429,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         renderCoordinator.renderPreviewFromFile(rawFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
             isProcessing = false
-            if (previewBmp != null) previewBitmap = previewBmp
+            if (previewBmp != null) setBasePreviewBitmap(previewBmp, recipe)
             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
             lastRenderTier = tier
@@ -536,7 +567,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
                 renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
                     isProcessing = false
-                    if (previewBmp != null) previewBitmap = previewBmp
+                    if (previewBmp != null) setBasePreviewBitmap(previewBmp, recipe)
                     if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
                     lastRenderTier = tier
@@ -603,7 +634,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         renderCoordinator.renderPreviewFromFile(originalFile, photo.sourceKey, recipe) { bmp, usedEngine, elapsedMs, errorMsg, tier, route ->
             isProcessing = false
-            if (bmp != null) previewBitmap = bmp
+            if (bmp != null) setBasePreviewBitmap(bmp, recipe)
             lastRenderTier = tier
             lastRenderEngine = usedEngine
             lastRenderElapsedMs = elapsedMs
@@ -1171,6 +1202,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         errorMessage = null
         resultPhoto = null
         previewBitmap = null
+                    untonedPreviewBitmap = null
 
         rollScope.launch {
             val photo = try {
@@ -1228,10 +1260,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     bitmap, usedEngine, elapsedMs, renderError, tier, route ->
                 isProcessing = false
                 if (bitmap != null) {
-                    previewBitmap = bitmap
+                    setBasePreviewBitmap(bitmap, recipe)
                     showOriginal = false
                 } else {
                     previewBitmap = null
+                    untonedPreviewBitmap = null
                     showOriginal = true
                     errorMessage = renderError ?: "無法建立底片格預覽；原始照片仍可匯出。"
                 }

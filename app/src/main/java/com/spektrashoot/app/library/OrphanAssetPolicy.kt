@@ -36,7 +36,16 @@ object OrphanAssetPolicy {
         val deleted: Int = 0 // 永遠為 0：本政策不刪除任何原圖
     )
 
-    fun markerName(original: File): String = original.name + MARKER_EXT
+    /**
+     * F-21-05：Internal / External 兩個持久根目錄可能有**同名檔案**。
+     * 舊版只用 `original.name` 當 marker 名，會讓兩個不同檔案共用一個
+     * marker（第二個被誤判為「已標記」而略過）。這裡加入 absolutePath 的
+     * 穩定雜湊，確保每個檔案有獨立 marker；同時保留原檔名方便人工辨識。
+     */
+    fun markerName(original: File): String {
+        val pathHash = Integer.toHexString(original.absolutePath.hashCode())
+        return original.name + "_" + pathHash + MARKER_EXT
+    }
 
     /** 只把「真正的持久原圖」視為候選；排除暫存、partial、marker 本身、子目錄。 */
     private fun isCandidate(file: File): Boolean {
@@ -52,12 +61,15 @@ object OrphanAssetPolicy {
     private fun markerContent(entry: OrphanEntry): String =
         "{" +
             "\"path\":${jsonString(entry.path)}," +
+            "\"fileName\":${jsonString(File(entry.path).name)}," +
             "\"sizeBytes\":${entry.sizeBytes}," +
             "\"reason\":\"${entry.reason}\"," +
+            "\"detectedAt\":${System.currentTimeMillis()}," +
             "\"action\":\"MARK_ONLY_NO_DELETE\"," +
             "\"recoverable\":true," +
             "\"reassociateable\":true," +
-            "\"exportable\":true" +
+            "\"exportable\":true," +
+            "\"recoveryHint\":\"RE_ASSOCIATE_TO_ROLL_OR_EXPORT;DO_NOT_DELETE\"" +
             "}"
 
     private fun jsonString(s: String): String =

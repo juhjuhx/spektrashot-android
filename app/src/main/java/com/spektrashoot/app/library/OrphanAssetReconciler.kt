@@ -45,15 +45,25 @@ class OrphanAssetReconciler(
         val roots = persistentRoots()
         val referenced = try {
             val paths = mutableSetOf<String>()
+            // F-21-05：分卷 Photo。
             repository.getAllRolls().forEach { roll ->
                 repository.getPhotosByRoll(roll.rollId).forEach { photo ->
                     photo.originalAssetUri?.let { paths.add(it) }
                     photo.processedAssetUri?.let { paths.add(it) }
                 }
             }
+            // F-21-05：未分卷 Photo（rollId IS NULL）也必須視為已參照，
+            // 否則會被誤判成孤兒。「單張拍攝」的永久原圖就屬这一类。
+            repository.getUnassignedPhotos().forEach { photo ->
+                photo.originalAssetUri?.let { paths.add(it) }
+                photo.processedAssetUri?.let { paths.add(it) }
+            }
             paths
         } catch (e: Throwable) {
-            Log.e(TAG, "讀取 Room 參照失敗，本次跳過對帳（不刪任何檔）: ${e.message}")
+            // F-21-05：Room 查詢不完整/失敗 → 直接跳過對帳。
+            // 政策本身只標記不刪除，但「用不完整的 referencedPaths 去跑」
+            // 仍會產生誤導性 marker，所以這裡選擇不跑，絕不做破壞性清理。
+            Log.e(TAG, "讀取 Room 參照失敗，本次跳過對帳（不刪任何檔、不寫 marker）: ${e.message}")
             return OrphanAssetPolicy.Report(emptyList())
         }
         val markerDir = File(

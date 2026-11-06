@@ -1,7 +1,8 @@
 {
-  "schemaVersion": 4,
-  "mission": "SPEKTRASHOT_R95_FINISH_AND_R96_RELEASE_CANDIDATE",
-  "updatedAt": "2026-11-06T21:35:00+08:00",
+  "schemaVersion": 5,
+  "mission": "SPEKTRASHOT_R95_PR21_REMEDIATION_AND_C2",
+  "updatedAt": "2026-11-06T23:10:00+08:00",
+  "reviewVerdict": "PR #21 REQUEST_CHANGES (ChatGPT) — remediation pushed, NOT merged, awaiting re-review",
   "baseline": {
     "mergedMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "mergeCommitParents": ["80ee9c5aca8133dc91c7a93f348ff966f48ea056", "061295af2972584180d4bea90bc9c6fef33727ed"],
@@ -33,7 +34,14 @@
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; do NOT bypass)"
   },
-  "currentSlice": "R9.5-C1-S2 — F-02/F-04 錯卷修復 + 資料生命週期",
+  "currentSlice": "R9.5 PR #21 REQUEST_CHANGES 修正（F-21-01..05）",
+  "remediation": [
+    "F-21-01 FIXED: exportContactSheet(explicitRollId) + ContactSheetScreen(rollId) + 同卷 policy；不再混用 activeRollId/currentRoll",
+    "F-21-02 FIXED: 不可變 CaptureContextPolicy 凍結於快門開始；切卷不影響在途曝光；原卷已滿/不可寫明確拒絕且保留原圖",
+    "F-21-03 FIXED: 拍攝計數只從 activeRollId 取、hasResumableRoll 不看 currentRoll、detail generation token 防過期回呼",
+    "F-21-04: 新增 androidx.room:room-testing + FilmRollRoomMigrationInstrumentedTest (真實 Room open v2→v3 與 v1→v2→v3、TableInfo、非ASCII/emoji、資料/關聯保留)，COMPILES but RUNTIME=RUN_PENDING (無 emulator/AVD/device)",
+    "F-21-05 FIXED: markerName 含 pathHash (雙根同名不共用)、marker 診斷/恢復資訊、unassigned photos 參照、不完整 Room 查詢直接跳過對帳、0 刪除"
+  ],
   "scope": [
     "FIXED F-02: openRoll() pure-read (viewingRollId only); selectRollForCapture() sole writer of activeRollId; refreshRolls/switchCaptureMode/restore no longer auto-pick a roll; UI shows 查看 vs 設為拍攝中 / 拍攝中; closeRollScreens clears viewing only",
     "FIXED F-04: recordPhoto(photo, rollId) requires explicit rollId; null refuses (no firstOrNull implicit pick); recordPhotoToRoll passes activeRollId; ActiveRollPolicy.resolveImportRollId",
@@ -71,25 +79,26 @@
     "red": "compileDebugUnitTestKotlin BUILD FAILED — Unresolved reference ActiveRollPolicy/RecipeSnapshotKeyPolicy/OrphanAssetPolicy/snapshotId",
     "green": "4 focused classes 30/30 PASS; 1 fixture fix (missing rolls list) was a test bug, not a policy bug",
     "schemaFix": "Found & fixed a real Room schema-validation mismatch: entity now declares Index(\"rollId\") to match MIGRATION_2_3's index_recipe_snapshots_rollId; KAPT verified. Added RecipeSnapshotSchemaContractTest (6 tests) to bind them.",
-    "fullSuite": "378 JVM tests / 0 failures / 0 errors / 0 skipped (338 baseline + 40 new); 41 classes",
-    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon --max-workers=2 => BUILD SUCCESSFUL; Lint 0 errors; APK + Native CMake arm64-v8a",
-    "localApkSha256Prefix": "954aef6d8d55e1f2cbba",
-    "migration": "JVM consistency test 4/4 PASS; instrumented migration test COMPILES, RUN_PENDING (no device)"
+    "fullSuite": "410 JVM tests / 0 failures / 0 errors / 0 skipped (378 baseline + 32 new)",
+    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon --max-workers=2 => BUILD SUCCESSFUL 3m59s; Lint 0 errors; APK + Native CMake arm64-v8a",
+    "localApkSha256": "189309732cf1bcdd99d729bee9e0a31fe5e1e87b9c8b08faa014f0227ad6fd3b",
+    "migration": "room-testing dep resolves; MigrationTestHelper instrumented test COMPILES; RUN_PENDING (no emulator.exe / system-images / AVD / adb device). JVM non-ASCII/chain tests PASS. NOT MIGRATION_VERIFIED."
   },
   "singleWriter": "Only this Agent edited FilmRollRepository / FilmRollDao / Room schema / ViewModel / FilmRollScreen / MainActivity. Untouched: app/build.gradle.kts, gradle/libs.versions.toml, cpp/, ci.yml. canonical 2 uncommitted files preserved. No force push, no secrets committed.",
   "delivery": {
     "branch": "feat/r9-5-c1-s2-roll-ownership",
     "commits": ["35e62c0dcc014f5a415ad363dfac3103a239b416 (main C1-S2 slice)", "b46c5489029d8739cf3b4d4b303bbe3f4691dc1b (entity/migration index alignment + schema contract test)"],
-    "finalHead": "b46c5489029d8739cf3b4d4b303bbe3f4691dc1b",
+    "finalHead": "b46c5489029d8739cf3b4d4b303bbe3f4691dc1b (pre-remediation, REQUEST_CHANGES)",
+    "remediationHead": "PENDING_PUSH",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/21",
     "prNumber": 21,
-    "ciRuns": ["42227060398 (35e62c0) SUCCESS", "42228343468 (b46c548) see final status"],
-    "ciStatus": "GREEN on code commit 35e62c0; final head b46c548 CI 42228343468 in progress/verify",
-    "mergeStatus": "DO_NOT_MERGE — high-risk Room schema v2->v3 + 原圖生命週期 PR must be reviewed by ChatGPT first (per user rule)",
-    "treeCheck": "origin/main..finalHead: 23 files, 0 deletions (A/M only)"
+    "ciRuns": ["42227060398/42228343468/42228580737 (pre-remediation) SUCCESS"],
+    "ciStatus": "remediation push pending",
+    "mergeStatus": "DO_NOT_MERGE — ChatGPT REQUEST_CHANGES; remediation pushed for re-review",
+    "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml/build.gradle.kts(prod)/cpp changes; no secrets"
   },
-  "nextAction": "C2: F-03 Contact Sheet 完整輸出 + F-05 跨卷 JNI 全域序列化",
-  "nextExactAction": "After ChatGPT approves C1-S2 PR, merge to main, verify main CI + APK, then start C2 in a fresh worktree branch from merged main: read ContactSheetRepository.getSheetPhotos limit bug (columns*rows) + ContactSheetScreen rows options + BatchDevelopmentCoordinator/RenderCoordinator renderExecutor per-instance; write ContactSheetFrameCoverageTest (36/72/12 full output, multi-page, missing-frame blanks) and RenderCoordinatorSerializationTest (process-wide single executor / global lock across WorkManager workers); RED→Fix→GREEN→full gate→PR→CI→ChatGPT review.",
+  "nextAction": "等待 ChatGPT 對 PR #21 修正版複審 → 核准後 merge main → 驗證 main CI/APK → 起 C2",
+  "nextExactAction": "1) ChatGPT re-review PR #21 remediation. 2) On approval: gh pr merge 21 --merge; verify main CI + APK; git ls-remote origin main. 3) New worktree branch from merged main for C2-A: read ContactSheetRepository.getSheetPhotos limit bug (columns*rows), ContactSheetScreen columns/rows options, ContactSheetCompositor; write ContactSheetFrameCoverageTest (36/72/12 full output, multi-page, missing-frame blanks, per-page roll, per-cell error isolation) RED→Fix→GREEN→full gate→PR→CI→ChatGPT review. Then C2-B (RenderCoordinator process-wide single executor / global JNI transaction gate across WorkManager workers, cancellation+retry, no ABI rewrite) and C2-C (multi-frame save/revisit/Post-Print reload/Preview-Export same recipe). Only after C2 core workflow + device acceptance → R9.6 RC1.",
   "remainingRisks": [
     "Room v2->v3 migration runs on device/instrumentation only (RUN_PENDING); JVM test proves SQL/Kotlin id consistency, not SQLite execution",
     "Orphan files are marked but NOT auto re-associated; user must decide roll/frame (deferred by design)",

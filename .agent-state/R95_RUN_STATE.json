@@ -1,7 +1,7 @@
 {
   "schemaVersion": 3,
   "mission": "SPEKTRASHOT_R9_5_C1_FILMROLL_ATOMICITY",
-  "updatedAt": "2026-11-06T17:55:00+08:00",
+  "updatedAt": "2026-11-06T18:05:00+08:00",
   "baseline": {
     "remoteMainSha": "80ee9c5aca8133dc91c7a93f348ff966f48ea056",
     "baselineCiRun": "42063103927",
@@ -61,9 +61,15 @@
   "nextAction": "C1-S2: F-02/F-04 錯誤選卷修復 (ActiveRollOwnershipTest RED→GREEN) + 孤兒檔對帳",
   "nextExactAction": "In worktree D:/666/spektrashot-r95: read SpektraShotViewModel.kt:1351 openRoll + FilmRollScreen.kt:276 LaunchedEffect + MainActivity.kt:204 closeRollScreens; add ActiveRollOwnershipTest (openRoll(B) keeps activeRollId==A; selectRollForCapture(B) changes it; recordPhoto writes to activeRollId); split browse vs select; full gate; commit; PR; CI.",
   "delivery": {
-    "commitSha": "PENDING_PUSH",
-    "prUrl": "PENDING_PUSH",
-    "ciStatus": "PENDING_PUSH"
+    "commitSha": "c0c4127ca45203fa0c82dddd834b78829bffe0df",
+    "branch": "feat/r9-5-c1-filmroll-atomicity",
+    "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/20",
+    "prNumber": 20,
+    "ciRunId": "42198903462",
+    "ciUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42198903462",
+    "ciStatus": "SUCCESS (completed/success, build job 6m37s: JVM Tests + Lint + Native CMake + Assemble Debug APK + APK SHA-256 all pass)",
+    "mergeStatus": "NOT_MERGED — high-risk Room/DB change; per R9.5 rule PR must be reviewed by ChatGPT (independent auditor) BEFORE merge",
+    "treeCheck": "origin/main..HEAD: 9 files, 0 deletions (A/M only); no unintended removals"
   },
   "remainingRisks": [
     "Room withTransaction serialization itself is proven by instrumented test (RUN_PENDING) / code review, not by the JVM in-memory sink",

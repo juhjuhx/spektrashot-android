@@ -145,12 +145,12 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
     }
 
     /**
-     * 原子預約下一個格號。
+     * 舊版「交易外」的 read-modify-write 預約（LEGACY，僅供相容／顯示）。
      *
-     * 回傳 Pair(frameNumber, remainingAfter)。若卷已滿或狀態不可拍攝，回傳 null。
-     * 此方法在資料庫層級讀取最大 frameNumber + 1，確保不重複編號。
-     * 呼叫端應在預約後立即寫入 Photo + Frame；若寫入失敗，不扣除格數
-     *（呼叫端負責回滾，見 FilmRollUseCase.recordPhoto）。
+     * R9.5-C1 / F-01：真正的拍攝提交已改走 [addPhotoToRoll] →
+     * [AtomicFrameCommitter]，在 **同一個 Room transaction 內** 由實際
+     * roll_frames 列數算出格號並寫入，因此併發快門不會讀到同一個最大值。
+     * 這個函式不再被任何曝光路徑呼叫；保留是因為它是公開 API 且被舊測試引用。
      */
     suspend fun reserveNextFrame(rollId: String): Pair<Int, Int>? {
         val roll = dao.getRoll(rollId) ?: return null
@@ -174,10 +174,29 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
 
     // ---- Photos / Frames ----
 
+    /**
+     * R9.5-C1 / F-01 — 一次曝光的原子提交（唯一寫入入口）。
+     *
+     * 舊版把 `reserveNextFrame` 的 read-modify-write 放在交易外，並用 4 個獨立
+     * suspend DAO 呼叫 + `REPLACE` 寫入，併發快門會靜默覆寫幀列、讓 exposedCount
+     * 漂移、留下孤兒原檔。這裡把全部動作交給 [AtomicFrameCommitter]，由
+     * [RoomFrameCommitSink] 包進 `database.withTransaction { }`：
+     *
+     *  - 格號在交易內由實際 roll_frames 計算（序列化 ⇒ 不重複）；
+     *  - Photo / Frame 用 ABORT，衝突即 rollback，不再覆寫；
+     *  - exposedCount / remainingCount 由實際列數重算；
+     *  - 第一格封面與 Recipe 快照也在同一交易內。
+     *
+     * [frameNumber] 參數**已廢棄**（保留在簽章只為相容既有呼叫端）：真正格號由
+     * committer 決定並回傳在 [FrameCommitResult.Committed.frameNumber]。
+     *
+     * @return Committed(實際格號) 或 Rejected(明確原因)；呼叫端必須據此判定成功，
+     *         不得再把「函式沒擲例外」當成已寫入。
+     */
     suspend fun addPhotoToRoll(
         rollId: String,
         photoId: String,
-        frameNumber: Int,
+        frameNumber: Int = 0,
         originalAssetUri: String?,
         processedAssetUri: String?,
         recipeSnapshot: com.spektrashoot.app.model.FilmRecipe?,
@@ -194,13 +213,13 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         equivalentFocalLengthMm: Float? = null,
         iso: Int? = null,
         shutterSpeed: String? = null
-    ) {
+    ): FrameCommitResult {
         val recipeJson = recipeSnapshot?.toJsonString()
 
         val photo = PhotoEntity(
             photoId = photoId,
             rollId = rollId,
-            frameNumber = frameNumber,
+            frameNumber = frameNumber, // 佔位；committer 在交易內覆寫為實際格號
             originalAssetUri = originalAssetUri,
             processedAssetUri = processedAssetUri,
             recipeSnapshotJson = recipeJson,
@@ -218,11 +237,9 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
             iso = iso,
             shutterSpeed = shutterSpeed
         )
-        dao.insertPhoto(photo)
-
         val frame = RollFrameEntity(
             rollId = rollId,
-            frameNumber = frameNumber,
+            frameNumber = frameNumber, // 佔位；committer 在交易內覆寫為實際格號
             photoId = photoId,
             originalAssetReference = originalAssetUri,
             processedAssetReference = processedAssetUri,
@@ -230,21 +247,22 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
             captureTimestamp = captureTimestamp,
             renderStatus = renderStatus
         )
-        dao.insertFrame(frame)
-
-        // 更新卷的 exposedCount / remainingCount / status（若首次曝光 → EXPOSING）
-        dao.incrementExposedCount(rollId)
-
-        // Recipe snapshot for historical reference
-        recipeSnapshot?.let { recipe ->
-            val snap = RecipeSnapshotEntity(
+        val snapshot = recipeSnapshot?.let { recipe ->
+            RecipeSnapshotEntity(
                 recipeId = recipe.recipeId,
                 rollId = rollId,
                 recipeJson = recipe.toJsonString(),
                 capturedAt = captureTimestamp
             )
-            dao.insertRecipeSnapshot(snap)
         }
+        val request = FrameCommitRequest(
+            rollId = rollId,
+            photo = photo,
+            frame = frame,
+            coverCandidate = processedAssetUri ?: originalAssetUri,
+            recipeSnapshot = snapshot
+        )
+        return AtomicFrameCommitter.commit(RoomFrameCommitSink(database, dao), request)
     }
 
     suspend fun getPhotosByRoll(rollId: String): List<PhotoEntity> = dao.getPhotosByRoll(rollId)

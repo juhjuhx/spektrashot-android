@@ -23,9 +23,11 @@ import kotlinx.coroutines.withContext
  *    這些判斷需要讀取當前卷狀態。散落在 ViewModel 裡會出現
  *    「拍攝流程用一種算法、Roll 詳情頁用另一種」的不一致。
  *
- * 2. **容量強制執行在資料層。** [FilmRollRepository.reserveNextFrame] 在
- *    DB 層讀取最大 frameNumber + 1，確保不重複編號；UseCase 負責
- *    「預約 → 寫入 Photo+Frame → 更新卷計數」的原子流程。
+ * 2. **容量與格號由單一交易決定（R9.5-C1 / F-01）。** 拍攝提交走
+ *    [FilmRollRepository.addPhotoToRoll] → [AtomicFrameCommitter]，在
+ *    `RoomDatabase.withTransaction` 內由實際 roll_frames 列數算出格號、
+ *    ABORT 寫入、重算 exposedCount，取代舊版交易外的 read-modify-write。
+ *    UseCase 只負責持久原檔與讀取交易結果（Committed / Rejected）。
  *
  * 3. **要能自動建立卷。** 使用者第一次拍攝時還沒有任何卷，
  *    不該被迫先去建卷。這裡負責「若無 active roll 就自動開一卷」。
@@ -148,10 +150,9 @@ class FilmRollUseCase(
                 return null
             }
 
-            // 原子預約下一個格號
-            val reservation = repository.reserveNextFrame(roll.rollId) ?: return null
-            val nextFrame = reservation.first
-            val remainingAfter = reservation.second
+            // R9.5-C1 / F-01：不再於交易外 reserveNextFrame。格號由
+            // AtomicFrameCommitter 在同一個 Room transaction 內決定並回傳。
+            // 交易前的容量檢查僅作為快速閘門，真正檢查在 committer 內重做。
 
             // 成片優先；沒有成片（渲染失敗）就用原圖，至少不丟失使用者的拍攝。
             // R9.1 / P0-02：durable save THEN Frame Commit；同一檔案
@@ -176,10 +177,10 @@ class FilmRollUseCase(
             val original = (originalResult as DurableSaveResult.Success).file
             val processed = (processedResult as DurableSaveResult.Success).file
 
-            repository.addPhotoToRoll(
+            val result = repository.addPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photo.id,
-                frameNumber = nextFrame,
+                // frameNumber 由 AtomicFrameCommitter 在交易內決定，這裡不傳。
                 originalAssetUri = original.absolutePath,
                 processedAssetUri = processed.absolutePath,
                 recipeSnapshot = recipe,
@@ -193,11 +194,14 @@ class FilmRollUseCase(
                 lensId = roll.lensId
             )
 
-            // 第一格自動當封面
-            if (roll.coverImageUri.isNullOrBlank()) {
-                repository.updateRollCover(roll.rollId, processed.absolutePath, nextFrame)
+            // 明確判定交易結果：Rejected 不得當成成功。
+            val committed = result as? FrameCommitResult.Committed ?: run {
+                Log.w(TAG, "Frame Commit 被拒絕：${(result as FrameCommitResult.Rejected).reason}")
+                return null
             }
+            val nextFrame = committed.frameNumber
 
+            // 封面已由 committer 在同一交易內設定（第一格、僅空白時）。
             // 若剩餘格數歸零，自動標記為 FULL（卷滿）
             val updatedRoll = repository.getRoll(roll.rollId)
             if (updatedRoll != null && updatedRoll.remainingCount <= 0) {
@@ -205,7 +209,7 @@ class FilmRollUseCase(
                 Log.i(TAG, "底片卷 ${roll.rollId} 已滿（${updatedRoll.capacity}/${updatedRoll.capacity}），自動標記 FULL")
             }
 
-            Log.i(TAG, "已加入第 $nextFrame 格到 ${roll.rollId}（剩餘 $remainingAfter）")
+            Log.i(TAG, "已加入第 $nextFrame 格到 ${roll.rollId}（剩餘 ${updatedRoll?.remainingCount ?: 0}）")
             nextFrame
         } catch (e: Throwable) {
             // 底片卷寫入失敗不應讓使用者失去剛拍的照片。
@@ -232,7 +236,15 @@ class FilmRollUseCase(
         recipe: FilmRecipe,
         cameraId: String? = null,
         lensId: String? = null,
-        rollId: String? = null
+        rollId: String? = null,
+        /**
+         * R9.5-C1 / F-01：由呼叫端（ViewModel）以單調序號產生唯一 photoId 傳入。
+         * 舊版在這裡用 `capture_${System.currentTimeMillis()}`，同一毫秒兩次快門
+         * 會產生相同 photoId → insertPhoto(REPLACE) 覆寫第一張 Photo。
+         * 預設仍給一個 UUID 後備，確保任何舊呼叫端（含 instrumented test）
+         * 也不會退化成毫秒碰撞。
+         */
+        photoId: String = "capture_${java.util.UUID.randomUUID()}"
     ): CaptureOutcome {
         return try {
             // R9.1 / P0-01：快門必須寫入「使用者選定的卷」，不能用
@@ -245,20 +257,18 @@ class FilmRollUseCase(
                 ensureActiveRoll(recipe)
             }
 
+            // 交易前的快速閘門（真正的容量 / 狀態檢查在 AtomicFrameCommitter 的
+            // Room transaction 內重做一次，避免 TOCTOU）。
             val can = repository.canExpose(roll.rollId)
             if (!can.first) {
                 Log.w(TAG, "底片卷 ${roll.rollId} 已滿或不可拍攝（剩餘 ${can.second}）")
                 return CaptureOutcome(null, "ROLL_FULL_OR_NOT_EXPOSABLE")
             }
 
-            val reservation = repository.reserveNextFrame(roll.rollId)
-                ?: return CaptureOutcome(null, "FRAME_RESERVATION_FAILED")
-            val nextFrame = reservation.first
-
             // R9.1 / P0-02：durable save THEN Frame Commit。
             // 只有 DurableAssetStore.canCommit 通過（非 cache、存在、非空、長度一致）
-            // 才允許寫入 Room；失敗直接中止，reserveNextFrame 不會消耗容量
-            // （incrementExposedCount 只在 addPhotoToRoll 內執行），來源檔保留可重試。
+            // 才允許寫入 Room；失敗直接中止，來源檔保留可重試。
+            // R9.5-C1：不再於交易外 reserveNextFrame；格號由 committer 在交易內算。
             val persisted = persistAsset(originalFile, "orig")
             if (!DurableAssetStore.canCommit(persisted, appContext.cacheDir)) {
                 val reason = (persisted as? DurableSaveResult.Failure)?.reason
@@ -268,10 +278,10 @@ class FilmRollUseCase(
             }
             val persistedOriginal = (persisted as DurableSaveResult.Success).file
 
-            repository.addPhotoToRoll(
+            val result = repository.addPhotoToRoll(
                 rollId = roll.rollId,
-                photoId = "capture_${System.currentTimeMillis()}",
-                frameNumber = nextFrame,
+                photoId = photoId,
+                // frameNumber 由 AtomicFrameCommitter 在交易內決定，這裡不傳。
                 originalAssetUri = persistedOriginal.absolutePath,
                 processedAssetUri = null, // Film Roll 模式不產生成片，顯影後才填入
                 recipeSnapshot = recipe,
@@ -287,12 +297,13 @@ class FilmRollUseCase(
                 shutterSpeed = recipe.shutterSpeed
             )
 
-            // 第一格自動當封面
-            if (roll.coverImageUri.isNullOrBlank()) {
-                repository.updateRollCover(roll.rollId, persistedOriginal.absolutePath, nextFrame)
-            }
+            // 明確判定交易結果：Rejected 不得當成成功（舊版靠「沒擲例外」誤判）。
+            val committed = result as? FrameCommitResult.Committed
+                ?: return CaptureOutcome(null, (result as FrameCommitResult.Rejected).reason)
+            val nextFrame = committed.frameNumber
 
-            // 若剩餘格數歸零，自動標記為 FULL
+            // 封面已由 committer 在同一交易內設定（第一格、僅空白時）。
+            // 若剩餘格數歸零，自動標記為 FULL（狀態機轉換，非幀資料寫入）。
             val updatedRoll = repository.getRoll(roll.rollId)
             if (updatedRoll != null && updatedRoll.remainingCount <= 0) {
                 repository.finishRoll(roll.rollId, early = false)

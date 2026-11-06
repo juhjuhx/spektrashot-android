@@ -582,7 +582,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     recipe = recipe,
                     cameraId = cameraManager.activeLens?.cameraId,
                     lensId = cameraManager.activeLens?.cameraId,
-                    rollId = activeRollId
+                    rollId = activeRollId,
+                    // R9.5-C1 / F-01：把已算好的單調序號 photoId 真正傳入，
+                    // 取代 UseCase 內的 capture_${currentTimeMillis()} 毫秒碰撞。
+                    photoId = photoId
                 )
             } catch (e: Throwable) {
                 Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)

@@ -117,7 +117,13 @@ interface FilmRollDao {
 
     // ---- Photo ----
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * R9.5-C1 / F-01：ABORT 而非 REPLACE。
+     * 舊 REPLACE 會在 photoId 衝突（同毫秒）時靜默覆寫既有 PhotoEntity，
+     * 讓第一張照片失去幀關聯。現在改為 PK 衝突即失敗 → 交易 rollback →
+     * 明確 Rejected，原圖永久檔保留可重試。
+     */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertPhoto(photo: PhotoEntity)
 
     @Query("SELECT * FROM photos WHERE rollId = :rollId ORDER BY frameNumber ASC")
@@ -134,11 +140,38 @@ interface FilmRollDao {
 
     // ---- RollFrame ----
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * R9.5-C1 / F-01：ABORT 而非 REPLACE。
+     * `roll_frames` 已有複合主鍵 (rollId, frameNumber) 可提供唯一性，
+     * 但舊 REPLACE 主動放棄它，讓併發快門互相覆寫幀列。
+     */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertFrame(frame: RollFrameEntity)
 
     @Query("SELECT * FROM roll_frames WHERE rollId = :rollId ORDER BY frameNumber ASC")
     suspend fun getFramesByRoll(rollId: String): List<RollFrameEntity>
+
+    /** R9.5-C1：只讀格號（供交易內計算 next frameNumber，避免載入整列）。 */
+    @Query("SELECT frameNumber FROM roll_frames WHERE rollId = :rollId")
+    suspend fun getFrameNumbersByRoll(rollId: String): List<Int>
+
+    /**
+     * R9.5-C1 / F-01：由實際 roll_frames 列數重算計數，取代會漂移的 `+1`。
+     * 兩次併發、重送或 rollback 後都不會讓 exposedCount 與真實格數不一致。
+     * 首次曝光（NEW/LOADED）仍轉為 EXPOSING，保留既有狀態機意圖。
+     */
+    @Query(
+        "UPDATE film_rolls SET " +
+            "  exposedCount = (SELECT COUNT(*) FROM roll_frames WHERE rollId = :rollId), " +
+            "  remainingCount = MAX(0, capacity - (SELECT COUNT(*) FROM roll_frames WHERE rollId = :rollId)), " +
+            "  status = CASE WHEN status IN ('NEW','LOADED') THEN 'EXPOSING' ELSE status END " +
+            "WHERE rollId = :rollId"
+    )
+    suspend fun recalculateRollCounts(rollId: String)
+
+    /** R9.5-C1：第一格自動當封面，且只在空白時寫入（交易內，不覆寫既有封面）。 */
+    @Query("UPDATE film_rolls SET coverImageUri = :uri WHERE rollId = :rollId AND (coverImageUri IS NULL OR coverImageUri = '')")
+    suspend fun setCoverIfBlank(rollId: String, uri: String)
 
     @Delete
     suspend fun deleteFrame(frame: RollFrameEntity)
@@ -164,6 +197,13 @@ interface FilmRollDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertRecipeSnapshot(snapshot: RecipeSnapshotEntity)
+
+    /**
+     * R9.5-C1：交易內的配方快照 upsert。與 [insertRecipeSnapshot] 相同語意，
+     * 明確命名讓 RoomFrameCommitSink 表達「歷史參考重複不阻斷整張曝光交易」。
+     */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRecipeSnapshot(snapshot: RecipeSnapshotEntity)
 
     @Query("SELECT * FROM recipe_snapshots WHERE rollId = :rollId")
     suspend fun getRecipeSnapshotsByRoll(rollId: String): List<RecipeSnapshotEntity>

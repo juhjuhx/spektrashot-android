@@ -40,9 +40,15 @@
   以 `legacySnapshotId(recipeId, rollId, capturedAt)` 逐列搬移（保留
   recipeJson / rollId / capturedAt，不丟資料）→ drop 舊表 → rename → 建 rollId index。
   `INSERT OR IGNORE` 保證冪等；命名空間 `snap_legacy_` 與 production `snap_photo_`
-  不重疊。`addMigrations(MIGRATION_1_2, MIGRATION_2_3)`。
+  不重疊。`addMigrations(MIGRATION_1_2, MIGRATION_2_3)`（v1→v2→v3 路徑保留）。
+- **Schema 一致性**：entity 宣告 `@Entity(indices = [Index("rollId")])`，
+  Migration 建立同名 `index_recipe_snapshots_rollId`；若兩邊不一致，Room 會在
+  實機 open 時拋 `Migration didn't properly handle`。KAPT 生成的
+  `FilmRollDatabase_Impl` 已驗證 index 出現在預期 schema 中。
 - 升級測試：`RecipeSnapshotMigrationConsistencyTest`（JVM，驗證 SQL 與 Kotlin
-  legacy id 逐字一致）；`RecipeSnapshotMigrationInstrumentedTest`（實機，
+  legacy id 逐字一致）；`RecipeSnapshotSchemaContractTest`（JVM，靜態綁定
+  entity index / migration index / version / 兩條 migration 註冊，防止這類
+  不一致靜默回歸）；`RecipeSnapshotMigrationInstrumentedTest`（實機，
   隔離 DB 手動建 v2 schema 塞兩筆跨卷快照 → 跑 MIGRATION_2_3 → 驗證兩列保留、
   recipeJson 不失真、snapshotId 唯一）。後者 **RUN_PENDING**（無實機）。
 
@@ -72,8 +78,8 @@
 | --- | --- |
 | RED | `compileDebugUnitTestKotlin` BUILD FAILED（ActiveRollPolicy / RecipeSnapshotKeyPolicy / OrphanAssetPolicy / snapshotId 皆 Unresolved） |
 | GREEN（專注） | 4 新測試類別 30 tests / 0 failures（過程中修正 1 個測試 fixture 缺 rolls 的錯誤，非政策錯誤） |
-| Migration 一致性 | `RecipeSnapshotMigrationConsistencyTest` 4/4 PASS（SQL 與 Kotlin legacy id 逐字一致） |
-| Full Suite | `:app:testDebugUnitTest` → **372 tests / 0 failures / 0 errors / 0 skipped**（338 基線 + 34 新） |
+| Migration 一致性 | `RecipeSnapshotMigrationConsistencyTest` 4/4 PASS（SQL 與 Kotlin legacy id 逐字一致）；`RecipeSnapshotSchemaContractTest` 6/6 PASS（entity/migration index + version 靜態契約） |
+| Full Suite | `:app:testDebugUnitTest` → **378 tests / 0 failures / 0 errors / 0 skipped**（338 基線 + 40 新） |
 | androidTest 編譯 | `:app:compileDebugAndroidTestKotlin` BUILD SUCCESSFUL（含 migration instrumented test） |
 | Full Gate | `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon --max-workers=2` → BUILD SUCCESSFUL；Lint 0 errors；APK + Native CMake 通過 |
 
@@ -87,6 +93,8 @@
 - `OrphanReconciliationTest`（6）：孤兒只標記不刪除、冪等、可恢復清標記、
   marker 含可恢復中繼資料、多根掃描、排除 partial/marker。
 - `RecipeSnapshotMigrationConsistencyTest`（4）：SQL ↔ Kotlin 一致性。
+- `RecipeSnapshotSchemaContractTest`（6）：entity index / migration index / version /
+  兩條 migration 註冊的靜態契約（修復一處真實 schema-validation mismatch）。
 - `FrameCommitAtomicityTest`（6，C1-S1 回歸）：snapshotId 改動後仍全綠。
 
 ## 3. 誠實邊界

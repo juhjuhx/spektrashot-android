@@ -127,7 +127,12 @@ data class RollFrameEntity(
  * （由 (recipeId, rollId, capturedAt) 推導，見 [RecipeSnapshotKeyPolicy]），
  * 並提供 v2→v3 Migration 保留既有資料；寫入改 ABORT。
  */
-@Entity(tableName = "recipe_snapshots")
+@Entity(
+    tableName = "recipe_snapshots",
+    // R9.5-C1-S2：getRecipeSnapshotsByRoll 以 rollId 查詢；MIGRATION_2_3
+    // 也建立同名 index，fresh install 與 migrated DB 的 schema 必須一致。
+    indices = [Index("rollId")]
+)
 data class RecipeSnapshotEntity(
     @PrimaryKey val snapshotId: String,
     val recipeId: String,

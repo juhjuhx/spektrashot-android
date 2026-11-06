@@ -70,8 +70,9 @@
   "testEvidence": {
     "red": "compileDebugUnitTestKotlin BUILD FAILED — Unresolved reference ActiveRollPolicy/RecipeSnapshotKeyPolicy/OrphanAssetPolicy/snapshotId",
     "green": "4 focused classes 30/30 PASS; 1 fixture fix (missing rolls list) was a test bug, not a policy bug",
-    "fullSuite": "372 JVM tests / 0 failures / 0 errors / 0 skipped (338 baseline + 34 new); 40 classes",
-    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon --max-workers=2 => BUILD SUCCESSFUL 2m8s; Lint 0 errors; APK + Native CMake arm64-v8a",
+    "schemaFix": "Found & fixed a real Room schema-validation mismatch: entity now declares Index(\"rollId\") to match MIGRATION_2_3's index_recipe_snapshots_rollId; KAPT verified. Added RecipeSnapshotSchemaContractTest (6 tests) to bind them.",
+    "fullSuite": "378 JVM tests / 0 failures / 0 errors / 0 skipped (338 baseline + 40 new); 41 classes",
+    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon --max-workers=2 => BUILD SUCCESSFUL; Lint 0 errors; APK + Native CMake arm64-v8a",
     "localApkSha256Prefix": "954aef6d8d55e1f2cbba",
     "migration": "JVM consistency test 4/4 PASS; instrumented migration test COMPILES, RUN_PENDING (no device)"
   },

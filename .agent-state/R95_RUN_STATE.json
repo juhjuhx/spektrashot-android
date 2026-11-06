@@ -79,10 +79,14 @@
   "singleWriter": "Only this Agent edited FilmRollRepository / FilmRollDao / Room schema / ViewModel / FilmRollScreen / MainActivity. Untouched: app/build.gradle.kts, gradle/libs.versions.toml, cpp/, ci.yml. canonical 2 uncommitted files preserved. No force push, no secrets committed.",
   "delivery": {
     "branch": "feat/r9-5-c1-s2-roll-ownership",
-    "commitSha": "PENDING_PUSH",
-    "prUrl": "PENDING_PUSH",
-    "ciStatus": "PENDING_PUSH",
-    "mergeStatus": "DO_NOT_MERGE — high-risk Room schema v2->v3 + 原圖生命週期 PR must be reviewed by ChatGPT first (per user rule)"
+    "commits": ["35e62c0dcc014f5a415ad363dfac3103a239b416 (main C1-S2 slice)", "b46c5489029d8739cf3b4d4b303bbe3f4691dc1b (entity/migration index alignment + schema contract test)"],
+    "finalHead": "b46c5489029d8739cf3b4d4b303bbe3f4691dc1b",
+    "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/21",
+    "prNumber": 21,
+    "ciRuns": ["42227060398 (35e62c0) SUCCESS", "42228343468 (b46c548) see final status"],
+    "ciStatus": "GREEN on code commit 35e62c0; final head b46c548 CI 42228343468 in progress/verify",
+    "mergeStatus": "DO_NOT_MERGE — high-risk Room schema v2->v3 + 原圖生命週期 PR must be reviewed by ChatGPT first (per user rule)",
+    "treeCheck": "origin/main..finalHead: 23 files, 0 deletions (A/M only)"
   },
   "nextAction": "C2: F-03 Contact Sheet 完整輸出 + F-05 跨卷 JNI 全域序列化",
   "nextExactAction": "After ChatGPT approves C1-S2 PR, merge to main, verify main CI + APK, then start C2 in a fresh worktree branch from merged main: read ContactSheetRepository.getSheetPhotos limit bug (columns*rows) + ContactSheetScreen rows options + BatchDevelopmentCoordinator/RenderCoordinator renderExecutor per-instance; write ContactSheetFrameCoverageTest (36/72/12 full output, multi-page, missing-frame blanks) and RenderCoordinatorSerializationTest (process-wide single executor / global lock across WorkManager workers); RED→Fix→GREEN→full gate→PR→CI→ChatGPT review.",

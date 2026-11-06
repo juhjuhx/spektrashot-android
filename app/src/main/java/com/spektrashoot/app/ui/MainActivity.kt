@@ -984,9 +984,13 @@ fun CameraScreen(
                         )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            // B-04：在 shutter onClick 當下凍結不可變 Capture Context，
+                            // 同一份 context 傳入 onSuccess 回呼；onSuccess 之後
+                            // 不得再讀 activeRollId / captureMode 決定曝光歸屬。
+                            val frozen = viewModel.beginShutterCapture(cameraManager)
                             cameraManager.takePhoto(
                                 onSuccess = { file ->
-                                    viewModel.processCapturedFile(file, context, cameraManager)
+                                    viewModel.processCapturedFile(file, context, cameraManager, frozen)
                                 },
                                 onError = { err ->
                                     viewModel.errorMessage = err

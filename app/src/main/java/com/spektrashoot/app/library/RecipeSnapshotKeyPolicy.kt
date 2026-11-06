@@ -1,22 +1,30 @@
 package com.spektrashoot.app.library
 
 /**
- * R9.5-C1-S2 — 配方快照鍵值政策（純 Kotlin，可 JVM 測）。
+ * R9.5-C1-S2 / B-03 — 配方快照鍵值政策（純 Kotlin，可 JVM 測）。
  *
  * 缺陷：`RecipeSnapshotEntity` 舊版以 `primaryKeys = ["recipeId"]` 宣告，
- * 且寫入用 `OnConflictStrategy.REPLACE`。同一配方被 A / B 兩卷使用時，
- * 後寫的列會覆寫前一列的 rollId / capturedAt / recipeJson → 歷史快照失真。
+ * 且寫入用 `OnConflictStrategy.REPLACE` → 同一配方跨卷／跨幀使用時歷史被覆寫。
  *
- * 選定方案（最小兼容且不會破壞 C1-S1 並發保證）：
- *  - **一格曝光一筆快照**，主鍵 [snapshotId] 由該次曝光的 `photoId` 推導。
- *    photoId 由單調序號 / UUID 保證全域唯一，即使同一毫秒、同一卷、同一配方
- *    的 8 個併發快門也不會碰撞 → ABORT 寫入不會誤拒合法曝光。
- *  - 跨卷 / 跨幀各自保留自己的 recipeJson，歷史不可被覆寫。
- *  - v2→v3 Migration 用 [legacySnapshotId] 為舊列（v2 PK 只有 recipeId，
- *    沒有 photoId）推導穩定唯一 id，既有資料全數保留。
+ * 選定方案：一格曝光一筆快照，主鍵 [snapshotId] 由全域唯一 photoId 推導
+ * （[snapshotId]）；v2→v3 Migration 用 [legacySnapshotId] 為舊列推導穩定 id。
+ * 兩個命名空間 `snap_photo_` / `snap_legacy_` 不重疊。
  *
- * [snapshotId] 與 [legacySnapshotId] 刻意分離：production 走前者，
- * Migration 走後者，兩者命名空間不重疊（`snap_photo_` vs `snap_legacy_`）。
+ * **B-03 Unicode 修正**：舊版 [legacySnapshotId] 用 Kotlin `String.length`
+ * （UTF-16 code units）產生長度前綴，但 MIGRATION_2_3 的 SQL 用
+ * `LENGTH()`（Unicode code points）。對含 emoji / surrogate pair 的 ID
+ * （例：`卷B📷` → SQL 3、Kotlin 4）兩者不一致 → 升級後 DB 的
+ * snapshotId 與 Kotlin 預期不同，後續查詢／比對錯位。
+ *
+ * 修復：統一為「Unicode code point 數」這個 SQLite `LENGTH(TEXT)` 的定義。
+ * Kotlin 以 [sqliteLength]（= [String.codePointCount]）計算；SQL 維持
+ * `LENGTH(...)`。對所有合法 ID（ASCII / 繁中 / 日文 / emoji / 混合 / null
+ * rollId）兩者逐字一致。命名空間前綴 `snap_legacy_` 不變；只有含 non-BMP
+ * 字元的 ID 其長度數字會從「錯誤的 UTF-16 值」變成「正確的 code point 值」，
+ * 這正是被修正的缺陷本身（v3 未發布、無已部署資料需回溯相容）。
+ *
+ * 合法 ID 約束：不含 U+0000（SQLite `LENGTH` 會在第一個 NUL 截斷）。
+ * [isLegalId] 供上層拒絕非法 ID，避免跨語言定義再次分歧。
  */
 object RecipeSnapshotKeyPolicy {
 
@@ -24,14 +32,26 @@ object RecipeSnapshotKeyPolicy {
     fun snapshotId(photoId: String): String = "snap_photo_$photoId"
 
     /**
-     * Migration only：v2 舊列沒有 photoId，改由 (recipeId, rollId, capturedAt)
-     * 推導穩定 id。長度前綴避免分隔符碰撞，SQL 版本見
-     * FilmRollDatabase.MIGRATION_2_3（兩者格式必須一致）。
+     * 與 SQLite `LENGTH(TEXT)` 完全相同的長度定義：Unicode code point 數。
+     * （Kotlin `.length` 是 UTF-16 code unit 數，對 emoji 會多算。）
+     */
+    fun sqliteLength(s: String): Int = s.codePointCount(0, s.length)
+
+    /** SQLite LENGTH(TEXT) 遇 U+0000 會截斷；合法 ID 不得含 NUL。 */
+    fun isLegalId(s: String?): Boolean = s == null || !s.contains('\u0000')
+
+    /**
+     * Migration only：v2 舊列沒有 photoId，由 (recipeId, rollId, capturedAt)
+     * 推導穩定 id。長度前綴用 [sqliteLength]，與 SQL `LENGTH()` 一致。
+     * SQL 版本見 FilmRollDatabase.MIGRATION_2_3。
      */
     fun legacySnapshotId(recipeId: String, rollId: String?, capturedAt: Long): String {
+        require(isLegalId(recipeId) && isLegalId(rollId)) {
+            "IDs must not contain U+0000 (SQLite LENGTH truncation)"
+        }
         val safeRoll = rollId ?: "unassigned"
-        return "snap_legacy_${recipeId.length}_${recipeId}_" +
-            "${safeRoll.length}_${safeRoll}_$capturedAt"
+        return "snap_legacy_${sqliteLength(recipeId)}_${recipeId}_" +
+            "${sqliteLength(safeRoll)}_${safeRoll}_$capturedAt"
     }
 
     /** v2 舊列 → v3 新列（recipeJson 由 Migration 以舊表資料覆寫）。 */

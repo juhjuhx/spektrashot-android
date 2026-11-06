@@ -25,7 +25,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         ContactSheetEntity::class
     ],
     version = 3,
-    exportSchema = false
+    // B-02：Room Testing 需要真實匯出的 schema（MigrationTestHelper 從
+    // test assets 讀 {canonicalName}/{version}.json）。見 app/build.gradle.kts
+    // 的 room.schemaLocation 與 androidTest assets srcDirs。
+    exportSchema = true
 )
 abstract class FilmRollDatabase : RoomDatabase() {
 

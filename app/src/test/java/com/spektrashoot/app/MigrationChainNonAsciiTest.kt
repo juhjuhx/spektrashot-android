@@ -26,11 +26,12 @@ class MigrationChainNonAsciiTest {
     }
 
     @Test
-    fun `length prefixes are computed on characters, preventing delimiter collisions with unicode`() {
-        // "a|b" vs "ab|" 之類；Unicode 也一樣以 Java String.length (UTF-16) 計。
+    fun `length prefixes are computed on code points, preventing delimiter collisions with unicode`() {
+        // B-03：改以 Unicode code point 數（= SQLite LENGTH）計算，與 SQL 一致。
         val a = RecipeSnapshotKeyPolicy.legacySnapshotId("配", "東京", 1L)
         val b = RecipeSnapshotKeyPolicy.legacySnapshotId("配_", "京", 1L)
         assertNotEquals(a, b)
+        assertEquals(2, RecipeSnapshotKeyPolicy.sqliteLength("東京"))
     }
 
     @Test

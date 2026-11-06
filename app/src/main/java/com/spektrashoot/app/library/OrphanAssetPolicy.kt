@@ -47,14 +47,17 @@ object OrphanAssetPolicy {
         return original.name + "_" + pathHash + MARKER_EXT
     }
 
-    /** 只把「真正的持久原圖」視為候選；排除暫存、partial、marker 本身、子目錄。 */
+    /** 只把「真正的持久原圖」視為候選；排除暫存、partial、marker / metadata、子目錄。 */
     private fun isCandidate(file: File): Boolean {
         if (!file.isFile) return false
         val n = file.name
         if (n.endsWith(".partial")) return false
         if (n.endsWith(MARKER_EXT)) return false
+        if (n.endsWith(PendingCapturePolicy.METADATA_EXT)) return false // B-05 metadata 不是原圖
         if (n.startsWith(".")) return false
-        return n.contains("_orig.") || n.endsWith(".dng") || n.endsWith(".jpg") ||
+        // B-05：Pending Capture 原圖（role="pending"）也必須是候選。
+        return n.contains("_orig.") || n.contains("_pending.") ||
+            n.endsWith(".dng") || n.endsWith(".jpg") ||
             n.endsWith(".jpeg") || n.endsWith(".png") || n.endsWith(".webp")
     }
 

@@ -33,11 +33,14 @@ class OrphanAssetReconciler(
 
     private fun persistentRoots(): List<File> {
         val roots = mutableListOf<File>()
-        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let {
-            roots.add(File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR))
+        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { pictures ->
+            roots.add(File(pictures, CaptureAssetPolicy.ORIGINALS_SUBDIR))
+            // B-05：Pending Capture 區也必須被對帳掃到（可認領 / 可匯出）。
+            roots.add(File(pictures, PendingCapturePolicy.PENDING_SUBDIR))
         }
         roots.add(File(context.filesDir, CaptureAssetPolicy.ORIGINALS_SUBDIR))
-        return roots
+        roots.add(File(context.filesDir, PendingCapturePolicy.PENDING_SUBDIR))
+        return roots.distinctBy { it.absolutePath }
     }
 
     /** 掃描一次；回傳對帳報告（供 Log / 診斷 UI，不直接改 Room）。 */

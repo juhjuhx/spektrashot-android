@@ -81,6 +81,65 @@ class FilmRollUseCase(
         val isSuccess: Boolean get() = frameNumber != null && failureReason == null
     }
 
+    /**
+     * B-05：Frame Commit 被拒（卷滿 / 封存 / 消失 / SQLite rollback）或
+     * process death 之前，先把 cacheDir 的原圖搬到**持久** Pending Capture 區。
+     *
+     * 使用既有 [DurableAssetStore] 的「不覆寫 / 長度驗證 / 原子發布」政策，
+     * 只改目標目錄（[PendingCapturePolicy.PENDING_SUBDIR]），不重寫新機制。
+     * 成功後寫一份 `.pending.json` metadata（frozen capture context + 原因 +
+     * claimable / reassociateable / exportable）。**不刪除來源、不自動改投他卷。**
+     *
+     * @return 持久檔；失敗回 null（呼叫端仍保留 cache 來源並顯示明確錯誤）。
+     */
+    suspend fun persistPendingCapture(
+        originalFile: java.io.File,
+        captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context,
+        reason: String
+    ): java.io.File? {
+        val picturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        val internalRoot = appContext.filesDir
+        val pendingDir = java.io.File(
+            picturesRoot ?: internalRoot,
+            PendingCapturePolicy.PENDING_SUBDIR
+        ).apply { mkdirs() }
+        val result = DurableAssetStore.save(
+            source = originalFile,
+            cacheRoot = appContext.cacheDir,
+            externalPicturesRoot = picturesRoot,
+            role = "pending",
+            stamp = captureContext.capturedAtMs,
+            appFilesRoot = internalRoot,
+            targetDirOverride = pendingDir
+        )
+        if (!DurableAssetStore.canCommit(result, appContext.cacheDir)) {
+            Log.e(TAG, "Pending Capture 持久化失敗：$reason（來源保留 ${originalFile.absolutePath}）")
+            return null
+        }
+        val durable = (result as DurableSaveResult.Success).file
+        // 寫 metadata（最佳努力；失敗不影響已持久的原圖）。
+        try {
+            java.io.File(pendingDir, PendingCapturePolicy.metadataName(durable)).writeText(
+                PendingCapturePolicy.metadata(
+                    originalPath = durable.absolutePath,
+                    sizeBytes = durable.length(),
+                    photoId = captureContext.photoId,
+                    mode = captureContext.mode.name,
+                    rollId = captureContext.rollId,
+                    recipeSignature = captureContext.recipeSignature,
+                    cameraId = captureContext.cameraId,
+                    lensId = captureContext.lensId,
+                    capturedAtMs = captureContext.capturedAtMs,
+                    reason = reason
+                )
+            )
+        } catch (e: Throwable) {
+            Log.w(TAG, "Pending Capture metadata 寫入失敗（原圖仍已持久保存）: ${e.message}")
+        }
+        Log.i(TAG, "Pending Capture 已持久保存：${durable.name}（原因 $reason，不刪除、不換卷）")
+        return durable
+    }
+
     /** 一卷理論上的最大格數（用於「卷滿」提示）。 */
     fun maxFramesFor(filmFormat: String): Int = when (filmFormat.lowercase()) {
         "half-frame", "half_frame" -> 72   // 半格一卷拍兩倍

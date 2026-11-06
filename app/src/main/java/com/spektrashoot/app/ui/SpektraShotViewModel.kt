@@ -484,20 +484,54 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // Capture / import
     // -----------------------------------------------------------------------
 
-    fun processCapturedFile(rawFile: File, context: Context, cameraManager: CameraManager) {
+    /**
+     * B-04：在 **shutter onClick 當下**（CameraX 尚未回呼前）凍結不可變
+     * Capture Context。之後的 onSuccess / 儲存路徑都只能用這一份 context，
+     * 不得再讀 live `captureMode` / `activeRollId` / `currentRecipe`。
+     *
+     * @return 凍結的 context；由 MainActivity 原封不動傳給 onSuccess 回呼。
+     */
+    fun beginShutterCapture(cameraManager: CameraManager): com.spektrashoot.app.library.CaptureContextPolicy.Context {
+        val photoId = CaptureQueuePolicy.photoId(
+            "capture", System.currentTimeMillis(), captureIdSequence.incrementAndGet()
+        )
+        return com.spektrashoot.app.library.CaptureContextPolicy.freeze(
+            mode = if (captureMode == CaptureMode.FilmRoll)
+                com.spektrashoot.app.library.CaptureContextPolicy.Mode.FILM_ROLL
+            else com.spektrashoot.app.library.CaptureContextPolicy.Mode.SINGLE_SHOT,
+            rollId = activeRollId,                 // 快門當下的卷
+            photoId = photoId,
+            recipeSignature = currentRecipe.recipeId,  // 快門當下的配方快照簽章
+            cameraId = cameraManager.activeLens?.cameraId,
+            lensId = cameraManager.activeLens?.cameraId,
+            capturedAtMs = System.currentTimeMillis()
+        )
+    }
+
+    /**
+     * B-04：CameraX onSuccess 進入點。**歸屬完全由 [frozen] 決定**，
+     * 不再在這裡讀 captureMode / activeRollId。
+     */
+    fun processCapturedFile(
+        rawFile: File,
+        context: Context,
+        cameraManager: CameraManager,
+        frozen: com.spektrashoot.app.library.CaptureContextPolicy.Context
+    ) {
         // R9.1 / P0-03：進入新的拍攝流程時清除「卷內格編輯」標記，
         // 避免上一格的存回目標被帶到新照片上。
         darkroomFrameRef = null
-        // R8 Film Roll 模式：不執行 SPECTRAL 顯影，只寫原始檔 + Frame 中繼資料，
-        // 然後快速回到相機，讓使用者可連續完成一卷拍攝。
-        if (captureMode == CaptureMode.FilmRoll) {
-            captureWithFilmRollMode(rawFile, context, cameraManager)
+        // B-04：用凍結的 mode 判斷，不用 live captureMode。
+        // 按快門 FilmRoll → 切 SingleShot → onSuccess 仍走 FilmRoll（不得錯走）。
+        if (frozen.isFilmRoll) {
+            captureWithFilmRollMode(rawFile, context, cameraManager, frozen)
             return
         }
 
         isProcessing = true
         PerfLog.mark("process_capture_start", rawFile.name)
-        val photoId = CaptureQueuePolicy.photoId("capture", System.currentTimeMillis(), captureIdSequence.incrementAndGet())
+        // B-04：SingleShot 也使用快門當下凍結的 photoId（不再重新抽號）。
+        val photoId = frozen.photoId
         val sourceKey = PhotoResult.sourceKeyFor(photoId, rawFile)
 
         val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
@@ -569,7 +603,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             showOriginal = false
             recentPhotoFile = processedFile
             saveLastCapturedPhoto(processedFile.absolutePath)
-            recordPhotoToRoll(resultPhoto!!)
+            // B-04：用凍結的 mode / rollId 決定是否與加入哪一卷，不重讀 live 狀態。
+            recordPhotoToRoll(resultPhoto!!, frozenMode = frozen.mode, frozenRollId = frozen.rollId)
         }
     }
 
@@ -588,32 +623,19 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     private fun captureWithFilmRollMode(
         rawFile: File,
         context: Context,
-        cameraManager: CameraManager
+        cameraManager: CameraManager,
+        captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context
     ) {
+        // B-04：context 由 beginShutterCapture() 在 shutter onClick 當下凍結，
+        // 這裡完全不重讀 activeRollId / captureMode / currentRecipe / cameraId。
         val recipe = currentRecipe
-        val photoId = CaptureQueuePolicy.photoId("capture", System.currentTimeMillis(), captureIdSequence.incrementAndGet())
-
-        // F-21-02：在快門動作**開始當下**凍結不可變 Capture Context。
-        // 之後即使使用者切卷，這張曝光的 Capture / Durable Save / Frame Commit
-        // 全部使用同一個 context，不讀取 live activeRollId。
-        val frozenRollId = activeRollId
-        if (frozenRollId == null) {
-            errorMessage = "未設定拍攝中卷，無法曝光"
-            return
-        }
-        val captureContext = com.spektrashoot.app.library.CaptureContextPolicy.freeze(
-            rollId = frozenRollId,
-            photoId = photoId,
-            recipeSignature = recipe.recipeId,
-            cameraId = cameraManager.activeLens?.cameraId,
-            lensId = cameraManager.activeLens?.cameraId
-        )
 
         rollScope.launch {
             val outcome = try {
-                // 提交前重新驗證**原目標卷**；已滿/不可寫 → 明確拒絕、保留原圖。
+                // 提交前重新驗證**凍結的原目標卷**；已滿/不可寫 → 明確拒絕、保留原圖。
                 val rollNow = withContext(Dispatchers.IO) {
-                    try { filmRollRepository.getRoll(captureContext.rollId) } catch (_: Throwable) { null }
+                    val id = captureContext.rollId
+                    if (id == null) null else try { filmRollRepository.getRoll(id) } catch (_: Throwable) { null }
                 }
                 val state = rollNow?.let {
                     com.spektrashoot.app.library.CaptureContextPolicy.RollState(
@@ -625,8 +647,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     if (state != null) mapOf(state.rollId to state) else emptyMap()
                 )
                 if (!decision.allowed) {
-                    // 原圖 (rawFile) 保留，提供恢復/重新關聯入口（不刪除、不換卷）。
-                    Log.w("SpektraShotViewModel", "曝光拒絕：${decision.reason}，原圖保留 ${rawFile.absolutePath}")
+                    // B-05：原圖先永久保存到 Pending Capture 區，
+                    // 不刪除、不換卷，供孤兒對帳發現與後續認領/匯出。
+                    Log.w("SpektraShotViewModel", "曝光拒絕：${decision.reason}")
+                    filmRollUseCase.persistPendingCapture(
+                        originalFile = rawFile,
+                        captureContext = captureContext,
+                        reason = decision.reason ?: "COMMIT_REJECTED"
+                    )
                     FilmRollUseCase.CaptureOutcome(null, decision.reason)
                 } else {
                     filmRollUseCase.captureWithoutDevelopment(
@@ -1215,25 +1243,36 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 這個方法刻意是「最好的努力」：底片卷寫入失敗不應該讓使用者
      * 失去剛拍好的照片，所以失敗只記 log 與一個不阻斷的提示。
      */
-    private fun recordPhotoToRoll(photo: PhotoResult) {
+    private fun recordPhotoToRoll(
+        photo: PhotoResult,
+        frozenMode: com.spektrashoot.app.library.CaptureContextPolicy.Mode? = null,
+        frozenRollId: String? = null
+    ) {
         // R9.1 / P0-01：SingleShot 必須與底片卷完全隔離。
         // 過去單張拍攝（含相簿匯入）會錯把照片加入作用中卷，污染整卷格數。
-        val mode = if (captureMode == CaptureMode.FilmRoll) FilmRollModePolicy.MODE_ROLL
-                   else FilmRollModePolicy.MODE_SINGLE
+        // B-04：快門來源優先使用凍結的 mode；只有非快門來源（相簿匯入）
+        // 才退回讀取當下的 live captureMode。
+        val mode = when (frozenMode) {
+            com.spektrashoot.app.library.CaptureContextPolicy.Mode.FILM_ROLL -> FilmRollModePolicy.MODE_ROLL
+            com.spektrashoot.app.library.CaptureContextPolicy.Mode.SINGLE_SHOT -> FilmRollModePolicy.MODE_SINGLE
+            null -> if (captureMode == CaptureMode.FilmRoll) FilmRollModePolicy.MODE_ROLL
+                    else FilmRollModePolicy.MODE_SINGLE
+        }
         if (!FilmRollModePolicy.shouldJoinRollOnCapture(mode)) {
             Log.i("SpektraShotViewModel", "單張模式：照片不加入底片卷")
             return
         }
-        // F-21-02：在動作開始當下凍結目標卷，協程內不再讀取 live activeRollId。
-        val frozenRollId = activeRollId
+        // F-21-02 / B-04：優先使用快門當下凍結的 rollId；只有非快門來源
+        // （相簿匯入）才在動作開始當下讀取 activeRollId。協程內不再重讀。
+        val targetRollId = frozenRollId ?: activeRollId
         rollScope.launch {
-            // R9.5-C1-S2 / F-04：明確傳入凍結的 rollId；沒有就不寫入任何卷，
-            // 絕不自動挑選「最新建立的卷」。
-            val frame = filmRollUseCase.recordPhoto(photo, rollId = frozenRollId)
+            // R9.5-C1-S2 / F-04：明確傳入凍結 / 動作開始當下的 rollId；
+            // 沒有就不寫入任何卷，絕不自動挑選「最新建立的卷」。
+            val frame = filmRollUseCase.recordPhoto(photo, rollId = targetRollId)
             if (frame != null) {
-                openRoll(frozenRollId!!) // 純讀刷新，不改變 activeRollId
+                openRoll(targetRollId!!) // 純讀刷新，不改變 activeRollId
             } else {
-                errorMessage = if (frozenRollId == null) {
+                errorMessage = if (targetRollId == null) {
                     "照片已拍攝，但未設定拍攝中卷（照片仍可保存）"
                 } else {
                     "照片已拍攝，但加入底片卷失敗（照片仍可保存）"

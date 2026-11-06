@@ -8,98 +8,105 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * F-21-02 — 快門目標卷的「時間點一致性」（不可變 Capture Context）。
+ * B-04 — 快門當下凍結 Capture Context 的回歸（純 JVM）。
  *
- * 缺陷：`captureWithFilmRollMode` / `recordPhotoToRoll` 在 `rollScope.launch { }`
- * 裡讀取可變 `activeRollId`；協程啟動後到 Durable Save / Frame Commit 之間
- * 若使用者切卷，該張曝光會被寫到新卷。
- *
- * 修復：快門動作開始當下把 (rollId, photoId, recipe, cameraId, lensId) 凍結成
- * 不可變 [CaptureContextPolicy.Context]；Capture / Durable Save / Frame Commit
- * 全部用同一個 context。提交時若原目標卷已滿/不可寫 → 明確拒絕，
- * 原圖保留可重試，不自動改寫新卷。
+ * 情境：按快門 A → CameraX 尚未 onSuccess → 使用者切 B（或切 SingleShot）
+ * → onSuccess → 該張仍必須歸屬 A / 仍走 FilmRoll 流程。
  */
 class CaptureContextTest {
 
     private fun roll(id: String, status: String, remaining: Int) =
         CaptureContextPolicy.RollState(id, status, remaining)
 
+    private val rolls = mapOf(
+        "A" to roll("A", FilmRollStatus.EXPOSING, 20),
+        "B" to roll("B", FilmRollStatus.NEW, 36)
+    )
+
     @Test
-    fun `context freezes the roll at shutter time and a later switch cannot change it`() {
-        val frozen = CaptureContextPolicy.freeze(
-            rollId = "A", photoId = "capture_1_id", recipeSignature = "portra_400",
-            cameraId = "0", lensId = "0"
+    fun `context freezes mode and roll at shutter time`() {
+        val ctx = CaptureContextPolicy.freeze(
+            mode = CaptureContextPolicy.Mode.FILM_ROLL, rollId = "A",
+            photoId = "capture_1_id", recipeSignature = "portra_400",
+            cameraId = "0", lensId = "0", capturedAtMs = 9_000L
         )
-        // 非同步期間使用者切到 B：activeRollId 變成 B，但 context 不變。
-        val activeRollIdAfterSwitch = "B"
-        assertEquals("A", CaptureContextPolicy.targetRoll(frozen))
-        assertEquals("A", CaptureContextPolicy.targetRoll(frozen)) // 冪等
-        assertTrue("frozen context ignores the live activeRollId",
-            activeRollIdAfterSwitch != CaptureContextPolicy.targetRoll(frozen))
+        assertEquals("A", CaptureContextPolicy.targetRoll(ctx))
+        assertTrue(ctx.isFilmRoll)
+        assertEquals("capture_1_id", ctx.photoId)
+        assertEquals("portra_400", ctx.recipeSignature)
+        assertEquals(9_000L, ctx.capturedAtMs)
     }
 
     @Test
-    fun `switching rolls before file write still commits to the frozen roll A`() {
-        val ctx = CaptureContextPolicy.freeze("A", "capture_1_id", "portra_400", "0", "0")
-        val rolls = mapOf(
-            "A" to roll("A", FilmRollStatus.EXPOSING, 20),
-            "B" to roll("B", FilmRollStatus.NEW, 36)
+    fun `shutter A then switch to B before onSuccess still commits to A`() {
+        val frozen = CaptureContextPolicy.freeze(
+            CaptureContextPolicy.Mode.FILM_ROLL, "A", "c1", "r", "0", "0", 1L
         )
-        val decision = CaptureContextPolicy.commitDecision(ctx, rolls)
-        assertTrue(decision.allowed)
-        assertEquals("A", decision.rollId)
+        // 模擬 onSuccess 時 live activeRollId 已變成 B；決策只看 frozen。
+        val liveActiveRollIdAfterSwitch = "B"
+        val d = CaptureContextPolicy.commitDecision(frozen, rolls)
+        assertTrue(d.allowed)
+        assertEquals("A", d.rollId)
+        assertTrue(liveActiveRollIdAfterSwitch != d.rollId)
+    }
+
+    @Test
+    fun `FilmRoll shutter then switch to SingleShot before onSuccess must not use SingleShot flow`() {
+        val frozen = CaptureContextPolicy.freeze(
+            CaptureContextPolicy.Mode.FILM_ROLL, "A", "c1", "r", "0", "0", 1L
+        )
+        // 即使 live captureMode 現在是 SingleShot，frozen context 仍是 FilmRoll。
+        val liveModeAfterSwitch = CaptureContextPolicy.Mode.SINGLE_SHOT
+        assertTrue(frozen.isFilmRoll)
+        assertTrue(CaptureContextPolicy.commitDecision(frozen, rolls).allowed)
+        // 反證：若當場以 SingleShot 建立 context，則不得 Frame Commit。
+        val single = CaptureContextPolicy.freeze(
+            liveModeAfterSwitch, null, "c1", "r", "0", "0", 1L
+        )
+        assertFalse(single.isFilmRoll)
+        assertFalse(CaptureContextPolicy.commitDecision(single, rolls).allowed)
+        assertEquals("NOT_FILM_ROLL_CONTEXT",
+            CaptureContextPolicy.commitDecision(single, rolls).reason)
     }
 
     @Test
     fun `frozen roll A full at commit time is rejected - never auto-writes to B`() {
-        val ctx = CaptureContextPolicy.freeze("A", "capture_1_id", "portra_400", "0", "0")
-        val rolls = mapOf(
-            "A" to roll("A", FilmRollStatus.FULL, 0), // 快門後 A 被填滿
-            "B" to roll("B", FilmRollStatus.NEW, 36)
+        val ctx = CaptureContextPolicy.freeze(
+            CaptureContextPolicy.Mode.FILM_ROLL, "A", "c1", "r", "0", "0", 1L
         )
-        val decision = CaptureContextPolicy.commitDecision(ctx, rolls)
-        assertFalse("must reject when the original roll is full", decision.allowed)
-        assertEquals("TARGET_ROLL_FULL_OR_NOT_EXPOSABLE", decision.reason)
-        assertEquals("A", decision.rollId) // 明確指向原卷，不改成 B
-        assertTrue("original must be preserved for recovery", decision.preserveOriginal)
-    }
-
-    @Test
-    fun `frozen roll archived at commit time is rejected`() {
-        val ctx = CaptureContextPolicy.freeze("A", "capture_1_id", "portra_400", "0", "0")
-        val rolls = mapOf("A" to roll("A", FilmRollStatus.ARCHIVED, 10))
-        val d = CaptureContextPolicy.commitDecision(ctx, rolls)
+        val d = CaptureContextPolicy.commitDecision(ctx,
+            mapOf("A" to roll("A", FilmRollStatus.FULL, 0), "B" to roll("B", FilmRollStatus.NEW, 36)))
         assertFalse(d.allowed)
+        assertEquals("A", d.rollId)
+        assertEquals("TARGET_ROLL_FULL_OR_NOT_EXPOSABLE", d.reason)
         assertTrue(d.preserveOriginal)
     }
 
     @Test
-    fun `frozen roll missing at commit time is rejected`() {
-        val ctx = CaptureContextPolicy.freeze("A", "capture_1_id", "portra_400", "0", "0")
-        val d = CaptureContextPolicy.commitDecision(ctx, emptyMap())
-        assertFalse(d.allowed)
-        assertEquals("TARGET_ROLL_NOT_FOUND", d.reason)
-        assertTrue(d.preserveOriginal)
+    fun `frozen roll archived or missing at commit time is rejected and preserved`() {
+        val archived = CaptureContextPolicy.freeze(
+            CaptureContextPolicy.Mode.FILM_ROLL, "A", "c1", "r", "0", "0", 1L)
+        val d1 = CaptureContextPolicy.commitDecision(archived,
+            mapOf("A" to roll("A", FilmRollStatus.ARCHIVED, 10)))
+        assertFalse(d1.allowed); assertTrue(d1.preserveOriginal)
+        val d2 = CaptureContextPolicy.commitDecision(archived, emptyMap())
+        assertFalse(d2.allowed); assertEquals("TARGET_ROLL_NOT_FOUND", d2.reason)
+        assertTrue(d2.preserveOriginal)
     }
 
     @Test
     fun `multiple shutters across roll switches never mix rolls`() {
-        val rolls = mapOf(
-            "A" to roll("A", FilmRollStatus.EXPOSING, 20),
-            "B" to roll("B", FilmRollStatus.EXPOSING, 15)
-        )
-        // 模擬：快門1(A) → 切 B → 快門2(B) → 切回 A → 快門3(A)
-        val c1 = CaptureContextPolicy.freeze("A", "c1", "r", "0", "0")
-        val c2 = CaptureContextPolicy.freeze("B", "c2", "r", "0", "0")
-        val c3 = CaptureContextPolicy.freeze("A", "c3", "r", "0", "0")
-        val targets = listOf(c1, c2, c3).map { CaptureContextPolicy.targetRoll(it) }
-        assertEquals(listOf("A", "B", "A"), targets)
+        val c1 = CaptureContextPolicy.freeze(CaptureContextPolicy.Mode.FILM_ROLL, "A", "c1", "r", "0", "0", 1L)
+        val c2 = CaptureContextPolicy.freeze(CaptureContextPolicy.Mode.FILM_ROLL, "B", "c2", "r", "0", "0", 2L)
+        val c3 = CaptureContextPolicy.freeze(CaptureContextPolicy.Mode.FILM_ROLL, "A", "c3", "r", "0", "0", 3L)
+        assertEquals(listOf("A", "B", "A"), listOf(c1, c2, c3).map { CaptureContextPolicy.targetRoll(it) })
         assertTrue(listOf(c1, c2, c3).all { CaptureContextPolicy.commitDecision(it, rolls).allowed })
     }
 
     @Test
-    fun `context carries photoId and recipe signature unchanged`() {
-        val ctx = CaptureContextPolicy.freeze("A", "capture_77_id", "ektar_100", "1", "2")
+    fun `context carries cameraId lensId and recipe snapshot unchanged`() {
+        val ctx = CaptureContextPolicy.freeze(
+            CaptureContextPolicy.Mode.FILM_ROLL, "A", "capture_77_id", "ektar_100", "1", "2", 5L)
         assertEquals("capture_77_id", ctx.photoId)
         assertEquals("ektar_100", ctx.recipeSignature)
         assertEquals("1", ctx.cameraId)

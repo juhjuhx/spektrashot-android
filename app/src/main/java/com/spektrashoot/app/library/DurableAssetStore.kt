@@ -72,7 +72,13 @@ object DurableAssetStore {
         /** R9 INT-01: getExternalFilesDir(PICTURES) 為 null 或失敗時的內部儲存備援。 */
         appFilesRoot: File? = null,
         /** 測試專用：flush+fsync 之後、SHA 驗證之前注入故障；production 永遠是 null。 */
-        copyFaultHook: ((File) -> Unit)? = null
+        copyFaultHook: ((File) -> Unit)? = null,
+        /**
+         * B-05：指定另一個持久目標目錄（Pending Capture 區）。
+         * null（預設）時行為完全不變 → 既有 originals 路徑與所有測試不受影響。
+         * 非 null 時改用該目錄，仍套用同一套「不覆寫 / 驗證 / 原子發布」政策。
+         */
+        targetDirOverride: File? = null
     ): DurableSaveResult {
         if (source == null) return DurableSaveResult.Failure(REASON_SOURCE_NULL)
         if (!source.exists() || !source.isFile || source.length() <= 0L) {
@@ -89,7 +95,11 @@ object DurableAssetStore {
 
         // R9 INT-01：外部 Pictures 不可用（或寫入失敗）時，退回 app 內部 filesDir。
         // 兩者都不可用才回報 EXTERNAL_PICTURES_UNAVAILABLE，絕不回傳暫存來源。
-        val roots = buildList {
+        val roots = if (targetDirOverride != null) {
+            // B-05：Pending Capture 使用專屬持久目錄（單一明確目標）。
+            // 仍走下方的 publishLock / 不覆寫 / 長度驗證 / 原子發布流程。
+            listOf(targetDirOverride)
+        } else buildList {
             externalPicturesRoot?.let { add(CaptureAssetPolicy.persistentDir(it)) }
             appFilesRoot?.let { add(File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR)) }
         }.distinctBy { it.absolutePath }

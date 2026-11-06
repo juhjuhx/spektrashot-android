@@ -268,12 +268,15 @@ fun RollDetailScreen(
     var renameText by remember { mutableStateOf("") }
     val roll = viewModel.currentRoll
     val photos = viewModel.currentRollPhotos
+    // R9.5-C1-S2 / F-02：追蹤「拍攝中卷」，讓 UI 明確區分查看 / 設為拍攝中。
+    val isCaptureRoll = viewModel.activeRollId == rollId
     // M2：批次顯影進度（WorkManager → Flow → ViewModel state）。
     val progress by viewModel.batchProgress
     // 只顯示屬於這一卷的進度，避免切換卷時看到上一卷的殘留狀態。
     val rollProgress: BatchProgressState? = progress?.takeIf { it.rollId == rollId }
 
     LaunchedEffect(rollId) {
+        // 純讀：openRoll 現在不會改 activeRollId（F-02 修復）。
         viewModel.openRoll(rollId)
         viewModel.observeBatchProgressIfRunning(rollId)
     }
@@ -298,10 +301,19 @@ fun RollDetailScreen(
                     }
                 },
                 actions = {
-                    // R9.1 / P0-01：直接從卷內容回到相機繼續拍這一卷。
+                    // R9.5-C1-S2 / F-02：明確區分「查看」與「設為拍攝中」。
+                    // 檢視 B 卷不會改變拍攝卷；只有按下「設為拍攝中」才會。
                     val resumable = roll?.let { r ->
                         FilmRollModePolicy.canResume(r.status, r.remainingCount)
                     } == true
+                    if (isCaptureRoll) {
+                        Text("拍攝中", color = Color(0xFF7BC96F),
+                            style = MaterialTheme.typography.labelSmall)
+                    } else if (resumable) {
+                        TextButton(onClick = { viewModel.selectRollForCapture(rollId) }) {
+                            Text("設為拍攝中", color = Color(0xFFD9663D))
+                        }
+                    }
                     if (resumable) {
                         TextButton(onClick = onResumeCapture) {
                             Text("繼續拍攝", color = Color(0xFFD9663D))

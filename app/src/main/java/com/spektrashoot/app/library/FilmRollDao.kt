@@ -195,14 +195,19 @@ interface FilmRollDao {
 
     // ---- RecipeSnapshot ----
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * R9.5-C1-S2：配方快照改 ABORT。snapshotId 由 (recipeId, rollId,
+     * capturedAt) 推導，跨卷／跨幀不碰撞；重複寫入時明確失敗而非 REPLACE
+     * 覆寫歷史資料。
+     */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertRecipeSnapshot(snapshot: RecipeSnapshotEntity)
 
     /**
-     * R9.5-C1：交易內的配方快照 upsert。與 [insertRecipeSnapshot] 相同語意，
-     * 明確命名讓 RoomFrameCommitSink 表達「歷史參考重複不阻斷整張曝光交易」。
+     * 交易內的配方快照寫入（與 [insertRecipeSnapshot] 相同 ABORT 語意）。
+     * 明確命名讓 RoomFrameCommitSink 表達「歷史參考」。
      */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun upsertRecipeSnapshot(snapshot: RecipeSnapshotEntity)
 
     @Query("SELECT * FROM recipe_snapshots WHERE rollId = :rollId")

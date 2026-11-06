@@ -31,6 +31,7 @@ import com.spektrashoot.app.model.FilmStock
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
 import com.spektrashoot.app.model.RecipeRepository
+import com.spektrashoot.app.library.ActiveRollPolicy
 import com.spektrashoot.app.library.BatchDevelopmentCoordinator
 import com.spektrashoot.app.library.BatchProgressState
 import com.spektrashoot.app.library.ContactSheetConfig
@@ -169,6 +170,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 try { filmRollRepository.getAllRolls() } catch (_: Throwable) { emptyList() }
             }
             restoreCaptureMode(rolls)
+            // R9.5-C1-S2：啟動時對帳一次（純標記、不刪除）。
+            withContext(Dispatchers.IO) {
+                try {
+                    com.spektrashoot.app.library.OrphanAssetReconciler(
+                        getApplication(), filmRollRepository
+                    ).reconcile()
+                } catch (_: Throwable) {
+                    // 對帳失敗不影響拍攝流程，也不刪任何檔案。
+                }
+            }
         }
     }
 
@@ -227,30 +238,31 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val rawMode = p.getString(FilmRollModePolicy.PREF_CAPTURE_MODE, null)
         val rawRollId = p.getString(FilmRollModePolicy.PREF_ACTIVE_ROLL_ID, null)
             ?.takeIf { it.isNotBlank() }
-        val activeExists = rawRollId != null && rolls.any {
-            it.rollId == rawRollId && FilmRollStatus.isActive(it.status) && it.remainingCount > 0
+        val states = rolls.map {
+            ActiveRollPolicy.RollState(it.rollId, it.status, it.remainingCount)
         }
-        val r = FilmRollModePolicy.restore(rawMode, rawRollId, activeExists)
-        val restoredRollId = r.activeRollId
-        if (r.mode == FilmRollModePolicy.MODE_ROLL && restoredRollId != null) {
+        // R9.5-C1-S2：只接受 persist 的那一卷；已滿 / 不存在 / 已封存 → null，
+        // 不自動挑選另一卷（避免靜默錯卷）。
+        val restoredRollId = if (rawMode == FilmRollModePolicy.MODE_ROLL) {
+            ActiveRollPolicy.restoreCaptureRoll(rawRollId, states)
+        } else null
+        if (restoredRollId != null) {
             captureMode = CaptureMode.FilmRoll
             activeRollId = restoredRollId
             openRoll(restoredRollId)
         } else {
             captureMode = CaptureMode.SingleShot
-            activeRollId = rolls.firstOrNull { FilmRollStatus.isActive(it.status) }?.rollId
-            if (r.fellBackToSingle) {
-                Log.i("SpektraShotViewModel", "底片卷模式無法恢復，降回單張：${r.reason}")
+            activeRollId = null
+            if (rawMode == FilmRollModePolicy.MODE_ROLL) {
+                Log.i("SpektraShotViewModel", "底片卷模式無法恢復（卷已滿/不存在/已封存），誠實降回單張")
             }
         }
     }
 
     /** 進入指定卷的底片卷拍攝模式（建立新卷 / 繼續拍攝都走這裡）。 */
     fun enterFilmRollMode(rollId: String) {
-        activeRollId = rollId
-        captureMode = CaptureMode.FilmRoll
-        persistCaptureMode()
-        openRoll(rollId)
+        // R9.5-C1-S2：建立新卷 / 繼續拍攝都是「明確設為拍攝中」動作。
+        selectRollForCapture(rollId)
     }
 
     /** 目前是否有可繼續拍攝的作用中卷（供相機頁模式切換判斷）。 */
@@ -1084,9 +1096,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // -----------------------------------------------------------------------
 
     /**
-     * 目前選取的底片卷（UI 導覽用）。null 表示還沒進入任何卷。
+     * R9.5-C1-S2 / F-02：目前「設定為拍攝中」的底片卷。
+     * 這個欄位**只能**由明確的使用者動作（[selectRollForCapture] /
+     * [enterFilmRollMode] / restore）改變；瀏覽卷不得碰它。
      */
     var activeRollId: String? by mutableStateOf(null)
+
+    /**
+     * R9.5-C1-S2 / F-02：目前正在「瀏覽」的卷（Roll Detail / Contact Sheet）。
+     * 與 [activeRollId] 分離，供 UI 顯示「查看中 / 拍攝中」差異。
+     */
+    var viewingRollId: String? by mutableStateOf(null)
 
     /** Film Roll 列表快取，供 Roll List 畫面直接讀取。 */
     var rollList: List<FilmRollEntity> by mutableStateOf(emptyList())
@@ -1103,10 +1123,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshRolls() {
         filmRollUseCase.loadRolls { rolls ->
             rollList = rolls
-            if (activeRollId == null) {
-                activeRollId = rolls.firstOrNull { FilmRollStatus.isActive(it.status) }?.rollId
-                if (activeRollId != null) openRoll(activeRollId!!)
-            }
+            // R9.5-C1-S2 / F-02：列表刷新絕不自動挑選拍攝卷。
+            // 只有 restore（明確 persist 的卷）或使用者 selectRollForCapture
+            // 才能設定 activeRollId；沒有就維持 null，由 UI 明確提示選卷。
         }
     }
 
@@ -1166,18 +1185,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         rollScope.launch {
-            val frame = filmRollUseCase.recordPhoto(photo)
+            // R9.5-C1-S2 / F-04：明確傳入 activeRollId；沒有就不寫入任何卷，
+            // 絕不自動挑選「最新建立的卷」。
+            val targetRollId = activeRollId
+            val frame = filmRollUseCase.recordPhoto(photo, rollId = targetRollId)
             if (frame != null) {
-                activeRollId = activeRollId ?: run {
-                    // recordPhoto 內部可能自動建了卷，重新讀一次
-                    val rolls = withContext(Dispatchers.IO) {
-                        try { filmRollRepository.getAllRolls() } catch (_: Throwable) { emptyList() }
-                    }
-                    rolls.firstOrNull { FilmRollStatus.isActive(it.status) }?.rollId
-                }
-                if (activeRollId != null) openRoll(activeRollId!!)
+                openRoll(targetRollId!!) // 純讀刷新，不改變 activeRollId
             } else {
-                errorMessage = "照片已拍攝，但加入底片卷失敗（照片仍可保存）"
+                errorMessage = if (targetRollId == null) {
+                    "照片已拍攝，但未設定拍攝中卷（照片仍可保存）"
+                } else {
+                    "照片已拍攝，但加入底片卷失敗（照片仍可保存）"
+                }
             }
         }
     }
@@ -1244,12 +1263,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      */
     fun switchCaptureMode(mode: CaptureMode) {
         captureMode = mode
-        if (mode == CaptureMode.FilmRoll && activeRollId == null) {
-            activeRollId = rollList.firstOrNull {
-                FilmRollStatus.isActive(it.status) && it.remainingCount > 0
-            }?.rollId
-            activeRollId?.let { openRoll(it) }
-        }
+        // R9.5-C1-S2 / F-02：切到 FilmRoll 且沒有明確拍攝卷時，
+        // 不自動選另一卷（舊版 firstOrNull 會靜默錯卷）。
+        // UI 必須讓使用者明確「設為拍攝中卷」。
         if (mode == CaptureMode.SingleShot) {
             rollExposedFrames = 0
             rollRemainingFrames = 0
@@ -1262,8 +1278,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun loadRoll(rollId: String, cameraId: String? = null, lensId: String? = null) {
         filmRollUseCase.loadRoll(rollId, cameraId, lensId) { ok ->
             if (ok) {
-                activeRollId = rollId
-                openRoll(rollId)
+                refreshRolls()
+                // R9.5-C1-S2：Load 是明確「載入並設為拍攝中」動作 → 走 select。
+                selectRollForCapture(rollId)
             }
         }
     }
@@ -1350,14 +1367,52 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    /** 讀取指定卷的詳細資料（照片列表、幀計數等）。 */
+    /**
+     * R9.5-C1-S2 / F-02：讀取指定卷的詳細資料（照片列表、幀計數等）。
+     *
+     * **純讀取**：只更新 viewingRollId 與詳情狀態，絕不改變 [activeRollId]。
+     * 舊版無條件 `activeRollId = rollId`，導致「拍 A 卷時點進 B 卷看照片」
+     * 返回相機後全部記到 B 卷。
+     */
     fun openRoll(rollId: String) {
-        activeRollId = rollId
+        viewingRollId = rollId
         filmRollUseCase.loadRollDetail(rollId) { roll, photos ->
             currentRoll = roll
             currentRollPhotos = photos
             rollExposedFrames = roll?.exposedCount ?: 0
             rollRemainingFrames = roll?.remainingCount ?: 0
         }
+    }
+
+    /**
+     * R9.5-C1-S2 / F-02：明確「設為拍攝中卷」——唯一允許改 [activeRollId]
+     * 的使用者動作（例如 Roll Detail 的「設為拍攝中」／「繼續拍攝」）。
+     * 會 persist，確保重開 App 仍回到同一卷。
+     */
+    fun selectRollForCapture(rollId: String, onDone: (Boolean) -> Unit = {}) {
+        // 直接讀 Room，避免 rollList 非同步刷新造成的 stale-cache 誤拒。
+        rollScope.launch {
+            val roll = withContext(Dispatchers.IO) {
+                try { filmRollRepository.getRoll(rollId) } catch (_: Throwable) { null }
+            }
+            val ok = roll != null && ActiveRollPolicy.isSelectable(
+                ActiveRollPolicy.RollState(roll.rollId, roll.status, roll.remainingCount)
+            )
+            if (ok) {
+                activeRollId = rollId
+                viewingRollId = rollId
+                captureMode = CaptureMode.FilmRoll
+                persistCaptureMode()
+                openRoll(rollId)
+            } else {
+                Log.w("SpektraShotViewModel", "選為拍攝中卷被拒絕：$rollId（不存在 / 已滿 / 不可曝光）")
+            }
+            withContext(Dispatchers.Main) { onDone(ok) }
+        }
+    }
+
+    /** 離開卷畫面回到相機：清瀏覽態，保留拍攝卷（F-02）。 */
+    fun onCloseRollScreens() {
+        viewingRollId = null
     }
 }

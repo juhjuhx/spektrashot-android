@@ -136,12 +136,25 @@ class FilmRollUseCase(
      *   寫入 PhotoEntity + RollFrameEntity（Room Transaction 由 Repository 保證）
      *   更新卷的 exposedCount / remainingCount / status
      *
+     * R9.5-C1-S2 / F-04：新增 [rollId] 參數。單張匯入／轉卷路徑過去不帶
+     * rollId，導致 `ensureActiveRoll()` 用 `firstOrNull()`（最新建立的卷）
+     * 隱性選卷，與快門路徑 honor activeRollId 的語意不一致。
+     * 現在**必須明確指定卷**；null 一律拒絕寫入，不自動挑選另一卷。
+     *
      * @return 實際寫入的 Frame 編號；若卷已滿或失敗回 null（呼叫端不應因此中斷拍攝流程）
      */
-    suspend fun recordPhoto(photo: PhotoResult): Int? {
+    suspend fun recordPhoto(photo: PhotoResult, rollId: String?): Int? {
         val recipe = photo.recipe ?: return null
+        if (rollId == null) {
+            Log.w(TAG, "recordPhoto 缺少明確 rollId，拒絕隱性選卷（F-04）")
+            return null
+        }
         return try {
-            val roll = ensureActiveRoll(recipe)
+            val roll = repository.getRoll(rollId)
+                ?: run {
+                    Log.w(TAG, "指定的卷 $rollId 不存在，拒絕寫入")
+                    return null
+                }
 
             // 容量檢查：若卷已滿或狀態不可拍攝，拒絕寫入
             val can = repository.canExpose(roll.rollId)

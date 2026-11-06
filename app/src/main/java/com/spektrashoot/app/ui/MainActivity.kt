@@ -206,6 +206,8 @@ class MainActivity : ComponentActivity() {
         selectedRollId = null
         showContactSheet = false
         contactSheetRollId = null
+        // R9.5-C1-S2 / F-02：離開卷畫面只清瀏覽態，保留拍攝卷。
+        viewModel.onCloseRollScreens()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

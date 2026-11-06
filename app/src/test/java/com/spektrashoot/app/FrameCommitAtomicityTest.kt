@@ -171,6 +171,9 @@ class FrameCommitAtomicityTest {
             renderStatus = "raw_only"
         )
         val snapshot = RecipeSnapshotEntity(
+            snapshotId = com.spektrashoot.app.library.RecipeSnapshotKeyPolicy.snapshotId(
+                photoId = photoId
+            ),
             recipeId = "recipe_1",
             rollId = rollId,
             recipeJson = "{}",

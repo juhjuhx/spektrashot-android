@@ -249,6 +249,9 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         )
         val snapshot = recipeSnapshot?.let { recipe ->
             RecipeSnapshotEntity(
+                // R9.5-C1-S2：一格曝光一筆快照，以全域唯一 photoId 為鍵，
+                // 跨卷／跨幀／同毫秒併發都不覆寫歷史快照。
+                snapshotId = RecipeSnapshotKeyPolicy.snapshotId(photoId = photoId),
                 recipeId = recipe.recipeId,
                 rollId = rollId,
                 recipeJson = recipe.toJsonString(),

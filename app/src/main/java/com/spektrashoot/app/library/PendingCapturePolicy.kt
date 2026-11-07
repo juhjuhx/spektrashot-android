@@ -90,7 +90,9 @@ object PendingCapturePolicy {
                 try {
                     fos.fd.sync()
                 } catch (_: Throwable) {
-                    // 某些檔案系統不支援 fd.sync，flush 已確保資料寫入作業系統緩衝區
+                    // fd.sync 失敗：視為未確認狀態，清理 temp 並回傳 null
+                    tempFile.delete()
+                    return null
                 }
             }
             // 驗證寫入完整性：長度必須與內容位元組完全一致

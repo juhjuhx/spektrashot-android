@@ -82,20 +82,24 @@ class FilmRollUseCase(
     }
 
     /**
-     * B-05：Frame Commit 被拒（卷滿 / 封存 / 消失 / SQLite rollback）或
-     * process death 之前，先把 cacheDir 的原圖搬到**持久** Pending Capture 區。
+     * T-02 / B-05：為一次被拒絕的曝光建立**可恢復 Pending 記錄**。
      *
-     * 使用既有 [DurableAssetStore] 的「不覆寫 / 長度驗證 / 原子發布」政策，
-     * 只改目標目錄（[PendingCapturePolicy.PENDING_SUBDIR]），不重寫新機制。
-     * 成功後寫一份 `.pending.json` metadata（frozen capture context + 原因 +
-     * claimable / reassociateable / exportable）。**不刪除來源、不自動改投他卷。**
+     * 接受 [alreadyDurable]：若原圖已在持久區（originals / pending_captures），
+     * 直接以該檔建立恢復記錄，**不無條件複製第二份**（符合 T-02 要求）。
+     * 若傳入的是 cacheDir 來源，則先用既有 [DurableAssetStore] 搬到持久區。
      *
-     * @return 持久檔；失敗回 null（呼叫端仍保留 cache 來源並顯示明確錯誤）。
+     * Metadata 含 Photo ID、原目標卷、配方快照識別 + 完整 JSON、原圖路徑、
+     * 檔案長度、失敗原因、恢復狀態、claimable/reassociateable/exportable。
+     * **不自動改投他卷、不刪除未關聯原圖、持久化失敗不謊報已保存。**
+     *
+     * @return 持久檔；持久化失敗回 null（呼叫端顯示明確錯誤）。
      */
     suspend fun persistPendingCapture(
         originalFile: java.io.File,
         captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context,
-        reason: String
+        reason: String,
+        recoveryStatus: String = "RECOVERABLE_PENDING",
+        alreadyDurable: java.io.File? = null
     ): java.io.File? {
         val picturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
         val internalRoot = appContext.filesDir
@@ -103,40 +107,52 @@ class FilmRollUseCase(
             picturesRoot ?: internalRoot,
             PendingCapturePolicy.PENDING_SUBDIR
         ).apply { mkdirs() }
-        val result = DurableAssetStore.save(
-            source = originalFile,
-            cacheRoot = appContext.cacheDir,
-            externalPicturesRoot = picturesRoot,
-            role = "pending",
-            stamp = captureContext.capturedAtMs,
-            appFilesRoot = internalRoot,
-            targetDirOverride = pendingDir
-        )
-        if (!DurableAssetStore.canCommit(result, appContext.cacheDir)) {
-            Log.e(TAG, "Pending Capture 持久化失敗：$reason（來源保留 ${originalFile.absolutePath}）")
-            return null
+
+        val durable: java.io.File = if (alreadyDurable != null &&
+            DurableAssetStore.isValidDurableAsset(alreadyDurable, appContext.cacheDir)
+        ) {
+            alreadyDurable // 直接沿用，不複製第二份
+        } else {
+            val result = DurableAssetStore.save(
+                source = originalFile,
+                cacheRoot = appContext.cacheDir,
+                externalPicturesRoot = picturesRoot,
+                role = "pending",
+                stamp = captureContext.capturedAtMs,
+                appFilesRoot = internalRoot,
+                targetDirOverride = pendingDir
+            )
+            if (!DurableAssetStore.canCommit(result, appContext.cacheDir)) {
+                Log.e(TAG, "Pending Capture 持久化失敗：$reason（來源保留 ${originalFile.absolutePath}）")
+                return null
+            }
+            (result as DurableSaveResult.Success).file
         }
-        val durable = (result as DurableSaveResult.Success).file
-        // 寫 metadata（最佳努力；失敗不影響已持久的原圖）。
+
+        // metadata 寫入失敗：原圖仍持久，但不得謊報「已安全保存」，可重試。
+        var metadataWritten = false
         try {
             java.io.File(pendingDir, PendingCapturePolicy.metadataName(durable)).writeText(
-                PendingCapturePolicy.metadata(
+                CapturePersistencePolicy.metadata(
+                    context = CapturePersistencePolicy.Context(
+                        photoId = captureContext.photoId,
+                        rollId = captureContext.rollId,
+                        recipeSnapshotJson = captureContext.recipeSnapshotJson,
+                        recipeSignature = captureContext.recipeSignature,
+                        capturedAtMs = captureContext.capturedAtMs
+                    ),
                     originalPath = durable.absolutePath,
                     sizeBytes = durable.length(),
-                    photoId = captureContext.photoId,
-                    mode = captureContext.mode.name,
-                    rollId = captureContext.rollId,
-                    recipeSignature = captureContext.recipeSignature,
-                    cameraId = captureContext.cameraId,
-                    lensId = captureContext.lensId,
-                    capturedAtMs = captureContext.capturedAtMs,
-                    reason = reason
+                    reason = reason,
+                    recoveryStatus = recoveryStatus
                 )
             )
+            metadataWritten = true
         } catch (e: Throwable) {
             Log.w(TAG, "Pending Capture metadata 寫入失敗（原圖仍已持久保存）: ${e.message}")
         }
-        Log.i(TAG, "Pending Capture 已持久保存：${durable.name}（原因 $reason，不刪除、不換卷）")
+        Log.i(TAG, "Pending Capture 已保存：${durable.name}（原因 $reason，metadata=$metadataWritten" +
+            "，沿用既有持久檔=${alreadyDurable != null}，不刪除、不換卷）")
         return durable
     }
 
@@ -311,82 +327,114 @@ class FilmRollUseCase(
         rollId: String? = null,
         /**
          * R9.5-C1 / F-01：由呼叫端（ViewModel）以單調序號產生唯一 photoId 傳入。
-         * 舊版在這裡用 `capture_${System.currentTimeMillis()}`，同一毫秒兩次快門
-         * 會產生相同 photoId → insertPhoto(REPLACE) 覆寫第一張 Photo。
-         * 預設仍給一個 UUID 後備，確保任何舊呼叫端（含 instrumented test）
-         * 也不會退化成毫秒碰撞。
          */
-        photoId: String = "capture_${java.util.UUID.randomUUID()}"
+        photoId: String = "capture_${java.util.UUID.randomUUID()}",
+        /** T-01：快門當下凍結的完整配方 JSON；非 null 時寫入 DB 一律用它。 */
+        frozenRecipeJson: String? = null,
+        /** T-02：凍結的 Capture Context；提供時所有拒絕都能建立 Pending 記錄。 */
+        captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context? = null
     ): CaptureOutcome {
+        // T-02 統一流徑：CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING。
+        // 所有拒絕都走同一個 recover()；不允許任何閘門在持久化前直接 return。
+        val pendingCtx = captureContext
+        // 讓 catch（SQLite rollback / constraint）也能沿用同一份持久原圖，
+        // 不重複複製第二張照片。
+        var durableOriginal: java.io.File? = null
+
+        /** 任一拒絕：以已持久原圖建立可恢復記錄，明確回報，不換卷、不刪除。 */
+        suspend fun recover(reason: String, durable: java.io.File?): CaptureOutcome {
+            if (pendingCtx != null && durable != null) {
+                persistPendingCapture(
+                    originalFile = originalFile,
+                    captureContext = pendingCtx,
+                    reason = reason,
+                    alreadyDurable = durable
+                )
+            }
+            return CaptureOutcome(null, reason)
+        }
+
         return try {
-            // R9.1 / P0-01：快門必須寫入「使用者選定的卷」，不能用
-            // ensureActiveRoll() 取 getActiveRolls().firstOrNull()——多卷時會寫錯卷。
-            // rollId 由 ViewModel.activeRollId 傳入；null 才退回自動建立/挑選。
-            val roll = if (rollId != null) {
-                repository.getRoll(rollId)
-                    ?: return CaptureOutcome(null, "SELECTED_ROLL_NOT_FOUND")
-            } else {
-                ensureActiveRoll(recipe)
-            }
-
-            // 交易前的快速閘門（真正的容量 / 狀態檢查在 AtomicFrameCommitter 的
-            // Room transaction 內重做一次，避免 TOCTOU）。
-            val can = repository.canExpose(roll.rollId)
-            if (!can.first) {
-                Log.w(TAG, "底片卷 ${roll.rollId} 已滿或不可拍攝（剩餘 ${can.second}）")
-                return CaptureOutcome(null, "ROLL_FULL_OR_NOT_EXPOSABLE")
-            }
-
-            // R9.1 / P0-02：durable save THEN Frame Commit。
-            // 只有 DurableAssetStore.canCommit 通過（非 cache、存在、非空、長度一致）
-            // 才允許寫入 Room；失敗直接中止，來源檔保留可重試。
-            // R9.5-C1：不再於交易外 reserveNextFrame；格號由 committer 在交易內算。
+            // ── 階段 1：原圖先完成持久化（唯一持久化入口，避免重複複製）──
             val persisted = persistAsset(originalFile, "orig")
             if (!DurableAssetStore.canCommit(persisted, appContext.cacheDir)) {
                 val reason = (persisted as? DurableSaveResult.Failure)?.reason
                     ?: "DURABLE_ASSET_VERIFY_FAILED"
                 Log.e(TAG, "原圖持久化失敗（$reason），中止 Frame Commit：${originalFile.name}")
+                // 持久化失敗：絕不回報「原圖已安全保存」。
                 return CaptureOutcome(null, reason)
             }
-            val persistedOriginal = (persisted as DurableSaveResult.Success).file
+            val durable = (persisted as DurableSaveResult.Success).file
+            durableOriginal = durable
 
+            // ── 階段 2：所有閘門；任何拒絕都以 durable 建立 Pending ──
+            val roll = if (rollId != null) {
+                repository.getRoll(rollId)
+                    ?: return recover("SELECTED_ROLL_NOT_FOUND", durable)
+            } else {
+                ensureActiveRoll(recipe)
+            }
+
+            // 第一階段容量閘門（凍結 context 的原目標卷）；拒絕也以 durable 恢復。
+            if (captureContext != null) {
+                val firstGate = com.spektrashoot.app.library.CaptureContextPolicy.commitDecision(
+                    captureContext,
+                    mapOf(roll.rollId to com.spektrashoot.app.library.CaptureContextPolicy.RollState(
+                        roll.rollId, roll.status, roll.remainingCount
+                    ))
+                )
+                if (!firstGate.allowed) {
+                    return recover(firstGate.reason ?: "FIRST_CAPACITY_GATE_REJECTED", durable)
+                }
+            }
+
+            // 第二階段 canExpose() 拒絕（舊版在持久化前直接 return，會只剩 cache）。
+            val can = repository.canExpose(roll.rollId)
+            if (!can.first) {
+                Log.w(TAG, "底片卷 ${roll.rollId} 已滿或不可拍攝（剩餘 ${can.second}）")
+                return recover("ROLL_FULL_OR_NOT_EXPOSABLE", durable)
+            }
+
+            // ── 階段 3：Room Transaction Commit ──
             val result = repository.addPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photoId,
-                // frameNumber 由 AtomicFrameCommitter 在交易內決定，這裡不傳。
-                originalAssetUri = persistedOriginal.absolutePath,
-                processedAssetUri = null, // Film Roll 模式不產生成片，顯影後才填入
+                originalAssetUri = durable.absolutePath,
+                processedAssetUri = null,
                 recipeSnapshot = recipe,
                 captureTimestamp = System.currentTimeMillis(),
                 renderStatus = "raw_only",
                 width = 0,
                 height = 0,
-                mimeType = if (persistedOriginal.name.lowercase().endsWith(".dng")) "image/dng" else "image/jpeg",
-                fileSize = persistedOriginal.length(),
+                mimeType = if (durable.name.lowercase().endsWith(".dng")) "image/dng" else "image/jpeg",
+                fileSize = durable.length(),
                 cameraId = cameraId ?: roll.cameraId,
                 lensId = lensId ?: roll.lensId,
                 iso = recipe.iso,
-                shutterSpeed = recipe.shutterSpeed
+                shutterSpeed = recipe.shutterSpeed,
+                frozenRecipeJson = frozenRecipeJson  // T-01
             )
 
-            // 明確判定交易結果：Rejected 不得當成成功（舊版靠「沒擲例外」誤判）。
-            val committed = result as? FrameCommitResult.Committed
-                ?: return CaptureOutcome(null, (result as FrameCommitResult.Rejected).reason)
-            val nextFrame = committed.frameNumber
+            val rejectedReason = (result as? FrameCommitResult.Rejected)?.reason
+            if (rejectedReason != null) {
+                // 交易內容量競爭 / ABORT / rollback → 原圖已在持久區，建立恢復記錄。
+                return recover(rejectedReason, durable)
+            }
+            val nextFrame = (result as FrameCommitResult.Committed).frameNumber
 
-            // 封面已由 committer 在同一交易內設定（第一格、僅空白時）。
-            // 若剩餘格數歸零，自動標記為 FULL（狀態機轉換，非幀資料寫入）。
             val updatedRoll = repository.getRoll(roll.rollId)
             if (updatedRoll != null && updatedRoll.remainingCount <= 0) {
                 repository.finishRoll(roll.rollId, early = false)
                 Log.i(TAG, "底片卷 ${roll.rollId} 已滿，自動標記 FULL")
             }
 
-            Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${persistedOriginal.name}（未顯影）")
+            Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${durable.name}（未顯影）")
             CaptureOutcome(nextFrame, null)
         } catch (e: Throwable) {
+            // SQLite Constraint / rollback / 其他例外 → 沿用階段 1 已持久原圖，
+            // 建立可恢復記錄（不重新複製，避免第二份）。
             Log.e(TAG, "Film Roll Capture 寫入失敗: ${e.message}", e)
-            CaptureOutcome(null, "FRAME_COMMIT_FAILED: ${e.message}")
+            recover("FRAME_COMMIT_FAILED: ${e.message}", durableOriginal)
         }
     }
 

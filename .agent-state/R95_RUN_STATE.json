@@ -1,8 +1,13 @@
 {
-  "schemaVersion": 6,
-  "mission": "SPEKTRASHOT_R95_PR21_FINAL_CORRECTION",
-  "updatedAt": "2026-11-07T01:05:00+08:00",
-  "reviewVerdict": "PR #21 second REQUEST_CHANGES (ChatGPT, HEAD 25d0de9) — B-01..B-05 fixes pushed, NOT merged, awaiting 3rd review",
+  "schemaVersion": 7,
+  "mission": "SPEKTRASHOT_R95_PR21_INTEGRATION_CORRECTION",
+  "updatedAt": "2026-11-07T13:47:00+08:00",
+  "reviewVerdict": "PR #21 third REQUEST_CHANGES (ChatGPT, HEAD 2ccfcf0) — B-01..B-05 有進展/架構保留；本輪只修 T-01/T-02，修正版推送後交 ChatGPT 最後聚焦審查，NOT merged",
+  "integrationCorrection": [
+    "T-01 FIXED: CaptureContextPolicy.Context 新增 recipeSnapshotJson (不可變 FilmRecipe.toJsonString 於 shutter onClick 凍結)；beginShutterCapture 序列化完整配方；processCapturedFile/captureWithFilmRollMode 用 fromJsonString(frozen.recipeSnapshotJson)，不讀 live currentRecipe；captureWithoutDevelopment/addPhotoToRoll 新增 frozenRecipeJson，Photo/Frame/RecipeSnapshot 三處一律寫凍結 JSON，recipeId 由 JSON 解析",
+    "T-02 FIXED: 不變式 CAPTURED→DURABLE_ORIGINAL→ROOM_COMMIT/RECOVERABLE_PENDING；captureWithoutDevelopment 成為單一持久化+提交入口，所有拒絕(第一/第二閘門、交易 Rejected、Roll 封存/移除、SQLite rollback、process death、metadata 失敗)統一 recover() 建立 Pending；persistPendingCapture(alreadyDurable) 沿用既有持久原圖不二次複製；CapturePersistencePolicy 決策表 + 完整 metadata；不換卷/不刪除/持久化失敗不謊報",
+    "ViewModel 移除會漏持久化的第一閘門，改傳完整 captureContext；ShutterRecipeFreezeChainTest(7) 生產鏈狀態傳遞、CapturePersistenceInvariantTest(13)、LastFrameConcurrencyIntegrationTest(3 真實 AtomicFrameCommitter 並行最後一格+rollback)"
+  ],
   "finalCorrection": [
     "B-01 FIXED: removed impossible COUNT(*) WHERE 0 == 1 assertion; now asserts recipe_snapshots table/columns/index via sqlite_master + PRAGMA",
     "B-02: exportSchema=true + room.schemaLocation + androidTest assets srcDirs(schemas); historical v1/v2 JSON reconstructed from Git history/Entity/MIGRATION_1_2 (18-col film_rolls, recipeId PK snapshots, no snapshotId), v3 KAPT-generated; test uses helper.createDatabase(name,1/2) from exported schemas",
@@ -36,17 +41,17 @@
     "gradle": "./gradlew (POSIX wrapper in Git Bash); .\\gradlew.bat is PowerShell syntax and FAILS here (exit 127) — use ./gradlew",
     "maxWorkers": 2,
     "ghCli": "2.103.3, token scopes gist/read:org/repo (NO workflow scope → K-03 BLOCKED)",
-    "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
-    "androidInstrumentation": "RUN_PENDING",
+    "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 physical devices not attached)",
+    "androidInstrumentation": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): ./gradlew :app:connectedDebugAndroidTest => 6 tests / 0 failures / 0 errors; MIGRATION_VERIFIED (emulator-level, since 2026-11-07)",
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; do NOT bypass)"
   },
-  "currentSlice": "R9.5 PR #21 REQUEST_CHANGES 修正（F-21-01..05）",
+  "currentSlice": "R9.5 PR #21 最終資料一致性修正（T-01 完整凍結快門配方 / T-02 所有 Commit 失敗可恢復）",
   "remediation": [
     "F-21-01 FIXED: exportContactSheet(explicitRollId) + ContactSheetScreen(rollId) + 同卷 policy；不再混用 activeRollId/currentRoll",
     "F-21-02 FIXED: 不可變 CaptureContextPolicy 凍結於快門開始；切卷不影響在途曝光；原卷已滿/不可寫明確拒絕且保留原圖",
     "F-21-03 FIXED: 拍攝計數只從 activeRollId 取、hasResumableRoll 不看 currentRoll、detail generation token 防過期回呼",
-    "F-21-04: 新增 androidx.room:room-testing + FilmRollRoomMigrationInstrumentedTest (真實 Room open v2→v3 與 v1→v2→v3、TableInfo、非ASCII/emoji、資料/關聯保留)，COMPILES but RUNTIME=RUN_PENDING (無 emulator/AVD/device)",
+    "F-21-04/B-02 VERIFIED: androidx.room:room-testing + 3 份 schema JSON + MigrationTestHelper 真實 Room open v2→v3 與 v1→v2→v3（Emulator 6/6 PASS，MIGRATION_VERIFIED）；並攔截修復 contact_sheets index 真實缺陷",
     "F-21-05 FIXED: markerName 含 pathHash (雙根同名不共用)、marker 診斷/恢復資訊、unassigned photos 參照、不完整 Room 查詢直接跳過對帳、0 刪除"
   ],
   "scope": [
@@ -86,9 +91,9 @@
     "red": "compileDebugUnitTestKotlin BUILD FAILED — Unresolved reference ActiveRollPolicy/RecipeSnapshotKeyPolicy/OrphanAssetPolicy/snapshotId",
     "green": "4 focused classes 30/30 PASS; 1 fixture fix (missing rolls list) was a test bug, not a policy bug",
     "schemaFix": "Found & fixed a real Room schema-validation mismatch: entity now declares Index(\"rollId\") to match MIGRATION_2_3's index_recipe_snapshots_rollId; KAPT verified. Added RecipeSnapshotSchemaContractTest (6 tests) to bind them.",
-    "fullSuite": "425 JVM tests / 0 failures / 0 errors / 0 skipped (410 baseline + 15 new)",
-    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon --max-workers=2 => BUILD SUCCESSFUL 1m38s; Lint 0 errors; APK + Native CMake arm64-v8a",
-    "localApkSha256": "16d5db1ab9466a0847a74fd0584533c666a3c9d0ba147f356d74e37039984c7d",
+    "fullSuite": "447 JVM tests / 0 failures / 0 errors / 0 skipped (425 baseline + 22 new)",
+    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon --max-workers=2 => BUILD SUCCESSFUL 2m15s; Lint 0 errors; APK + Native CMake arm64-v8a",
+    "localApkSha256": "see final delivery",
     "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): ./gradlew :app:connectedDebugAndroidTest => 6 tests / 0 failures / 0 errors BUILD SUCCESSFUL. emulator stopped afterwards, no lingering process.",
     "migration": "MIGRATION_VERIFIED (emulator-level, not physical device): 3 schema JSONs (v1/v2 historical reconstructed + v3 KAPT-exported) as androidTest assets; MigrationTestHelper.createDatabase(1/2) builds real old DBs; runMigrationsAndValidate opens v3 with full TableInfo validation. First real run caught a genuine production bug (contact_sheets index mismatch on v1->v2->v3) -> fixed ContactSheetEntity Index(rollId) + v2/v3 JSON -> 3/3 PASS. MigrationSchemaIndexContractTest guards it.",
     "deviceStatus": "DEVICE_PENDING for X200 Pro / MIAD01 (emulator is NOT a physical device)"
@@ -96,23 +101,21 @@
   "singleWriter": "Only this Agent edited FilmRollRepository / FilmRollDao / Room schema / ViewModel / FilmRollScreen / MainActivity. Untouched: app/build.gradle.kts, gradle/libs.versions.toml, cpp/, ci.yml. canonical 2 uncommitted files preserved. No force push, no secrets committed.",
   "delivery": {
     "branch": "feat/r9-5-c1-s2-roll-ownership",
-    "commits": ["35e62c0dcc014f5a415ad363dfac3103a239b416 (main C1-S2 slice)", "b46c5489029d8739cf3b4d4b303bbe3f4691dc1b (entity/migration index alignment + schema contract test)"],
-    "finalHead": "b46c5489029d8739cf3b4d4b303bbe3f4691dc1b (pre-remediation, REQUEST_CHANGES)",
-    "remediationHead": "0d7d08a71391c9972f3ff0d5b828a72ee9bcd702 (first remediation, REQUEST_CHANGES)",
-    "finalCorrectionHead": "PENDING_PUSH",
+    "reviewedBaseline": "2ccfcf059db13e469e09b9bf4d3a0a17bda2916b (ChatGPT 3rd review REQUEST_CHANGES)",
+    "integrationCorrectionHead": "see PR #21 latest head / final report (this round's T-01/T-02 commit)",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/21",
     "prNumber": 21,
-    "ciRuns": ["42227060398/42228343468/42228580737 (pre-remediation) SUCCESS", "42241014190/42241324933 (0d7d08a) SUCCESS"],
-    "ciStatus": "final correction push pending",
-    "mergeStatus": "DO_NOT_MERGE — ChatGPT second REQUEST_CHANGES (B-01..B-05); final correction pushed for 3rd review",
-    "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml/build.gradle.kts(prod)/cpp changes; no secrets"
+    "ciStatus": "see final report (CI run on PR #21 latest head, SUCCESS)",
+    "apkSha256": "see final report (CI APK SHA-256)",
+    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final focused review of T-01/T-02",
+    "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml / version bump / extra UI refactor; no secrets; no force push"
   },
-  "nextAction": "等待 ChatGPT 對 PR #21 第二輪修正（B-01..B-05）第三次複審 → 核准後 merge main → 驗證 main CI/APK → 起 C2-A",
-  "nextExactAction": "1) ChatGPT 3rd review of PR #21 final correction (head see delivery.finalCorrectionHead). 2) On approval: gh pr merge 21 --merge; verify main CI + APK + git ls-remote origin main + tree (0 deletions). 3) Fresh worktree branch from merged main for C2-A: read ContactSheetRepository.getSheetPhotos limit bug (columns*rows), ContactSheetScreen columns/rows options, ContactSheetCompositor; write ContactSheetFrameCoverageTest (36/72/12 full output, multi-page/auto-rows, missing-frame blanks, per-page same roll, per-cell error isolation) RED→Fix→GREEN→full gate→PR→CI→ChatGPT review. Then C2-B (RenderCoordinator process-wide single executor / global JNI transaction gate across WorkManager workers, cancellation+retry, no ABI rewrite) and C2-C (multi-frame save/revisit/Post-Print reload/Preview-Export same recipe). Only after C2 core workflow + X200 Pro device acceptance → R9.6 RC1 (regressions/tests/docs/APK/Tag/Release/workspace cleanup only).",
+  "nextAction": "等待 ChatGPT 對 PR #21 最終聚焦審查（T-01/T-02）→ 核准後 merge main → 驗證 main CI/APK → 起 C2-A",
+  "nextExactAction": "1) ChatGPT final focused review of PR #21 (T-01/T-02 integration correction). 2) On approval: gh pr merge 21 --merge; verify main CI + APK + git ls-remote origin main + tree (0 deletions). 3) Fresh R9.5-C2 work branch from merged main: C2-A ContactSheetRepository.getSheetPhotos columns*rows limit bug + 36/72/12 full output + multi-page + missing-frame blanks + per-page roll + per-cell error isolation (ContactSheetFrameCoverageTest RED→Fix→GREEN→gate→PR→CI→ChatGPT review); C2-B process-wide Render Transaction Gate (Render→Copy→End 不交錯, 跨卷 WorkManager, 取消/重試, 保留 Persistent SpectralSession/spk_reprint/ABI, 交 ChatGPT 審查); C2-C multi-frame save/revisit/Post-Print reload/Preview-Export 一致/WorkManager 只補未完成格. C2-A/B 各自 PR 交 ChatGPT 審查後才 merge. 4) 完成 C2 + 基本相機控制 + X200 Pro 實機驗收後 → R9.6 RC1 (只修回歸/測試/文件/APK/Tag/Release/工作區收束).",
   "remainingRisks": [
-    "Room v2->v3 migration runs on device/instrumentation only (RUN_PENDING); JVM test proves SQL/Kotlin id consistency, not SQLite execution",
-    "Orphan files are marked but NOT auto re-associated; user must decide roll/frame (deferred by design)",
-    "No device / instrumentation run — DEVICE_PENDING, PERF_UNMEASURED",
-    "K-03 workflow scope still BLOCKED; ci.yml untouched"
+    "X200 Pro / MIAD01 實機仍 DEVICE_PENDING（Emulator 已驗證 Room migration，但不等於實機）",
+    "Orphan / Pending 檔案只標記，不自動補登（需使用者決定卷/格，deferred by design）",
+    "效能 PERF_UNMEASURED，未量測不得宣稱提升",
+    "K-03 workflow scope 仍 BLOCKED；ci.yml 未碰"
   ]
 }

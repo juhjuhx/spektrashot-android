@@ -495,13 +495,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val photoId = CaptureQueuePolicy.photoId(
             "capture", System.currentTimeMillis(), captureIdSequence.incrementAndGet()
         )
+        // T-01：在 shutter onClick 當下序列化**完整配方**為不可變 JSON 字串。
+        // 之後 UI 改 currentRecipe / 色調參數 / 曲線控制點都不會影響這張曝光。
+        val recipeSnapshotJson = currentRecipe.toJsonString()
         return com.spektrashoot.app.library.CaptureContextPolicy.freeze(
             mode = if (captureMode == CaptureMode.FilmRoll)
                 com.spektrashoot.app.library.CaptureContextPolicy.Mode.FILM_ROLL
             else com.spektrashoot.app.library.CaptureContextPolicy.Mode.SINGLE_SHOT,
             rollId = activeRollId,                 // 快門當下的卷
             photoId = photoId,
-            recipeSignature = currentRecipe.recipeId,  // 快門當下的配方快照簽章
+            recipeSignature = currentRecipe.recipeId,
+            recipeSnapshotJson = recipeSnapshotJson,
             cameraId = cameraManager.activeLens?.cameraId,
             lensId = cameraManager.activeLens?.cameraId,
             capturedAtMs = System.currentTimeMillis()
@@ -534,9 +538,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val photoId = frozen.photoId
         val sourceKey = PhotoResult.sourceKeyFor(photoId, rawFile)
 
+        // T-01：SingleShot 顯影也必須用快門當下凍結的完整配方，
+        // 不讀 live currentRecipe。fromJsonString 由不可變 JSON 還原獨立的 DTO。
         val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
-        val recipe = currentRecipe.copy(engineType = targetEngine)
-        currentRecipe = recipe
+        val recipe = FilmRecipe.fromJsonString(frozen.recipeSnapshotJson)
+            .copy(engineType = targetEngine)
 
         renderCoordinator.renderPreviewFromFile(rawFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
             isProcessing = false
@@ -626,46 +632,23 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         cameraManager: CameraManager,
         captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context
     ) {
-        // B-04：context 由 beginShutterCapture() 在 shutter onClick 當下凍結，
-        // 這裡完全不重讀 activeRollId / captureMode / currentRecipe / cameraId。
-        val recipe = currentRecipe
+        // T-01：配方由快門當下凍結的不可變 JSON 還原，不讀 live currentRecipe。
+        // T-02：持久化與所有拒絕恢復統一交由 FilmRollUseCase（單一入口），
+        // ViewModel 不再自己開第二道會漏掉持久化的閘門。
+        val recipe = FilmRecipe.fromJsonString(captureContext.recipeSnapshotJson)
 
         rollScope.launch {
             val outcome = try {
-                // 提交前重新驗證**凍結的原目標卷**；已滿/不可寫 → 明確拒絕、保留原圖。
-                val rollNow = withContext(Dispatchers.IO) {
-                    val id = captureContext.rollId
-                    if (id == null) null else try { filmRollRepository.getRoll(id) } catch (_: Throwable) { null }
-                }
-                val state = rollNow?.let {
-                    com.spektrashoot.app.library.CaptureContextPolicy.RollState(
-                        it.rollId, it.status, it.remainingCount
-                    )
-                }
-                val decision = com.spektrashoot.app.library.CaptureContextPolicy.commitDecision(
-                    captureContext,
-                    if (state != null) mapOf(state.rollId to state) else emptyMap()
+                filmRollUseCase.captureWithoutDevelopment(
+                    originalFile = rawFile,
+                    recipe = recipe,
+                    cameraId = captureContext.cameraId,
+                    lensId = captureContext.lensId,
+                    rollId = captureContext.rollId,   // 凍結的卷，不是 live activeRollId
+                    photoId = captureContext.photoId,
+                    frozenRecipeJson = captureContext.recipeSnapshotJson, // T-01
+                    captureContext = captureContext                       // T-02
                 )
-                if (!decision.allowed) {
-                    // B-05：原圖先永久保存到 Pending Capture 區，
-                    // 不刪除、不換卷，供孤兒對帳發現與後續認領/匯出。
-                    Log.w("SpektraShotViewModel", "曝光拒絕：${decision.reason}")
-                    filmRollUseCase.persistPendingCapture(
-                        originalFile = rawFile,
-                        captureContext = captureContext,
-                        reason = decision.reason ?: "COMMIT_REJECTED"
-                    )
-                    FilmRollUseCase.CaptureOutcome(null, decision.reason)
-                } else {
-                    filmRollUseCase.captureWithoutDevelopment(
-                        originalFile = rawFile,
-                        recipe = recipe,
-                        cameraId = captureContext.cameraId,
-                        lensId = captureContext.lensId,
-                        rollId = captureContext.rollId,   // 凍結的卷，不是 live activeRollId
-                        photoId = captureContext.photoId
-                    )
-                }
             } catch (e: Throwable) {
                 Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)
                 FilmRollUseCase.CaptureOutcome(null, "FRAME_COMMIT_FAILED: ${e.message}")

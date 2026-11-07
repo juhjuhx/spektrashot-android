@@ -1,19 +1,22 @@
 package com.spektrashoot.app.library
 
 /**
- * B-04 — 不可變 Capture Context（純 Kotlin，可 JVM 測）。
+ * B-04 / T-01 — 不可變 Capture Context（純 Kotlin，可 JVM 測）。
  *
- * 缺陷：快門按下後，CameraX `onSuccess` 才建立 context；`processCapturedFile`
- * 又在 onSuccess 讀取 live `captureMode` / `activeRollId`。若使用者在快門到
- * onSuccess 之間切卷或切 SingleShot，該張曝光會被寫到錯卷 / 錯走流程。
+ * 缺陷（B-04）：快門按下後 CameraX `onSuccess` 才建立 context；
+ * `processCapturedFile` 又在 onSuccess 讀取 live `captureMode` / `activeRollId`。
+ * 缺陷（T-01 / F-21-06）：Context 只有 `recipeSignature`，完整配方仍在
+ * onSuccess 之後由 `val recipe = currentRecipe` 讀取 → 使用者在快門到回呼間
+ * 換配方 / 改色調參數，DB 會寫到新配方。
  *
- * 修復：在 **shutter onClick 當下**（拍照請求發出前）把
- * (captureMode, rollId, photoId, recipeSignature, cameraId, lensId, timestampMs)
- * 全部凍結成不可變 [Context]，並把同一份 context 一路傳進成功回呼與儲存路徑。
- * onSuccess 之後不得再讀 activeRollId / captureMode 決定歸屬。
- *
- * 提交前以 [commitDecision] 只驗證**凍結的原目標卷**：已滿 / 不可寫 / 不存在 →
- * 明確拒絕並保留原圖（見 B-05 Pending Capture），不自動改投其他卷。
+ * 修復：在 **shutter onClick 當下**把
+ * (mode, rollId, photoId, recipeSignature, **recipeSnapshotJson**, cameraId,
+ * lensId, capturedAtMs) 全部凍結成不可變 [Context]。
+ * [recipeSnapshotJson] 是 `FilmRecipe.toJsonString()` 的**不可變 JSON 字串**
+ * （不是淺層 copy()：後續 UI 改 live recipe / 曲線控制點不會改到 String）。
+ * 同一份 context 一路傳進成功回呼、原圖持久化、Frame Commit 與 Recipe
+ * Snapshot 寫入；onSuccess 之後不得再讀 live currentRecipe / captureMode /
+ * activeRollId 決定該次曝光資料。
  */
 object CaptureContextPolicy {
 
@@ -24,11 +27,12 @@ object CaptureContextPolicy {
         val rollId: String?,
         val photoId: String,
         val recipeSignature: String,
+        /** 完整配方的不可變 JSON 快照（FilmRecipe.toJsonString() 於快門當下產生）。 */
+        val recipeSnapshotJson: String,
         val cameraId: String?,
         val lensId: String?,
         val capturedAtMs: Long
     ) {
-        /** 是否屬於底片卷曝光（決定 Frame Commit 與否），凍結後不再改變。 */
         val isFilmRoll: Boolean get() = mode == Mode.FILM_ROLL
     }
 
@@ -49,35 +53,27 @@ object CaptureContextPolicy {
         recipeSignature: String,
         cameraId: String?,
         lensId: String?,
-        capturedAtMs: Long
-    ): Context = Context(mode, rollId, photoId, recipeSignature, cameraId, lensId, capturedAtMs)
+        capturedAtMs: Long,
+        /** 默认值仅供不关心配方内容的旧测试；production 必传完整 JSON。 */
+        recipeSnapshotJson: String = ""
+    ): Context = Context(
+        mode, rollId, photoId, recipeSignature, recipeSnapshotJson,
+        cameraId, lensId, capturedAtMs
+    )
 
     fun targetRoll(context: Context): String? = context.rollId
 
-    /**
-     * Frame Commit 前的閘門：只檢查凍結的原目標卷，完全不參考 live activeRollId。
-     * 非 FilmRoll context 一律拒絕 Frame Commit（不得錯走 SingleShot 流程）。
-     */
+    /** Frame Commit 前的閘門：只檢查凍結的原目標卷，不參考 live activeRollId。 */
     fun commitDecision(context: Context, rolls: Map<String, RollState>): Decision {
         if (!context.isFilmRoll || context.rollId == null) {
-            return Decision(
-                allowed = false, rollId = context.rollId ?: "",
-                reason = "NOT_FILM_ROLL_CONTEXT", preserveOriginal = true
-            )
+            return Decision(false, context.rollId ?: "", "NOT_FILM_ROLL_CONTEXT", true)
         }
         val roll = rolls[context.rollId]
-            ?: return Decision(
-                allowed = false, rollId = context.rollId,
-                reason = "TARGET_ROLL_NOT_FOUND", preserveOriginal = true
-            )
-        val exposable = FilmRollStatus.isActive(roll.status) && roll.remainingCount > 0
-        return if (exposable) {
+            ?: return Decision(false, context.rollId, "TARGET_ROLL_NOT_FOUND", true)
+        return if (FilmRollStatus.isActive(roll.status) && roll.remainingCount > 0) {
             Decision(allowed = true, rollId = context.rollId)
         } else {
-            Decision(
-                allowed = false, rollId = context.rollId,
-                reason = "TARGET_ROLL_FULL_OR_NOT_EXPOSABLE", preserveOriginal = true
-            )
+            Decision(false, context.rollId, "TARGET_ROLL_FULL_OR_NOT_EXPOSABLE", true)
         }
     }
 }

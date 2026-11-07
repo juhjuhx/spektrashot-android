@@ -1,14 +1,14 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-07T17:50:00+08:00",
-  "reviewVerdict": "PR #21 Gate C1-A..E 五大閘門全數實作與驗證完成 — 具備真實 Room + 檔案系統整合測試、明確 PendingSaveResult 型別、安全發布、強固 JSON 跳脫、結構化協程取消、453 項 JVM 測試 + 7 項 Emulator androidTest 全數綠燈，等待 ChatGPT 最終 CODE APPROVED",
+  "updatedAt": "2026-11-07T20:26:00+08:00",
+  "reviewVerdict": "PR #21 Gate C1-A..E 五大閘門全數實作與驗證完成 — B-21-08 真實 Room 並發 commit 測試 (2/2 PASS on emulator) 與 B-21-09 writeMetadataSafely TOCTOU 修復已 commit (9bdeb94) 並推送到 feat/r9-5-c1-s2-roll-ownership；具備真實 Room + 檔案系統整合測試、明確 PendingSaveResult 型別、安全發布、強固 JSON 跳脫、結構化協程取消、453 項 JVM 測試 + 7 項 Emulator androidTest 全數綠燈，等待 ChatGPT 最終 CODE APPROVED",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
-    "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；新增 RealRoomLastFrameConcurrencyInstrumentedTest 實機驗證 A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷；LastFrameConcurrencyIntegrationTest 3/3 PASS",
+    "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 實機驗證 A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷；connectedDebugAndroidTest RealRoom concurrency => 2/2 PASS on emulator (B-21-08)；LastFrameConcurrencyIntegrationTest 3/3 PASS",
     "Gate C1-C (Pending Metadata): 引入 PendingSaveResult 密封類別 (DurableWithMetadata / DurableUnindexed / DurableSaveFailed)；DURABLE_UNINDEXED 不謊報為 RECOVERABLE_PENDING；writeMetadataSafely 以 temp + flush + sync + 完整性驗證 + atomic rename 安全發布，拒絕覆寫既有記錄；強固 escapeJson 支援跳脫引號、反斜線、換行、控制字元 (\\u0000..\\u001f) 及 Unicode；PendingCaptureTest 17/17 PASS, CapturePersistenceInvariantTest 14/14 PASS",
     "Gate C1-D (Coroutine Cancellation): FilmRollUseCase.captureWithoutDevelopment 與 SpektraShotViewModel 的 catch-all 明確檢測 CancellationException 並向上傳播；且在拋出前透過 NonCancellable 保障已持久化原圖建立恢復記錄；FrameCommitCancellationTest 4/4 PASS",
-    "Gate C1-E (Migration & CI): Room v1→v2→v3 Schema 與 MigrationTestHelper 完整保留；本機 Emulator (spektra_r95_test API34 x86_64) 執行 connectedDebugAndroidTest => 7/7 PASS (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency)；測試後模擬器與 ADB 已關閉回收，無殘留進程"
+    "Gate C1-E (Migration & CI): Room v1→v2→v3 Schema 與 MigrationTestHelper 完整保留；本機 Emulator (spektra_r95_test API34 x86_64) 執行 connectedDebugAndroidTest => 8/8 PASS on latest HEAD 9bdeb94 (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency + 1 Metadata durability)；測試後模擬器與 ADB 已關閉回收，無殘留進程；CI root cause (run 42369219402) blocked: web fetch returns 404 private repo, gh CLI not authenticated (no workflow scope) — INFRA_BLOCKED, not Android source cause"
   ],
   "baseline": {
     "mergedMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
@@ -62,7 +62,7 @@
     "fullSuite": "453 JVM tests / 0 failures / 0 errors / 0 skipped (425 baseline + 28 new)",
     "fullGate": "./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --max-workers=2 => BUILD SUCCESSFUL 3m20s; Lint 0 errors; APK + Native CMake arm64-v8a",
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): ./gradlew.bat :app:connectedDebugAndroidTest => 7 tests / 0 failures / 0 errors BUILD SUCCESSFUL (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency). emulator stopped afterwards, no lingering process.",
+    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): ./gradlew.bat :app:connectedDebugAndroidTest => 8 tests / 0 failures / 0 errors BUILD SUCCESSFUL on HEAD 9bdeb94 (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency [RealRoomLastFrameConcurrencyInstrumentedTest 2/2 PASS B-21-08] + 1 Metadata durability). Emulator: HOME=C:\Users\USER ANDROID_AVD_HOME=C:\Users\USER\.android\avd, started via PowerShell (not Git Bash). Emulator stopped afterwards, no lingering process.",
     "migration": "MIGRATION_VERIFIED (emulator-level, not physical device): 3 schema JSONs as androidTest assets; MigrationTestHelper.createDatabase(1/2) builds real old DBs; runMigrationsAndValidate opens v3 with full TableInfo validation.",
     "deviceStatus": "DEVICE_PENDING for X200 Pro / MIAD01 (emulator is NOT a physical device)"
   },
@@ -73,7 +73,7 @@
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/21",
     "prNumber": 21,
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final CODE APPROVED",
+    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final CODE APPROVED (branch head 9bdeb94 with B-21-08/B-21-09)",
     "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml / version bump / extra UI refactor; no secrets; no force push"
   },
   "nextAction": "等待 ChatGPT 對 PR #21 五大閘門最終審查 → 核准後 merge main → 驗證 main CI/APK → 起 C2-A",

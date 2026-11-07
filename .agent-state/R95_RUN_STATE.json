@@ -1,7 +1,7 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_R9_5_C2_CONTACT_SHEET_BATCH",
-  "updatedAt": "2026-11-07T22:52:00+08:00",
+  "updatedAt": "2026-11-07T23:22:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "baselineCiRun": "42063103927",
@@ -19,7 +19,7 @@
     "androidInstrumentation": "RUN_PENDING (C2-A: 2/2 FilmRollJourneyInstrumentedTest on emulator spektra_r95_test)",
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; token lacks workflow scope)",
-    "emulator": "spektra_r95_test (API34 x86_64) — C1: 8/8 PASS on HEAD 9bdeb94; C2-A: 2/2 PASS on HEAD 0a543eb",
+    "emulator": "spektra_r95_test (API34 x86_64) — C1: 8/8 PASS on HEAD 9bdeb94; C2-A: 2/2 PASS on HEAD 446590d",
     "javaHome": "C:/Program Files/Java/jdk-17.0.2",
     "androidHome": "C:/Users/USER/AppData/Local/Android/Sdk"
   },
@@ -36,51 +36,52 @@
     "c1Emerged": "FrameCommitCancellationTest + RealRoomLastFrameConcurrencyInstrumentedTest both PASS",
     "remainingC1Risks": ["ChatGPT CODE APPROVED pending → merge → main CI verify", "Orphan reconciliation not yet implemented"]
   },
-  "currentSlice": "R9.5-C2-A / F-03 — Contact Sheet 截斷 + 多頁輸出 (REMEDIATED)",
+  "currentSlice": "R9.5-C2-A / F-03 — Contact Sheet 截斷 + 多頁輸出 (REMEDIATED + P1 FIXES APPLIED)",
   "scope": [
     "F-03 FIXED: ContactSheetRepository.getSheetPhotos() no longer .take(limit) truncation — returns all photos",
     "F-03 FIXED: ContactSheetSourcePolicy planPages() multi-page when photos > layout slots",
     "F-03 FIXED: exportContactSheet() emits one file per page (sheet_...p1.jpg, p2.jpg, ...)",
     "F-03 FIXED: Frame numbers preserved including gaps/slots; empty slots = blank frames",
-    "FIX A: planPages expectedFrameNumber = globalSlot+1 (sequential 1-based, always non-null); photo?.frameNumber = actual photo or null",
-    "FIX B: exportContactSheet persists all page URIs to ContactSheetEntity.pageUris (v2→v3 migration)",
+    "FIX A: planPages expectedFrameNumber = globalSlot+1 (sequential 1-based, always non-null Int); photo?.frameNumber = actual photo or null — removed ?: idx+1 fallback",
+    "FIX B: exportContactSheet return type File? → ContactSheetExportResult (success, pageUris List<String>, pageStatuses List<String>, overallStatus String, reason String?). Only marks exported when allSuccess && pages not empty; partial if anySuccess; failed otherwise. DB stores pageUris + pageStatuses per page.",
     "FIX C: ContactSheetSourcePolicy.resolve() enforces same-roll protection via explicit rollId (PR #21 protection preserved)"
   ],
   "changedFiles": [
-    "app/src/main/java/com/spektrashoot/app/library/ContactSheetEntity.kt (+pageUris column, v2→v3 migration)",
-    "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt (getSheetPhotos no limit; exportContactSheet multi-page + pageUris persist)",
-    "app/src/main/java/com/spektrashoot/app/library/ContactSheetSourcePolicy.kt (Slot/planPages/resolve/metadata/selectPhotos)",
+    "app/src/main/java/com/spektrashoot/app/library/ContactSheetEntity.kt (+pageUris column, +pageStatuses column, v2→v3 migration)",
+    "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt (getSheetPhotos no limit; exportContactSheet multi-page + per-page URIs + statuses)",
+    "app/src/main/java/com/spektrashoot/app/library/ContactSheetSourcePolicy.kt (Slot/planPages/resolve/metadata/selectPages; expectedFrameNumber Int non-null)",
     "app/src/main/java/com/spektrashoot/app/library/FilmRollDatabase.kt (version 2→3, MIGRATION_2_3 ALTER TABLE contact_sheets ADD COLUMN pageUris TEXT)",
     "app/src/main/java/com/spektrashoot/app/ui/ContactSheetScreen.kt (multi-page export result display, pageUris list with per-file ✓/✗)",
-    "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt (exportContactSheet signature → ContactSheetExportResult; pageUris read from DB)",
-    "app/src/test/java/com/spektrashoot/app/ContactSheetSourcePolicyTest.kt (15 tests: single/multi-page, empty-slot, capacity, coverage, gaps, empty-roll, sequential semantic)"
+    "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt (exportContactSheet signature → ContactSheetExportResult; pageUris/pageStatuses from DB; totalFilled/totalMissing from statuses)",
+    "app/src/test/java/com/spektrashoot/app/ContactSheetSourcePolicyTest.kt (15 tests: single/multi-page, empty-slot padding, capacity filtering, coverage, gaps, empty-roll, sequential expectedFrameNumber)"
   ],
   "testEvidence": {
-    "red": "ContactSheetSourcePolicyTest: 4 failures on expectedFrameNumber semantic (sequential vs photo-frame mismatch)",
-    "green": "ContactSheetSourcePolicyTest 15/15 PASS (single page, multi-page, empty-slot padding, capacity filtering, coverage, gaps, empty-roll, sequential expectedFrameNumber)",
-    "fullGate": "JVM: 353 tests / 0 failures / 0 errors; Lint: BUILD SUCCESSFUL (1m28s)",
-    "compilation": ":app:compileDebugKotlin + :app:compileDebugUnitTestKotlin BUILD SUCCESSFUL",
+    "red": "ContactSheetSourcePolicyTest: initial failures on expectedFrameNumber sequential semantic fixed via P1-01",
+    "green": "ContactSheetSourcePolicyTest 15/15 PASS; JVM full suite 353 tests / 0 failures / 0 errors",
+    "fullGate": "JVM: 353 tests / 0 failures / 0 errors; Lint: BUILD SUCCESSFUL (1m28s); androidTest: 2/2 PASS on emulator spektra_r95_test",
+    "compilation": ":app:compileDebugKotlin + :app:compileDebugUnitTestKotlin + :app:compileDebugAndroidTestKotlin BUILD SUCCESSFUL",
     "androidInstrumentation": "2/2 PASS (FilmRollJourneyInstrumentedTest: fullJourney + capture_targetsTheSelectedRoll) on emulator spektra_r95_test",
     "apkBuild": "BUILD SUCCESSFUL (from C1 full gate, still valid — C2-A changes are pure Kotlin + Room migration)"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository / ContactSheetSourcePolicy / ContactSheetSourcePolicyTest / ContactSheetEntity / FilmRollDatabase / ContactSheetScreen / SpektraShotViewModel. Shared files untouched: app/build.gradle.kts, MainActivity.kt, cpp/, ci.yml, gradle/libs.versions.toml",
   "nextAction": "Open PR #22 (feat/r9-5-c2-a-contact-sheet) → await ChatGPT CODE APPROVED → merge → C2-B/C (batch development + JNI serialization)",
-  "nextExactAction": "gh pr create via GitHub web UI (gh CLI not authenticated, K-03 BLOCKED) → PR #22 URL → ChatGPT CODE APPROVED → merge to main → main CI/APK verify → C2-B (JNI global result slot serialization + WorkManager batch scheduling) / C2-C (X200 Pro device acceptance)",
+  "nextExactAction": "Create PR #22 via GitHub web UI (gh CLI not authenticated, K-03 BLOCKED) → PR #22 URL → ChatGPT CODE APPROVED → merge to main → main CI/APK verify → C2-B (JNI global result slot serialization + WorkManager batch scheduling) / C2-C (X200 Pro device acceptance)",
   "delivery": {
-    "commitSha": "0a543eb",
+    "commitSha": "446590d",
     "branch": "feat/r9-5-c2-a-contact-sheet",
     "prNumber": null,
     "prUrl": null,
     "ciRunId": null,
     "ciUrl": null,
     "ciStatus": "NOT_SUBMITTED — CI blocked (no gh workflow scope, ci.yml cannot be edited)",
-    "treeCheck": "origin/main..HEAD: 7 files, 0 deletions (A/M only); no unintended removals"
+    "treeCheck": "origin/main..HEAD: 8 files, P1-01/P1-02 fixes applied; no unintended removals"
   },
   "remainingRisks": [
     "CI INFRA_BLOCKED — cannot verify PR CI without GitHub auth",
     "ContactSheetScreen exportContactSheet columns/rows defaults (4×6=24) — 36/72/12 rolls need larger layouts or explicit columns/rows selection",
     "F-05 cross-roll JNI global result slot serialization — C2-B/C, not yet addressed",
     "No X200 Pro device acceptance for C2-A — DEVICE_PENDING",
-    "Room v2→v3 migration (pageUris column) — not yet tested on device beyond emulator"
+    "Room v2→v3 migration (pageUris + pageStatuses columns) — not yet tested on device beyond emulator",
+    "PR #22 must not merge before PR #21 (same ContactSheetSourcePolicy path, P1-03 conflict)"
   ]
 }

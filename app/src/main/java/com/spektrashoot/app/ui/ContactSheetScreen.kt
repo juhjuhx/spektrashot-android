@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.spektrashoot.app.library.PhotoEntity
+import com.spektrashoot.app.ui.SpektraShotViewModel.ContactSheetExportResult
 import java.io.File
 import java.util.Locale
 
@@ -72,7 +73,7 @@ fun ContactSheetScreen(
     var columns by remember { mutableIntStateOf(4) }
     var rows by remember { mutableIntStateOf(6) }
     var isExporting by remember { mutableStateOf(false) }
-    var exportedFile by remember { mutableStateOf<File?>(null) }
+    var exportedResult by remember { mutableStateOf<ContactSheetExportResult?>(null) }
     val photos: List<PhotoEntity> = viewModel.currentRollPhotos
     val roll = viewModel.currentRoll
 
@@ -257,11 +258,11 @@ fun ContactSheetScreen(
             Button(
                 onClick = {
                     isExporting = true
-                    viewModel.exportContactSheet(columns = columns, rows = rows) { file ->
+                    viewModel.exportContactSheet(columns = columns, rows = rows) { result ->
                         isExporting = false
-                        exportedFile = file
-                        if (file != null) {
-                            Toast.makeText(context, "已存到 ${file.absolutePath}", Toast.LENGTH_LONG).show()
+                        exportedResult = result
+                        if (result != null && result.success) {
+                            Toast.makeText(context, "已存到 ${result.pageUris.size} 頁（主檔：${result.primaryFile?.name ?: ""}）", Toast.LENGTH_LONG).show()
                         } else {
                             Toast.makeText(context, viewModel.contactSheetMessage ?: "合成失敗", Toast.LENGTH_LONG).show()
                         }
@@ -301,14 +302,48 @@ fun ContactSheetScreen(
                 )
             }
 
-            exportedFile?.let { f ->
+            exportedResult?.let { result ->
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "上次輸出：${f.name}",
+                    text = "匯出結果：${result.pageUris.size} 頁，${result.totalFilled} 格已填 / ${result.totalMissing} 格空白",
                     color = Color(0xFF6E6E6E),
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace
                 )
+                result.pageUris.forEachIndexed { idx, uri ->
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "頁 ${idx + 1}",
+                            color = Color(0xFF8A8A8A),
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.width(30.dp)
+                        )
+                        Text(
+                            text = File(uri).name,
+                            color = Color(0xFF6E6E6E),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (File(uri).exists()) {
+                            Text(
+                                text = "✓",
+                                color = Color(0xFF00AA00),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        } else {
+                            Text(
+                                text = "✗",
+                                color = Color(0xFFCC0000),
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(24.dp))

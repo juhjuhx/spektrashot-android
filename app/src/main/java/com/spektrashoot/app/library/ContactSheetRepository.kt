@@ -37,6 +37,10 @@ class ContactSheetRepository(
     private val compositor = ContactSheetCompositor(context)
     private val policy = ContactSheetSourcePolicy
 
+    /** 取得單張 Contact Sheet 紀錄（Fix B：多頁頁面 URI 回復用）。 */
+    suspend fun getContactSheet(sheetId: String): ContactSheetEntity? =
+        dao.getContactSheet(sheetId)
+
     /** 建立一筆 Contact Sheet 紀錄（尚未輸出）。 */
     suspend fun createSheet(config: ContactSheetConfig): String {
         dao.insertContactSheet(
@@ -97,18 +101,19 @@ class ContactSheetRepository(
             .apply { mkdirs() }
 
         var lastOutputFile: File? = null
+        val allOutputUris = mutableListOf<String>()
         var totalFilled = 0
         var pageIndex = 0
+        var anySuccess = false
 
         for (page in pages) {
             pageIndex++
-            val frames = page.frameNumbers.mapIndexed { idx, frameNo ->
-                val photo = allPhotos.find { it.frameNumber == frameNo }
-                val sourcePath = resolveLocalPath(photo?.processedAssetUri) ?: resolveLocalPath(photo?.originalAssetUri)
+            val frames = page.slots.mapIndexed { idx, slot ->
+                val sourcePath = resolveLocalPath(slot.photo?.processedAssetUri) ?: resolveLocalPath(slot.photo?.originalAssetUri)
                 ContactSheetFrame(
-                    frameNumber = frameNo ?: idx + 1,
+                    frameNumber = slot.expectedFrameNumber ?: idx + 1,
                     sourcePath = sourcePath,
-                    capturedAt = photo?.captureTimestamp ?: 0L
+                    capturedAt = slot.photo?.captureTimestamp ?: 0L
                 )
             }
 
@@ -122,7 +127,11 @@ class ContactSheetRepository(
                 outputFile = outFile
             )
             totalFilled += result.filledCount
-            if (result.success) lastOutputFile = outFile
+            if (result.success) {
+                lastOutputFile = outFile
+                allOutputUris.add(outFile.absolutePath)
+                anySuccess = true
+            }
         }
 
         val existing = dao.getContactSheet(sheetId)
@@ -130,12 +139,13 @@ class ContactSheetRepository(
             dao.updateContactSheet(
                 existing.copy(
                     outputUri = lastOutputFile?.absolutePath,
-                    status = if (lastOutputFile != null) "exported" else "failed"
+                    pageUris = if (allOutputUris.isEmpty()) null else allOutputUris.joinToString(","),
+                    status = if (anySuccess) "exported" else "failed"
                 )
             )
         }
         onProgress(100)
-        lastOutputFile
+        if (anySuccess) lastOutputFile else null
     }
 
     private fun resolveLocalPath(uriString: String?): String? {

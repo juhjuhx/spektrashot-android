@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecipeSnapshotEntity::class,
         ContactSheetEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class FilmRollDatabase : RoomDatabase() {
@@ -47,7 +47,7 @@ abstract class FilmRollDatabase : RoomDatabase() {
                     FilmRollDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -96,6 +96,15 @@ abstract class FilmRollDatabase : RoomDatabase() {
                 database.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_roll_frames_photoId " +
                         "ON roll_frames(photoId)"
+                )
+            }
+        }
+
+        // v2 → v3：加入 contact_sheets.pageUris，保留多頁輸出的全部頁面 URI。
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE contact_sheets ADD COLUMN pageUris TEXT"
                 )
             }
         }

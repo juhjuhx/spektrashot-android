@@ -1183,7 +1183,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /** 產生目前卷的 Contact Sheet。 */
-    fun exportContactSheet(columns: Int = 4, rows: Int = 6, onDone: (File?) -> Unit) {
+    /** 所有頁面輸出結果（Fix B：多頁 URI 持久化）。 */
+    data class ContactSheetExportResult(
+        val sheetId: String,
+        val rollId: String,
+        val primaryFile: File?,           // 合併後的首頁/主輸出（舊版相容）
+        val pageUris: List<String>,       // 所有頁面檔案 URI（Fix B）
+        val totalFilled: Int,
+        val totalMissing: Int,
+        val success: Boolean
+    )
+
+    fun exportContactSheet(columns: Int = 4, rows: Int = 6, onDone: (ContactSheetExportResult?) -> Unit) {
         val rollId = activeRollId
         val roll = currentRoll
         if (rollId == null || roll == null) {
@@ -1221,12 +1232,23 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 onDone(null)
                 return@launch
             }
+            // 從 DB 讀取持久化的 pageUris（Fix B：支援多頁回復）
+            val persisted = contactSheetRepository.getContactSheet(sheetId)
+            val pageUris = persisted?.pageUris?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
             contactSheetMessage = if (file != null) {
-                "接觸印相已存到 ${file.absolutePath}"
+                "接觸印相已存到 ${pageUris.size} 頁（主檔：${file.name}）"
             } else {
                 "合成結束但沒有產出檔案（這一卷可能還沒有照片）"
             }
-            onDone(file)
+            onDone(ContactSheetExportResult(
+                sheetId = sheetId,
+                rollId = rollId,
+                primaryFile = file,
+                pageUris = pageUris,
+                totalFilled = pageUris.size,
+                totalMissing = 0,
+                success = file != null
+            ))
         }
     }
 

@@ -8,11 +8,23 @@ package com.spektrashoot.app.library
  * 讓 135 36 格 / 半格 72 格 / 120 12 格的底片卷只能輸出部分照片，
  * 且使用者在 UI 上看到的是「後半卷沒拍」而不是「被截斷」。
  *
+ * P1 Fix A（2026-11-07）：`planPages()` 原先以 `List<Int?>` 表示格號，
+ * null 會導致真實格號資訊消失。例如照片格號 [1,3,5] 在 2×2 版面上：
+ *   Page 1：frame 1, empty(2), frame 3, empty(4)
+ *   Page 2：frame 5, empty(6), empty(7), empty(8)
+ * 新版 `Page.slots` 為 `List<Slot>`，每個 Slot 保留 `expectedFrameNumber`
+ * 與 `photo` 身份，null 僅表示「該格無照片」，格號本身不消失。
+ *
+ * P1 Fix C（2026-11-07）：合併 PR #21 的同卷保護 `resolve(explicitRollId, …)`，
+ * 確保輸出內容全部來自同一個指定 rollId，不受 activeRollId / browsingRollId
+ * 等可變 UI 狀態影響。
+ *
  * 本政策把兩個決策從 Android 層抽離出來：
  *  1. [selectPhotos]：要印到接觸印相上的照片（依 frameNumber 排序、保留缺格編號）；
- *  2. [planPages]：照片數超過版面格數時的**多頁**版面切分。
+ *  2. [planPages]：照片數超過版面格數時的多頁版面切分，每格保留真實格號；
+ *  3. [resolve]：同卷來源保護（PR #21 合併）。
  *
- * 版面只負責「排版」，資料量由**實際照片**決定 —— 這是 F-03 的核心修正。
+ * 版面只負責「排版」，資料量由實際照片決定 —— 這是 F-03 的核心修正。
  */
 object ContactSheetSourcePolicy {
 
@@ -21,20 +33,90 @@ object ContactSheetSourcePolicy {
         val slots: Int get() = columns * rows
     }
 
-    /** 一頁的內容：每格對應的 frameNumber（null = 缺片空格）。 */
+    /** 一格：保留真實期望格號與對應的 Photo 身份。 */
+    data class Slot(
+        val expectedFrameNumber: Int?, // 該格在版面上的期望編號（1-based）；null 表示該頁尾端無定義格號
+        val photo: PhotoEntity?        // 該格的照片；null 表示缺片空格
+    )
+
+    /** 一頁的內容：每格一個 Slot，格號不丟失。 */
     data class Page(
         val pageIndex: Int,      // 0-based
         val pageCount: Int,
-        val frameNumbers: List<Int?> // 長度 = slots；null 代表該格缺片
+        val slots: List<Slot>    // 長度 = layout.slots
     ) {
-        val filledCount: Int get() = frameNumbers.count { it != null }
-        val missingCount: Int get() = frameNumbers.count { it == null }
+        val filledCount: Int get() = slots.count { it.photo != null }
+        val missingCount: Int get() = slots.count { it.photo == null }
     }
+
+    /**
+     * 同卷來源保護（PR #21 合併，Fix C）。
+     *
+     * 必須接收明確 explicitRollId；卷名、照片、Frame、輸出 Metadata
+     * 全部由同一 rollId 從 Repository 讀取，不依賴 activeRollId /
+     * browsingRollId / currentRoll 等可變 UI 狀態。缺明確 rollId 或卷不存在
+     * 一律拒絕，不靜默退回其他卷。
+     *
+     * @param explicitRollId 呼叫方明確指定的卷 ID（不可為 null）
+     * @param activeRollId  目前拍攝卷（可變 UI 狀態，刻意不使用）
+     * @param browsingRollId 瀏覽中的卷（可變 UI 狀態，刻意不使用）
+     * @param facts 各卷資訊（rollId → RollFacts）
+     * @param photosByRoll 各卷照片（rollId → List<PhotoEntity>）
+     */
+    data class RollFacts(
+        val rollId: String,
+        val rollName: String,
+        val filmStock: String,
+        val capacity: Int
+    )
+
+    data class Source(
+        val valid: Boolean,
+        val rollId: String?,
+        val sheetName: String?,
+        val filmLabel: String?,
+        val photos: List<PhotoEntity> = emptyList(),
+        val reason: String? = null
+    )
+
+    fun resolve(
+        explicitRollId: String?,
+        activeRollId: String?,
+        browsingRollId: String?,
+        facts: Map<String, RollFacts>,
+        photosByRoll: Map<String, List<PhotoEntity>>
+    ): Source {
+        val id = explicitRollId
+            ?: return Source(false, null, null, null, reason = "EXPLICIT_ROLL_ID_REQUIRED")
+        val roll = facts[id]
+            ?: return Source(false, id, null, null, reason = "ROLL_NOT_FOUND")
+        // activeRollId / browsingRollId 刻意完全不用：它們是可變 UI 狀態，
+        // 不得影響輸出內容（Fix C 核心）。
+        val photos = (photosByRoll[id] ?: emptyList())
+            .filter { it.rollId == id }              // 同卷保證
+            .filter { it.frameNumber in 1..roll.capacity }
+            .sortedBy { it.frameNumber }
+        return Source(
+            valid = true,
+            rollId = id,
+            sheetName = roll.rollName,
+            filmLabel = roll.filmStock,
+            photos = photos
+        )
+    }
+
+    /** 輸出 Metadata 與 config 必須使用同一個 resolved roll。 */
+    fun metadata(source: Source): Map<String, Any?> = mapOf(
+        "rollId" to source.rollId,
+        "sheetName" to source.sheetName,
+        "filmLabel" to source.filmLabel,
+        "photoCount" to source.photos.size
+    )
 
     /**
      * 選取要輸出到接觸印相上的照片。
      *
-     * 修正 F-03：舊版在這裡 `.take(limit)` 截斷；現在**回傳全部照片**，
+     * 修正 F-03：舊版在這裡 `.take(limit)` 截斷；現在回傳全部照片，
      * 由 [planPages] 決定分頁，不丟任何一張。
      *
      * @param photos 該卷的全部照片（Room 已依 frameNumber ASC 排序；此處再排序一次保險）
@@ -48,35 +130,39 @@ object ContactSheetSourcePolicy {
         .sortedBy { it.frameNumber }
 
     /**
-     * 依實際照片數與版面切出多頁。
+     * 依實際照片數與版面切出多頁，每格保留真實格號（Fix A）。
      *
      * 規則：
      *  - 照片數 ≤ 格數 → 單頁，格數 = layout.slots（多餘格子為缺片空格）；
      *  - 照片數 > 格數 → 每頁最多 layout.slots 格，依 frameNumber 由小到大填入，
-     *    頁數 = ceil(照片數 / 格數)。**每頁都保留正確的 frameNumber**，
-     *    缺片格以 null 表示（該格編號不存在，例如跳號或該頁尾端）。
+     *    頁數 = ceil(照片數 / 格數)。
+     *  - 每個 Slot 的 expectedFrameNumber 是該格在版面上的真實編號（1-based，
+     *    從第 1 格連續編號到最後一頁最後一格），即使照片跳號也保留；
+     *  - 缺片格以 photo = null 表示，expectedFrameNumber 仍保留真實編號。
+     *
+     * 範例：照片 [1,3,5]，2×2（每頁 4 格）
+     *   Page 1: slots = [f=1 photo(1), f=2 null, f=3 photo(3), f=4 null]
+     *   Page 2: slots = [f=5 photo(5), f=6 null, f=7 null, f=8 null]
      *
      * @param photos 已排序的照片（[selectPhotos] 的輸出）
      */
     fun planPages(photos: List<PhotoEntity>, layout: Layout): List<Page> {
         val slots = layout.slots.coerceAtLeast(1)
-        val frameNumbers = photos.map { it.frameNumber }
-        val pageCount = if (frameNumbers.isEmpty()) 1
-        else ((frameNumbers.size + slots - 1) / slots).coerceAtLeast(1)
+        val photoByFrame = photos.associateBy { it.frameNumber }
+        val totalPhotos = photos.size
+        val pageCount = if (totalPhotos == 0) 1 else ((totalPhotos + slots - 1) / slots).coerceAtLeast(1)
 
         return (0 until pageCount).map { pageIndex ->
-            val from = pageIndex * slots
-            val chunk = if (from < frameNumbers.size) {
-                frameNumbers.subList(from, minOf(from + slots, frameNumbers.size))
-            } else {
-                emptyList()
+            val pageSlots = (0 until slots).map { slotIndex ->
+                val globalSlot = pageIndex * slots + slotIndex          // 0-based 全域格位置
+                val expectedFrameNumber = globalSlot + 1               // 1-based 期望格號
+                val photo = photoByFrame[expectedFrameNumber]
+                Slot(expectedFrameNumber = expectedFrameNumber, photo = photo)
             }
-            // 補滿空格：尾端不足一頁的部分是缺片格（null）。
-            val padded = chunk + List(slots - chunk.size) { null }
             Page(
                 pageIndex = pageIndex,
                 pageCount = pageCount,
-                frameNumbers = padded
+                slots = pageSlots
             )
         }
     }
@@ -100,10 +186,8 @@ object ContactSheetSourcePolicy {
         return Coverage(
             photoCount = photos.size,
             pageCount = pages.size,
-            totalSlots = pages.sumOf { it.slotsCount() },
+            totalSlots = pages.sumOf { it.slots.size },
             printedCount = pages.sumOf { it.filledCount }
         )
     }
-
-    private fun Page.slotsCount(): Int = frameNumbers.size
 }

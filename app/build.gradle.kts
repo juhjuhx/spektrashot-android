@@ -28,8 +28,8 @@ android {
         applicationId = "com.spektrashoot.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 14
-        versionName = "R9.4.0-alpha"
+        versionCode = 15
+        versionName = "R9.6 RC1"
         // R9.4-A1: real Git HEAD at configure time; empty -> "UNKNOWN" (never fabricated).
         buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
 

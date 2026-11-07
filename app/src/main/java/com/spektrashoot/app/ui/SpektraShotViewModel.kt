@@ -650,6 +650,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     captureContext = captureContext                       // T-02
                 )
             } catch (e: Throwable) {
+                // C1-D：結構化並發 — CancellationException 不得被當作普通失敗吞沒
+                if (e is kotlinx.coroutines.CancellationException) {
+                    throw e
+                }
                 Log.e("SpektraShotViewModel", "Film Roll Capture 失敗: ${e.message}", e)
                 FilmRollUseCase.CaptureOutcome(null, "FRAME_COMMIT_FAILED: ${e.message}")
             }

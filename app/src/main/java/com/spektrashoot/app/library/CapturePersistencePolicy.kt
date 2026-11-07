@@ -143,6 +143,34 @@ object CapturePersistencePolicy {
     }
 
     /**
+     * C1-C：可靠的 JSON 字串編碼，支援跳脫反斜線、引號、換行、控制字元、Unicode 及異常檔名。
+     */
+    fun escapeJson(s: String?): String {
+        if (s == null) return "null"
+        val sb = StringBuilder("\"")
+        for (c in s) {
+            when (c) {
+                '\\' -> sb.append("\\\\")
+                '"' -> sb.append("\\\"")
+                '\b' -> sb.append("\\b")
+                '\u000c' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> {
+                    if (c.code in 0x00..0x1F) {
+                        sb.append(String.format(java.util.Locale.US, "\\u%04x", c.code))
+                    } else {
+                        sb.append(c)
+                    }
+                }
+            }
+        }
+        sb.append("\"")
+        return sb.toString()
+    }
+
+    /**
      * Pending Metadata：至少含 Photo ID、原目標卷、配方快照識別、原圖路徑、
      * 檔案長度、失敗原因與恢復狀態；明確標記不得刪除。
      */
@@ -153,8 +181,7 @@ object CapturePersistencePolicy {
         reason: String,
         recoveryStatus: String
     ): String {
-        fun js(s: String?) = if (s == null) "null" else
-            "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        fun js(s: String?) = escapeJson(s)
         return "{" +
             "\"kind\":\"RECOVERABLE_PENDING\"," +
             "\"photoId\":${js(context.photoId)}," +

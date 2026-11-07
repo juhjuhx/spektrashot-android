@@ -25,11 +25,122 @@ object PendingCapturePolicy {
     const val PENDING_SUBDIR = "SpektraShot/pending_captures"
     const val METADATA_EXT = ".pending.json"
 
+    /**
+     * C1-C：Pending Capture 持久化與中繼資料寫入的明確結果型別。
+     *
+     * 至少區分：
+     *  - [DurableWithMetadata]：原圖已持久化且成功寫入 metadata（完整的 RECOVERABLE_PENDING）。
+     *  - [DurableUnindexed]：原圖已持久化但 metadata 寫入失敗（DURABLE_UNINDEXED，
+     *    不得回報為完整的 RECOVERABLE_PENDING，靠後續 Orphan Reconciler 重新發現）。
+     *  - [DurableSaveFailed]：原圖持久化本身失敗（絕不得謊報已安全保存）。
+     */
+    sealed class PendingSaveResult {
+        abstract val isSuccess: Boolean
+        abstract val status: String
+
+        data class DurableWithMetadata(
+            val originalFile: File,
+            val metadataFile: File,
+            override val status: String = "RECOVERABLE_PENDING"
+        ) : PendingSaveResult() {
+            override val isSuccess: Boolean = true
+        }
+
+        data class DurableUnindexed(
+            val originalFile: File,
+            val failureReason: String,
+            override val status: String = "DURABLE_UNINDEXED"
+        ) : PendingSaveResult() {
+            override val isSuccess: Boolean = false
+        }
+
+        data class DurableSaveFailed(
+            val failureReason: String,
+            override val status: String = "DURABLE_SAVE_FAILED"
+        ) : PendingSaveResult() {
+            override val isSuccess: Boolean = false
+        }
+    }
+
     fun metadataName(original: File): String = original.name + METADATA_EXT
 
     /**
+     * C1-C：以 temp + flush + 驗證 + 安全發布（atomic rename）寫入 metadata。
+     * 若目標檔案已存在，絕不直接覆寫既有恢復記錄。
+     *
+     * @return 寫入並驗證發布成功時回傳 File；若寫入或發布失敗回傳 null。
+     */
+    fun writeMetadataSafely(
+        metadataFile: File,
+        content: String
+    ): File? {
+        if (metadataFile.exists()) {
+            // 不得直接覆寫既有恢復記錄
+            return null
+        }
+        val parent = metadataFile.parentFile ?: return null
+        if (!parent.exists()) parent.mkdirs()
+
+        val tempFile = File(parent, "${metadataFile.name}.tmp_${System.nanoTime()}")
+        return try {
+            java.io.FileOutputStream(tempFile).use { fos ->
+                fos.write(content.toByteArray(Charsets.UTF_8))
+                fos.flush()
+                try {
+                    fos.fd.sync()
+                } catch (_: Throwable) {
+                    // 部分虛擬檔案系統或平台可能不支援 sync，flush 已確保緩衝區寫出
+                }
+            }
+            // 驗證寫入完整性
+            if (!tempFile.exists() || tempFile.length() <= 0L) {
+                tempFile.delete()
+                return null
+            }
+            // 安全發布（renameTo）
+            if (tempFile.renameTo(metadataFile)) {
+                metadataFile
+            } else {
+                tempFile.delete()
+                null
+            }
+        } catch (_: Throwable) {
+            if (tempFile.exists()) tempFile.delete()
+            null
+        }
+    }
+
+    /**
+     * C1-C：可靠的 JSON 字串編碼，支援跳脫反斜線、引號、換行、控制字元、Unicode 及異常檔名。
+     */
+    fun escapeJson(s: String?): String {
+        if (s == null) return "null"
+        val sb = StringBuilder("\"")
+        for (c in s) {
+            when (c) {
+                '\\' -> sb.append("\\\\")
+                '"' -> sb.append("\\\"")
+                '\b' -> sb.append("\\b")
+                '\u000c' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> {
+                    if (c.code in 0x00..0x1F) {
+                        sb.append(String.format(java.util.Locale.US, "\\u%04x", c.code))
+                    } else {
+                        sb.append(c)
+                    }
+                }
+            }
+        }
+        sb.append("\"")
+        return sb.toString()
+    }
+
+    /**
      * Metadata 內容：足夠讓使用者後續認領（re-associate）或匯出，
-     * 且明確標記「不得刪除」。所有字串都做 JSON escaping。
+     * 且明確標記「不得刪除」。所有字串都做可靠的 JSON escaping。
      */
     fun metadata(
         originalPath: String,
@@ -45,17 +156,17 @@ object PendingCapturePolicy {
     ): String {
         val sb = StringBuilder("{")
         sb.append("\"kind\":\"PENDING_CAPTURE\",")
-        sb.append("\"originalPath\":").append(js(originalPath)).append(',')
-        sb.append("\"fileName\":").append(js(File(originalPath).name)).append(',')
+        sb.append("\"originalPath\":").append(escapeJson(originalPath)).append(',')
+        sb.append("\"fileName\":").append(escapeJson(File(originalPath).name)).append(',')
         sb.append("\"sizeBytes\":").append(sizeBytes).append(',')
-        sb.append("\"photoId\":").append(js(photoId)).append(',')
-        sb.append("\"mode\":").append(js(mode)).append(',')
-        sb.append("\"rollId\":").append(if (rollId == null) "null" else js(rollId)).append(',')
-        sb.append("\"recipeSignature\":").append(js(recipeSignature)).append(',')
-        sb.append("\"cameraId\":").append(if (cameraId == null) "null" else js(cameraId)).append(',')
-        sb.append("\"lensId\":").append(if (lensId == null) "null" else js(lensId)).append(',')
+        sb.append("\"photoId\":").append(escapeJson(photoId)).append(',')
+        sb.append("\"mode\":").append(escapeJson(mode)).append(',')
+        sb.append("\"rollId\":").append(escapeJson(rollId)).append(',')
+        sb.append("\"recipeSignature\":").append(escapeJson(recipeSignature)).append(',')
+        sb.append("\"cameraId\":").append(escapeJson(cameraId)).append(',')
+        sb.append("\"lensId\":").append(escapeJson(lensId)).append(',')
         sb.append("\"capturedAtMs\":").append(capturedAtMs).append(',')
-        sb.append("\"reason\":").append(js(reason)).append(',')
+        sb.append("\"reason\":").append(escapeJson(reason)).append(',')
         sb.append("\"action\":\"MARK_ONLY_NO_DELETE\",")
         sb.append("\"claimable\":true,")
         sb.append("\"reassociateable\":true,")
@@ -66,7 +177,5 @@ object PendingCapturePolicy {
         return sb.toString()
     }
 
-    private fun js(s: String): String =
-        "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"")
-            .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+    private fun js(s: String): String = escapeJson(s)
 }

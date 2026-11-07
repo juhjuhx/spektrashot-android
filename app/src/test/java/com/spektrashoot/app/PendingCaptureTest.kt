@@ -6,6 +6,8 @@ import com.spektrashoot.app.library.DurableSaveResult
 import com.spektrashoot.app.library.PendingCapturePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -81,7 +83,7 @@ class PendingCaptureTest {
         val source = src(cache, "b.jpg", ByteArray(64) { 3 })
         val r = savePending(source, cache, pictures, files, 10_000L)
         val durable = (r as DurableSaveResult.Success).file
-        val pendingDir = durable.parentFile
+        val pendingDir = durable.parentFile!!
 
         val report = com.spektrashoot.app.library.OrphanAssetPolicy.reconcile(
             persistentRoots = listOf(pendingDir),
@@ -162,5 +164,79 @@ class PendingCaptureTest {
         assertFalse(d.allowed)
         assertEquals("A", d.rollId)
         assertTrue(d.preserveOriginal)
+    }
+
+    @Test
+    fun `writeMetadataSafely writes via temp file and atomic rename, preserves content`() {
+        val dir = tmp.newFolder("safe_meta")
+        val target = File(dir, "photo_1.pending.json")
+        val content = "{\"test\":true,\"msg\":\"hello\"}"
+        val result = PendingCapturePolicy.writeMetadataSafely(target, content)
+        assertNotNull(result)
+        assertTrue(target.exists())
+        assertEquals(content, target.readText())
+        // temp file must have been cleaned up
+        val tmpFiles = dir.listFiles { _, name -> name.contains(".tmp_") }
+        assertTrue(tmpFiles.isNullOrEmpty())
+    }
+
+    @Test
+    fun `writeMetadataSafely refuses to overwrite if target already exists`() {
+        val dir = tmp.newFolder("safe_meta_exists")
+        val target = File(dir, "preexisting.pending.json").apply { writeText("original_content") }
+        val result = PendingCapturePolicy.writeMetadataSafely(target, "new_content")
+        assertNull("must refuse to overwrite preexisting metadata", result)
+        assertEquals("original_content", target.readText())
+    }
+
+    @Test
+    fun `metadata serialization handles special characters quotes newlines control chars and unicode`() {
+        val specialRoll = "Roll\\\"With'Special\n\t\u0000\u001f\u2728\u6771\u4eac"
+        val specialPhoto = "Photo_\"Quote\"_\\Slash_\r\nNewLine"
+        val specialReason = "Error: \"Disk Full\" / \\Path\\\t\u0008\u000c"
+        val json = PendingCapturePolicy.metadata(
+            originalPath = "/path/to/test.jpg",
+            sizeBytes = 1234L,
+            photoId = specialPhoto,
+            mode = "FILM_ROLL",
+            rollId = specialRoll,
+            recipeSignature = "recipe_sig",
+            cameraId = "0",
+            lensId = null,
+            capturedAtMs = 5000L,
+            reason = specialReason
+        )
+        // Must parse as valid JSON
+        val obj = org.json.JSONObject(json)
+        assertEquals("PENDING_CAPTURE", obj.getString("kind"))
+        assertEquals(specialPhoto, obj.getString("photoId"))
+        assertEquals(specialRoll, obj.getString("rollId"))
+        assertEquals(specialReason, obj.getString("reason"))
+        assertEquals(1234L, obj.getLong("sizeBytes"))
+        assertTrue(obj.getBoolean("claimable"))
+        assertTrue(obj.getBoolean("reassociateable"))
+        assertTrue(obj.getBoolean("exportable"))
+    }
+
+    @Test
+    fun `pending save result distinguishes durable with metadata, unindexed and failed`() {
+        val dummyFile = File(tmp.root, "orig.jpg")
+        val dummyMeta = File(tmp.root, "orig.jpg.pending.json")
+
+        val s1: PendingCapturePolicy.PendingSaveResult =
+            PendingCapturePolicy.PendingSaveResult.DurableWithMetadata(dummyFile, dummyMeta)
+        assertTrue(s1.isSuccess)
+        assertEquals("RECOVERABLE_PENDING", s1.status)
+
+        val s2: PendingCapturePolicy.PendingSaveResult =
+            PendingCapturePolicy.PendingSaveResult.DurableUnindexed(dummyFile, "DISK_ERROR")
+        assertFalse(s2.isSuccess)
+        assertEquals("DURABLE_UNINDEXED", s2.status)
+        assertFalse("unindexed must NOT be reported as recoverable pending", s2.status == "RECOVERABLE_PENDING")
+
+        val s3: PendingCapturePolicy.PendingSaveResult =
+            PendingCapturePolicy.PendingSaveResult.DurableSaveFailed("PERMISSION_DENIED")
+        assertFalse(s3.isSuccess)
+        assertEquals("DURABLE_SAVE_FAILED", s3.status)
     }
 }

@@ -77,12 +77,16 @@ class FilmRollUseCase(
         )
 
     /** 持久化失敗的明確原因（供 ViewModel 顯示，不再以 null 混充成功）。 */
-    data class CaptureOutcome(val frameNumber: Int?, val failureReason: String?) {
+    data class CaptureOutcome(
+        val frameNumber: Int?,
+        val failureReason: String?,
+        val pendingResult: PendingCapturePolicy.PendingSaveResult? = null
+    ) {
         val isSuccess: Boolean get() = frameNumber != null && failureReason == null
     }
 
     /**
-     * T-02 / B-05：為一次被拒絕的曝光建立**可恢復 Pending 記錄**。
+     * T-02 / B-05 / C1-C：為一次被拒絕的曝光建立**可恢復 Pending 記錄**。
      *
      * 接受 [alreadyDurable]：若原圖已在持久區（originals / pending_captures），
      * 直接以該檔建立恢復記錄，**不無條件複製第二份**（符合 T-02 要求）。
@@ -92,7 +96,10 @@ class FilmRollUseCase(
      * 檔案長度、失敗原因、恢復狀態、claimable/reassociateable/exportable。
      * **不自動改投他卷、不刪除未關聯原圖、持久化失敗不謊報已保存。**
      *
-     * @return 持久檔；持久化失敗回 null（呼叫端顯示明確錯誤）。
+     * @return [PendingCapturePolicy.PendingSaveResult]：明確區分
+     *  - DurableWithMetadata（成功寫入 metadata，RECOVERABLE_PENDING）
+     *  - DurableUnindexed（原圖已持久但 metadata 失敗，DURABLE_UNINDEXED）
+     *  - DurableSaveFailed（持久化本身失敗）
      */
     suspend fun persistPendingCapture(
         originalFile: java.io.File,
@@ -100,7 +107,7 @@ class FilmRollUseCase(
         reason: String,
         recoveryStatus: String = "RECOVERABLE_PENDING",
         alreadyDurable: java.io.File? = null
-    ): java.io.File? {
+    ): PendingCapturePolicy.PendingSaveResult {
         val picturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
         val internalRoot = appContext.filesDir
         val pendingDir = java.io.File(
@@ -123,37 +130,38 @@ class FilmRollUseCase(
                 targetDirOverride = pendingDir
             )
             if (!DurableAssetStore.canCommit(result, appContext.cacheDir)) {
-                Log.e(TAG, "Pending Capture 持久化失敗：$reason（來源保留 ${originalFile.absolutePath}）")
-                return null
+                val failReason = (result as? DurableSaveResult.Failure)?.reason ?: reason
+                Log.e(TAG, "Pending Capture 持久化失敗：$failReason（來源保留 ${originalFile.absolutePath}）")
+                return PendingCapturePolicy.PendingSaveResult.DurableSaveFailed(failReason)
             }
             (result as DurableSaveResult.Success).file
         }
 
-        // metadata 寫入失敗：原圖仍持久，但不得謊報「已安全保存」，可重試。
-        var metadataWritten = false
-        try {
-            java.io.File(pendingDir, PendingCapturePolicy.metadataName(durable)).writeText(
-                CapturePersistencePolicy.metadata(
-                    context = CapturePersistencePolicy.Context(
-                        photoId = captureContext.photoId,
-                        rollId = captureContext.rollId,
-                        recipeSnapshotJson = captureContext.recipeSnapshotJson,
-                        recipeSignature = captureContext.recipeSignature,
-                        capturedAtMs = captureContext.capturedAtMs
-                    ),
-                    originalPath = durable.absolutePath,
-                    sizeBytes = durable.length(),
-                    reason = reason,
-                    recoveryStatus = recoveryStatus
-                )
-            )
-            metadataWritten = true
-        } catch (e: Throwable) {
-            Log.w(TAG, "Pending Capture metadata 寫入失敗（原圖仍已持久保存）: ${e.message}")
+        // C1-C：以 temp + flush + 驗證 + 安全發布（atomic rename）寫入 metadata
+        val metadataFile = java.io.File(pendingDir, PendingCapturePolicy.metadataName(durable))
+        val metadataContent = CapturePersistencePolicy.metadata(
+            context = CapturePersistencePolicy.Context(
+                photoId = captureContext.photoId,
+                rollId = captureContext.rollId,
+                recipeSnapshotJson = captureContext.recipeSnapshotJson,
+                recipeSignature = captureContext.recipeSignature,
+                capturedAtMs = captureContext.capturedAtMs
+            ),
+            originalPath = durable.absolutePath,
+            sizeBytes = durable.length(),
+            reason = reason,
+            recoveryStatus = recoveryStatus
+        )
+
+        val published = PendingCapturePolicy.writeMetadataSafely(metadataFile, metadataContent)
+        return if (published != null) {
+            Log.i(TAG, "Pending Capture 已保存：${durable.name}（原因 $reason，metadata 已安全發布" +
+                "，沿用既有持久檔=${alreadyDurable != null}，不刪除、不換卷）")
+            PendingCapturePolicy.PendingSaveResult.DurableWithMetadata(durable, published, recoveryStatus)
+        } else {
+            Log.w(TAG, "Pending Capture metadata 寫入失敗（原圖仍已持久保存於 ${durable.absolutePath}，標記為 DURABLE_UNINDEXED）")
+            PendingCapturePolicy.PendingSaveResult.DurableUnindexed(durable, "PENDING_METADATA_WRITE_FAILED")
         }
-        Log.i(TAG, "Pending Capture 已保存：${durable.name}（原因 $reason，metadata=$metadataWritten" +
-            "，沿用既有持久檔=${alreadyDurable != null}，不刪除、不換卷）")
-        return durable
     }
 
     /** 一卷理論上的最大格數（用於「卷滿」提示）。 */
@@ -343,15 +351,15 @@ class FilmRollUseCase(
 
         /** 任一拒絕：以已持久原圖建立可恢復記錄，明確回報，不換卷、不刪除。 */
         suspend fun recover(reason: String, durable: java.io.File?): CaptureOutcome {
-            if (pendingCtx != null && durable != null) {
+            val pendingRes = if (pendingCtx != null && durable != null) {
                 persistPendingCapture(
                     originalFile = originalFile,
                     captureContext = pendingCtx,
                     reason = reason,
                     alreadyDurable = durable
                 )
-            }
-            return CaptureOutcome(null, reason)
+            } else null
+            return CaptureOutcome(null, reason, pendingRes)
         }
 
         return try {
@@ -431,6 +439,20 @@ class FilmRollUseCase(
             Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${durable.name}（未顯影）")
             CaptureOutcome(nextFrame, null)
         } catch (e: Throwable) {
+            // C1-D：結構化並發 — CancellationException 不得被當作普通失敗吞沒
+            if (e is kotlinx.coroutines.CancellationException) {
+                if (pendingCtx != null && durableOriginal != null) {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                        persistPendingCapture(
+                            originalFile = originalFile,
+                            captureContext = pendingCtx,
+                            reason = "COROUTINE_CANCELLED_BEFORE_ROOM_COMMIT",
+                            alreadyDurable = durableOriginal
+                        )
+                    }
+                }
+                throw e
+            }
             // SQLite Constraint / rollback / 其他例外 → 沿用階段 1 已持久原圖，
             // 建立可恢復記錄（不重新複製，避免第二份）。
             Log.e(TAG, "Film Roll Capture 寫入失敗: ${e.message}", e)

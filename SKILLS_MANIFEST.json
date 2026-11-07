@@ -1,0 +1,82 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-07T16:36:00+08:00",
+  "gate": "MASTER CONTRACT §1 HARD GATE — Superpowers enabled and verified before any code change",
+  "status": "ENABLED_AND_VERIFIED",
+  "installNeeded": false,
+  "officialSource": {
+    "upstream": "https://github.com/obra/superpowers",
+    "upstreamVersion": "v7.0.1",
+    "upstreamInstallDoc": "https://github.com/obra/superpowers/blob/main/.opencode/INSTALL.md",
+    "installDocFetched": "2026-11-07T16:34:00+08:00 (HTTP 200)",
+    "installDocKeyFact": "OpenCode/other harnesses each need their own Superpowers install; plugin registers all skills through the harness skill tool. A ChatGPT plugin does NOT imply a local Agent install."
+  },
+  "installedPackage": {
+    "name": "superpowers-dsh",
+    "version": "0.4.0",
+    "description": "Superpowers for the DeepSeek Harness: TDD, debugging, planning, and collaboration skills adapted from obra/superpowers",
+    "syncedFrom": "obra/superpowers v7.0.1",
+    "packageLocation": "C:\\Users\\USER\\.dsh\\profiles\\desktop\\node_modules\\superpowers-dsh",
+    "packageJsonSha256": "d312a0b6e9d2ee619b97a6903a1ecb4d00b2f4651fed7dd01b32c72b7f4b0a42",
+    "gitProvenance": "no .git — npm-installed package (version pinned by package.json)",
+    "registryHostLayer": "ctx.skills host-layer provider registered by the plugin (per README.md); scope chain merges into every agent preset",
+    "dshSkillsDir": "C:\\Users\\USER\\.dsh\\skills (per-skill symlinks -> C:\\Users\\USER\\.agents\\skills)",
+    "agentsSkillsDir": "C:\\Users\\USER\\.agents\\skills (274 entries, full Skills Registry)",
+    "additionalCopy": "D:\\666\\agent-skills (standalone checkout, not the active registry)"
+  },
+  "verification": {
+    "packageSelfCheck": {
+      "command": "node scripts/verify-skills.mjs",
+      "runFrom": "C:\\Users\\USER\\.dsh\\profiles\\desktop\\node_modules\\superpowers-dsh",
+      "result": "verify-skills: OK — 15 skills registered, 78 files checked",
+      "exitCode": 0
+    },
+    "noSideEffectRoutingTest": {
+      "method": "DSH native `skill` tool invocation returning real <skill_content> (no files/commands changed)",
+      "invocations": [
+        {"skill": "using-superpowers", "result": "RESOLVED", "base": "C:\\Users\\USER\\.dsh\\skills\\using-superpowers"},
+        {"skill": "verification-before-completion", "result": "RESOLVED"},
+        {"skill": "test-driven-development", "result": "RESOLVED"},
+        {"skill": "receiving-code-review", "result": "RESOLVED"},
+        {"skill": "systematic-debugging", "result": "RESOLVED"}
+      ],
+      "conclusion": "Agent can genuinely invoke Skills through the DSH registry; not merely listed in a catalog."
+    },
+    "availableSkillCount": 15,
+    "availableSkills": [
+      "brainstorming", "diagnosing-superpowers", "dispatching-parallel-agents", "executing-plans",
+      "finishing-a-development-branch", "receiving-code-review", "requesting-code-review",
+      "subagent-driven-development", "systematic-debugging", "test-driven-development",
+      "using-git-worktrees", "using-superpowers", "verification-before-completion",
+      "writing-plans", "writing-skills"
+    ]
+  },
+  "skillSha256": {
+    "brainstorming/SKILL.md": "cdec958844cca54a45fb76150a575292d7b28c0860ee0b9a1493051378e4d36e",
+    "diagnosing-superpowers/SKILL.md": "d6af0af71566ca7cad338b42246fed4b4cbfb0715a1d0d82b495abb42a504324",
+    "dispatching-parallel-agents/SKILL.md": "1968923066f3b707eb01d1992cdf4c42284c3855f70253b9cd5000ff45fca13c",
+    "executing-plans/SKILL.md": "088e0d26e77b7d776aebd0309de9ab6add488c9d50ab749795aa88c322be59e4",
+    "finishing-a-development-branch/SKILL.md": "8db5a922b242dd4e1bf824cb91c13b3e8d8e8a86d6ceaf7f0774eb9cce909d65",
+    "receiving-code-review/SKILL.md": "091df1629510af1b92fc4abd6f96732ebedb4cb2c0f3457e8f2740b0504a2438",
+    "requesting-code-review/SKILL.md": "2180e14a448e9410bec88e6646a2d1f0ce7fdd58de27388c1e052e929679d2bc",
+    "subagent-driven-development/SKILL.md": "87daff1878509d549879eb8a0cbf9a8cfd2926ce77222782f4860e3487a3f5fb",
+    "systematic-debugging/SKILL.md": "4ca000d04d7c5ded8e20f9389a1ec637e3808223b8b48f9958299c3ac014444f",
+    "test-driven-development/SKILL.md": "64b03fce4aee5a97a93160cea8111f3ba13a17b7c001db4bd5836d67fd10705d",
+    "using-git-worktrees/SKILL.md": "8cfb86f121269e8f7f12361e6795c4f6738828340e28964c9229d365666c9edd",
+    "using-superpowers/SKILL.md": "844b3d9ce13b940224d3c12bf8df1ff2da609e2ebae794b85bad24e1f70e0c23",
+    "verification-before-completion/SKILL.md": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3",
+    "writing-plans/SKILL.md": "6d476f62d4c961a363e96ef25da05d3305405362e93e011cd37743e5eb8054a3",
+    "writing-skills/SKILL.md": "d06fff9dbcc2b1eda5b5f98ce22302acf71f340c5da00d27192b6df616a68eca"
+  },
+  "activeRegistryUsingSuperpowersSha256": "499c0a200a7634169aea33a74a09501b19bbb35e26c9d1f2d86933cc78cd7935",
+  "note": "The active DSH registry file (C:\\Users\\USER\\.agents\\skills\\using-superpowers\\SKILL.md, SHA 499c0a20...) differs from the bundled superpowers-dsh copy (844b3d9c...). Both are complete; the active registry copy is the one the DSH skill tool actually loaded. Recorded both for provenance.",
+  "codexEngineeringGuardrails": {
+    "status": "NOT_INSTALLED",
+    "checked": ["code-work/SKILL.md", "code-verification/SKILL.md"],
+    "checkedRoots": [
+      "C:\\Users\\USER\\.dsh\\skills", "C:\\Users\\USER\\.agents\\skills",
+      "C:\\Users\\USER\\.claude\\skills", "D:\\666\\agent-skills"
+    ],
+    "handling": "Recorded as unavailable in SKILL_ROUTING_LOG.md; NOT fabricated as enabled. No Windows paths changed, no existing skills cleared, no other agent config overwritten."
+  }
+}

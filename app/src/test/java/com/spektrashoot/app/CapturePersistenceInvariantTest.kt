@@ -183,4 +183,28 @@ class CapturePersistenceInvariantTest {
         assertTrue(m.contains("RECOVERABLE_PENDING")) // 恢復狀態
         assertTrue(m.contains("MARK_ONLY_NO_DELETE"))
     }
+
+    @Test
+    fun `metadata escapes quotes and special chars producing valid json`() {
+        val c = CapturePersistencePolicy.Context(
+            photoId = "p_\"quote\"_\\slash",
+            rollId = "roll_\n_special_\u6771\u4eac",
+            recipeSnapshotJson = "{\"tone\":\"cool\\\"dark\"}",
+            recipeSignature = "sig_\"test\"",
+            capturedAtMs = 9999L
+        )
+        val m = CapturePersistencePolicy.metadata(
+            context = c,
+            originalPath = "/path/\"with\"/quotes/orig.jpg",
+            sizeBytes = 4096L,
+            reason = "REASON: \"FAILED\"\nLine2",
+            recoveryStatus = "RECOVERABLE_PENDING"
+        )
+        val json = org.json.JSONObject(m)
+        assertEquals("RECOVERABLE_PENDING", json.getString("kind"))
+        assertEquals("p_\"quote\"_\\slash", json.getString("photoId"))
+        assertEquals("roll_\n_special_\u6771\u4eac", json.getString("originalRollId"))
+        assertEquals("REASON: \"FAILED\"\nLine2", json.getString("reason"))
+        assertEquals(4096L, json.getLong("sizeBytes"))
+    }
 }

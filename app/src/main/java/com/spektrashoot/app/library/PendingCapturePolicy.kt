@@ -1,6 +1,9 @@
 package com.spektrashoot.app.library
 
 import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * B-05 — Pending Capture 持久區政策（純 Kotlin，可 JVM 測）。
@@ -74,35 +77,43 @@ object PendingCapturePolicy {
         metadataFile: File,
         content: String
     ): File? {
-        if (metadataFile.exists()) {
-            // 不得直接覆寫既有恢復記錄
-            return null
-        }
+        val expectedBytes = content.toByteArray(Charsets.UTF_8)
+
         val parent = metadataFile.parentFile ?: return null
         if (!parent.exists()) parent.mkdirs()
 
         val tempFile = File(parent, "${metadataFile.name}.tmp_${System.nanoTime()}")
         return try {
-            java.io.FileOutputStream(tempFile).use { fos ->
-                fos.write(content.toByteArray(Charsets.UTF_8))
+            FileOutputStream(tempFile).use { fos ->
+                fos.write(expectedBytes)
                 fos.flush()
                 try {
                     fos.fd.sync()
                 } catch (_: Throwable) {
-                    // 部分虛擬檔案系統或平台可能不支援 sync，flush 已確保緩衝區寫出
+                    // 某些檔案系統不支援 fd.sync，flush 已確保資料寫入作業系統緩衝區
                 }
             }
-            // 驗證寫入完整性
-            if (!tempFile.exists() || tempFile.length() <= 0L) {
+            // 驗證寫入完整性：長度必須與內容位元組完全一致
+            if (!tempFile.exists() || tempFile.length() != expectedBytes.size.toLong()) {
                 tempFile.delete()
                 return null
             }
-            // 安全發布（renameTo）
-            if (tempFile.renameTo(metadataFile)) {
-                metadataFile
-            } else {
+            // 安全發布（無覆寫）：Files.move 不使用 REPLACE_EXISTING，
+            // 目標檔若已存在會拋出 FileAlreadyExistsException，絕不覆寫既有恢復記錄
+            try {
+                Files.move(tempFile.toPath(), metadataFile.toPath())
+            } catch (e: java.nio.file.FileAlreadyExistsException) {
+                // 目標檔案已存在，不覆寫；清理 temp 並回傳 null（最多一位發布者成功）
+                tempFile.delete()
+                return null
+            }
+            // 發布後驗證目標檔案確實存在且內容正確
+            if (!metadataFile.exists() || metadataFile.length() != expectedBytes.size.toLong()) {
+                // 發布失敗，嘗試清理殘留 temp
                 tempFile.delete()
                 null
+            } else {
+                metadataFile
             }
         } catch (_: Throwable) {
             if (tempFile.exists()) tempFile.delete()

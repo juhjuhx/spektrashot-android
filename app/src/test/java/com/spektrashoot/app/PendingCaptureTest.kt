@@ -4,6 +4,12 @@ import com.spektrashoot.app.library.CaptureContextPolicy
 import com.spektrashoot.app.library.DurableAssetStore
 import com.spektrashoot.app.library.DurableSaveResult
 import com.spektrashoot.app.library.PendingCapturePolicy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -13,6 +19,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * B-05 — Pending Capture 持久區（純 JVM，使用真實 DurableAssetStore）。
@@ -238,5 +246,81 @@ class PendingCaptureTest {
             PendingCapturePolicy.PendingSaveResult.DurableSaveFailed("PERMISSION_DENIED")
         assertFalse(s3.isSuccess)
         assertEquals("DURABLE_SAVE_FAILED", s3.status)
+    }
+
+    /**
+     * B-21-09 — writeMetadataSafely 並發 TOCTOU 保護：兩個 writer 同時針對同一
+     * metadata 檔案發布，最多只能有一位成功；敗方必須回傳 null，且目標檔
+     * 不得被覆寫。
+     */
+    @Test
+    fun `writeMetadataSafely concurrent TOCTOU max one publisher succeeds`() = runBlocking {
+        val dir = tmp.newFolder("concurrent_meta")
+        val target = File(dir, "shared.pending.json")
+        val contentA = "{\"writer\":\"A\",\"photoId\":\"photo_a\"}"
+        val contentB = "{\"writer\":\"B\",\"photoId\":\"photo_b\"}"
+
+        val latch = CountDownLatch(2)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val successCount = AtomicInteger(0)
+        val results = mutableListOf<File?>()
+
+        try {
+            val d1 = scope.async {
+                latch.countDown()
+                latch.await()
+                val r = PendingCapturePolicy.writeMetadataSafely(target, contentA)
+                if (r != null) successCount.incrementAndGet()
+                r
+            }
+            val d2 = scope.async {
+                latch.countDown()
+                latch.await()
+                val r = PendingCapturePolicy.writeMetadataSafely(target, contentB)
+                if (r != null) successCount.incrementAndGet()
+                r
+            }
+            results.add(d1.await())
+            results.add(d2.await())
+        } finally {
+            (scope.coroutineContext[kotlinx.coroutines.Job] as? kotlinx.coroutines.Job)?.cancel()
+        }
+
+        // 最多一位發布者成功
+        assertTrue("concurrent writeMetadataSafely must allow at most one success, got ${successCount.get()}",
+            successCount.get() <= 1)
+        // 目標檔案必須存在（有一位成功）
+        assertTrue("target file must exist after concurrent publish", target.exists())
+        // 目標檔內容必須是 A 或 B 之一（不是混雜、不是空檔）
+        val published = target.readText()
+        assertTrue("published content must be from writer A or B, was: $published",
+            published == contentA || published == contentB)
+        // 所有結果中，最多一個非 null
+        val nonNullCount = results.count { it != null }
+        assertEquals("exactly one result must be non-null", 1, nonNullCount)
+    }
+
+    /**
+     * B-21-09 — writeMetadataSafely 必須驗證寫入位元組長度與內容完全一致，
+     * 拒絕長度不符的寫入。
+     */
+    @Test
+    fun `writeMetadataSafely verifies byte length matches content exactly`() {
+        val dir = tmp.newFolder("byte_verify_meta")
+        val target = File(dir, "byte_verify.pending.json")
+
+        // 內容長度必須與寫入的位元組完全一致（不多不少）
+        val content = "{\"key\":\"value\"}"
+        val result = PendingCapturePolicy.writeMetadataSafely(target, content)
+        assertNotNull(result)
+        assertTrue(target.exists())
+        assertEquals(content.toByteArray(Charsets.UTF_8).size.toLong(), target.length())
+        assertEquals(content, target.readText())
+
+        // 寫入不同長度的內容後，長度必須反映新內容
+        val content2 = "{\"key\":\"new_value_longer\"}"
+        val result2 = PendingCapturePolicy.writeMetadataSafely(File(dir, "byte_verify2.pending.json"), content2)
+        assertNotNull(result2)
+        assertEquals(content2.toByteArray(Charsets.UTF_8).size.toLong(), result2!!.length())
     }
 }

@@ -7,17 +7,24 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.spektrashoot.app.library.CaptureContextPolicy
 import com.spektrashoot.app.library.FilmRollDatabase
+import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.FilmRollRepository
 import com.spektrashoot.app.library.FilmRollStatus
-import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.OrphanAssetPolicy
 import com.spektrashoot.app.library.PendingCapturePolicy
 import com.spektrashoot.app.model.FilmRecipe
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.CountDownLatch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -212,5 +219,156 @@ class RealRoomLastFrameConcurrencyInstrumentedTest {
             report.orphans.any { it.path == durableFile2.absolutePath }
         )
         assertEquals("must NOT delete any files", 0, report.deleted)
+    }
+
+    /**
+     * Gate C1-B — 真實並發：A 卷剩一格，兩個 writer 用 coroutine barrier 同步啟動，
+     * 嘗試對同一幀號提交。必須只有 1 筆 commit 進 Room；敗方的原圖仍持久化且可恢復。
+     * 重複 10 次以捕捉 race condition。
+     */
+    @Test
+    fun realRoom_concurrentLastFrame_onlyOneCommits_10x() = runBlocking {
+        repeat(10) { iteration ->
+            concurrentLastFrameOnlyOneCommits(iteration)
+        }
+    }
+
+    private suspend fun concurrentLastFrameOnlyOneCommits(iteration: Int) {
+        val rollId = "roll_conc_${System.currentTimeMillis()}_$iteration"
+        val recipe = FilmRecipe(recipeName = "ConcTest", filmFormatMm = 35.0f)
+
+        repo.createRoll(
+            rollId = rollId,
+            rollName = "Concurrent Roll (Cap 1)",
+            filmStock = "kodak_portra_400",
+            iso = 400,
+            filmFormat = "35mm",
+            recipeId = null,
+            capacity = 1
+        )
+
+        val bytes = ByteArray(512) { (it % 200).toByte() }
+        val staged1 = File(context.cacheDir, "conc_stage_1_${System.currentTimeMillis()}_$iteration.jpg").apply { writeBytes(bytes) }
+        val staged2 = File(context.cacheDir, "conc_stage_2_${System.currentTimeMillis()}_$iteration.jpg").apply { writeBytes(bytes) }
+        generatedFiles += staged1
+        generatedFiles += staged2
+
+        val ctx1 = CaptureContextPolicy.freeze(
+            mode = CaptureContextPolicy.Mode.FILM_ROLL,
+            rollId = rollId,
+            photoId = "conc_photo_a_${System.currentTimeMillis()}",
+            recipeSignature = "conc_test",
+            cameraId = "0",
+            lensId = "0",
+            capturedAtMs = 1000L
+        )
+        val ctx2 = CaptureContextPolicy.freeze(
+            mode = CaptureContextPolicy.Mode.FILM_ROLL,
+            rollId = rollId,
+            photoId = "conc_photo_b_${System.currentTimeMillis()}",
+            recipeSignature = "conc_test",
+            cameraId = "0",
+            lensId = "0",
+            capturedAtMs = 2000L
+        )
+
+        // 用 barrier 讓兩個 writer 幾乎同時啟動（消除先後順序優勢）
+        val latch = CountDownLatch(2)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val job = scope.coroutineContext[kotlinx.coroutines.Job] as? kotlinx.coroutines.Job
+
+        var outcome1: FilmRollUseCase.CaptureOutcome? = null
+        var outcome2: FilmRollUseCase.CaptureOutcome? = null
+
+        try {
+            val deferred1 = scope.async {
+                latch.countDown()
+                latch.await()
+                useCase.captureWithoutDevelopment(
+                    originalFile = staged1,
+                    recipe = recipe,
+                    cameraId = ctx1.cameraId,
+                    lensId = ctx1.lensId,
+                    rollId = ctx1.rollId,
+                    photoId = ctx1.photoId,
+                    frozenRecipeJson = ctx1.recipeSnapshotJson,
+                    captureContext = ctx1
+                )
+            }
+            val deferred2 = scope.async {
+                latch.countDown()
+                latch.await()
+                useCase.captureWithoutDevelopment(
+                    originalFile = staged2,
+                    recipe = recipe,
+                    cameraId = ctx2.cameraId,
+                    lensId = ctx2.lensId,
+                    rollId = ctx2.rollId,
+                    photoId = ctx2.photoId,
+                    frozenRecipeJson = ctx2.recipeSnapshotJson,
+                    captureContext = ctx2
+                )
+            }
+
+            outcome1 = deferred1.await()
+            outcome2 = deferred2.await()
+        } finally {
+            job?.cancel()
+        }
+
+        // 斷言：只有一個 outcome 成功，另一個失敗
+        val successfulOutcome = if (outcome1!!.isSuccess) outcome1!! else outcome2!!
+        val failedOutcome = if (outcome1!!.isSuccess) outcome2!! else outcome1!!
+        assertTrue("[$iteration] exactly one outcome must succeed", successfulOutcome.isSuccess)
+        assertFalse("[$iteration] exactly one outcome must fail", failedOutcome.isSuccess)
+
+        // ─────────────────────────────────────────────────────────────
+        // 斷言：Room 必須只有 1 筆照片（atomic commit，不重複格號）
+        // ─────────────────────────────────────────────────────────────
+        val photosA = repo.getPhotosByRoll(rollId)
+        assertEquals("[$iteration] Room must contain exactly 1 photo for concurrent last frame", 1, photosA.size)
+
+        val framesA = repo.getFramesByRoll(rollId)
+        assertEquals("[$iteration] Room must contain exactly 1 frame for concurrent last frame", 1, framesA.size)
+        assertEquals("[$iteration] frame number must be 1", 1, framesA[0].frameNumber)
+
+        val rollAfter = repo.getRoll(rollId)!!
+        assertEquals("[$iteration] Roll A exposed count must be 1", 1, rollAfter.exposedCount)
+        assertEquals("[$iteration] Roll A remaining count must be 0", 0, rollAfter.remainingCount)
+
+        // ─────────────────────────────────────────────────────────────
+        // 斷言：勝方原圖文件存在（從 pendingResult 中取得 durable file）
+        // ─────────────────────────────────────────────────────────────
+        val winnerPendingResult = successfulOutcome.pendingResult
+        val winnerOriginalFile = when (winnerPendingResult) {
+            is PendingCapturePolicy.PendingSaveResult.DurableWithMetadata -> winnerPendingResult.originalFile
+            is PendingCapturePolicy.PendingSaveResult.DurableUnindexed -> winnerPendingResult.originalFile
+            else -> staged1
+        }
+        assertTrue("[$iteration] winner's original file must exist", winnerOriginalFile.exists())
+        val committedPhotoId = photosA[0].photoId
+
+        // ─────────────────────────────────────────────────────────────
+        // 斷言：敗方的原圖必須持久化（非 cache），位元組完整，可恢復
+        // ─────────────────────────────────────────────────────────────
+        val loserPendingResult = failedOutcome.pendingResult
+        assertNotNull("[$iteration] failed outcome must yield a pending result", loserPendingResult)
+        val loserDurableFile = when (loserPendingResult) {
+            is PendingCapturePolicy.PendingSaveResult.DurableWithMetadata -> loserPendingResult.originalFile
+            is PendingCapturePolicy.PendingSaveResult.DurableUnindexed -> loserPendingResult.originalFile
+            else -> null
+        }
+        assertNotNull("[$iteration] loser's durable file must exist", loserDurableFile)
+        assertTrue("[$iteration] loser's durable file must physically exist", loserDurableFile!!.exists())
+        assertTrue("[$iteration] loser's bytes must be intact",
+            bytes.contentEquals(loserDurableFile.readBytes()))
+        assertFalse("[$iteration] loser's durable file must NOT be under cacheDir",
+            loserDurableFile!!.absolutePath.startsWith(context.cacheDir.absolutePath))
+        assertNotEquals("[$iteration] winner and loser must be different files",
+            winnerOriginalFile.absolutePath, loserDurableFile!!.absolutePath)
+
+        // 敗方 photoId 不得等於 Room 中的 committed photoId
+        assertNotEquals("[$iteration] loser photoId must not equal committed photoId",
+            if (ctx1.photoId == committedPhotoId) ctx2.photoId else ctx1.photoId, committedPhotoId)
     }
 }

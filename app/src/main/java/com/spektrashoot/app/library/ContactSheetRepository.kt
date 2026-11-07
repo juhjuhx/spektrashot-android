@@ -84,11 +84,17 @@ class ContactSheetRepository(
         sheetTitle: String,
         filmLabel: String,
         onProgress: (Int) -> Unit = {}
-    ): File? = withContext(Dispatchers.IO) {
+    ): ContactSheetExportResult = withContext(Dispatchers.IO) {
         val roll = dao.getRoll(rollId)
         if (roll == null) {
             Log.w(TAG, "找不到底片卷 $rollId")
-            return@withContext null
+            return@withContext ContactSheetExportResult(
+                success = false,
+                pageUris = emptyList(),
+                pageStatuses = emptyList(),
+                overallStatus = "failed",
+                reason = "ROLL_NOT_FOUND"
+            )
         }
 
         onProgress(10)
@@ -100,18 +106,18 @@ class ContactSheetRepository(
         val outDir = File(context.getExternalFilesDir("contact_sheets") ?: context.filesDir, rollId)
             .apply { mkdirs() }
 
-        var lastOutputFile: File? = null
-        val allOutputUris = mutableListOf<String>()
-        var totalFilled = 0
-        var pageIndex = 0
+        val pageUris = mutableListOf<String>()
+        val pageStatuses = mutableListOf<String>()
         var anySuccess = false
+        var allSuccess = true
+        var pageIndex = 0
 
         for (page in pages) {
             pageIndex++
             val frames = page.slots.mapIndexed { idx, slot ->
                 val sourcePath = resolveLocalPath(slot.photo?.processedAssetUri) ?: resolveLocalPath(slot.photo?.originalAssetUri)
                 ContactSheetFrame(
-                    frameNumber = slot.expectedFrameNumber ?: idx + 1,
+                    frameNumber = slot.expectedFrameNumber,
                     sourcePath = sourcePath,
                     capturedAt = slot.photo?.captureTimestamp ?: 0L
                 )
@@ -126,27 +132,52 @@ class ContactSheetRepository(
                 filmLabel = filmLabel,
                 outputFile = outFile
             )
-            totalFilled += result.filledCount
             if (result.success) {
-                lastOutputFile = outFile
-                allOutputUris.add(outFile.absolutePath)
+                pageUris.add(outFile.absolutePath)
+                pageStatuses.add("exported")
                 anySuccess = true
+            } else {
+                pageStatuses.add("failed")
+                allSuccess = false
             }
         }
 
+        var overallStatus: String? = null
+
         val existing = dao.getContactSheet(sheetId)
         if (existing != null) {
+            overallStatus = when {
+                allSuccess && pages.isNotEmpty() -> "exported"
+                anySuccess -> "partial"
+                else -> "failed"
+            }
             dao.updateContactSheet(
                 existing.copy(
-                    outputUri = lastOutputFile?.absolutePath,
-                    pageUris = if (allOutputUris.isEmpty()) null else allOutputUris.joinToString(","),
-                    status = if (anySuccess) "exported" else "failed"
+                    outputUri = pageUris.lastOrNull(),
+                    pageUris = if (pageUris.isEmpty()) null else pageUris.joinToString(","),
+                    pageStatuses = if (pageStatuses.isEmpty()) null else pageStatuses.joinToString(","),
+                    status = overallStatus
                 )
             )
         }
         onProgress(100)
-        if (anySuccess) lastOutputFile else null
+        ContactSheetExportResult(
+            success = allSuccess,
+            pageUris = pageUris,
+            pageStatuses = pageStatuses,
+            overallStatus = overallStatus ?: "failed",
+            reason = if (allSuccess) null else if (anySuccess) "PARTIAL_FAILURE" else "ALL_FAILED"
+        )
     }
+
+    /** Contact Sheet 輸出結果：每頁 URI 與狀態，供 UI 分頁瀏覽與重開。 */
+    data class ContactSheetExportResult(
+        val success: Boolean,              // 所有頁面是否都成功
+        val pageUris: List<String>,        // 各頁輸出檔案的絕對路徑
+        val pageStatuses: List<String>,    // 各頁狀態：exported / failed
+        val overallStatus: String,         // exported / partial / failed
+        val reason: String? = null
+    )
 
     private fun resolveLocalPath(uriString: String?): String? {
         if (uriString.isNullOrBlank()) return null

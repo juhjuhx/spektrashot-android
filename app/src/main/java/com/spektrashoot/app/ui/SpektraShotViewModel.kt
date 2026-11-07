@@ -1217,7 +1217,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 onDone(null)
                 return@launch
             }
-            val file = try {
+            val result = try {
                 contactSheetRepository.exportContactSheet(
                     sheetId = sheetId,
                     rollId = rollId,
@@ -1232,22 +1232,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 onDone(null)
                 return@launch
             }
-            // 從 DB 讀取持久化的 pageUris（Fix B：支援多頁回復）
-            val persisted = contactSheetRepository.getContactSheet(sheetId)
-            val pageUris = persisted?.pageUris?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
-            contactSheetMessage = if (file != null) {
-                "接觸印相已存到 ${pageUris.size} 頁（主檔：${file.name}）"
+            // Fix B：使用 repository 回傳的 per-page 結果，支援多頁回復與重開
+            val pageUris = result.pageUris
+            val pageStatuses = result.pageStatuses
+            contactSheetMessage = if (result.success) {
+                "接觸印相已存到 ${pageUris.size} 頁（${result.overallStatus}）"
+            } else if (result.overallStatus == "partial") {
+                "接觸印相部分完成：${pageUris.size}/${pageStatuses.size} 頁，${result.reason ?: ""}"
             } else {
-                "合成結束但沒有產出檔案（這一卷可能還沒有照片）"
+                "合成失敗：${result.reason ?: "原因不明"}"
             }
             onDone(ContactSheetExportResult(
                 sheetId = sheetId,
                 rollId = rollId,
-                primaryFile = file,
+                primaryFile = result.pageUris.firstOrNull()?.let { File(it) },
                 pageUris = pageUris,
-                totalFilled = pageUris.size,
-                totalMissing = 0,
-                success = file != null
+                totalFilled = pageStatuses.count { it == "exported" },
+                totalMissing = pageStatuses.count { it == "failed" },
+                success = result.success
             ))
         }
     }

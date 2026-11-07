@@ -20,6 +20,8 @@ data class ContactSheetEntity(
     val outputUri: String? = null,
     /** R9.5-C2-A Fix B：所有頁面輸出 URI（JSON 陣列字串，供多頁回復與重開）。 */
     val pageUris: String? = null,
+    /** R9.5-C2-A Fix B：各頁輸出狀態（與 pageUris 對應：exported / failed），供原子完成語義。 */
+    val pageStatuses: String? = null,
     val createdAt: Long,
     val status: String = "pending" // pending / exported / failed
 )

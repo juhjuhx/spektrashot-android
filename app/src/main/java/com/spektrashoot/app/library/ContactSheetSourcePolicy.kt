@@ -35,8 +35,8 @@ object ContactSheetSourcePolicy {
 
     /** 一格：保留真實期望格號與對應的 Photo 身份。 */
     data class Slot(
-        val expectedFrameNumber: Int?, // 該格在版面上的期望編號（1-based）；null 表示該頁尾端無定義格號
-        val photo: PhotoEntity?        // 該格的照片；null 表示缺片空格
+        val expectedFrameNumber: Int, // 該格在版面上的期望編號（1-based，全域連續，不因頁面重置）
+        val photo: PhotoEntity?       // 該格的照片；null 表示缺片空格
     )
 
     /** 一頁的內容：每格一個 Slot，格號不丟失。 */

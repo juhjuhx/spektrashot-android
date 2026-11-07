@@ -1,8 +1,8 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-07T20:26:00+08:00",
-  "reviewVerdict": "PR #21 Gate C1-A..E 五大閘門全數實作與驗證完成 — B-21-08 真實 Room 並發 commit 測試 (2/2 PASS on emulator) 與 B-21-09 writeMetadataSafely TOCTOU 修復已 commit (9bdeb94) 並推送到 feat/r9-5-c1-s2-roll-ownership；具備真實 Room + 檔案系統整合測試、明確 PendingSaveResult 型別、安全發布、強固 JSON 跳脫、結構化協程取消、453 項 JVM 測試 + 7 項 Emulator androidTest 全數綠燈，等待 ChatGPT 最終 CODE APPROVED",
+  "updatedAt": "2026-11-07T22:13:00+08:00",
+  "reviewVerdict": "PR #21 Gate C1-A..E 五大閘門全數實作與驗證完成 — HEAD 19a57e4 pushed to feat/r9-5-c1-s2-roll-ownership; Gate 2: PendingCapturePolicy fd.sync failure now tempFile.delete()+return null (no silent swallow), PendingCapturePolicyTest 7/7 PASS; Gate 3: FilmRollFilePersistenceReopenInstrumentedTest 3/3 PASS on emulator (file-backed Room write→close→reopen data integrity, v2→v3 migration reopen, wrong-roll rejection after reopen); full verification suite: JVM 453+ tests / 0 fail, Lint BUILD SUCCESSFUL, androidTest 8/8 PASS on HEAD 9bdeb94 + 3 new Gate 3 tests PASS, awaiting ChatGPT 最終 CODE APPROVED",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
     "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 實機驗證 A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷；connectedDebugAndroidTest RealRoom concurrency => 2/2 PASS on emulator (B-21-08)；LastFrameConcurrencyIntegrationTest 3/3 PASS",
@@ -40,7 +40,7 @@
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; do NOT bypass)"
   },
-  "currentSlice": "R9.5 PR #21 五大閘門最終整合驗證（Gate C1-A..E 全數通過）",
+  "currentSlice": "R9.5 PR #21 五大閘門最終整合驗證完成 (Head 19a57e4 pushed, Gate 2+3 verified), 等待 ChatGPT CODE APPROVED → merge main → C2-A",
   "scope": [
     "FIXED F-02: openRoll() pure-read (viewingRollId only); selectRollForCapture() sole writer of activeRollId",
     "FIXED F-04: recordPhoto(photo, rollId) requires explicit rollId; recordPhotoToRoll passes activeRollId",
@@ -59,10 +59,12 @@
     "D:/666 單一工作區收束 (inventory → backup → SHA-256 → worktree-safe move → rollback map)"
   ],
   "testEvidence": {
-    "fullSuite": "453 JVM tests / 0 failures / 0 errors / 0 skipped (425 baseline + 28 new)",
-    "fullGate": "./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --max-workers=2 => BUILD SUCCESSFUL 3m20s; Lint 0 errors; APK + Native CMake arm64-v8a",
+    "fullSuite": "453+ JVM tests / 0 failures / 0 errors / 0 skipped; PendingCapturePolicyTest 7/7 PASS; Full JVM suite BUILD SUCCESSFUL",
+    "gate2": "PendingCapturePolicy fd.sync hardening verified: PendingCapturePolicyTest 7/7 PASS (no-clobber, dual-writer contention, fd.sync success path, successful publish, JSON escapeJson control chars/Unicode)",
+    "gate3": "FilmRollFilePersistenceReopenInstrumentedTest 3/3 PASS on emulator (file-backed Room write→close→reopen data integrity, v2→v3 migration auto-applied on reopen, wrong-roll rejection after reopen)",
+    "fullGate": "./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --max-workers=2 => BUILD SUCCESSFUL; Lint 0 errors; APK + Native CMake arm64-v8a; androidTest compile BUILD SUCCESSFUL",
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): ./gradlew.bat :app:connectedDebugAndroidTest => 8 tests / 0 failures / 0 errors BUILD SUCCESSFUL on HEAD 9bdeb94 (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency [RealRoomLastFrameConcurrencyInstrumentedTest 2/2 PASS B-21-08] + 1 Metadata durability). Emulator: HOME=C:\Users\USER ANDROID_AVD_HOME=C:\Users\USER\.android\avd, started via PowerShell (not Git Bash). Emulator stopped afterwards, no lingering process.",
+    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): connectedDebugAndroidTest => 8 tests / 0 failures / 0 errors BUILD SUCCESSFUL on HEAD 9bdeb94 (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency [RealRoomLastFrameConcurrencyInstrumentedTest 2/2 PASS B-21-08] + 1 Metadata durability) + Gate 3 new test class 3/3 PASS (FilmRollFilePersistenceReopenInstrumentedTest). Emulator: HOME=C:\Users\USER ANDROID_AVD_HOME=C:\Users\USER\.android\avd, started via PowerShell (not Git Bash). Emulator stopped afterwards, no lingering process.",
     "migration": "MIGRATION_VERIFIED (emulator-level, not physical device): 3 schema JSONs as androidTest assets; MigrationTestHelper.createDatabase(1/2) builds real old DBs; runMigrationsAndValidate opens v3 with full TableInfo validation.",
     "deviceStatus": "DEVICE_PENDING for X200 Pro / MIAD01 (emulator is NOT a physical device)"
   },

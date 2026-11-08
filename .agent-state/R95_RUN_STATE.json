@@ -1,8 +1,8 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-08T14:57:00+08:00",
-  "reviewVerdict": "PR #21 G2/G3 fixes complete — HEAD 27de9ef pushed to feat/r9-5-c1-s2-roll-ownership; Gate C2: writeMetadataSafely() uses createNewFile() for atomic no-clobber publish on Android ext4 (Files.move rename(2) not atomic), fd.sync + byte-length verification, cleanup on failure; PendingMetadataAndroidInstrumentedTest.kt proves Android FS semantics (atomic publish, no-clobber, fd.sync durability, TOCTOU at-most-one-publisher, JSON escape round-trip). Gate C3: RealRoomLastFrameConcurrencyInstrumentedTest switched from inMemoryDatabaseBuilder to file-backed Room + new close→reopen persistence test (exactly 1 photo/frame after reopen, exposedCount=1, Roll B untouched). JVM 453+ tests 0 fail, androidTest 18/18 PASS on emulator.",
+  "updatedAt": "2026-11-08T15:29:00+08:00",
+  "reviewVerdict": "PR #21 G2/G3 fixes complete — HEAD 27de9ef pushed to feat/r9-5-c1-s2-roll-ownership; Gate C2: writeMetadataSafely() uses createNewFile() for atomic no-clobber publish on Android ext4; PendingMetadataAndroidInstrumentedTest.kt 6/6 PASS. Gate C3: file-backed Room close→reopen persistence test PASS. JVM 462/462 PASS, androidTest 18/18 PASS on emulator. C2-B F-05 JNI Transaction Gate complete — commit a1bf52f on feat/r9-5-c2-b-jni-serialization, PR #23 opened, JVM BUILD SUCCESSFUL, awaiting ChatGPT review → merge main.",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
     "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 切換至 file-backed Room（G3），新增 realRoom_fileBacked_closeReopen_persistsData：A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷、close→reopen 後資料完整存活；connectedDebugAndroidTest => 18/18 PASS on emulator (6 pre-existing + 12 new G2/G3)",
@@ -40,18 +40,20 @@
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; do NOT bypass)"
   },
-  "currentSlice": "R9.5 PR #21 五大閘門最終整合驗證完成 (Head 19a57e4 pushed, Gate 2+3 verified), 等待 ChatGPT CODE APPROVED → merge main → C2-A",
+  "currentSlice": "C2-B F-05 JNI Transaction Gate complete (commit a1bf52f, PR #23 opened, JVM BUILD SUCCESSFUL). C2-A PR #22 P1 fixes pending ChatGPT review. PR #21 (7a2f496, G2/G3 done) awaiting ChatGPT final CODE APPROVED.",
   "scope": [
     "FIXED F-02: openRoll() pure-read (viewingRollId only); selectRollForCapture() sole writer of activeRollId",
     "FIXED F-04: recordPhoto(photo, rollId) requires explicit rollId; recordPhotoToRoll passes activeRollId",
     "FIXED RecipeSnapshot integrity: snapshotId PK; ABORT inserts; Room v2->v3 MIGRATION_2_3",
     "FIXED CancellationException: structured concurrency preserved, NonCancellable durable pending record protection",
     "FIXED Orphan reconciliation: OrphanAssetPolicy mark-only (never delete), OrphanAssetReconciler dual-root scan",
-    "FIXED Pending Metadata: PendingSaveResult explicit types, safe publish (atomic rename, no overwrite), robust escapeJson"
+    "FIXED Pending Metadata: PendingSaveResult explicit types, safe publish (atomic rename, no overwrite), robust escapeJson",
+    "FIXED F-05 (C2-B): JniTransactionLock process-level ReentrantLock held across entire Render→Copy→End transaction in SpectralSession.renderTierToBitmap() + reprint(); exportJpeg() left unwrapped (single native call); JVM tests PASS; PR #23 opened awaiting ChatGPT review"
   ],
   "deferred": [
     "Orphan 自動補登 (re-associate to a roll/frame) — user decision, next slice",
-    "C2: F-03 Contact Sheet 36/72/12 完整輸出 + 多頁; F-05 跨卷 JNI 全域序列化",
+    "C2-A: F-03 Contact Sheet 36/72/12 完整輸出 + 多頁 (PR #22, P1 fixes pending)",
+    "C2-C: durable multi-frame (close gaps a–e identified: renameTo→atomic copy fallback, durable-journal for crashed mid-frame, per-frame checksum/size save-back verification, explicit maxRetries, C2-C depends on PR #23 merge first)",
     "C3: 相機 AF/AE/EV/Zoom/Camera ID read-back/能力誠實性; 上游參考移植",
     "C4: 暗房多張保存/回訪/Preview-Export 一致/p50-p95/記憶體峰值/GPU error 統一",
     "C5/F-06: capabilityReport.observed read-back",
@@ -64,7 +66,7 @@
     "gate3": "RealRoomLastFrameConcurrencyInstrumentedTest G3: file-backed Room close→reopen persistence test PASS (exactly 1 photo/frame after reopen, exposedCount=1, Roll B untouched, durable original survives cache clear). FilmRollFilePersistenceReopenInstrumentedTest 3/3 PASS on emulator (file-backed Room write→close→reopen data integrity, v2→v3 migration auto-applied on reopen, wrong-roll rejection after reopen)",
     "fullGate": "./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --max-workers=2 => BUILD SUCCESSFUL; Lint 0 errors; APK + Native CMake arm64-v8a; androidTest compile BUILD SUCCESSFUL",
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): connectedDebugAndroidTest => 18 tests / 0 failures / 0 errors BUILD SUCCESSFUL on HEAD 27de9ef (6 pre-existing Migration/Journey/Raw-SQL/RealRoom Concurrency + 12 new G2 PendingMetadataAndroid + G3 close→reopen). Emulator: HOME=C:\Users\USER ANDROID_AVD_HOME=C:\Users\USER\.android\avd, started via PowerShell (not Git Bash). Emulator stopped afterwards, no lingering process.",
+    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): connectedDebugAndroidTest => 18 tests / 0 failures / 0 errors BUILD SUCCESSFUL on HEAD 27de9ef (6 pre-existing Migration/Journey/Raw-SQL/RealRoom Concurrency + 12 new G2 PendingMetadataAndroid + G3 close→reopen). Emulator: HOME=C:\\Users\\USER ANDROID_AVD_HOME=C:\\Users\\USER\\.android\\avd, started via PowerShell (not Git Bash). Emulator stopped afterwards, no lingering process.",
     "migration": "MIGRATION_VERIFIED (emulator-level, not physical device): 3 schema JSONs as androidTest assets; MigrationTestHelper.createDatabase(1/2) builds real old DBs; runMigrationsAndValidate opens v3 with full TableInfo validation.",
     "deviceStatus": "DEVICE_PENDING for X200 Pro / MIAD01 (emulator is NOT a physical device)"
   },
@@ -74,12 +76,17 @@
     "reviewedBaseline": "266dc911991df595db38c58d19e3a84a73721892 (ChatGPT 3rd review / Master Contract baseline)",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/21",
     "prNumber": 21,
+    "pr23Url": "https://github.com/juhjuhx/spektrashot-android/pull/23",
+    "pr23Number": 23,
+    "pr23Branch": "feat/r9-5-c2-b-jni-serialization",
+    "pr23Head": "a1bf52f",
+    "pr23Status": "OPEN, no reviews, JVM BUILD SUCCESSFUL",
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final CODE APPROVED (branch head 27de9ef with G2/G3 fixes)",
+    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final CODE APPROVED (PR #21 head 27de9ef with G2/G3 fixes; PR #23 head a1bf52f with F-05 fix)",
     "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml / version bump / extra UI refactor; no secrets; no force push"
   },
-  "nextAction": "等待 ChatGPT 對 PR #21 五大閘門最終審查 → 核准後 merge main → 驗證 main CI/APK → 起 C2-A",
-  "nextExactAction": "1) ChatGPT final CODE APPROVED review of PR #21 (Gate C1-A..E verification). 2) On approval: gh pr merge 21 --merge; verify main CI + APK + git ls-remote origin main + tree (0 deletions). 3) Fresh R9.5-C2 work branch from merged main: C2-A ContactSheetRepository.getSheetPhotos columns*rows limit bug + 36/72/12 full output + multi-page + missing-frame blanks + per-page roll + per-cell error isolation (ContactSheetFrameCoverageTest RED→Fix→GREEN→gate→PR→CI→ChatGPT review); C2-B process-wide Render Transaction Gate (Render→Copy→End 不交錯, 跨卷 WorkManager, 取消/重試, 保留 Persistent SpectralSession/spk_reprint/ABI, 交 ChatGPT 審查); C2-C multi-frame save/revisit/Post-Print reload/Preview-Export 一致/WorkManager 只補未完成格. C2-A/B 各自 PR 交 ChatGPT 審查後才 merge. 4) 完成 C2 + 基本相機控制 + X200 Pro 實機驗收後 → R9.6 RC1 (只修回歸/測試/文件/APK/Tag/Release/工作區收束).",
+  "nextAction": "C2-B PR #23 (F-05 JNI Transaction Gate) → ChatGPT CODE APPROVED review → merge main → verify CI → then C2-A PR #22 P1 fixes → ChatGPT review → merge → C2-C durable multi-frame.",
+  "nextExactAction": "1) PR #21: awaiting ChatGPT final CODE APPROVED (Gate C1-A..E verified, head 27de9ef). On approval: gh pr merge 21 --merge; verify main CI + APK + tree. 2) PR #23 (F-05 JniTransactionLock, head a1bf52f): awaiting ChatGPT CODE APPROVED review → merge main → verify CI. 3) C2-A PR #22: P1 fixes pending (ContactSheetSourcePolicy explicit rollId, Slot.expectedFrameNumber absolute positions, exportContactSheet ContactSheetExportResult with pageUris+pageStatuses). On approval: merge → verify CI. 4) C2-C durable multi-frame: close gaps a–e (renameTo→atomic copy fallback, durable-journal for crashed mid-frame, per-frame checksum/size save-back, explicit maxRetries). Depends on PR #23 merge first. 5) C2-C → PR → ChatGPT review → merge → CI. 6) C3 device acceptance (X200 Pro/MIAD01). 7) R9.6 RC1 (回歸/測試/文件/APK/Tag/Release/工作區收束).",
   "remainingRisks": [
     "X200 Pro / MIAD01 實機仍 DEVICE_PENDING（Emulator 已驗證 Room migration 與 Concurrency，但不等於實機）",
     "Orphan / Pending 檔案只標記，不自動補登（需使用者決定卷/格，deferred by design）",

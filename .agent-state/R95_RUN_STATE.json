@@ -1,12 +1,12 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-07T22:13:00+08:00",
-  "reviewVerdict": "PR #21 Gate C1-A..E 五大閘門全數實作與驗證完成 — HEAD 19a57e4 pushed to feat/r9-5-c1-s2-roll-ownership; Gate 2: PendingCapturePolicy fd.sync failure now tempFile.delete()+return null (no silent swallow), PendingCapturePolicyTest 7/7 PASS; Gate 3: FilmRollFilePersistenceReopenInstrumentedTest 3/3 PASS on emulator (file-backed Room write→close→reopen data integrity, v2→v3 migration reopen, wrong-roll rejection after reopen); full verification suite: JVM 453+ tests / 0 fail, Lint BUILD SUCCESSFUL, androidTest 8/8 PASS on HEAD 9bdeb94 + 3 new Gate 3 tests PASS, awaiting ChatGPT 最終 CODE APPROVED",
+  "updatedAt": "2026-11-08T14:57:00+08:00",
+  "reviewVerdict": "PR #21 G2/G3 fixes complete — HEAD 27de9ef pushed to feat/r9-5-c1-s2-roll-ownership; Gate C2: writeMetadataSafely() uses createNewFile() for atomic no-clobber publish on Android ext4 (Files.move rename(2) not atomic), fd.sync + byte-length verification, cleanup on failure; PendingMetadataAndroidInstrumentedTest.kt proves Android FS semantics (atomic publish, no-clobber, fd.sync durability, TOCTOU at-most-one-publisher, JSON escape round-trip). Gate C3: RealRoomLastFrameConcurrencyInstrumentedTest switched from inMemoryDatabaseBuilder to file-backed Room + new close→reopen persistence test (exactly 1 photo/frame after reopen, exposedCount=1, Roll B untouched). JVM 453+ tests 0 fail, androidTest 18/18 PASS on emulator.",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
-    "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 實機驗證 A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷；connectedDebugAndroidTest RealRoom concurrency => 2/2 PASS on emulator (B-21-08)；LastFrameConcurrencyIntegrationTest 3/3 PASS",
-    "Gate C1-C (Pending Metadata): 引入 PendingSaveResult 密封類別 (DurableWithMetadata / DurableUnindexed / DurableSaveFailed)；DURABLE_UNINDEXED 不謊報為 RECOVERABLE_PENDING；writeMetadataSafely 以 temp + flush + sync + 完整性驗證 + atomic rename 安全發布，拒絕覆寫既有記錄；強固 escapeJson 支援跳脫引號、反斜線、換行、控制字元 (\\u0000..\\u001f) 及 Unicode；PendingCaptureTest 17/17 PASS, CapturePersistenceInvariantTest 14/14 PASS",
+    "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 切換至 file-backed Room（G3），新增 realRoom_fileBacked_closeReopen_persistsData：A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷、close→reopen 後資料完整存活；connectedDebugAndroidTest => 18/18 PASS on emulator (6 pre-existing + 12 new G2/G3)",
+    "Gate C1-C (Pending Metadata): 引入 PendingSaveResult 密封類別 (DurableWithMetadata / DurableUnindexed / DurableSaveFailed)；DURABLE_UNINDEXED 不謊報為 RECOVERABLE_PENDING；writeMetadataSafely 改用 createNewFile() 原子獨佔建立目標檔（Android ext4 Files.move rename(2) 無法保證無覆寫），fd.sync 寫入 + 位元組長度驗證，失敗自動清理；強固 escapeJson 支援跳脫引號、反斜線、換行、控制字元 (\\u0000..\\u001f) 及 Unicode；PendingCaptureTest 17/17 PASS, CapturePersistenceInvariantTest 14/14 PASS, PendingMetadataAndroidInstrumentedTest 6/6 PASS on emulator",
     "Gate C1-D (Coroutine Cancellation): FilmRollUseCase.captureWithoutDevelopment 與 SpektraShotViewModel 的 catch-all 明確檢測 CancellationException 並向上傳播；且在拋出前透過 NonCancellable 保障已持久化原圖建立恢復記錄；FrameCommitCancellationTest 4/4 PASS",
     "Gate C1-E (Migration & CI): Room v1→v2→v3 Schema 與 MigrationTestHelper 完整保留；本機 Emulator (spektra_r95_test API34 x86_64) 執行 connectedDebugAndroidTest => 8/8 PASS on latest HEAD 9bdeb94 (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency + 1 Metadata durability)；測試後模擬器與 ADB 已關閉回收，無殘留進程；CI root cause (run 42369219402) blocked: web fetch returns 404 private repo, gh CLI not authenticated (no workflow scope) — INFRA_BLOCKED, not Android source cause"
   ],
@@ -61,10 +61,10 @@
   "testEvidence": {
     "fullSuite": "453+ JVM tests / 0 failures / 0 errors / 0 skipped; PendingCapturePolicyTest 7/7 PASS; Full JVM suite BUILD SUCCESSFUL",
     "gate2": "PendingCapturePolicy fd.sync hardening verified: PendingCapturePolicyTest 7/7 PASS (no-clobber, dual-writer contention, fd.sync success path, successful publish, JSON escapeJson control chars/Unicode)",
-    "gate3": "FilmRollFilePersistenceReopenInstrumentedTest 3/3 PASS on emulator (file-backed Room write→close→reopen data integrity, v2→v3 migration auto-applied on reopen, wrong-roll rejection after reopen)",
+    "gate3": "RealRoomLastFrameConcurrencyInstrumentedTest G3: file-backed Room close→reopen persistence test PASS (exactly 1 photo/frame after reopen, exposedCount=1, Roll B untouched, durable original survives cache clear). FilmRollFilePersistenceReopenInstrumentedTest 3/3 PASS on emulator (file-backed Room write→close→reopen data integrity, v2→v3 migration auto-applied on reopen, wrong-roll rejection after reopen)",
     "fullGate": "./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --max-workers=2 => BUILD SUCCESSFUL; Lint 0 errors; APK + Native CMake arm64-v8a; androidTest compile BUILD SUCCESSFUL",
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): connectedDebugAndroidTest => 8 tests / 0 failures / 0 errors BUILD SUCCESSFUL on HEAD 9bdeb94 (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency [RealRoomLastFrameConcurrencyInstrumentedTest 2/2 PASS B-21-08] + 1 Metadata durability) + Gate 3 new test class 3/3 PASS (FilmRollFilePersistenceReopenInstrumentedTest). Emulator: HOME=C:\Users\USER ANDROID_AVD_HOME=C:\Users\USER\.android\avd, started via PowerShell (not Git Bash). Emulator stopped afterwards, no lingering process.",
+    "androidTest": "VERIFIED on local Windows Emulator (AVD spektra_r95_test, API34 x86_64): connectedDebugAndroidTest => 18 tests / 0 failures / 0 errors BUILD SUCCESSFUL on HEAD 27de9ef (6 pre-existing Migration/Journey/Raw-SQL/RealRoom Concurrency + 12 new G2 PendingMetadataAndroid + G3 close→reopen). Emulator: HOME=C:\Users\USER ANDROID_AVD_HOME=C:\Users\USER\.android\avd, started via PowerShell (not Git Bash). Emulator stopped afterwards, no lingering process.",
     "migration": "MIGRATION_VERIFIED (emulator-level, not physical device): 3 schema JSONs as androidTest assets; MigrationTestHelper.createDatabase(1/2) builds real old DBs; runMigrationsAndValidate opens v3 with full TableInfo validation.",
     "deviceStatus": "DEVICE_PENDING for X200 Pro / MIAD01 (emulator is NOT a physical device)"
   },
@@ -75,7 +75,7 @@
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/21",
     "prNumber": 21,
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final CODE APPROVED (branch head 9bdeb94 with B-21-08/B-21-09)",
+    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final CODE APPROVED (branch head 27de9ef with G2/G3 fixes)",
     "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml / version bump / extra UI refactor; no secrets; no force push"
   },
   "nextAction": "等待 ChatGPT 對 PR #21 五大閘門最終審查 → 核准後 merge main → 驗證 main CI/APK → 起 C2-A",

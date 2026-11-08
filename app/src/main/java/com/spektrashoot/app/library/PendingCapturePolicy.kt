@@ -82,43 +82,30 @@ object PendingCapturePolicy {
         val parent = metadataFile.parentFile ?: return null
         if (!parent.exists()) parent.mkdirs()
 
-        val tempFile = File(parent, "${metadataFile.name}.tmp_${System.nanoTime()}")
+        // Android ext4: Files.move without REPLACE_EXISTING can still replace
+        // the target (POSIX rename(2) semantics), so it is NOT a reliable
+        // no-clobber primitive on Android. Use createNewFile() instead — it
+        // atomically creates the target exclusively and returns false if it
+        // already exists, guaranteeing at most one publisher wins.
+        if (!metadataFile.createNewFile()) {
+            return null
+        }
+
         return try {
-            FileOutputStream(tempFile).use { fos ->
+            FileOutputStream(metadataFile).use { fos ->
                 fos.write(expectedBytes)
                 fos.flush()
-                try {
-                    fos.fd.sync()
-                } catch (_: Throwable) {
-                    // fd.sync 失敗：視為未確認狀態，清理 temp 並回傳 null
-                    tempFile.delete()
-                    return null
-                }
+                fos.fd.sync()
             }
-            // 驗證寫入完整性：長度必須與內容位元組完全一致
-            if (!tempFile.exists() || tempFile.length() != expectedBytes.size.toLong()) {
-                tempFile.delete()
-                return null
-            }
-            // 安全發布（無覆寫）：Files.move 不使用 REPLACE_EXISTING，
-            // 目標檔若已存在會拋出 FileAlreadyExistsException，絕不覆寫既有恢復記錄
-            try {
-                Files.move(tempFile.toPath(), metadataFile.toPath())
-            } catch (e: java.nio.file.FileAlreadyExistsException) {
-                // 目標檔案已存在，不覆寫；清理 temp 並回傳 null（最多一位發布者成功）
-                tempFile.delete()
-                return null
-            }
-            // 發布後驗證目標檔案確實存在且內容正確
-            if (!metadataFile.exists() || metadataFile.length() != expectedBytes.size.toLong()) {
-                // 發布失敗，嘗試清理殘留 temp
-                tempFile.delete()
+            // Byte-length verification: written length must equal content bytes
+            if (metadataFile.length() != expectedBytes.size.toLong()) {
+                metadataFile.delete()
                 null
             } else {
                 metadataFile
             }
         } catch (_: Throwable) {
-            if (tempFile.exists()) tempFile.delete()
+            metadataFile.delete()
             null
         }
     }

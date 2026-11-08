@@ -51,12 +51,15 @@ class RealRoomLastFrameConcurrencyInstrumentedTest {
     private lateinit var db: FilmRollDatabase
     private lateinit var repo: FilmRollRepository
     private lateinit var useCase: FilmRollUseCase
+    private lateinit var testDbFile: File
     private val generatedFiles = mutableListOf<File>()
 
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
-        db = Room.inMemoryDatabaseBuilder(context, FilmRollDatabase::class.java)
+        val dbFile = File(context.filesDir, "test_film_roll_${System.currentTimeMillis()}.db")
+        testDbFile = dbFile
+        db = Room.databaseBuilder(context.applicationContext, FilmRollDatabase::class.java, dbFile.absolutePath)
             .allowMainThreadQueries()
             .build()
         repo = FilmRollRepository(db)
@@ -67,6 +70,80 @@ class RealRoomLastFrameConcurrencyInstrumentedTest {
     fun tearDown() {
         generatedFiles.forEach { runCatching { it.deleteRecursively() } }
         db.close()
+        runCatching { testDbFile.delete() }
+    }
+
+    /**
+     * Gate C1-G3：file-backed Room 並驗證 close→reopen 持久性。
+     *
+     * C1-B 的兩張照片寫入後，關閉資料庫連線、重新開啟同一個檔案，
+     * 資料必須完整存活（non‑volatile）。這防止誤以為 in-memory DB
+     * 寫入成功即表示「已持久化」。
+     */
+    @Test
+    fun realRoom_fileBacked_closeReopen_persistsData() = runBlocking {
+        val rollId = "roll_reopen_${System.currentTimeMillis()}"
+        val recipe = FilmRecipe(recipeName = "ReopenTest", filmFormatMm = 35.0f)
+
+        repo.createRoll(
+            rollId = rollId,
+            rollName = "Reopen Roll",
+            filmStock = "kodak_portra_400",
+            iso = 400,
+            filmFormat = "35mm",
+            recipeId = null,
+            capacity = 1
+        )
+
+        val bytes = ByteArray(512) { (it % 200).toByte() }
+        val staged = File(context.cacheDir, "reopen_stage.jpg").apply { writeBytes(bytes) }
+        generatedFiles += staged
+
+        val ctx = CaptureContextPolicy.freeze(
+            mode = CaptureContextPolicy.Mode.FILM_ROLL,
+            rollId = rollId,
+            photoId = "photo_reopen_${System.currentTimeMillis()}",
+            recipeSignature = "portra_400",
+            cameraId = "0",
+            lensId = "0",
+            capturedAtMs = 9999L
+        )
+
+        val outcome = useCase.captureWithoutDevelopment(
+            originalFile = staged,
+            recipe = recipe,
+            cameraId = ctx.cameraId,
+            lensId = ctx.lensId,
+            rollId = ctx.rollId,
+            photoId = ctx.photoId,
+            frozenRecipeJson = ctx.recipeSnapshotJson,
+            captureContext = ctx
+        )
+        assertTrue("first exposure must succeed", outcome.isSuccess)
+        assertEquals(1, outcome.frameNumber)
+
+        // ── 關閉連線 ──
+        db.close()
+
+        // ── 重新開啟同一檔案（close→reopen）──
+        val db2 = Room.databaseBuilder(context.applicationContext, FilmRollDatabase::class.java, testDbFile!!.absolutePath)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo2 = FilmRollRepository(db2)
+            val photosA = repo2.getPhotosByRoll(rollId)
+            assertEquals("after close→reopen, Room must still contain exactly 1 photo", 1, photosA.size)
+            assertEquals(ctx.photoId, photosA[0].photoId)
+
+            val framesA = repo2.getFramesByRoll(rollId)
+            assertEquals("after close→reopen, Room must still contain exactly 1 frame", 1, framesA.size)
+            assertEquals(1, framesA[0].frameNumber)
+
+            val rollAfter = repo2.getRoll(rollId)!!
+            assertEquals("after close→reopen, exposed count must be 1", 1, rollAfter.exposedCount)
+        } finally {
+            db2.close()
+        }
     }
 
     @Test

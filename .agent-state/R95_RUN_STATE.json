@@ -1,7 +1,7 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_R9_5_C2_CONTACT_SHEET_BATCH",
-  "updatedAt": "2026-11-07T23:22:00+08:00",
+  "updatedAt": "2026-11-08T14:30:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "baselineCiRun": "42063103927",
@@ -14,7 +14,7 @@
   },
   "environment": {
     "guardrails": "Superpowers / Codex Engineering Guardrails NOT installed (.superpowers empty, no SKILL.md) — skipped per user rule",
-    "ghCli": "2.103.3 installed, NOT authenticated; token at D:/666/.spektrashot/gh_token (repo-external, never committed)",
+    "ghCli": "2.103.3 INSTALLED AND AUTHENTICATED as juhjuhx (token at D:/666/.spektrashot/gh_token, scopes: gist read:org repo — NO workflow scope)",
     "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
     "androidInstrumentation": "RUN_PENDING (C2-A: 2/2 FilmRollJourneyInstrumentedTest on emulator spektra_r95_test)",
     "nativePerformance": "PERF_UNMEASURED",
@@ -26,7 +26,7 @@
   "c1State": {
     "status": "DONE_CODE / PR_OPEN / AWAITING_CHATGPT_APPROVAL",
     "prNumber": 21,
-    "prHead": "9bdeb94720eedde039ae6142b3dca1f0eea1ed89",
+    "prHead": "b130db3ca662724f031a8839aab83863541eceab",
     "prBranch": "feat/r9-5-c1-s2-roll-ownership",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/21",
     "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
@@ -64,7 +64,7 @@
     "apkBuild": "BUILD SUCCESSFUL (from C1 full gate, still valid — C2-A changes are pure Kotlin + Room migration)"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository / ContactSheetSourcePolicy / ContactSheetSourcePolicyTest / ContactSheetEntity / FilmRollDatabase / ContactSheetScreen / SpektraShotViewModel. Shared files untouched: app/build.gradle.kts, MainActivity.kt, cpp/, ci.yml, gradle/libs.versions.toml",
-  "nextAction": "Open PR #22 (feat/r9-5-c2-a-contact-sheet) → await ChatGPT CODE APPROVED → merge → C2-B/C (batch development + JNI serialization)",
+  "nextAction": "CI root cause on PR #21/#22: GitHub Actions build step FAILS at ~3s with zero job steps (same for both PRs). Investigate CI yml on main (no workflow scope — do not edit ci.yml). After CI unblocked: merge PR #21 → merge PR #22 → main CI/APK verify → C2-B/C (batch development + JNI serialization + X200 Pro device acceptance).",
   "nextExactAction": "Create PR #22 via GitHub web UI (gh CLI not authenticated, K-03 BLOCKED) → PR #22 URL → ChatGPT CODE APPROVED → merge to main → main CI/APK verify → C2-B (JNI global result slot serialization + WorkManager batch scheduling) / C2-C (X200 Pro device acceptance)",
   "delivery": {
     "commitSha": "446590d",

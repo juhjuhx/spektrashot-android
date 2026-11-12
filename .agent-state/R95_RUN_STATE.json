@@ -1,7 +1,15 @@
 {
-  "schemaVersion": 3,
-  "mission": "SPEKTRASHOT_R9_5_C1_FILMROLL_ATOMICITY",
-  "updatedAt": "2026-11-06T18:05:00+08:00",
+  "schemaVersion": 8,
+  "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
+  "updatedAt": "2026-11-13T00:58:00+08:00",
+  "reviewVerdict": "PR #21 Atomic Publication Final Repair complete — HEAD c705752 pushed to feat/r9-5-c1-s2-roll-ownership; publishAtomicNoClobber uses File.createNewFile() (POSIX O_CREAT|O_EXCL) for true atomic no-clobber on Android ext4; Removed tryOsLink/Files.createLink/Files.move ATOMIC_MOVE approach (unreliable on emulator FS); JVM 477 tests PASS; androidTest 25/25 PASS on emulator-5554; Gate C2: atomic publish verified on real Android FS. Gate C3: file-backed Room close→reopen persistence test PASS. C2-B F-05 JNI Transaction Gate COMPLETE — commit ea06d3d on feat/r9-5-c2-b-jni-serialization (wraps exportJpeg() in JniTransactionLock in addition to renderTierToBitmap/reprint); PR #23 updated on origin, JVM BUILD SUCCESSFUL, Lint PASS, assembleDebug PASS, awaiting ChatGPT review → merge main.",
+  "c1GatesVerification": [
+    "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
+    "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 切換至 file-backed Room（G3），新增 realRoom_fileBacked_closeReopen_persistsData：A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷、close→reopen 後資料完整存活；connectedDebugAndroidTest => 25/25 PASS on emulator (6 pre-existing + 19 new G2/G3 metadata/concurrency)",
+    "Gate C1-C (Pending Metadata): 引入 PendingSaveResult 密封類別 (DurableWithMetadata / DurableUnindexed / DurableSaveFailed)；DURABLE_UNINDEXED 不謊報為 RECOVERABLE_PENDING；writeMetadataSafely 改用 File.createNewFile() 原子獨佔建立目標檔（POSIX O_CREAT|O_EXCL，Android ext4 真正 no-clobber 原語；取代試過的 tryOsLink/Files.createLink/Files.move ATOMIC_MOVE 因 emulator FS 不可靠而棄用），fd.sync 寫入 + 位元組長度驗證，失敗自動清理；強固 escapeJson 支援跳脫引號、反斜線、換行、控制字元 (\\u0000..\\u001f) 及 Unicode；PendingCaptureTest 17/17 PASS, CapturePersistenceInvariantTest 14/14 PASS, PendingMetadataAndroidInstrumentedTest 6/6 PASS on emulator",
+    "Gate C1-D (Coroutine Cancellation): FilmRollUseCase.captureWithoutDevelopment 與 SpektraShotViewModel 的 catch-all 明確檢測 CancellationException 並向上傳播；且在拋出前透過 NonCancellable 保障已持久化原圖建立恢復記錄；FrameCommitCancellationTest 4/4 PASS",
+    "Gate C1-E (Migration & CI): Room v1→v2→v3 Schema 與 MigrationTestHelper 完整保留；本機 Emulator (spektra_r95_test API34 x86_64) 執行 connectedDebugAndroidTest => 8/8 PASS on latest HEAD 9bdeb94 (3 Migration + 2 Journey + 1 Raw-SQL + 1 Real Room Concurrency + 1 Metadata durability)；測試後模擬器與 ADB 已關閉回收，無殘留進程；CI root cause (run 42369219402) blocked: web fetch returns 404 private repo, gh CLI not authenticated (no workflow scope) — INFRA_BLOCKED, not Android source cause"
+  ],
   "baseline": {
     "remoteMainSha": "80ee9c5aca8133dc91c7a93f348ff966f48ea056",
     "baselineCiRun": "42063103927",
@@ -20,7 +28,7 @@
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; token lacks workflow scope)"
   },
-  "currentSlice": "R9.5-C1 / F-01 — Film Roll 交易原子性與並發幀號修復",
+  "currentSlice": "C1 Atomic Publication Final Repair complete (commit c705752, PR #21 pushed, JVM 477 PASS, androidTest 25/25 PASS). C2-B PR #23 (F-05 JNI Transaction Gate) committed a1bf52f — JVM 4/4 PASS, Lint BUILD SUCCESSFUL, assembleDebug BUILD SUCCESSFUL, worktree clean, PR #23 OPEN awaiting ChatGPT review.",
   "scope": [
     "FIXED: 一次曝光 = 單一 Room transaction (withTransaction) 內決定格號 + 寫 Photo + 寫 Frame + 重算計數 + 封面 + Recipe 快照",
     "FIXED: insertPhoto / insertFrame 由 REPLACE 改 ABORT (衝突 rollback，不再靜默覆寫幀列)",

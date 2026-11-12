@@ -204,7 +204,7 @@ Token 存放於 `/d/666/.spektrashot/gh_token`（repo 外，chmod 600）。
 
 ## 10. R9.7+ DSH Builder Harness / 多模型輪調（2026-11-12）
 
-此章適用於 DSH Web、DSH SDK、OpenCode、Codex、Hermes 或其他經授權的 coding executor。**本章是執行規則；依據與程序見 [docs/agent-harness/ROUTING_AND_MEMORY.md](docs/agent-harness/ROUTING_AND_MEMORY.md)**。\`AGENT.md\` 僅為相容入口，\`AGENTS.md\` 是唯一指令來源。不要將壓縮過的對話摘要當作工程事實。
+此章適用於 DSH Web、DSH SDK、OpenCode、Codex、Hermes 或其他經授權的 coding executor。**本章是執行規則；依據與程序見 [docs/agent-harness/ROUTING_AND_MEMORY.md](docs/agent-harness/ROUTING_AND_MEMORY.md)**。`AGENT.md` 僅為相容入口，`AGENTS.md` 是唯一指令來源。不要將壓縮過的對話摘要當作工程事實。
 
 ### 10.1 Builder-only 的權責
 
@@ -215,15 +215,15 @@ Token 存放於 `/d/666/.spektrashot/gh_token`（repo 外，chmod 600）。
 
 ### 10.2 每次啟動 / 切換模型的強制 Boot Protocol
 
-1. 讀本檔與 [工程路由規格](docs/agent-harness/ROUTING_AND_MEMORY.md)，接著讀 \`docs/ROADMAP.md\`、\`docs/architecture/\`、\`docs/qa/REGRESSION_MATRIX.md\`（存在才讀）。
-2. 讀 \`.agent-state/REGRESSION_LEDGER.json\`、\`.agent-state/NEXT_AGENT_HANDOFF.json\`、\`.agent-state/R95_RUN_STATE.json\` 以及 GitHub [Issue #24](https://github.com/juhjuhx/spektrashot-android/issues/24)；若本 Worktree 缺檔，明確標 \`MISSING\`，由 GitHub PR/Issue 重新建立，不得從舊摘要假造。
-3. 執行 \`git status --short\`、\`git rev-parse HEAD\`、\`git branch --show-current\`、\`git fetch origin\`（有權限和網路時）；比對 Handoff 的 \`headSha\` 與現行 SHA，不一致先 reconcile。發現 dirty 檔先列出並保留。
+1. 讀本檔與 [工程路由規格](docs/agent-harness/ROUTING_AND_MEMORY.md)，接著讀 `docs/ROADMAP.md`、`docs/architecture/`、`docs/qa/REGRESSION_MATRIX.md`（存在才讀）。
+2. 讀 `.agent-state/REGRESSION_LEDGER.json`、`.agent-state/NEXT_AGENT_HANDOFF.json`、`.agent-state/R95_RUN_STATE.json` 以及 GitHub [Issue #24](https://github.com/juhjuhx/spektrashot-android/issues/24)；若本 Worktree 缺檔，明確標 `MISSING`，由 GitHub PR/Issue 重新建立，不得從舊摘要假造。
+3. 執行 `git status --short`、`git rev-parse HEAD`、`git branch --show-current`、`git fetch origin`（有權限和網路時）；比對 Handoff 的 `headSha` 與現行 SHA，不一致先 reconcile。發現 dirty 檔先列出並保留。
 4. PR #21/#22/#23/#25 的狀態每輪重新核對，不能把 2026-11-12 的 SHA 當永久真相；Reviewer 提出的阻斷紀錄亦要讀到最新。
-5. 選一項當前可執行的 \`nextExactAction\`，鎖定 Worktree、單一寫入者、允許檔案範圍與驗收測試，才開始修改。
+5. 選一項當前可執行的 `nextExactAction`，鎖定 Worktree、單一寫入者、允許檔案範圍與驗收測試，才開始修改。
 
 ### 10.3 模型能力分層與路由
 
-按**實測能力、任務風險、可用上下文、額度/費用與工具能力**選模型；**不按品牌名假設大小**。型號須取自當前 DSH Model Catalog 的真正 \`provider/model/reasoningEffort\`，不得使用示意值執行 API。
+按**實測能力、任務風險、可用上下文、額度/費用與工具能力**選模型；**不按品牌名假設大小**。型號須取自當前 DSH Model Catalog 的真正 `provider/model/reasoningEffort`，不得使用示意值執行 API。
 
 | 路由層 | 可派工作的預設邊界 | 執行形式 | 不能做 |
 | --- | --- | --- | --- |
@@ -232,30 +232,30 @@ Token 存放於 `/d/666/.spektrashot/gh_token`（repo 外，chmod 600）。
 | L3 Strong | 多檔但邊界清楚的修復、UI 接線、JNI/Room 整合切片 | 長週期，逐切片 Checkpoint | 未測直接 Merge / 整體重寫 |
 | L4 Architecture | 高風險跨層設計、State/Migration/Native 所有權改造及失敗後根因修正 | 先設計契約，再分批實作 | 直接跳過遷移與故障注入 |
 
-- 僅在有配置、可用、額度充足且 task 符合 capability 時派送；否則升級或記錄 \`ROUTING_BLOCKED\`。
+- 僅在有配置、可用、額度充足且 task 符合 capability 時派送；否則升級或記錄 `ROUTING_BLOCKED`。
 - 單次 One-shot 的契約：一個可重現問題、一個最小修復、一組針對性測試、一份結果；不可讓低級模型自行擴大範圍。
 - 長週期：每個 slice 控制在可獨立測試與回退的範圍，完成後保存 Context Checkpoint，**才**切模型／壓縮／開新 Session。
-- 單模型連續兩輪 \`NO_PROGRESS\` 或相同 Test Failure，標 \`STALLED\` 並把失敗證據交給更適合的模型；配額用完停該模型並在可信安全邊界切換，禁止盲目反覆重送。
+- 單模型連續兩輪 `NO_PROGRESS` 或相同 Test Failure，標 `STALLED` 並把失敗證據交給更適合的模型；配額用完停該模型並在可信安全邊界切換，禁止盲目反覆重送。
 
 ### 10.4 Context / Compaction / 長期記憶
 
-- **磁碟/GitHub 記錄 > Session 歷史 > LLM 摘要**。不可依賴 DSH 自動壓縮保留所有細節。每個有實際成果的 slice 都應先落盤，再啟動模型切換或 \`/compact\`。
-- \`Handoff\` 最小欄位：\`taskId\`、\`repo\`、\`branch\`、\`headSha\`、\`worktree\`、\`modelRoute\`、\`goal\`、\`changedFiles\`、\`commandsExecuted\`（含 exit code 與測試數）、\`decisions\`、\`invariants\`、\`openDefects\`、\`blockers\`、\`nextExactAction\`、\`evidenceUrls\`、\`contextVersion\`。
+- **磁碟/GitHub 記錄 > Session 歷史 > LLM 摘要**。不可依賴 DSH 自動壓縮保留所有細節。每個有實際成果的 slice 都應先落盤，再啟動模型切換或 `/compact`。
+- `Handoff` 最小欄位：`taskId`、`repo`、`branch`、`headSha`、`worktree`、`modelRoute`、`goal`、`changedFiles`、`commandsExecuted`（含 exit code 與測試數）、`decisions`、`invariants`、`openDefects`、`blockers`、`nextExactAction`、`evidenceUrls`、`contextVersion`。
 - 完成切片或有可靠 Context Usage 遙測達 70% 時 checkpoint；達 80% 前停止展開新工作並完成交接。沒有可靠遙測時只按 slice 邊界交接，不編 token 比例。
-- Git 可追溯的狀態為 \`.agent-state/NEXT_AGENT_HANDOFF.json\` 與缺陷 Ledger；高頻過程記錄存隔離、可清理的本地 Runtime，不提交對話全文、使用者照片、Token。交棒/跨設備才在經審核的功能分支更新 Handoff。
+- Git 可追溯的狀態為 `.agent-state/NEXT_AGENT_HANDOFF.json` 與缺陷 Ledger；高頻過程記錄存隔離、可清理的本地 Runtime，不提交對話全文、使用者照片、Token。交棒/跨設備才在經審核的功能分支更新 Handoff。
 - 新模型必須執行 10.2 Boot Protocol，核對當前 HEAD、受保護檔與待做事項後接手。若上下文摘要和檔案互相矛盾，以當下原始碼、測試、Git 事實為準。
-- DSH Web GUI 的 Session 與 SDK Session 是不同運作介面；**不得**假設 \`http://127.0.0.1:50614\` 是免認證遠端指令 API。使用 SDK 時遵守 [SDK 整合契約](docs/agent-harness/DSH_SDK_INTEGRATION.md)，要求顯式 \`DSH_HOME\` 和隔離工作區。
+- DSH Web GUI 的 Session 與 SDK Session 是不同運作介面；**不得**假設 `http://127.0.0.1:50614` 是免認證遠端指令 API。使用 SDK 時遵守 [SDK 整合契約](docs/agent-harness/DSH_SDK_INTEGRATION.md)，要求顯式 `DSH_HOME` 和隔離工作區。
 
 ### 10.5 解耦 / 聚合度的變更標準
 
-- 先畫出真正的 imports/callers/data ownership；移除錯誤跨層依賴，避免多個 \`CameraUiState\`、\`CropSpec\`、\`RenderScheduler\` 或重複 Native Result Owner。
+- 先畫出真正的 imports/callers/data ownership；移除錯誤跨層依賴，避免多個 `CameraUiState`、`CropSpec`、`RenderScheduler` 或重複 Native Result Owner。
 - 單一責任與聚合度以**變更原因**衡量；只有共享同一不變式的程式碼才放同模組。UI 不得直接持有 Room/Native raw state；Render 層不得持有 Compose UI；儲存、渲染、控制各自公開小型、可測試的介面。
 - 優先用 adapter/interface 隔離 Camera2 HAL、Room、JNI、GPU；避免為抽象而抽象、反射或重度 DI 框架。每個重構需前後一致的可觀測測試和回退點。
 - 當前最高優先級：C1 metadata 完整原子發布；C2-B 真正的 JNI 全域交易所有權；C2-A Room v3→v4/整卷持久化；PR #25 真正接入 Material 3 控件；實機 OOM/Vulkan 為未結案量測項目。保留 PR 依賴，不推進未達 Gate 的合併。
 
 ### 10.6 驗收、失敗停止與交付
 
-- 進入每輪變更前設定 RED 反例；每個切片做 \`Implement → Focused Test → Lint/Build（可用時）→ Diff → Commit → Checkpoint\`。程式變更不能只靠「Gradle actionable tasks」回報測試數，從 JUnit XML 計算。
-- CI 失敗根因未知時標 \`CI_ROOT_CAUSE_UNVERIFIED\`；不可把 \`gh\` token 缺 workflow scope 當作 GitHub Runner billing 的充分證明。
-- 最終 Builder 回報只允許 \`IMPLEMENTED_AND_VERIFIED\`、\`IMPLEMENTED_PARTIAL\`、\`BLOCKED_WITH_HANDOFF\`；不能自己給出獨立 \`CODE_APPROVED\`。
-- 每次交接固定輸出：\`current SHA → slice changed files → test commands/results → blockers → nextExactAction → model suggestion\`；新的實際缺陷更新 Issue #24 + Ledger。
+- 進入每輪變更前設定 RED 反例；每個切片做 `Implement → Focused Test → Lint/Build（可用時）→ Diff → Commit → Checkpoint`。程式變更不能只靠「Gradle actionable tasks」回報測試數，從 JUnit XML 計算。
+- CI 失敗根因未知時標 `CI_ROOT_CAUSE_UNVERIFIED`；不可把 `gh` token 缺 workflow scope 當作 GitHub Runner billing 的充分證明。
+- 最終 Builder 回報只允許 `IMPLEMENTED_AND_VERIFIED`、`IMPLEMENTED_PARTIAL`、`BLOCKED_WITH_HANDOFF`；不能自己給出獨立 `CODE_APPROVED`。
+- 每次交接固定輸出：`current SHA → slice changed files → test commands/results → blockers → nextExactAction → model suggestion`；新的實際缺陷更新 Issue #24 + Ledger。

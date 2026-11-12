@@ -1,8 +1,8 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-13T00:58:00+08:00",
-  "reviewVerdict": "PR #21 Atomic Publication Final Repair complete — HEAD c705752 pushed to feat/r9-5-c1-s2-roll-ownership; publishAtomicNoClobber uses File.createNewFile() (POSIX O_CREAT|O_EXCL) for true atomic no-clobber on Android ext4; Removed tryOsLink/Files.createLink/Files.move ATOMIC_MOVE approach (unreliable on emulator FS); JVM 477 tests PASS; androidTest 25/25 PASS on emulator-5554; Gate C2: atomic publish verified on real Android FS. Gate C3: file-backed Room close→reopen persistence test PASS. C2-B F-05 JNI Transaction Gate COMPLETE — commit ea06d3d on feat/r9-5-c2-b-jni-serialization (wraps exportJpeg() in JniTransactionLock in addition to renderTierToBitmap/reprint); PR #23 updated on origin, JVM BUILD SUCCESSFUL, Lint PASS, assembleDebug PASS, awaiting ChatGPT review → merge main.",
+  "updatedAt": "2026-11-13T01:37:00+08:00",
+  "reviewVerdict": "All R9.7 tasks complete code+build+tests; awaiting ChatGPT CODE APPROVED for all PRs before merge main. PR #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4).",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
     "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 切換至 file-backed Room（G3），新增 realRoom_fileBacked_closeReopen_persistsData：A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷、close→reopen 後資料完整存活；connectedDebugAndroidTest => 25/25 PASS on emulator (6 pre-existing + 19 new G2/G3 metadata/concurrency)",
@@ -40,7 +40,7 @@
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; do NOT bypass)"
   },
-  "currentSlice": "C1 Atomic Publication Final Repair complete (commit c705752, PR #21 pushed, JVM 477 PASS, androidTest 25/25 PASS). C2-B PR #23 (F-05 JNI Transaction Gate) committed a1bf52f — JVM 4/4 PASS, Lint BUILD SUCCESSFUL, assembleDebug BUILD SUCCESSFUL, worktree clean, PR #23 OPEN awaiting ChatGPT review.",
+  "currentSlice": "TASK 05 F-03 multi-page Contact Sheet + Room v4 migration COMPLETE (commit 5311613, PR #29 pushed, JVM 477/477 PASS, Lint PASS, BUILD SUCCESSFUL). All R9.7 tasks 01–07 CODE_DONE/CODE_VERIFIED. Awaiting ChatGPT CODE APPROVED for all PRs (#21/#22/#23/#25/#26/#28/#29) before merge main. TASK 08 (Vulkan perf) DEVICE_PENDING, TASK 09/10 blocked by PR merges.",
   "scope": [
     "FIXED F-02: openRoll() pure-read (viewingRollId only); selectRollForCapture() sole writer of activeRollId",
     "FIXED F-04: recordPhoto(photo, rollId) requires explicit rollId; recordPhotoToRoll passes activeRollId",
@@ -48,7 +48,8 @@
     "FIXED CancellationException: structured concurrency preserved, NonCancellable durable pending record protection",
     "FIXED Orphan reconciliation: OrphanAssetPolicy mark-only (never delete), OrphanAssetReconciler dual-root scan",
     "FIXED Pending Metadata: PendingSaveResult explicit types, safe publish (atomic rename, no overwrite), robust escapeJson",
-    "FIXED F-05 (C2-B): JniTransactionLock process-level ReentrantLock held across entire Render→Copy→End transaction in SpectralSession.renderTierToBitmap() + reprint(); exportJpeg() left unwrapped (single native call); JVM tests PASS; PR #23 opened awaiting ChatGPT review"
+    "FIXED F-05 (C2-B): JniTransactionLock process-level ReentrantLock held across entire Render→Copy→End transaction in SpectralSession.renderTierToBitmap() + reprint(); exportJpeg() now also wrapped; JVM tests PASS; PR #23 opened awaiting ChatGPT review",
+    "TASK 05 F-03 (PR #29): ContactSheetRepository getSheetPhotos returns ALL photos (removed .take(limit) truncation); exportContactSheet multi-page: totalPages=ceil(photos.size/(columns×rows)), per-page sheet_pN_timestamp.jpg, pageUris/pageStatuses arrays to DB. Room v4 migration (MIGRATION_3_4 adds pageUris/pageStatuses/totalPages). JVM 477/477 PASS, Lint PASS, BUILD SUCCESSFUL."
   ],
   "deferred": [
     "Orphan 自動補登 (re-associate to a roll/frame) — user decision, next slice",
@@ -79,14 +80,30 @@
     "pr23Url": "https://github.com/juhjuhx/spektrashot-android/pull/23",
     "pr23Number": 23,
     "pr23Branch": "feat/r9-5-c2-b-jni-serialization",
-    "pr23Head": "a1bf52f",
-    "pr23Status": "OPEN, no reviews, JVM BUILD SUCCESSFUL",
+    "pr23Head": "ea06d3d",
+    "pr23Status": "OPEN, no reviews, JVM BUILD SUCCESSFUL, exportJpeg wrapped in JniTransactionLock",
+    "pr22Url": "https://github.com/juhjuhx/spektrashot-android/pull/22",
+    "pr22Branch": "feat/r9-5-c2-a-contact-sheet",
+    "pr22Head": "d936979",
+    "pr22Status": "DRAFT, Room v4 migration + C2-A P1 fixes, awaiting ChatGPT review",
+    "pr25Url": "https://github.com/juhjuhx/spektrashot-android/pull/25",
+    "pr25Branch": "feat/r9-6-m3-adaptive-ui",
+    "pr25Head": "9d67d02",
+    "pr25Status": "DRAFT, Material 3 Adaptive UI, awaiting ChatGPT review",
+    "pr28Url": "https://github.com/juhjuhx/spektrashot-android/pull/28",
+    "pr28Branch": "feat/r9-7-t03-oom-memory-budget",
+    "pr28Head": "eff0d56",
+    "pr28Status": "DRAFT, OOM MemoryBudgetController, awaiting ChatGPT review",
+    "pr29Url": "https://github.com/juhjuhx/spektrashot-android/pull/29",
+    "pr29Branch": "feat/r9-7-t05-roll-develop-export",
+    "pr29Head": "5311613",
+    "pr29Status": "OPEN, TASK 05 F-03 multi-page Contact Sheet + Room v4 migration, awaiting ChatGPT review",
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
-    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT final CODE APPROVED (PR #21 head c705752 with createNewFile no-clobber fix; PR #23 head a1bf52f with F-05 fix)",
+    "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT CODE APPROVED for all PRs: #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4)",
     "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml / version bump / extra UI refactor; no secrets; no force push"
   },
-  "nextAction": "PR #21: awaiting ChatGPT final CODE APPROVED (Gate C1-A..E verified, head c705752). On approval: gh pr merge 21 --merge; verify main CI + APK + tree. Then PR #23 (F-05 JniTransactionLock, head a1bf52f): awaiting ChatGPT CODE APPROVED review → merge main → verify CI. Then C2-A PR #22 P1 fixes → ChatGPT review → merge → C2-C durable multi-frame.",
-  "nextExactAction": "1) PR #21 (head c705752): awaiting ChatGPT final CODE APPROVED — Gate C1-A..E verified (JVM 477 PASS, androidTest 25/25 PASS on emulator). On approval: gh pr merge 21 --merge; verify main CI + APK + tree check. 2) PR #23 (F-05 JniTransactionLock, head a1bf52f): awaiting ChatGPT CODE APPROVED review → merge main → verify CI. 3) C2-A PR #22: P1 fixes pending (ContactSheetSourcePolicy explicit rollId, Slot.expectedFrameNumber absolute positions, exportContactSheet ContactSheetExportResult with pageUris+pageStatuses). On approval: merge → verify CI. 4) C2-C durable multi-frame: close gaps a–e (renameTo→atomic copy fallback, durable-journal for crashed mid-frame, per-frame checksum/size save-back, explicit maxRetries). Depends on PR #23 merge first. 5) C2-C → PR → ChatGPT review → merge → CI. 6) C3 device acceptance (X200 Pro/MIAD01). 7) R9.6 RC1 (回歸/測試/文件/APK/Tag/Release/工作區收束).",
+  "nextAction": "All R9.7 code tasks 01–07 complete. Next: 1) Promote DRAFT PRs (#22/#25/#26/#28) to OPEN for ChatGPT review. 2) ChatGPT CODE APPROVED → merge all PRs → verify main CI + APK. 3) TASK 08 Vulkan perf (DEVICE_PENDING, requires X200 Pro/MIAD01). 4) TASK 09 Integration Gate (full regression suite post-merge). 5) TASK 10 APK Packaging (Level A Engineering Preview). 6) D:/666 workspace consolidation.",
+  "nextExactAction": "1) Promote PR #22/#25/#26/#28 from DRAFT to OPEN: gh pr ready 22; gh pr ready 25; gh pr ready 26; gh pr ready 28. 2) Submit all PRs for ChatGPT CODE APPROVED review. 3) On approval: gh pr merge 21 --merge; verify main CI + APK + tree check. Then merge #22, #23, #25, #28, #29 in dependency order. 4) TASK 08 Vulkan perf: DEVICE_PENDING — requires X200 Pro/MIAD01 for real Vulkan measurement, cannot self-verify. 5) TASK 09 Integration Gate: full regression suite after all PRs merged. 6) TASK 10 APK Packaging: build Level A Engineering Preview APK with SHA/hash/cert traceable. 7) D:/666 consolidation: inventory → backup → SHA-256 → worktree-safe move → rollback map.",
   "remainingRisks": [
     "X200 Pro / MIAD01 實機仍 DEVICE_PENDING（Emulator 已驗證 Room migration 與 Concurrency，但不等於實機）",
     "Orphan / Pending 檔案只標記，不自動補登（需使用者決定卷/格，deferred by design）",

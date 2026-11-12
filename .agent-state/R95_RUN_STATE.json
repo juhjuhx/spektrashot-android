@@ -1,8 +1,8 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-13T00:01:00+08:00",
-  "reviewVerdict": "PR #21 Atomic Publication Final Repair complete — HEAD c705752 pushed to feat/r9-5-c1-s2-roll-ownership; publishAtomicNoClobber uses File.createNewFile() (POSIX O_CREAT|O_EXCL) for true atomic no-clobber on Android ext4; Removed tryOsLink/Files.createLink/Files.move ATOMIC_MOVE approach (unreliable on emulator FS); JVM 477 tests PASS; androidTest 25/25 PASS on emulator-5554; Gate C2: atomic publish verified on real Android FS. Gate C3: file-backed Room close→reopen persistence test PASS. C2-B F-05 JNI Transaction Gate complete — commit a1bf52f on feat/r9-5-c2-b-jni-serialization, PR #23 opened, JVM BUILD SUCCESSFUL, awaiting ChatGPT review → merge main.",
+  "updatedAt": "2026-11-13T00:58:00+08:00",
+  "reviewVerdict": "PR #21 Atomic Publication Final Repair complete — HEAD c705752 pushed to feat/r9-5-c1-s2-roll-ownership; publishAtomicNoClobber uses File.createNewFile() (POSIX O_CREAT|O_EXCL) for true atomic no-clobber on Android ext4; Removed tryOsLink/Files.createLink/Files.move ATOMIC_MOVE approach (unreliable on emulator FS); JVM 477 tests PASS; androidTest 25/25 PASS on emulator-5554; Gate C2: atomic publish verified on real Android FS. Gate C3: file-backed Room close→reopen persistence test PASS. C2-B F-05 JNI Transaction Gate COMPLETE — commit ea06d3d on feat/r9-5-c2-b-jni-serialization (wraps exportJpeg() in JniTransactionLock in addition to renderTierToBitmap/reprint); PR #23 updated on origin, JVM BUILD SUCCESSFUL, Lint PASS, assembleDebug PASS, awaiting ChatGPT review → merge main.",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
     "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 切換至 file-backed Room（G3），新增 realRoom_fileBacked_closeReopen_persistsData：A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷、close→reopen 後資料完整存活；connectedDebugAndroidTest => 25/25 PASS on emulator (6 pre-existing + 19 new G2/G3 metadata/concurrency)",
@@ -40,7 +40,7 @@
     "nativePerformance": "PERF_UNMEASURED",
     "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; do NOT bypass)"
   },
-  "currentSlice": "C1 Atomic Publication Final Repair complete (commit c705752, PR #21 pushed, JVM 477 PASS, androidTest 25/25 PASS). Awaiting ChatGPT CODE APPROVED → merge main → CI verify. C2-B PR #23 (F-05 JNI Transaction Gate) committed a1bf52f, OPEN awaiting ChatGPT review.",
+  "currentSlice": "C1 Atomic Publication Final Repair complete (commit c705752, PR #21 pushed, JVM 477 PASS, androidTest 25/25 PASS). C2-B PR #23 (F-05 JNI Transaction Gate) committed a1bf52f — JVM 4/4 PASS, Lint BUILD SUCCESSFUL, assembleDebug BUILD SUCCESSFUL, worktree clean, PR #23 OPEN awaiting ChatGPT review.",
   "scope": [
     "FIXED F-02: openRoll() pure-read (viewingRollId only); selectRollForCapture() sole writer of activeRollId",
     "FIXED F-04: recordPhoto(photo, rollId) requires explicit rollId; recordPhotoToRoll passes activeRollId",

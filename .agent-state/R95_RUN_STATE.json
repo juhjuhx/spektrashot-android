@@ -1,8 +1,8 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-13T01:37:00+08:00",
-  "reviewVerdict": "All R9.7 tasks complete code+build+tests; awaiting ChatGPT CODE APPROVED for all PRs before merge main. PR #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4).",
+  "updatedAt": "2026-11-13T02:08:00+08:00",
+  "reviewVerdict": "All R9.7 tasks complete code+build+tests; awaiting ChatGPT CODE APPROVED for all PRs before merge main. PR #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3 + ViewModel state wiring), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4).",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
     "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 切換至 file-backed Room（G3），新增 realRoom_fileBacked_closeReopen_persistsData：A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷、close→reopen 後資料完整存活；connectedDebugAndroidTest => 25/25 PASS on emulator (6 pre-existing + 19 new G2/G3 metadata/concurrency)",
@@ -49,7 +49,8 @@
     "FIXED Orphan reconciliation: OrphanAssetPolicy mark-only (never delete), OrphanAssetReconciler dual-root scan",
     "FIXED Pending Metadata: PendingSaveResult explicit types, safe publish (atomic rename, no overwrite), robust escapeJson",
     "FIXED F-05 (C2-B): JniTransactionLock process-level ReentrantLock held across entire Render→Copy→End transaction in SpectralSession.renderTierToBitmap() + reprint(); exportJpeg() now also wrapped; JVM tests PASS; PR #23 opened awaiting ChatGPT review",
-    "TASK 05 F-03 (PR #29): ContactSheetRepository getSheetPhotos returns ALL photos (removed .take(limit) truncation); exportContactSheet multi-page: totalPages=ceil(photos.size/(columns×rows)), per-page sheet_pN_timestamp.jpg, pageUris/pageStatuses arrays to DB. Room v4 migration (MIGRATION_3_4 adds pageUris/pageStatuses/totalPages). JVM 477/477 PASS, Lint PASS, BUILD SUCCESSFUL."
+    "TASK 05 F-03 (PR #29): ContactSheetRepository getSheetPhotos returns ALL photos (removed .take(limit) truncation); exportContactSheet multi-page: totalPages=ceil(photos.size/(columns×rows)), per-page sheet_pN_timestamp.jpg, pageUris/pageStatuses arrays to DB. Room v4 migration (MIGRATION_3_4 adds pageUris/pageStatuses/totalPages). JVM 477/477 PASS, Lint PASS, BUILD SUCCESSFUL.",
+    "TASK 06 (PR #25): Material 3 UI Runtime Integration — CameraUiState/DarkroomUiState wired into SpektraShotViewModel. Film stock selection, preset selection, engine toggle, cancel render all update darkroomUiState. JVM tests PASS, lint PASS, assembleDebug PASS."
   ],
   "deferred": [
     "Orphan 自動補登 (re-associate to a roll/frame) — user decision, next slice",
@@ -88,8 +89,8 @@
     "pr22Status": "DRAFT, Room v4 migration + C2-A P1 fixes, awaiting ChatGPT review",
     "pr25Url": "https://github.com/juhjuhx/spektrashot-android/pull/25",
     "pr25Branch": "feat/r9-6-m3-adaptive-ui",
-    "pr25Head": "9d67d02",
-    "pr25Status": "DRAFT, Material 3 Adaptive UI, awaiting ChatGPT review",
+    "pr25Head": "0d1478c",
+    "pr25Status": "DRAFT, Material 3 Adaptive UI + ViewModel state wiring (CameraUiState/DarkroomUiState), builds + JVM tests PASS, awaiting ChatGPT review",
     "pr28Url": "https://github.com/juhjuhx/spektrashot-android/pull/28",
     "pr28Branch": "feat/r9-7-t03-oom-memory-budget",
     "pr28Head": "eff0d56",

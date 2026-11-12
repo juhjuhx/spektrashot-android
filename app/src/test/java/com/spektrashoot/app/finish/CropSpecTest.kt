@@ -1,0 +1,129 @@
+package com.spektrashoot.app.finish
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.roundToInt
+
+/**
+ * SPK-P1-005: Single CropSpec authoritative test suite.
+ *
+ * Verifies that preview overlay projection, CameraX bounds, and final output export
+ * share identical crop mathematics across 4:3, 3:2, 1:1, 16:9 and STOCK.
+ */
+class CropSpecTest {
+
+    @Test
+    fun `stock option requires no crop`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.STOCK)
+        assertFalse(spec.requiresCrop)
+        assertEquals(0, spec.cropRect.left)
+        assertEquals(0, spec.cropRect.top)
+        assertEquals(4000, spec.cropRect.width)
+        assertEquals(3000, spec.cropRect.height)
+        assertEquals(0f, spec.normalizedCropRect.left, 0.0001f)
+        assertEquals(0f, spec.normalizedCropRect.top, 0.0001f)
+        assertEquals(1f, spec.normalizedCropRect.width, 0.0001f)
+        assertEquals(1f, spec.normalizedCropRect.height, 0.0001f)
+    }
+
+    @Test
+    fun `native 4 to 3 source with 4 to 3 option requires no crop`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.FOUR_THREE)
+        assertFalse(spec.requiresCrop)
+        assertEquals(4000, spec.cropRect.width)
+        assertEquals(3000, spec.cropRect.height)
+    }
+
+    @Test
+    fun `4 to 3 source cropped to 16 to 9 crops top and bottom centered`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE)
+        assertTrue(spec.requiresCrop)
+        // 4000 / (16/9) = 2250
+        assertEquals(4000, spec.cropRect.width)
+        assertEquals(2250, spec.cropRect.height)
+        assertEquals(0, spec.cropRect.left)
+        assertEquals((3000 - 2250) / 2, spec.cropRect.top)
+        assertEquals(375, spec.cropRect.top)
+
+        // Verify normalized projection
+        assertEquals(0f, spec.normalizedCropRect.left, 0.0001f)
+        assertEquals(375f / 3000f, spec.normalizedCropRect.top, 0.0001f)
+        assertEquals(1f, spec.normalizedCropRect.width, 0.0001f)
+        assertEquals(2250f / 3000f, spec.normalizedCropRect.height, 0.0001f)
+    }
+
+    @Test
+    fun `4 to 3 source cropped to 1 to 1 square crops left and right centered`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SQUARE)
+        assertTrue(spec.requiresCrop)
+        // Square has ratio 1.0 -> target width = 3000, height = 3000
+        assertEquals(3000, spec.cropRect.width)
+        assertEquals(3000, spec.cropRect.height)
+        assertEquals(500, spec.cropRect.left)
+        assertEquals(0, spec.cropRect.top)
+
+        // Normalized projection
+        assertEquals(500f / 4000f, spec.normalizedCropRect.left, 0.0001f)
+        assertEquals(0f, spec.normalizedCropRect.top, 0.0001f)
+        assertEquals(3000f / 4000f, spec.normalizedCropRect.width, 0.0001f)
+        assertEquals(1f, spec.normalizedCropRect.height, 0.0001f)
+    }
+
+    @Test
+    fun `4 to 3 source cropped to 3 to 2 classic film ratio`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.THREE_TWO)
+        assertTrue(spec.requiresCrop)
+        // 4000 / 1.5 = 2667
+        assertEquals(4000, spec.cropRect.width)
+        assertEquals(2667, spec.cropRect.height)
+        assertEquals(0, spec.cropRect.left)
+        assertEquals((3000 - 2667) / 2, spec.cropRect.top)
+    }
+
+    @Test
+    fun `high res 50MP and 24MP sensors maintain integer precision and bounds`() {
+        // 50MP: 8192 x 6144 (4:3)
+        val spec50 = CropSpec.calculate(8192, 6144, AspectRatioPolicy.Option.SIXTEEN_NINE)
+        assertTrue(spec50.requiresCrop)
+        assertTrue(spec50.cropRect.left >= 0)
+        assertTrue(spec50.cropRect.top >= 0)
+        assertTrue(spec50.cropRect.right <= 8192)
+        assertTrue(spec50.cropRect.bottom <= 6144)
+
+        // 24MP: 6000 x 4000 (3:2)
+        val spec24 = CropSpec.calculate(6000, 4000, AspectRatioPolicy.Option.FOUR_THREE)
+        assertTrue(spec24.requiresCrop)
+        // 4000 * 4/3 = 5333
+        assertEquals(5333, spec24.cropRect.width)
+        assertEquals(4000, spec24.cropRect.height)
+        assertEquals((6000 - 5333) / 2, spec24.cropRect.left)
+        assertEquals(0, spec24.cropRect.top)
+    }
+
+    @Test
+    fun `normalized overlay projection maps exactly to export pixel bounds`() {
+        val w = 4032
+        val h = 3024
+        val spec = CropSpec.calculate(w, h, AspectRatioPolicy.Option.SIXTEEN_NINE)
+
+        val projectedPixelLeft = (spec.normalizedCropRect.left * w).roundToInt()
+        val projectedPixelTop = (spec.normalizedCropRect.top * h).roundToInt()
+        val projectedPixelWidth = (spec.normalizedCropRect.width * w).roundToInt()
+        val projectedPixelHeight = (spec.normalizedCropRect.height * h).roundToInt()
+
+        assertEquals(spec.cropRect.left, projectedPixelLeft)
+        assertEquals(spec.cropRect.top, projectedPixelTop)
+        assertEquals(spec.cropRect.width, projectedPixelWidth)
+        assertEquals(spec.cropRect.height, projectedPixelHeight)
+    }
+
+    @Test
+    fun `zero or invalid source dimensions return safe bounds`() {
+        val spec = CropSpec.calculate(0, 0, AspectRatioPolicy.Option.FOUR_THREE)
+        assertFalse(spec.requiresCrop)
+        assertEquals(0, spec.cropRect.width)
+        assertEquals(0, spec.cropRect.height)
+    }
+}

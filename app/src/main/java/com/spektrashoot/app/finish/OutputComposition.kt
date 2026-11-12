@@ -92,7 +92,7 @@ object OutputComposition {
         // 可重現的中心裁切，讓匯出的 JPEG 真的具有所選比例。
         val aspectOption = AspectRatioPolicy.fromId(recipe.outputAspectRatio)
         val needsAspectCrop = aspectOption != AspectRatioPolicy.Option.STOCK &&
-            AspectRatioPolicy.needsOutputCrop(aspectOption)
+            AspectRatioPolicy.needsOutputCrop(aspectOption, source.width, source.height)
         val border = BorderStyle.fromId(recipe.borderStyle)
         val wantsBorder = border != BorderStyle.NONE
         val wantsDate = recipe.dateImprint
@@ -115,7 +115,8 @@ object OutputComposition {
             if (next !== working) { created.add(next); working = next }
         }
         if (needsAspectCrop) {
-            val r = AspectRatioPolicy.centerCrop(working.width, working.height, aspectOption)
+            val cropSpec = CropSpec.calculate(working.width, working.height, aspectOption)
+            val r = cropSpec.cropRect
             if (r.width > 0 && r.height > 0 &&
                 (r.width != working.width || r.height != working.height)) {
                 val next = Bitmap.createBitmap(working, r.left, r.top, r.width, r.height)

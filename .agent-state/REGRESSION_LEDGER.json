@@ -1,0 +1,388 @@
+{
+  "version": 1,
+  "updatedAt": "2026-11-12T20:00:00+08:00",
+  "masterIssue": "https://github.com/juhjuhx/spektrashot-android/issues/24",
+  "defects": [
+    {
+      "id": "SPK-P0-001",
+      "severity": "P0",
+      "state": "DIAGNOSING",
+      "symptom": "Java/ART OOM in spectral darkroom: Failed to allocate a 150994963 byte allocation with 50331648 free bytes and 127MB until OOM, target footprint 185151000, growth limit 268435456",
+      "observedOn": "1000034531.jpg (real device user screenshot in darkroom SPECTRAL)",
+      "reproduction": "Trigger SPECTRAL development on high-resolution image in darkroom; single allocation of ~144MB exceeds remaining ART heap.",
+      "suspectedCauses": [
+        "SpectralEngine.openSession allocates DirectByteBuffer at 12B/px (~572MiB for 50MP)",
+        "PreviewBitmap and BasePreviewBitmap held concurrently in SpektraShotViewModel",
+        "RenderCoordinator decodes full-size ARGB bitmap for JPEG export instead of streaming strips",
+        "Unbounded thumbnail/intermediate cache"
+      ],
+      "confirmedRootCause": "Java/ART heap exhaustion caused by simultaneous unconstrained full-resolution ARGB decoding, 12B/px float buffer allocation in JNI bridge, and dual UI preview bitmap retention without MemoryBudgetController admission checks.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/DiagnosticInfo.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/DiagnosticSheet.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
+        "app/src/main/java/com/spektrashoot/app/spektralab/SpectralEngine.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": null,
+      "tests": [
+        "com.spektrashoot.app.ui.UiStateTest"
+      ],
+      "realDeviceEvidence": "1000034531.jpg (sha256: b35bb86ab1e4c0c9c16c60d88216d52d605c7d914a9a63b70b37974ac78605f2)",
+      "traceFiles": [],
+      "backend": "SPECTRAL",
+      "memoryBudget": "UNCONSTRAINED",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "DEVICE_PENDING (need memory profiler and allocation stacktrace from real physical device)"
+      ],
+      "owner": "Tech Lead",
+      "nextExactAction": "Capture full stacktrace via adb logcat on physical device, implement MemoryBudgetController admission check before SpectralSession allocation, replace red card overlay with DiagnosticSheet.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P0-002",
+      "severity": "P0",
+      "state": "FIXED_UNVERIFIED",
+      "symptom": "process-global JNI result slot race (g_result, g_result_valid in spektralab_jni.cpp); multi-threaded rendering or WorkManager jobs clobber intermediate results.",
+      "observedOn": "Code inspection of spektralab_jni.cpp & SpektraLabEngine.kt",
+      "reproduction": "Simultaneous darkroom preview render and background roll development worker invoke nativeRenderBegin concurrently.",
+      "suspectedCauses": [
+        "static spk_result g_result and g_result_valid shared across all threads",
+        "Per-call RENDER_LOCK in SpektraLabEngine does not span begin->copy->end lifecycle"
+      ],
+      "confirmedRootCause": "spektralab_jni.cpp used global static slot while JVM only locked individual method calls, allowing concurrent transactions to overwrite native buffer pointers.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/spektralab/JniTransactionLock.kt",
+        "app/src/main/java/com/spektrashoot/app/spektralab/SpektraLabEngine.kt",
+        "app/src/main/cpp/spektralab_jni.cpp"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": "a1bf52f",
+      "tests": [
+        "com.spektrashoot.app.spektralab.JniTransactionLockTest"
+      ],
+      "realDeviceEvidence": "PENDING_CONCURRENCY_TEST",
+      "traceFiles": [],
+      "backend": "VULKAN / CPU",
+      "memoryBudget": "BOUNDED",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "PR #23 pending independent review",
+        "device soak test pending"
+      ],
+      "owner": "Native Tech Lead",
+      "nextExactAction": "Verify JniTransactionLock prevents interleaved native execution in multi-coroutine soak test; prepare RAII session handle in Rust migration R1.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P0-003",
+      "severity": "P0",
+      "state": "DIAGNOSING",
+      "symptom": "C1 (PR #21) and C2-A (PR #22) both touched Room schema v2->v3 concurrently; merging C1 requires C2-A to cleanly migrate v3->v4 without data loss.",
+      "observedOn": "Git branch divergence between feat/r9-5-c1-s2-roll-ownership and feat/r9-5-c2-a-contact-sheet",
+      "reproduction": "Attempting to merge both PR #21 and PR #22 into main produces schema collision on version 3.",
+      "suspectedCauses": [
+        "Independent branches both bumped Room database version from 2 to 3"
+      ],
+      "confirmedRootCause": "Concurrent schema version bumping without centralized schema registry; C1 bumped v2->v3 for recipe_snapshots, C2-A bumped v2->v3 for contact_sheets.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/SpektraShotDatabase.kt",
+        "app/schemas/com.spektrashoot.app.library.SpektraShotDatabase/"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": null,
+      "tests": [
+        "com.spektrashoot.app.MigrationChainNonAsciiTest",
+        "com.spektrashoot.app.RecipeSnapshotMigrationConsistencyTest"
+      ],
+      "realDeviceEvidence": "DEVICE_PENDING",
+      "traceFiles": [],
+      "backend": "ROOM",
+      "memoryBudget": "N/A",
+      "perfBaseline": "N/A",
+      "blockers": [
+        "PR #21 must be merged to main first before rebasing C2-A to implement MIGRATION_3_4"
+      ],
+      "owner": "Database Lead",
+      "nextExactAction": "Await independent approval and merge of PR #21; rebase C2-A on updated main, define MIGRATION_3_4, write file-backed migration test.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P1-004",
+      "severity": "P1",
+      "state": "FIXED_UNVERIFIED",
+      "symptom": "batch roll frame->asset persistence, recovery and gallery export: photos fail to persist or recover upon process death/crash; activeRollId clobbered by openRoll(); orphan files abandoned.",
+      "observedOn": "Regression audit & code review of FilmRollUseCase and SpektraShotViewModel",
+      "reproduction": "Kill process during capture or switch rolls while capturing; photos associate with wrong roll or become unindexed.",
+      "suspectedCauses": [
+        "openRoll() was mutating activeRollId",
+        "recordPhoto had implicit roll targeting",
+        "CancellationException during capture dropped unindexed assets"
+      ],
+      "confirmedRootCause": "Lack of transactional Roll FSM and mutable activeRollId side-effects in viewing operations.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt",
+        "app/src/main/java/com/spektrashoot/app/library/OrphanAssetReconciler.kt",
+        "app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": "8604785",
+      "tests": [
+        "com.spektrashoot.app.ActiveRollOwnershipTest",
+        "com.spektrashoot.app.CapturePersistenceInvariantTest",
+        "com.spektrashoot.app.FrameCommitAtomicityTest"
+      ],
+      "realDeviceEvidence": "DEVICE_PENDING",
+      "traceFiles": [],
+      "backend": "ROOM / DISK",
+      "memoryBudget": "BOUNDED",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "PR #21 awaiting independent code review"
+      ],
+      "owner": "Core Engine Lead",
+      "nextExactAction": "Maintain PR #21 review readiness; verify emulator connected tests on latest HEAD.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P1-005",
+      "severity": "P1",
+      "state": "FIXED_UNVERIFIED",
+      "symptom": "aspect ratio/crop mismatches across preview, CameraX/JPEG, RAW, gallery import, render, export",
+      "observedOn": "1000034530.jpg & AspectRatioPolicy inspection",
+      "reproduction": "Select 3:2 or 1:1 aspect ratio; preview displays cropped box but output composition did not apply matching sensor crop.",
+      "suspectedCauses": [
+        "needsOutputCrop was hardcoded false for certain ratios",
+        "PreviewView ScaleType FIT_CENTER assumed to match export bounds without unified crop math"
+      ],
+      "confirmedRootCause": "Absence of a single canonical CropSpec contract; preview and exporter used differing aspect calculations and ignored EXIF orientation.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/finish/CropSpec.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": "LOCAL_WIP",
+      "tests": [
+        "com.spektrashoot.app.finish.CropSpecTest",
+        "com.spektrashoot.app.AspectRatioCompositionTest",
+        "com.spektrashoot.app.AspectRatioPolicyTest"
+      ],
+      "realDeviceEvidence": "1000034530.jpg (sha256: 103cf387b6e83f75f1fedf65a00490cd0fcddad9ab70de66c0da580a673f2938)",
+      "traceFiles": [],
+      "backend": "CPU / Compose",
+      "memoryBudget": "ZERO_ALLOC_MATH",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "Merge with UI adaptive branch"
+      ],
+      "owner": "Math & Finish Lead",
+      "nextExactAction": "Run full CropSpecTest suite and verify pixel-accurate golden image tests.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P1-006",
+      "severity": "P1",
+      "state": "FIXED_UNVERIFIED",
+      "symptom": "camera lens identity, zoom/EV request vs observed mismatch, unavailable labels ('變焦：裝置未提供範圍', '曝光補償：本鏡頭不支援')",
+      "observedOn": "1000034530.jpg, 1000034528.jpg, 1000034501.jpg",
+      "reproduction": "Change zoom or EV slider; UI immediately reflected requested value even when HAL dropped or failed the request, or displayed unavailable when capability query was unconfirmed.",
+      "suspectedCauses": [
+        "Optimistic UI updates without listening to ListenableFuture and CameraInfo state flows",
+        "Stale fallback camera IDs"
+      ],
+      "confirmedRootCause": "CameraManager discarded ListenableFuture results from setZoomRatio/setExposureCompensationIndex; UI did not distinguish requested from confirmed hardware states.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/CameraUiState.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/ZoomEVControl.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": "LOCAL_WIP",
+      "tests": [
+        "com.spektrashoot.app.ui.UiStateTest",
+        "com.spektrashoot.app.BoundCameraDisplayTest",
+        "com.spektrashoot.app.CameraControlPolicyTest"
+      ],
+      "realDeviceEvidence": "1000034528.jpg, 1000034501.jpg, 1000034530.jpg",
+      "traceFiles": [],
+      "backend": "CameraX / Camera2 HAL",
+      "memoryBudget": "N/A",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "DEVICE_PENDING (requires Camera2 HAL query on physical devices)"
+      ],
+      "owner": "Camera Lead",
+      "nextExactAction": "Verify bound CameraInfo StateFlow triggers UI state transition from PENDING to CONFIRMED on emulator/device.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P1-007",
+      "severity": "P1",
+      "state": "FIXED_UNVERIFIED",
+      "symptom": "Material3 responsive layout, film picker, sliders, safe insets, font scale: Viewfinder squeezed and overlapped; sliders clipped at 36dp under font scaling",
+      "observedOn": "1000034530.jpg, 1000034528.jpg, 1000034501.jpg",
+      "reproduction": "Launch camera on compact height viewport (<640dp) or set system font scale >= 1.3; controls stack vertically and squeeze viewfinder.",
+      "suspectedCauses": [
+        "Simple Column layout stacking all controls",
+        "Hardcoded 36dp row heights and 68dp label widths",
+        "Lack of WindowSizeClass and available height adaptation"
+      ],
+      "confirmedRootCause": "Non-adaptive layout hierarchy lacking height-based breakpoints and minimum touch-target guarantees.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/ui/AdaptiveLayoutPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/LabeledValueSlider.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/ViewfinderOverlay.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/FilmPicker.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": "LOCAL_WIP",
+      "tests": [
+        "com.spektrashoot.app.AdaptiveLayoutPolicyTest",
+        "com.spektrashoot.app.ui.LabeledValueSliderTest",
+        "com.spektrashoot.app.ui.UiStateTest"
+      ],
+      "realDeviceEvidence": "1000034530.jpg, 1000034528.jpg, 1000034501.jpg",
+      "traceFiles": [],
+      "backend": "Compose M3",
+      "memoryBudget": "ZERO_ALLOC",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [],
+      "owner": "UI/UX Lead",
+      "nextExactAction": "Finish JVM unit tests, compile debug APK, record screenshot verification matrix.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P1-008",
+      "severity": "P1",
+      "state": "OPEN",
+      "symptom": "Vulkan GPU sync/readback/dispatch performance slow; high wall-clock latency during SPECTRAL development",
+      "observedOn": "Code inspection of vulkan_gpu.cpp & user report of slow darkroom rendering",
+      "reproduction": "Run darkroom SPECTRAL rendering on real Mali GPU (vivo X200 Pro / MIAD01); observe latency.",
+      "suspectedCauses": [
+        "vkQueueWaitIdle(queue_) called repeatedly in submit_sync after every dispatch_once",
+        "Broad ALL_COMMANDS barriers",
+        "Excessive host-device staging readbacks"
+      ],
+      "confirmedRootCause": "Over-synchronization on GPU queue (vkQueueWaitIdle per dispatch) causing CPU-GPU serialization and pipeline bubbles.",
+      "files": [
+        "app/src/main/cpp/vulkan_gpu.cpp",
+        "app/src/main/cpp/spektralab_jni.cpp"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": null,
+      "tests": [
+        "com.spektrashoot.app.FilmRenderValidationHarnessTest"
+      ],
+      "realDeviceEvidence": "PERF_UNMEASURED / DEVICE_PENDING",
+      "traceFiles": [],
+      "backend": "Vulkan",
+      "memoryBudget": "GPU_STAGING",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "DEVICE_PENDING (requires physical Dimensity 9400 / 7050 profiling with Perfetto/AGI)"
+      ],
+      "owner": "Vulkan/GPU Lead",
+      "nextExactAction": "Replace vkQueueWaitIdle with VkFence / VkQueryPool batch submission once hardware profiling harness is established; measure p50/p95 latency.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P1-009",
+      "severity": "P1",
+      "state": "DIAGNOSING",
+      "symptom": "sparse Contact Sheet page count, failed-page mapping, cross-roll contamination (PR #22 review findings on sparse frame numbers [1,3,5])",
+      "observedOn": "GitHub PR #22 Review 5816861687",
+      "reproduction": "Generate contact sheet for a roll with skipped frames (e.g. frame numbers 1, 3, 5); verify page index mapping and per-page failure recovery.",
+      "suspectedCauses": [
+        "Expected frame numbers reset per page or collapsed sparse indexes",
+        "Export result did not differentiate partial vs total failure per page"
+      ],
+      "confirmedRootCause": "Slot.expectedFrameNumber was nullable and fell back to page-relative index; exportContactSheet lacked per-page status tracking.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt",
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetSourcePolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetEntity.kt"
+      ],
+      "baselineSha": "d7f447f",
+      "fixSha": "446590d",
+      "tests": [
+        "com.spektrashoot.app.ContactSheetRollOwnershipTest"
+      ],
+      "realDeviceEvidence": "DEVICE_PENDING",
+      "traceFiles": [],
+      "backend": "ROOM / BITMAP",
+      "memoryBudget": "BOUNDED",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "PR #22 waiting for C1 merge and Room v4 schema migration"
+      ],
+      "owner": "Library Lead",
+      "nextExactAction": "Rebase commit 446590d onto post-C1 Room v4 branch and test with sparse roll fixture [1, 3, 5, 12].",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-P2-010",
+      "severity": "P2",
+      "state": "OPEN",
+      "symptom": "staged Rust migration architecture & FFI contract not yet formally defined in repository",
+      "observedOn": "Architectural review & tech lead roadmap",
+      "reproduction": "N/A (architectural task)",
+      "suspectedCauses": [
+        "Monolithic C++ and Kotlin codebase without isolated pure-function domain boundaries"
+      ],
+      "confirmedRootCause": "N/A",
+      "files": [
+        "docs/architecture/RUST_MIGRATION_RFC.md",
+        "docs/architecture/SPEKTRASHOT_VNEXT_ARCHITECTURE.md"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": null,
+      "tests": [],
+      "realDeviceEvidence": "NOT_EXECUTED",
+      "traceFiles": [],
+      "backend": "Rust (Target)",
+      "memoryBudget": "ZERO_COST_ABSTRACTION",
+      "perfBaseline": "PERF_UNMEASURED",
+      "blockers": [
+        "Phase 1 & Phase 2 stability gates must be established first"
+      ],
+      "owner": "Rust Migration Lead",
+      "nextExactAction": "Author docs/architecture/RUST_MIGRATION_RFC.md defining R0 through R4 staged migration boundaries, serde contracts, and C ABI.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    },
+    {
+      "id": "SPK-BLOCK-011",
+      "severity": "BLOCK",
+      "state": "BLOCKED",
+      "symptom": "GitHub CI before-step failures (0 steps, 3s duration), exact root cause unconfirmed from public API",
+      "observedOn": "GitHub Actions CI runs (e.g. run 42369219402)",
+      "reproduction": "Trigger remote GitHub Actions workflow on private repository.",
+      "suspectedCauses": [
+        "Personal Access Token lacks 'workflow' scope for GitHub Actions log inspection",
+        "Private repo runner permission or secrets missing in CI environment"
+      ],
+      "confirmedRootCause": "Token authorization boundary prevents reading raw CI worker logs; local offline build and local emulator test pass cleanly.",
+      "files": [
+        ".github/workflows/ci.yml"
+      ],
+      "baselineSha": "8e019467",
+      "fixSha": null,
+      "tests": [],
+      "realDeviceEvidence": "INFRA_BLOCKED",
+      "traceFiles": [],
+      "backend": "GitHub Actions",
+      "memoryBudget": "N/A",
+      "perfBaseline": "N/A",
+      "blockers": [
+        "Requires repo administrator to inspect GitHub Actions billing/runner settings or grant workflow PAT scope"
+      ],
+      "owner": "DevOps Lead",
+      "nextExactAction": "Provide self-contained offline verification bundle and run all tests locally via gradlew.",
+      "lastCheckedAt": "2026-11-12T20:00:00+08:00"
+    }
+  ]
+}

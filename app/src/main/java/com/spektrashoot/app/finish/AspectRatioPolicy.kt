@@ -52,11 +52,23 @@ object AspectRatioPolicy {
         else -> null
     }
 
-    /** 是否需要輸出端裁切（3:2 / 1:1 以及任何無法由 CameraX 原生給出的比例）。 */
-    fun needsOutputCrop(option: Option): Boolean = when (option) {
-        Option.STOCK -> false
-        Option.FOUR_THREE, Option.SIXTEEN_NINE -> false // 交給 CameraX 原生
-        Option.THREE_TWO, Option.SQUARE -> true
+    /**
+     * 是否需要輸出端裁切。
+     * 若傳入 srcW/srcH，精確比對比例差（涵蓋相簿匯入、RAW、非 CameraX 原生尺寸）；
+     * 若未傳尺寸，維持既有策略（3:2 / 1:1 回 true，4:3 / 16:9 假設 CameraX 原生）。
+     */
+    fun needsOutputCrop(option: Option, srcW: Int = 0, srcH: Int = 0): Boolean {
+        if (option == Option.STOCK) return false
+        if (srcW > 0 && srcH > 0) {
+            val target = ratio(option) ?: return false
+            val cur = srcW.toFloat() / srcH.toFloat()
+            return kotlin.math.abs(cur - target) >= 0.001f
+        }
+        return when (option) {
+            Option.STOCK -> false
+            Option.FOUR_THREE, Option.SIXTEEN_NINE -> false
+            Option.THREE_TWO, Option.SQUARE -> true
+        }
     }
 
     /**

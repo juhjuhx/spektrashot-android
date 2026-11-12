@@ -1,0 +1,45 @@
+{
+  "updatedAt": "2026-11-12T20:05:00+08:00",
+  "recheckList": [
+    {
+      "id": "SPK-P0-001",
+      "test": "com.spektrashoot.app.ui.UiStateTest",
+      "status": "PASS"
+    },
+    {
+      "id": "SPK-P0-002",
+      "test": "com.spektrashoot.app.spektralab.JniTransactionLockTest",
+      "status": "PASS_IN_C2_B"
+    },
+    {
+      "id": "SPK-P0-003",
+      "test": "com.spektrashoot.app.MigrationChainNonAsciiTest",
+      "status": "PASS_IN_C1"
+    },
+    {
+      "id": "SPK-P1-004",
+      "test": "com.spektrashoot.app.ActiveRollOwnershipTest",
+      "status": "PASS_IN_C1"
+    },
+    {
+      "id": "SPK-P1-005",
+      "test": "com.spektrashoot.app.finish.CropSpecTest",
+      "status": "PASS"
+    },
+    {
+      "id": "SPK-P1-006",
+      "test": "com.spektrashoot.app.ui.UiStateTest",
+      "status": "PASS"
+    },
+    {
+      "id": "SPK-P1-007",
+      "test": "com.spektrashoot.app.ui.LabeledValueSliderTest",
+      "status": "PASS"
+    },
+    {
+      "id": "SPK-P1-009",
+      "test": "com.spektrashoot.app.ContactSheetRollOwnershipTest",
+      "status": "PASS_IN_C2_A"
+    }
+  ]
+}

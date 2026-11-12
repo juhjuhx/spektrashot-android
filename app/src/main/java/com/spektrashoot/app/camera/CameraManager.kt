@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.library.CaptureAssetPolicy
 import com.spektrashoot.app.diagnostics.OperationTrace
+import com.spektrashoot.app.ui.state.ControlStatus
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -139,6 +140,7 @@ class CameraManager(private val context: Context) {
      * 純 lensFacing selector 並記錄 fellBack，不讓預覽黑畫面。
      */
     fun selectLens(cameraId: String?) {
+        requestedCameraId = cameraId
         val catalog = catalog ?: run {
             logState(currentState, message = "鏡頭目錄尚未就緒，選擇忽略")
             return
@@ -300,6 +302,24 @@ class CameraManager(private val context: Context) {
     @Volatile var evState: CameraControlPolicy.EvState? = null
         private set
     @Volatile var evIndex: Int = 0
+        private set
+    @Volatile var requestedZoomRatio: Float = 1.0f
+        private set
+    @Volatile var confirmedZoomRatio: Float = 1.0f
+        private set
+    @Volatile var zoomControlStatus: ControlStatus = ControlStatus.IDLE
+        private set
+    @Volatile var requestedEvIndex: Int = 0
+        private set
+    @Volatile var confirmedEvIndex: Int = 0
+        private set
+    @Volatile var evControlStatus: ControlStatus = ControlStatus.IDLE
+        private set
+    @Volatile var requestedCameraId: String? = null
+        private set
+    @Volatile var confirmedCameraId: String? = null
+        private set
+    @Volatile var cameraBindingGeneration: Long = 0L
         private set
 
     init {
@@ -485,6 +505,8 @@ class CameraManager(private val context: Context) {
             // R9.4-B：讀回真正綁到的 Camera ID（不是使用者按的那顆）。
             // 退階時 selectionFellBack=true，UI 就不會保留錯誤鏡頭名稱。
             val pending = pendingLensSelection
+            val realBoundId = readBoundCameraId(camera)
+            confirmedCameraId = realBoundId ?: lens?.cameraId
             boundCameraFacts = BoundCameraFacts(
                 requestedCameraId = pending?.requestedLens?.cameraId,
                 requestedDisplayName = pending?.requestedLens?.displayName,
@@ -643,11 +665,37 @@ class CameraManager(private val context: Context) {
      */
     fun setZoomRatio(requested: Float) {
         val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
+        requestedZoomRatio = clamped
+        zoomControlStatus = ControlStatus.PENDING
+        val currentGen = cameraBindingGeneration
         try {
-            camera?.cameraControl?.setZoomRatio(clamped)
-            zoomRatio = clamped
-            logState(currentState, message = "變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
+            val future = camera?.cameraControl?.setZoomRatio(clamped)
+            if (future != null) {
+                future.addListener({
+                    try {
+                        if (!future.isCancelled) {
+                            future.get()
+                            if (cameraBindingGeneration == currentGen) {
+                                confirmedZoomRatio = clamped
+                                zoomRatio = clamped
+                                zoomControlStatus = ControlStatus.CONFIRMED
+                                logState(currentState, message = "變焦已確認 ${CameraControlPolicy.zoomLabel(clamped)}")
+                            }
+                        } else if (cameraBindingGeneration == currentGen) {
+                            zoomControlStatus = ControlStatus.FAILED
+                        }
+                    } catch (e: Throwable) {
+                        if (cameraBindingGeneration == currentGen) {
+                            zoomControlStatus = ControlStatus.FAILED
+                            Log.w(TAG, "變焦確認失敗: ${e.message}")
+                        }
+                    }
+                }, ContextCompat.getMainExecutor(context))
+            } else {
+                zoomControlStatus = ControlStatus.UNSUPPORTED
+            }
         } catch (e: Throwable) {
+            zoomControlStatus = ControlStatus.FAILED
             Log.w(TAG, "變焦失敗: ${e.message}")
         }
     }
@@ -665,17 +713,45 @@ class CameraManager(private val context: Context) {
         val state = evState ?: return
         if (!CameraControlPolicy.isEvUsable(state)) return
         val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
+        requestedEvIndex = idx
+        evControlStatus = ControlStatus.PENDING
+        val currentGen = cameraBindingGeneration
         try {
-            camera?.cameraControl?.setExposureCompensationIndex(idx)
-            evIndex = idx
-            logState(currentState, message = "曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
+            val future = camera?.cameraControl?.setExposureCompensationIndex(idx)
+            if (future != null) {
+                future.addListener({
+                    try {
+                        if (!future.isCancelled) {
+                            val confirmed = future.get()
+                            if (cameraBindingGeneration == currentGen) {
+                                confirmedEvIndex = confirmed
+                                evIndex = confirmed
+                                evControlStatus = ControlStatus.CONFIRMED
+                                logState(currentState, message = "曝光補償已確認 ${CameraControlPolicy.evLabel(confirmed, state.step)}")
+                            }
+                        } else if (cameraBindingGeneration == currentGen) {
+                            evControlStatus = ControlStatus.FAILED
+                        }
+                    } catch (e: Throwable) {
+                        if (cameraBindingGeneration == currentGen) {
+                            evControlStatus = ControlStatus.FAILED
+                            Log.w(TAG, "設定曝光補償失敗: ${e.message}")
+                        }
+                    }
+                }, ContextCompat.getMainExecutor(context))
+            } else {
+                evControlStatus = ControlStatus.UNSUPPORTED
+            }
         } catch (e: Throwable) {
+            evControlStatus = ControlStatus.FAILED
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
         }
     }
 
     /** 綁定完成後，從真實 CameraInfo 讀取 zoom / EV 能力（不捏造）。 */
     private fun refreshCameraControls() {
+        cameraBindingGeneration++
+        confirmedCameraId = activeLens?.cameraId
         val info = camera?.cameraInfo ?: return
         try {
             val zs = info.zoomState.value
@@ -683,6 +759,9 @@ class CameraManager(private val context: Context) {
                 zoomMin = zs.minZoomRatio
                 zoomMax = zs.maxZoomRatio
                 zoomRatio = zs.zoomRatio
+                confirmedZoomRatio = zs.zoomRatio
+                requestedZoomRatio = zs.zoomRatio
+                zoomControlStatus = if (zs.maxZoomRatio > zs.minZoomRatio) ControlStatus.CONFIRMED else ControlStatus.UNSUPPORTED
             }
         } catch (e: Throwable) {
             Log.w(TAG, "ZoomState 讀取失敗: ${e.message}")
@@ -691,15 +770,20 @@ class CameraManager(private val context: Context) {
             val es = info.exposureState
             val range = es.exposureCompensationRange
             val rational = es.exposureCompensationStep
+            val supported = es.isExposureCompensationSupported
             evState = CameraControlPolicy.EvState(
                 lower = range.lower,
                 upper = range.upper,
                 step = CameraControlPolicy.normalizeStep(rational.numerator, rational.denominator),
-                supported = es.isExposureCompensationSupported
+                supported = supported
             )
             evIndex = es.exposureCompensationIndex
+            confirmedEvIndex = es.exposureCompensationIndex
+            requestedEvIndex = es.exposureCompensationIndex
+            evControlStatus = if (supported && range.lower != range.upper) ControlStatus.CONFIRMED else ControlStatus.UNSUPPORTED
         } catch (e: Throwable) {
             evState = null
+            evControlStatus = ControlStatus.UNSUPPORTED
             Log.w(TAG, "ExposureState 讀取失敗: ${e.message}")
         }
     }

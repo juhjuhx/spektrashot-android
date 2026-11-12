@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "timestamp": "2026-11-12T20:05:00+08:00",
+  "project": "SpektraShot",
+  "milestone": "R9.6 -> R9.7 Recovery & Re-architecture",
+  "masterIssue": "https://github.com/juhjuhx/spektrashot-android/issues/24",
+  "currentWorktree": {
+    "path": "D:/666/spektrashot-ui",
+    "branch": "feat/r9-6-m3-adaptive-ui",
+    "baseSha": "8604785",
+    "status": "JVM unit tests passing (28 actionable tasks, 0 test failures), assembleDebug packaging in progress"
+  },
+  "verifiedSlices": {
+    "M3_Adaptive_UI": {
+      "status": "CODE_VERIFIED",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/ui/AdaptiveLayoutPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/FilmPicker.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/LabeledValueSlider.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/ViewfinderOverlay.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/DiagnosticSheet.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/CameraUiState.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/DarkroomUiState.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/DiagnosticInfo.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt"
+      ],
+      "tests": [
+        "AdaptiveLayoutPolicyTest",
+        "LabeledValueSliderTest",
+        "UiStateTest"
+      ]
+    },
+    "CropSpec_Contract": {
+      "status": "CODE_VERIFIED",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/finish/CropSpec.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt"
+      ],
+      "tests": [
+        "CropSpecTest",
+        "AspectRatioCompositionTest",
+        "AspectRatioPolicyTest"
+      ]
+    }
+  },
+  "openP0P1Queue": [
+    {
+      "id": "SPK-P0-001",
+      "priority": "P0",
+      "action": "Implement MemoryBudgetController admission check before SpectralSession allocation; wire DiagnosticSheet into ViewModel errorMessage StateFlow."
+    },
+    {
+      "id": "SPK-P0-002",
+      "priority": "P0",
+      "action": "Await formal review on PR #23 (JniTransactionLock commit a1bf52f) for process-global JNI result slot safety."
+    },
+    {
+      "id": "SPK-P0-003",
+      "priority": "P0",
+      "action": "Merge PR #21 (C1) first; rebase C2-A to bump Room schema v3->v4 cleanly without data loss."
+    },
+    {
+      "id": "SPK-P1-008",
+      "priority": "P1",
+      "action": "Vulkan queue sync optimization (replace vkQueueWaitIdle with VkFence / VkQueryPool batching) once physical Dimensity 9400 / 7050 device attached."
+    },
+    {
+      "id": "SPK-P1-009",
+      "priority": "P1",
+      "action": "Rebase PR #22 commit 446590d onto post-C1 branch for sparse Contact Sheet slot [1,3,5] pagination."
+    }
+  ],
+  "nextAgentExecutionSteps": [
+    "1. Check git status and branch in D:/666/spektrashot-ui.",
+    "2. Run ./gradlew testDebugUnitTest to verify all JVM tests pass (with JAVA_HOME set to JDK 17).",
+    "3. Check built debug APK in D:/666/spektrashot-ui/app/build/outputs/apk/debug/.",
+    "4. Track all defects in .agent-state/REGRESSION_LEDGER.json.",
+    "5. When physical device is available, collect adb logcat and Memory Profiler trace for SPK-P0-001 and transition state to VERIFIED."
+  ]
+}

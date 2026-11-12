@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "taskId": "SPK-R97-C1-METADATA-ATOMIC",
+  "kind": "bugfix",
+  "riskLevel": "critical",
+  "mode": "long_cycle",
+  "repo": "juhjuhx/spektrashot-android",
+  "worktree": "D:/666/spektrashot-r95",
+  "branch": "feat/r9-5-c1-s2-roll-ownership",
+  "baseSha": "8604785ad99a2aa1abaab85f840e5a0943b48978",
+  "allowedPaths": [
+    "app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/PendingMetadataAndroidInstrumentedTest.kt"
+  ],
+  "dependsOn": [],
+  "acceptance": [
+    "Metadata never appears partially published",
+    "No-clobber on concurrent writers",
+    "Crash recovery preserves originals",
+    "Run focused Android test and Gradle gates"
+  ],
+  "nextExactAction": "Create process-death failure injection before code patch. Recheck base SHA before running."
+}

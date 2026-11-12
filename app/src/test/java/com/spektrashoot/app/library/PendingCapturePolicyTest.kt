@@ -101,6 +101,105 @@ class PendingCapturePolicyTest {
     }
 
     @Test
+    fun `writeMetadataSafely OsLink EEXIST handled strictly without overwriting`() {
+        val dir = tempDir("link_eexist")
+        val target = File(dir, "frame_link_eexist.pending.json")
+        target.writeText("PRIOR_METADATA")
+        val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"new_attempt\"}"
+
+        try {
+            // 模擬 Os.link 回報目標已存在 (EEXIST)
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> false }
+
+            val result = writeMetadataSafely(target, content)
+            assertNull("Os.link EEXIST 必須回傳 null", result)
+            assertEquals("既有資料絕對不可被覆寫", "PRIOR_METADATA", target.readText())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun `writeMetadataSafely fallbackPublishNoClobber used when hardlink not supported`() {
+        val dir = tempDir("link_fallback")
+        val target = File(dir, "frame_fallback.pending.json")
+        val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"fallback_ok\"}"
+
+        // 在非 Android JVM 環境下，tryOsLink 會自動回傳 NOT_SUPPORTED 並走 fallbackPublishNoClobber
+        val result = writeMetadataSafely(target, content)
+        assertNotNull("fallback 必須成功發布", result)
+        assertEquals(content, target.readText())
+    }
+
+    @Test
+    fun `fault injection during write leaves zero-byte target absent and cleans up temp`() {
+        val dir = tempDir("fault_write")
+        val target = File(dir, "frame_fault_write.pending.json")
+        val originalPhoto = File(dir, "photo_orig.jpg").apply { writeText("ORIGINAL_PIXELS") }
+
+        try {
+            PendingCapturePolicy.faultInjectionDuringWrite = {
+                throw java.io.IOException("SIMULATED_POWER_LOSS_DURING_WRITE")
+            }
+            val result = writeMetadataSafely(target, "{\"kind\":\"PENDING_CAPTURE\"}")
+            assertNull(result)
+            assertFalse("目標檔案絕不得殘留或被看見", target.exists())
+            // 暫存檔不得殘留
+            val temps = dir.listFiles { _, n -> n.contains(".tmp_") }
+            assertTrue("temp 必須在例外時被清理", temps.isNullOrEmpty())
+            // 原始照片必須完全不受影響
+            assertTrue("原始照片必須完好無缺", originalPhoto.exists())
+            assertEquals("ORIGINAL_PIXELS", originalPhoto.readText())
+        } finally {
+            PendingCapturePolicy.faultInjectionDuringWrite = null
+        }
+    }
+
+    @Test
+    fun `fault injection before publish cleans up temp and leaves target absent`() {
+        val dir = tempDir("fault_publish")
+        val target = File(dir, "frame_fault_pub.pending.json")
+        val originalPhoto = File(dir, "photo_orig2.jpg").apply { writeText("ORIGINAL_PIXELS_2") }
+
+        try {
+            PendingCapturePolicy.faultInjectionBeforePublish = {
+                throw RuntimeException("SIMULATED_CRASH_BEFORE_ATOMIC_PUBLISH")
+            }
+            val result = writeMetadataSafely(target, "{\"kind\":\"PENDING_CAPTURE\"}")
+            assertNull(result)
+            assertFalse("發布前崩潰不得在目標路徑建立檔案", target.exists())
+            val temps = dir.listFiles { _, n -> n.contains(".tmp_") }
+            assertTrue("temp 必須被清理", temps.isNullOrEmpty())
+            assertTrue("原始照片必須完好無缺", originalPhoto.exists())
+        } finally {
+            PendingCapturePolicy.faultInjectionBeforePublish = null
+        }
+    }
+
+    @Test
+    fun `isValidMetadataFile rejects zero-byte, truncated, or invalid JSON`() {
+        val dir = tempDir("valid_meta")
+        val emptyFile = File(dir, "empty.pending.json").apply { writeText("") }
+        val zeroByte = File(dir, "zerobyte.pending.json").apply { createNewFile() }
+        val truncatedFile = File(dir, "trunc.pending.json").apply { writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":") }
+        val wrongKind = File(dir, "wrong.pending.json").apply { writeText("{\"kind\":\"OTHER\",\"photoId\":\"123\"}") }
+        val validFile = File(dir, "valid.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p_100\",\"sizeBytes\":1024}")
+        }
+
+        assertFalse(PendingCapturePolicy.isValidMetadataFile(emptyFile))
+        assertFalse(PendingCapturePolicy.isValidMetadataFile(zeroByte))
+        assertFalse(PendingCapturePolicy.isValidMetadataFile(truncatedFile))
+        assertFalse(PendingCapturePolicy.isValidMetadataFile(wrongKind))
+        assertTrue(PendingCapturePolicy.isValidMetadataFile(validFile))
+
+        assertNull(PendingCapturePolicy.readMetadataSafely(emptyFile))
+        assertNull(PendingCapturePolicy.readMetadataSafely(zeroByte))
+        assertNull(PendingCapturePolicy.readMetadataSafely(truncatedFile))
+        assertNotNull(PendingCapturePolicy.readMetadataSafely(validFile))
+    }
+
+    @Test
     fun `writeMetadataSafely metadata JSON escapes control chars and Unicode`() {
         val m = metadata(
             originalPath = "/path/\"weird\"/photo\\1.jpg",

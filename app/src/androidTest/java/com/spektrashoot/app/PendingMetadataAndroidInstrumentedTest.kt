@@ -184,4 +184,68 @@ class PendingMetadataAndroidInstrumentedTest {
         assertTrue(orgJson.getBoolean("reassociateable"))
         assertTrue(orgJson.getBoolean("exportable"))
     }
+
+    @Test
+    fun writeMetadataSafely_androidFS_osLink_strictNoClobber_preservesOriginals() {
+        val target = newTarget("noclobber_proof.pending.json")
+        val originalPhoto = newTarget("orig_photo.jpg").apply {
+            writeText("RAW_PIXEL_DATA_PRESERVED", StandardCharsets.UTF_8)
+        }
+        val priorMetadata = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"prior\"}"
+        target.writeText(priorMetadata, StandardCharsets.UTF_8)
+
+        val result = PendingCapturePolicy.writeMetadataSafely(
+            target,
+            "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"new_attempt\"}"
+        )
+
+        assertNull("pre-existing target must cause writeMetadataSafely to return null", result)
+        assertEquals("prior metadata must remain intact", priorMetadata, target.readText())
+        assertTrue("original photo must never be deleted", originalPhoto.exists())
+        assertEquals("RAW_PIXEL_DATA_PRESERVED", originalPhoto.readText())
+    }
+
+    @Test
+    fun writeMetadataSafely_androidFS_faultInjection_duringWrite_cleansTemp_leavesTargetAbsent() {
+        val target = newTarget("fault_test.pending.json")
+        val originalPhoto = newTarget("keep_photo.jpg").apply {
+            writeText("PRECIOUS_USER_PHOTO", StandardCharsets.UTF_8)
+        }
+
+        try {
+            PendingCapturePolicy.faultInjectionDuringWrite = {
+                throw java.io.IOException("SIMULATED_INTERRUPT_DURING_WRITE")
+            }
+            val result = PendingCapturePolicy.writeMetadataSafely(
+                target,
+                "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"interrupted\"}"
+            )
+            assertNull("interrupted write must return null", result)
+            assertFalse("target must not be visible on failure", target.exists())
+            val tmps = metaDir.listFiles { _, n -> n.contains(".tmp_") }
+            assertTrue("temp files must be cleaned up after failure", tmps.isNullOrEmpty())
+            assertTrue("original user photo must be preserved", originalPhoto.exists())
+        } finally {
+            PendingCapturePolicy.faultInjectionDuringWrite = null
+        }
+    }
+
+    @Test
+    fun writeMetadataSafely_androidFS_halfWrittenOrZeroByte_rejectedByReader() {
+        val zeroByte = newTarget("zero_byte.pending.json").apply { createNewFile() }
+        val halfWritten = newTarget("half_written.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":", StandardCharsets.UTF_8)
+        }
+        val valid = newTarget("valid_rec.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"valid_id\",\"sizeBytes\":2048}", StandardCharsets.UTF_8)
+        }
+
+        assertFalse("0-byte file must NOT be valid metadata", PendingCapturePolicy.isValidMetadataFile(zeroByte))
+        assertFalse("half-written file must NOT be valid metadata", PendingCapturePolicy.isValidMetadataFile(halfWritten))
+        assertTrue("complete file must be valid metadata", PendingCapturePolicy.isValidMetadataFile(valid))
+
+        assertNull(PendingCapturePolicy.readMetadataSafely(zeroByte))
+        assertNull(PendingCapturePolicy.readMetadataSafely(halfWritten))
+        assertNotNull(PendingCapturePolicy.readMetadataSafely(valid))
+    }
 }

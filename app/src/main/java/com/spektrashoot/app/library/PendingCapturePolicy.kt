@@ -68,11 +68,50 @@ object PendingCapturePolicy {
     fun metadataName(original: File): String = original.name + METADATA_EXT
 
     /**
-     * C1-C：以 temp + flush + 驗證 + 安全發布（atomic rename）寫入 metadata。
+     * C1-C：以完整暫存檔寫入 + 完整驗證 + 原子 no-clobber 發布寫入 metadata。
      * 若目標檔案已存在，絕不直接覆寫既有恢復記錄。
      *
      * @return 寫入並驗證發布成功時回傳 File；若寫入或發布失敗回傳 null。
      */
+    @Volatile
+    internal var linkOverrideForTesting: ((File, File) -> Boolean)? = null
+
+    @Volatile
+    internal var faultInjectionBeforePublish: (() -> Unit)? = null
+
+    @Volatile
+    internal var faultInjectionDuringWrite: (() -> Unit)? = null
+
+    /**
+     * 驗證中繼資料檔案是否完整有效（絕不將 0-byte、半成品或損毀 JSON 視為合法記錄）。
+     */
+    fun isValidMetadataFile(metadataFile: File): Boolean {
+        if (!metadataFile.exists() || !metadataFile.isFile) return false
+        val len = metadataFile.length()
+        if (len <= 0L || len > 10 * 1024 * 1024) return false
+        val text = try {
+            metadataFile.readText(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            return false
+        }
+        if (text.isBlank()) return false
+        return text.contains("\"kind\":\"PENDING_CAPTURE\"") &&
+            text.contains("\"photoId\":") &&
+            text.trimEnd().endsWith("}")
+    }
+
+    /**
+     * 安全讀取有效中繼資料內容；若為半成品或無效記錄則回傳 null。
+     */
+    fun readMetadataSafely(metadataFile: File): String? {
+        if (!isValidMetadataFile(metadataFile)) return null
+        return try {
+            metadataFile.readText(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun writeMetadataSafely(
         metadataFile: File,
         content: String
@@ -82,32 +121,150 @@ object PendingCapturePolicy {
         val parent = metadataFile.parentFile ?: return null
         if (!parent.exists()) parent.mkdirs()
 
-        // Android ext4: Files.move without REPLACE_EXISTING can still replace
-        // the target (POSIX rename(2) semantics), so it is NOT a reliable
-        // no-clobber primitive on Android. Use createNewFile() instead — it
-        // atomically creates the target exclusively and returns false if it
-        // already exists, guaranteeing at most one publisher wins.
-        if (!metadataFile.createNewFile()) {
+        // 快速防護：若目標已存在，嚴格遵守 no-clobber，絕不覆寫
+        if (metadataFile.exists()) {
             return null
         }
 
+        // 1. 寫入同目錄下的獨立暫存檔（保證相同檔案系統）
+        val tempFile = File(parent, "${metadataFile.name}.tmp_${System.nanoTime()}_${java.util.UUID.randomUUID()}")
+
         return try {
-            FileOutputStream(metadataFile).use { fos ->
+            FileOutputStream(tempFile).use { fos ->
                 fos.write(expectedBytes)
                 fos.flush()
+                faultInjectionDuringWrite?.invoke()
                 fos.fd.sync()
             }
-            // Byte-length verification: written length must equal content bytes
-            if (metadataFile.length() != expectedBytes.size.toLong()) {
-                metadataFile.delete()
-                null
-            } else {
+
+            // 2. 寫入驗證：位元組長度與內容必須與預期完全一致
+            if (tempFile.length() != expectedBytes.size.toLong() ||
+                !tempFile.readBytes().contentEquals(expectedBytes)
+            ) {
+                tempFile.delete()
+                return null
+            }
+
+            faultInjectionBeforePublish?.invoke()
+
+            // 3. 原子 no-clobber 發布
+            val published = publishAtomicNoClobber(tempFile, metadataFile)
+            if (published) {
+                syncDirectory(parent)
                 metadataFile
+            } else {
+                tempFile.delete()
+                null
             }
         } catch (_: Throwable) {
-            metadataFile.delete()
+            tempFile.delete()
             null
         }
+    }
+
+    /**
+     * 執行原子且 no-clobber 的發布操作。
+     */
+    internal fun publishAtomicNoClobber(tempFile: File, targetFile: File): Boolean {
+        // 測試掛鉤優先
+        linkOverrideForTesting?.let { override ->
+            return override(tempFile, targetFile)
+        }
+
+        // 優先嘗試 Android Os.link()（相同檔案系統硬連結 + EEXIST 邊界）
+        val linkOutcome = tryOsLink(tempFile, targetFile)
+        when (linkOutcome) {
+            LinkOutcome.SUCCESS -> {
+                tempFile.delete()
+                return true
+            }
+            LinkOutcome.ALREADY_EXISTS -> {
+                tempFile.delete()
+                return false
+            }
+            LinkOutcome.NOT_SUPPORTED -> {
+                // 不支援 hard link 時（如 FAT/exFAT/部分 FUSE 或 JVM 環境），走安全備援路徑
+                return fallbackPublishNoClobber(tempFile, targetFile)
+            }
+        }
+    }
+
+    internal enum class LinkOutcome {
+        SUCCESS,
+        ALREADY_EXISTS,
+        NOT_SUPPORTED
+    }
+
+    private fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
+        return try {
+            val osClass = Class.forName("android.system.Os")
+            val linkMethod = osClass.getMethod("link", String::class.java, String::class.java)
+            linkMethod.invoke(null, tempFile.absolutePath, targetFile.absolutePath)
+            LinkOutcome.SUCCESS
+        } catch (e: java.lang.reflect.InvocationTargetException) {
+            val cause = e.cause
+            if (cause != null && cause.javaClass.name == "android.system.ErrnoException") {
+                try {
+                    val errnoField = cause.javaClass.getField("errno")
+                    val errno = errnoField.getInt(cause)
+                    val osConstantsClass = Class.forName("android.system.OsConstants")
+                    val eexist = osConstantsClass.getField("EEXIST").getInt(null)
+                    if (errno == eexist) {
+                        return LinkOutcome.ALREADY_EXISTS
+                    }
+                } catch (_: Throwable) {}
+            }
+            LinkOutcome.NOT_SUPPORTED
+        } catch (_: Throwable) {
+            LinkOutcome.NOT_SUPPORTED
+        }
+    }
+
+    private fun fallbackPublishNoClobber(tempFile: File, targetFile: File): Boolean {
+        // 備援：以 createNewFile() 原子取得獨佔所有權，失敗代表已存在
+        if (!targetFile.createNewFile()) {
+            return false
+        }
+
+        return try {
+            Files.move(
+                tempFile.toPath(),
+                targetFile.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE
+            )
+            true
+        } catch (_: Throwable) {
+            try {
+                if (tempFile.renameTo(targetFile)) {
+                    true
+                } else {
+                    if (targetFile.length() == 0L) targetFile.delete()
+                    false
+                }
+            } catch (_: Throwable) {
+                if (targetFile.length() == 0L) targetFile.delete()
+                false
+            }
+        }
+    }
+
+    private fun syncDirectory(dir: File) {
+        try {
+            val osClass = Class.forName("android.system.Os")
+            val osConstantsClass = Class.forName("android.system.OsConstants")
+            val oRdOnly = osConstantsClass.getField("O_RDONLY").getInt(null)
+            val openMethod = osClass.getMethod("open", String::class.java, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            val fsyncMethod = osClass.getMethod("fsync", java.io.FileDescriptor::class.java)
+            val closeMethod = osClass.getMethod("close", java.io.FileDescriptor::class.java)
+
+            val fd = openMethod.invoke(null, dir.absolutePath, oRdOnly, 0) as java.io.FileDescriptor
+            try {
+                fsyncMethod.invoke(null, fd)
+            } finally {
+                closeMethod.invoke(null, fd)
+            }
+        } catch (_: Throwable) {}
     }
 
     /**

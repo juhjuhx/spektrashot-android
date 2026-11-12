@@ -117,16 +117,20 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
         )
     }
 
+    /**
+     * 驗證檔案型 DB 在 v3 schema 下關閉後重開的資料完整性。
+     * （註：真實歷史 v1/v2 schema 開庫與升級驗證由專屬的
+     * [FilmRollRoomMigrationInstrumentedTest] 透過 MigrationTestHelper 驗證）。
+     */
     @Test
-    fun fileBackedRoom_v2toV3_migrationAutoApplied() = runBlocking {
-        // Fresh DB file: Room auto-applies MIGRATION_1_2 + MIGRATION_2_3
+    fun fileBackedRoom_v3Lifecycle_reopenDataSurvives() = runBlocking {
         activeDb = openDb()
         val repo = FilmRollRepository(activeDb)
 
         val rollId = "v3mig_${System.currentTimeMillis()}"
         repo.createRoll(
             rollId = rollId,
-            rollName = "V3 Migration Test",
+            rollName = "V3 Lifecycle Reopen Test",
             filmStock = "fuji_pro_400h",
             iso = 400,
             filmFormat = "35mm",
@@ -149,7 +153,7 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
         val repo2 = FilmRollRepository(activeDb)
 
         val roll = repo2.getRoll(rollId)
-        assertNotNull("roll must survive v3 migration reopen", roll)
+        assertNotNull("roll must survive v3 reopen", roll)
         assertEquals(35, roll!!.remainingCount) // 36 capacity - 1 used
         val photos = repo2.getPhotosByRoll(rollId)
         assertEquals(1, photos.size)

@@ -4,7 +4,7 @@
 
 ## Task Packet（開工前）
 
-\`\`\`json
+```json
 {
   "schemaVersion": 1,
   "taskId": "SPK-R97-C1-METADATA-ATOMIC",
@@ -32,13 +32,13 @@
   ],
   "nextExactAction": "Create failure injection showing createNewFile final target is visible before fsync."
 }
-\`\`\`
+```
 
 這是歷史實例：**執行前必須重新核對 baseSha**，不能用它覆蓋已更新的分支。
 
 ## 完成 slice 時 Durable Handoff（交棒前）
 
-\`\`\`json
+```json
 {
   "schemaVersion": 1,
   "contextVersion": 1,
@@ -65,13 +65,13 @@
   "evidenceUrls": [],
   "timestamp": "ACTUAL_TIMESTAMP"
 }
-\`\`\`
+```
 
 ### Fail-closed 規則
 
-- \`headSha\` 必須是由 Git 取得的 40 HEX，不接受示意值；缺失時 \`HEAD_UNVERIFIED\`，不得寫 \`IMPLEMENTED_AND_VERIFIED\`。
+- `headSha` 必須是由 Git 取得的 40 HEX，不接受示意值；缺失時 `HEAD_UNVERIFIED`，不得寫 `IMPLEMENTED_AND_VERIFIED`。
 - PASS 的每項測試需保存實際執行指令、exit code、JUnit case count、log 路徑、測試環境。若 testCount 來源是 Gradle actionable tasks，值必須保持 null。
-- \`ROUTING_BLOCKED\`、\`CI_ROOT_CAUSE_UNVERIFIED\`、\`DEVICE_PENDING\`、\`PERF_UNMEASURED\` 不能被 Session Compaction 改寫為 PASS。
+- `ROUTING_BLOCKED`、`CI_ROOT_CAUSE_UNVERIFIED`、`DEVICE_PENDING`、`PERF_UNMEASURED` 不能被 Session Compaction 改寫為 PASS。
 - 外部產物大於 Context 的只記檔案路徑、Hash 與引用；含憑證與照片的路徑不得上傳。
-- 同時工作的不同 Worktree 可以有不同 HEAD；\`NEXT_AGENT_HANDOFF.json\` 必須指明 **哪個 Worktree** 的 HEAD。不得直接覆寫其他 Worktree 的 State。
-- 工作站重開後，先核對 Git 事實與測試證據，再將 stale checkpoint 標記 \`RECONCILIATION_REQUIRED\`。
+- 同時工作的不同 Worktree 可以有不同 HEAD；`NEXT_AGENT_HANDOFF.json` 必須指明 **哪個 Worktree** 的 HEAD。不得直接覆寫其他 Worktree 的 State。
+- 工作站重開後，先核對 Git 事實與測試證據，再將 stale checkpoint 標記 `RECONCILIATION_REQUIRED`。

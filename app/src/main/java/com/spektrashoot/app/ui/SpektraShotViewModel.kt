@@ -51,6 +51,12 @@ import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.RenderCoordinator
 import com.spektrashoot.app.render.SpectralEngine
+import com.spektrashoot.app.ui.state.CameraUiState
+import com.spektrashoot.app.ui.state.ControlStatus
+import com.spektrashoot.app.ui.state.DarkroomUiState
+import com.spektrashoot.app.ui.state.EvState
+import com.spektrashoot.app.ui.state.LensState
+import com.spektrashoot.app.ui.state.ZoomState
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -148,6 +154,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var lastRenderElapsedMs: Long by mutableStateOf(0L)
     var lastRenderErrorMsg: String? by mutableStateOf(null)
     var lastRenderRoute: RenderCoordinator.RenderRoute by mutableStateOf(RenderCoordinator.RenderRoute.FAST)
+
+    // R9.7 TASK 06 — Material 3 UI Runtime Integration: observable UI state
+    val cameraUiState: CameraUiState by mutableStateOf(CameraUiState())
+    var darkroomUiState: DarkroomUiState by mutableStateOf(DarkroomUiState(
+        currentStock = currentStock,
+        availableStocks = FilmStockCatalogue.all,
+        currentTab = currentDarkroomTab,
+        activeEngine = activeEngine,
+        lastRenderEngine = lastRenderEngine,
+        lastRenderRoute = lastRenderRoute
+    ))
 
     // Recipe persistence
     var savedRecipes: List<RecipeRepository.SavedRecipe> by mutableStateOf(emptyList())
@@ -373,6 +390,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         if (resultPhoto != null) {
             reprocessCurrentPhoto()
         }
+
+        // R9.7 TASK 06 — wire CameraUiState darkroom stock
+        darkroomUiState = darkroomUiState.copy(currentStock = stock)
     }
 
     fun selectPreset(preset: FilmPreset) {
@@ -385,6 +405,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             saveLastPreset(preset.id)
             if (resultPhoto != null) reprocessCurrentPhoto()
         }
+        darkroomUiState = darkroomUiState.copy(
+            currentStock = currentStock,
+            activeEngine = activeEngine
+        )
     }
 
     fun updateStrength(strength: Float) {
@@ -406,12 +430,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
         currentRecipe = currentRecipe.copy(engineType = activeEngine)
         if (resultPhoto != null) reprocessCurrentPhoto()
+        darkroomUiState = darkroomUiState.copy(
+            activeEngine = activeEngine,
+            lastRenderEngine = activeEngine
+        )
     }
 
     fun cancelCurrentRender() {
         renderCoordinator.cancel()
         isProcessing = false
         errorMessage = "渲染已取消"
+        darkroomUiState = darkroomUiState.copy(lastRenderEngine = activeEngine)
     }
 
     /** 更新配方並觸發重新渲染（80ms debounce，拖動 slider 時只渲染最後值）。 */

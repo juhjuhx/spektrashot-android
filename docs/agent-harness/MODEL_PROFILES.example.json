@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "note": "LOCAL TEMPLATE ONLY: fill exact provider/model from DSH Model Catalog, checkedAt timestamp, health/quota. No credentials in Git.",
+  "profiles": [
+    {
+      "id": "economy",
+      "tier": 1,
+      "provider": null,
+      "model": null,
+      "reasoningEffort": null,
+      "enabled": false,
+      "health": "unknown",
+      "quota": "unknown",
+      "checkedAt": null,
+      "costRank": 1,
+      "maxContextTokens": null,
+      "capabilities": [
+        "docs",
+        "tests",
+        "small_bug"
+      ],
+      "modes": [
+        "one_shot"
+      ]
+    },
+    {
+      "id": "general",
+      "tier": 2,
+      "provider": null,
+      "model": null,
+      "reasoningEffort": null,
+      "enabled": false,
+      "health": "unknown",
+      "quota": "unknown",
+      "checkedAt": null,
+      "costRank": 2,
+      "maxContextTokens": null,
+      "capabilities": [
+        "docs",
+        "tests",
+        "small_bug",
+        "bugfix",
+        "refactor"
+      ],
+      "modes": [
+        "one_shot",
+        "long_cycle"
+      ]
+    },
+    {
+      "id": "strong",
+      "tier": 3,
+      "provider": null,
+      "model": null,
+      "reasoningEffort": null,
+      "enabled": false,
+      "health": "unknown",
+      "quota": "unknown",
+      "checkedAt": null,
+      "costRank": 3,
+      "maxContextTokens": null,
+      "capabilities": [
+        "bugfix",
+        "refactor",
+        "migration",
+        "native",
+        "ui"
+      ],
+      "modes": [
+        "one_shot",
+        "long_cycle"
+      ]
+    },
+    {
+      "id": "architecture",
+      "tier": 4,
+      "provider": null,
+      "model": null,
+      "reasoningEffort": null,
+      "enabled": false,
+      "health": "unknown",
+      "quota": "unknown",
+      "checkedAt": null,
+      "costRank": 4,
+      "maxContextTokens": null,
+      "capabilities": [
+        "bugfix",
+        "refactor",
+        "migration",
+        "native",
+        "ui",
+        "architecture"
+      ],
+      "modes": [
+        "one_shot",
+        "long_cycle"
+      ]
+    }
+  ]
+}

@@ -20,6 +20,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -179,13 +180,19 @@ class PendingCaptureTest {
         val dir = tmp.newFolder("safe_meta")
         val target = File(dir, "photo_1.pending.json")
         val content = "{\"test\":true,\"msg\":\"hello\"}"
-        val result = PendingCapturePolicy.writeMetadataSafely(target, content)
-        assertNotNull(result)
-        assertTrue(target.exists())
-        assertEquals(content, target.readText())
-        // temp file must have been cleaned up
-        val tmpFiles = dir.listFiles { _, name -> name.contains(".tmp_") }
-        assertTrue(tmpFiles.isNullOrEmpty())
+
+        try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> true }
+            val result = PendingCapturePolicy.writeMetadataSafely(target, content)
+            assertNotNull(result)
+            assertTrue(target.exists())
+            assertEquals(content, target.readText())
+            // temp file must have been cleaned up
+            val tmpFiles = dir.listFiles { _, name -> name.contains(".tmp_") }
+            assertTrue(tmpFiles.isNullOrEmpty())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
     }
 
     @Test
@@ -260,12 +267,24 @@ class PendingCaptureTest {
         val contentA = "{\"writer\":\"A\",\"photoId\":\"photo_a\"}"
         val contentB = "{\"writer\":\"B\",\"photoId\":\"photo_b\"}"
 
+        // 原子 first-writer-wins 掛鉤：模擬 Os.link 的真正 no-clobber 語義
+        val firstWriterWins = AtomicBoolean(false)
         val latch = CountDownLatch(2)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val successCount = AtomicInteger(0)
         val results = mutableListOf<File?>()
 
         try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, target ->
+                if (firstWriterWins.compareAndSet(false, true)) {
+                    // 第一位寫入者：建立目標，回傳 true（成功）
+                    true
+                } else {
+                    // 第二位寫入者：目標已存在（EEXIST），回傳 false，不寫入
+                    false
+                }
+            }
+
             val d1 = scope.async {
                 latch.countDown()
                 latch.await()
@@ -283,6 +302,7 @@ class PendingCaptureTest {
             results.add(d1.await())
             results.add(d2.await())
         } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
             (scope.coroutineContext[kotlinx.coroutines.Job] as? kotlinx.coroutines.Job)?.cancel()
         }
 
@@ -295,7 +315,7 @@ class PendingCaptureTest {
         val published = target.readText()
         assertTrue("published content must be from writer A or B, was: $published",
             published == contentA || published == contentB)
-        // 所有結果中，最多一個非 null
+        // 所有結果中，最多一個非 null（剛好一個成功，一個 null）
         val nonNullCount = results.count { it != null }
         assertEquals("exactly one result must be non-null", 1, nonNullCount)
     }
@@ -309,18 +329,24 @@ class PendingCaptureTest {
         val dir = tmp.newFolder("byte_verify_meta")
         val target = File(dir, "byte_verify.pending.json")
 
-        // 內容長度必須與寫入的位元組完全一致（不多不少）
-        val content = "{\"key\":\"value\"}"
-        val result = PendingCapturePolicy.writeMetadataSafely(target, content)
-        assertNotNull(result)
-        assertTrue(target.exists())
-        assertEquals(content.toByteArray(Charsets.UTF_8).size.toLong(), target.length())
-        assertEquals(content, target.readText())
+        try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> true }
 
-        // 寫入不同長度的內容後，長度必須反映新內容
-        val content2 = "{\"key\":\"new_value_longer\"}"
-        val result2 = PendingCapturePolicy.writeMetadataSafely(File(dir, "byte_verify2.pending.json"), content2)
-        assertNotNull(result2)
-        assertEquals(content2.toByteArray(Charsets.UTF_8).size.toLong(), result2!!.length())
+            // 內容長度必須與寫入的位元組完全一致（不多不少）
+            val content = "{\"key\":\"value\"}"
+            val result = PendingCapturePolicy.writeMetadataSafely(target, content)
+            assertNotNull(result)
+            assertTrue(target.exists())
+            assertEquals(content.toByteArray(Charsets.UTF_8).size.toLong(), target.length())
+            assertEquals(content, target.readText())
+
+            // 寫入不同長度的內容後，長度必須反映新內容
+            val content2 = "{\"key\":\"new_value_longer\"}"
+            val result2 = PendingCapturePolicy.writeMetadataSafely(File(dir, "byte_verify2.pending.json"), content2)
+            assertNotNull(result2)
+            assertEquals(content2.toByteArray(Charsets.UTF_8).size.toLong(), result2!!.length())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
     }
 }

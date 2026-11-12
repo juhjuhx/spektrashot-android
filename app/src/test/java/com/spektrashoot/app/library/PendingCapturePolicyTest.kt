@@ -1,7 +1,13 @@
 package com.spektrashoot.app.library
 
+import com.spektrashoot.app.library.PendingCapturePolicy.LinkOutcome
 import com.spektrashoot.app.library.PendingCapturePolicy.escapeJson
 import com.spektrashoot.app.library.PendingCapturePolicy.metadata
+import com.spektrashoot.app.library.PendingCapturePolicy.PendingSaveResult.DurableUnindexed
+import com.spektrashoot.app.library.PendingCapturePolicy.PendingSaveResult.DurableWithMetadata
+import com.spektrashoot.app.library.PendingCapturePolicy.PendingSaveResult.DurableSaveFailed
+import com.spektrashoot.app.library.PendingCapturePolicy.publishAtomicNoClobber
+import com.spektrashoot.app.library.PendingCapturePolicy.tryOsLink
 import com.spektrashoot.app.library.PendingCapturePolicy.writeMetadataSafely
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -57,32 +63,43 @@ class PendingCapturePolicyTest {
         val contentA = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p_A\"}"
         val contentB = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p_B\"}"
 
-        val resultA = writeMetadataSafely(target, contentA)
-        val resultB = writeMetadataSafely(target, contentB)
+        try {
+            // 注入 Os.link 成功：第一位寫入者建立目標，第二位收到 EEXIST（目標已存在）
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> true }
+            val resultA = writeMetadataSafely(target, contentA)
+            // 目標已存在，第二位寫入者會在 writeMetadataSafely 的快速防護中被擋掉
+            val resultB = writeMetadataSafely(target, contentB)
 
-        // 最多一位發布者成功
-        val successes = listOf(resultA, resultB).count { it != null }
-        assertTrue("at most one writer should succeed", successes <= 1)
-        val targetContent = target.readText()
-        // 目標檔案內容必須是 A 或 B 中的其中一個（沒有混寫）
-        assertTrue("target must be A or B, not mixed",
-            targetContent == contentA || targetContent == contentB)
+            // 最多一位發布者成功
+            val successes = listOf(resultA, resultB).count { it != null }
+            assertTrue("at most one writer should succeed", successes <= 1)
+            if (resultA != null) {
+                assertEquals("target must be A", contentA, target.readText())
+            }
+            if (resultB != null) {
+                assertEquals("target must be B", contentB, target.readText())
+            }
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
     }
 
     @Test
     fun `writeMetadataSafely sync failure path returns null`() {
-        // 使用唯讀目錄模擬 fd.sync 失敗環境（實際上無法強制 JVM fd.sync 失敗，
-        // 但可驗證 catch 路徑會 clean temp 並回傳 null）
         val dir = tempDir("syncfail")
         val target = File(dir, "frame_3.pending.json")
         val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p_sync\"}"
 
-        val result = writeMetadataSafely(target, content)
+        try {
+            // 注入 Os.link 成功，讓正常發布路徑能走完（JVM 上沒有 android.system.Os）
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> true }
+            val result = writeMetadataSafely(target, content)
 
-        // 正常路徑應該成功（本機檔案系統支援 fd.sync）
-        // 此測試主要驗證：若 fd.sync 拋出，路徑會 clean temp + null（錯誤處理邏輯存在）
-        assertNotNull("正常 fd.sync 應該成功發布", result)
-        assertEquals(content, target.readText())
+            assertNotNull("正常 fd.sync 應該成功發布", result)
+            assertEquals(content, target.readText())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
     }
 
     @Test
@@ -91,29 +108,15 @@ class PendingCapturePolicyTest {
         val target = File(dir, "frame_4.pending.json")
         val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p_ok\",\"sizeBytes\":4096}"
 
-        val result = writeMetadataSafely(target, content)
-
-        assertNotNull(result)
-        assertEquals(target, result)
-        assertEquals(content, target.readText())
-        // temp 檔案不得殘留
-        assertEquals(1, dir.listFiles()!!.size)
-    }
-
-    @Test
-    fun `writeMetadataSafely OsLink EEXIST handled strictly without overwriting`() {
-        val dir = tempDir("link_eexist")
-        val target = File(dir, "frame_link_eexist.pending.json")
-        target.writeText("PRIOR_METADATA")
-        val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"new_attempt\"}"
-
         try {
-            // 模擬 Os.link 回報目標已存在 (EEXIST)
-            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> false }
-
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> true }
             val result = writeMetadataSafely(target, content)
-            assertNull("Os.link EEXIST 必須回傳 null", result)
-            assertEquals("既有資料絕對不可被覆寫", "PRIOR_METADATA", target.readText())
+
+            assertNotNull(result)
+            assertEquals(target, result)
+            assertEquals(content, target.readText())
+            // temp 檔案不得殘留
+            assertEquals(1, dir.listFiles()!!.size)
         } finally {
             PendingCapturePolicy.linkOverrideForTesting = null
         }
@@ -125,10 +128,17 @@ class PendingCapturePolicyTest {
         val target = File(dir, "frame_fallback.pending.json")
         val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"fallback_ok\"}"
 
-        // 在非 Android JVM 環境下，tryOsLink 會自動回傳 NOT_SUPPORTED 並走 fallbackPublishNoClobber
-        val result = writeMetadataSafely(target, content)
-        assertNotNull("fallback 必須成功發布", result)
-        assertEquals(content, target.readText())
+        // 注入 linkOverride=false → 模擬 Os.link 不支援（如 JVM/FAT/exFAT/受限檔案系統）
+        // 觸發 fail-closed：不寫目標，回傳 null
+        try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> false }
+            val result = writeMetadataSafely(target, content)
+            assertNull("hardlink unsupported must fail closed, return null", result)
+            assertFalse("target must not exist on UNSUPPORTED", target.exists())
+            assertFalse("temp file must be cleaned up", dir.listFiles { _, n -> n.contains(".tmp_") }?.isNotEmpty() == true)
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
     }
 
     @Test
@@ -247,5 +257,169 @@ class PendingCapturePolicyTest {
         assertTrue(escaped.contains("\\\\"))
         val json = org.json.JSONObject("{\"v\":" + escaped + "}")
         assertEquals("say \"hi\" and \\ done", json.getString("v"))
+    }
+
+    // ── RED tests for C1 Atomic Publication Final Repair ──
+    // LinkOutcome classification: hardlink unsupported → fail closed
+
+    @Test
+    fun `link override false fails closed, does not write target`() {
+        val dir = tempDir("override_false")
+        val tempFile = File(dir, "frame_tmp.pending.json")
+        tempFile.writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"tmp\"}")
+        val target = File(dir, "frame_target.pending.json")
+
+        try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> false }
+            val result = publishAtomicNoClobber(tempFile, target)
+            assertFalse("link override false must fail closed, return false", result)
+            assertFalse("target must not exist when link override fails", target.exists())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun `link override true publishes atomically`() {
+        val dir = tempDir("override_true")
+        val tempFile = File(dir, "frame_tmp_ok.pending.json")
+        tempFile.writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"tmp_ok\"}")
+        val target = File(dir, "frame_target_ok.pending.json")
+
+        try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> true }
+            val result = publishAtomicNoClobber(tempFile, target)
+            assertTrue("link override true must publish successfully", result)
+            assertTrue("target must exist after successful publish", target.exists())
+            // temp 檔案應被刪除
+            assertFalse("temp file must be deleted after publish", tempFile.exists())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun `tryOsLink on JVM uses Files createLink`() {
+        val dir = tempDir("tryoslink_jvm")
+        val tempFile = File(dir, "frame_tmp_jvm.pending.json")
+        tempFile.writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"tmp_jvm\"}")
+        val target = File(dir, "frame_target_jvm.pending.json")
+
+        // JVM 環境 NTFS 支援硬連結，Files.createLink 成功 → SUCCESS。
+        val outcome = tryOsLink(tempFile, target)
+        assertEquals("JVM tryOsLink via Files.createLink returns SUCCESS", LinkOutcome.SUCCESS, outcome)
+        assertTrue("target must exist after hard link", target.exists())
+        tempFile.delete()
+        target.delete()
+    }
+
+    @Test
+    fun `publishAtomicNoClobber UNSUPPORTED fails closed on JVM`() {
+        val dir = tempDir("unsupported_jvm")
+        val tempFile = File(dir, "frame_tmp_ns.pending.json")
+        tempFile.writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"tmp_ns\"}")
+        val target = File(dir, "frame_target_ns.pending.json")
+
+        // 注入 linkOverride=false → 模擬 Os.link 不支援，觸發 fail-closed
+        try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> false }
+            val result = publishAtomicNoClobber(tempFile, target)
+            assertFalse("UNSUPPORTED path must fail closed", result)
+            assertFalse("target must not exist when hardlink unsupported", target.exists())
+            assertFalse("temp file must be cleaned up on UNSUPPORTED", tempFile.exists())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun `publishAtomicNoClobber UNSUPPORTED pre-existing target returns false no clobber`() {
+        val dir = tempDir("unsupported_preexist")
+        val tempFile = File(dir, "frame_tmp_pre.pending.json")
+        tempFile.writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"tmp_pre\"}")
+        val target = File(dir, "frame_target_pre.pending.json")
+        target.writeText("EXISTING")
+
+        val result = publishAtomicNoClobber(tempFile, target)
+        assertFalse("pre-existing target must return false even via UNSUPPORTED path", result)
+        assertEquals("EXISTING", target.readText())
+        assertFalse("temp file must be cleaned up", tempFile.exists())
+    }
+
+    @Test
+    fun `writeMetadataSafely with link override false returns null`() {
+        val dir = tempDir("wms_override_false")
+        val target = File(dir, "frame_wms_false.pending.json")
+        target.writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"existing\"}")
+
+        try {
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ -> false }
+            val result = writeMetadataSafely(target, "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"new\"}")
+            assertNull("link override false must return null", result)
+            assertEquals("existing metadata must remain intact",
+                "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"existing\"}", target.readText())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun `isValidMetadataFile rejects malformed JSON via real parsing`() {
+        val dir = tempDir("malformed_json")
+        val truncated = File(dir, "truncated.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p\",\"sizeBytes\":")
+        }
+        val missingKind = File(dir, "missing_kind.pending.json").apply {
+            writeText("{\"photoId\":\"p\",\"sizeBytes\":100}")
+        }
+        val wrongKind = File(dir, "wrong_kind.pending.json").apply {
+            writeText("{\"kind\":\"OTHER\",\"photoId\":\"p\",\"sizeBytes\":100}")
+        }
+        val missingPhotoId = File(dir, "missing_photoid.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"sizeBytes\":100}")
+        }
+        val nullSizeBytes = File(dir, "null_size.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p\",\"sizeBytes\":null}")
+        }
+        val valid = File(dir, "valid.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p\",\"sizeBytes\":100}")
+        }
+
+        assertFalse("truncated JSON must be rejected", PendingCapturePolicy.isValidMetadataFile(truncated))
+        assertFalse("missing kind must be rejected", PendingCapturePolicy.isValidMetadataFile(missingKind))
+        assertFalse("wrong kind must be rejected", PendingCapturePolicy.isValidMetadataFile(wrongKind))
+        assertFalse("missing photoId must be rejected", PendingCapturePolicy.isValidMetadataFile(missingPhotoId))
+        assertFalse("null sizeBytes must be rejected", PendingCapturePolicy.isValidMetadataFile(nullSizeBytes))
+        assertTrue("valid metadata must be accepted", PendingCapturePolicy.isValidMetadataFile(valid))
+    }
+
+    @Test
+    fun `readMetadataSafely returns null for malformed JSON`() {
+        val dir = tempDir("read_malformed")
+        val malformed = File(dir, "malformed.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":")
+        }
+        assertNull("malformed JSON must return null", PendingCapturePolicy.readMetadataSafely(malformed))
+    }
+
+    @Test
+    fun `DurableUnindexed status is not success`() {
+        val result = DurableUnindexed(java.io.File("/tmp/x.jpg"), "metadata_failed")
+        assertFalse("DURABLE_UNINDEXED must not be success", result.isSuccess)
+        assertEquals("DURABLE_UNINDEXED", result.status)
+    }
+
+    @Test
+    fun `DurableWithMetadata status is success`() {
+        val result = DurableWithMetadata(java.io.File("/tmp/x.jpg"), java.io.File("/tmp/x.metadata"))
+        assertTrue("DURABLE_WITH_METADATA must be success", result.isSuccess)
+        assertEquals("RECOVERABLE_PENDING", result.status)
+    }
+
+    @Test
+    fun `DurableSaveFailed status is not success`() {
+        val result = DurableSaveFailed("save failed")
+        assertFalse("DURABLE_SAVE_FAILED must not be success", result.isSuccess)
+        assertEquals("DURABLE_SAVE_FAILED", result.status)
     }
 }

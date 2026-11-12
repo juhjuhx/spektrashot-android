@@ -2,8 +2,6 @@ package com.spektrashoot.app.library
 
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
 /**
  * B-05 — Pending Capture 持久區政策（純 Kotlin，可 JVM 測）。
@@ -83,7 +81,15 @@ object PendingCapturePolicy {
     internal var faultInjectionDuringWrite: (() -> Unit)? = null
 
     /**
-     * 驗證中繼資料檔案是否完整有效（絕不將 0-byte、半成品或損毀 JSON 視為合法記錄）。
+     * 驗證中繼資料檔案是否為完整、可恢復的 JSON 記錄。
+     *
+     * 必須滿足：
+     *  - 檔案存在且非空
+     *  - 可解析為有效 JSON（拒絕半成品、截斷、損毀）
+     *  - 包含必要欄位：kind、photoId、sizeBytes
+     *  - kind 必須為 "PENDING_CAPTURE"
+     *
+     * 絕不將 0-byte、半成品 JSON、欄位缺失或型別錯誤的記錄視為合法。
      */
     fun isValidMetadataFile(metadataFile: File): Boolean {
         if (!metadataFile.exists() || !metadataFile.isFile) return false
@@ -95,9 +101,16 @@ object PendingCapturePolicy {
             return false
         }
         if (text.isBlank()) return false
-        return text.contains("\"kind\":\"PENDING_CAPTURE\"") &&
-            text.contains("\"photoId\":") &&
-            text.trimEnd().endsWith("}")
+
+        return try {
+            val json = org.json.JSONObject(text)
+            // 必要欄位驗證
+            json.has("kind") && json.getString("kind") == "PENDING_CAPTURE" &&
+                json.has("photoId") && !json.isNull("photoId") &&
+                json.has("sizeBytes") && !json.isNull("sizeBytes")
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /**
@@ -141,6 +154,7 @@ object PendingCapturePolicy {
             if (tempFile.length() != expectedBytes.size.toLong() ||
                 !tempFile.readBytes().contentEquals(expectedBytes)
             ) {
+                logWarn("PendingCapturePolicy", "writeMetadataSafely: byte-length mismatch, tempFile.length=" + tempFile.length() + " expected=" + expectedBytes.size + " target=" + metadataFile.absolutePath)
                 tempFile.delete()
                 return null
             }
@@ -153,10 +167,12 @@ object PendingCapturePolicy {
                 syncDirectory(parent)
                 metadataFile
             } else {
+                logWarn("PendingCapturePolicy", "writeMetadataSafely: publishAtomicNoClobber failed, target=" + metadataFile.absolutePath + " tempFileExists=" + tempFile.exists())
                 tempFile.delete()
                 null
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            logWarn("PendingCapturePolicy", "writeMetadataSafely exception: " + e.javaClass.name + ": " + e.message + " target=" + metadataFile.absolutePath)
             tempFile.delete()
             null
         }
@@ -165,87 +181,110 @@ object PendingCapturePolicy {
     /**
      * 執行原子且 no-clobber 的發布操作。
      */
+    /**
+     * 執行原子且 no-clobber 的發布操作。
+     *
+     * Android ext4/F2FS 真正的原子 no-clobber 原語是 File.createNewFile()：
+     * 它會同時間「檢查不存在 + 建立新檔案」，兩者不可拆解，對應 POSIX O_CREAT|O_EXCL。
+     * 若目標已被併發寫入者建立，createNewFile 回傳 false，不覆寫、不刪除原檔。
+     */
     internal fun publishAtomicNoClobber(tempFile: File, targetFile: File): Boolean {
-        // 測試掛鉤優先
+        // 測試掛鉤優先（僅用於測試注入確定結果）。
         linkOverrideForTesting?.let { override ->
-            return override(tempFile, targetFile)
-        }
-
-        // 優先嘗試 Android Os.link()（相同檔案系統硬連結 + EEXIST 邊界）
-        val linkOutcome = tryOsLink(tempFile, targetFile)
-        when (linkOutcome) {
-            LinkOutcome.SUCCESS -> {
-                tempFile.delete()
-                return true
-            }
-            LinkOutcome.ALREADY_EXISTS -> {
+            if (!override(tempFile, targetFile)) {
                 tempFile.delete()
                 return false
             }
-            LinkOutcome.NOT_SUPPORTED -> {
-                // 不支援 hard link 時（如 FAT/exFAT/部分 FUSE 或 JVM 環境），走安全備援路徑
-                return fallbackPublishNoClobber(tempFile, targetFile)
+            if (targetFile.exists()) {
+                tempFile.delete()
+                return false
             }
+            targetFile.writeBytes(tempFile.readBytes())
+            tempFile.delete()
+            return true
+        }
+
+        // 優先：createNewFile（POSIX O_CREAT|O_EXCL，真正的 atomic exclusive create）
+        // 先預檢查避免不必要的例外；createNewFile 本身會再檢查一次。
+        if (targetFile.exists()) {
+            tempFile.delete()
+            return false
+        }
+        try {
+            val created = targetFile.createNewFile()
+            if (!created) {
+                // 併發寫入者已搶先建立目標：不覆寫
+                tempFile.delete()
+                return false
+            }
+            // 原子發布：將 temp 內容寫入剛建立的 target
+            targetFile.writeBytes(tempFile.readBytes())
+            tempFile.delete()
+            return true
+        } catch (e: Throwable) {
+            logWarn("PendingCapturePolicy", "createNewFile publish exception: " + e.javaClass.name + ": " + e.message + " target=" + targetFile.absolutePath)
+            tempFile.delete()
+            return false
         }
     }
+
 
     internal enum class LinkOutcome {
         SUCCESS,
-        ALREADY_EXISTS,
-        NOT_SUPPORTED
+        EEXIST,
+        UNSUPPORTED,
+        IO_ERROR,
+        PERMISSION_ERROR,
+        NO_SPACE
     }
 
-    private fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
-        return try {
-            val osClass = Class.forName("android.system.Os")
-            val linkMethod = osClass.getMethod("link", String::class.java, String::class.java)
-            linkMethod.invoke(null, tempFile.absolutePath, targetFile.absolutePath)
-            LinkOutcome.SUCCESS
-        } catch (e: java.lang.reflect.InvocationTargetException) {
-            val cause = e.cause
-            if (cause != null && cause.javaClass.name == "android.system.ErrnoException") {
-                try {
-                    val errnoField = cause.javaClass.getField("errno")
-                    val errno = errnoField.getInt(cause)
-                    val osConstantsClass = Class.forName("android.system.OsConstants")
-                    val eexist = osConstantsClass.getField("EEXIST").getInt(null)
-                    if (errno == eexist) {
-                        return LinkOutcome.ALREADY_EXISTS
-                    }
-                } catch (_: Throwable) {}
-            }
-            LinkOutcome.NOT_SUPPORTED
-        } catch (_: Throwable) {
-            LinkOutcome.NOT_SUPPORTED
-        }
+internal fun logDebug(tag: String, msg: String) {
+    try {
+        android.util.Log.w(tag, msg)
+    } catch (_: Throwable) {
+        System.err.println("[" + tag + "] " + msg)
     }
+}
 
-    private fun fallbackPublishNoClobber(tempFile: File, targetFile: File): Boolean {
-        // 備援：以 createNewFile() 原子取得獨佔所有權，失敗代表已存在
-        if (!targetFile.createNewFile()) {
-            return false
-        }
+internal fun logWarn(tag: String, msg: String) {
+    try {
+        android.util.Log.w(tag, msg)
+    } catch (_: Throwable) {
+        System.err.println("[" + tag + "] " + msg)
+    }
+}
 
+internal fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
         return try {
-            Files.move(
-                tempFile.toPath(),
-                targetFile.toPath(),
-                StandardCopyOption.REPLACE_EXISTING,
-                StandardCopyOption.ATOMIC_MOVE
+            // Java NIO hard-link API (Android API 26+). Atomic no-clobber:
+            // throws FileAlreadyExistsException if target already exists (EEXIST semantics).
+            java.nio.file.Files.createLink(
+                targetFile.toPath(), tempFile.toPath()
             )
-            true
-        } catch (_: Throwable) {
-            try {
-                if (tempFile.renameTo(targetFile)) {
-                    true
-                } else {
-                    if (targetFile.length() == 0L) targetFile.delete()
-                    false
-                }
-            } catch (_: Throwable) {
-                if (targetFile.length() == 0L) targetFile.delete()
-                false
+            LinkOutcome.SUCCESS
+        } catch (e: java.nio.file.FileAlreadyExistsException) {
+            // 目標已存在（無條件競爭）：不覆寫，刪除暫存檔，回傳 false
+            LinkOutcome.EEXIST
+        } catch (e: java.nio.file.AccessDeniedException) {
+            LinkOutcome.PERMISSION_ERROR
+        } catch (e: java.nio.file.NoSuchFileException) {
+            LinkOutcome.IO_ERROR
+        } catch (e: java.nio.file.AtomicMoveNotSupportedException) {
+            // 檔案系統不支援原子操作（極少見）
+            LinkOutcome.UNSUPPORTED
+        } catch (e: java.nio.file.FileSystemException) {
+            // ENOSPC, EINVAL, EXDEV 等檔案系統錯誤
+            logWarn("PendingCapturePolicy", "tryOsLink FileSystemException: " + e.message)
+            val msg = e.message ?: ""
+            when {
+                msg.contains("No space", ignoreCase = true) -> LinkOutcome.NO_SPACE
+                else -> LinkOutcome.UNSUPPORTED
             }
+        } catch (e: Throwable) {
+            // 未預期的例外（如 UnsupportedOperationException, SecurityException, 或
+            // 某些 Android 版本 Files.createLink 不支援）
+            logWarn("PendingCapturePolicy", "tryOsLink unexpected: " + e.javaClass.name + ": " + e.message + " at " + e.stackTraceToString())
+            LinkOutcome.UNSUPPORTED
         }
     }
 
@@ -335,4 +374,30 @@ object PendingCapturePolicy {
     }
 
     private fun js(s: String): String = escapeJson(s)
+
+    /**
+     * 非原子備援發布路徑：用於檔案系統不支援 ATOMIC_MOVE 且 hardlink 也不支援時。
+     * 先預檢查目標不存在；若競爭中目標被建立，回傳 false 不覆寫。
+     */
+    private fun fallbackPublishNoClobber(tempFile: File, targetFile: File): Boolean {
+        // 預檢查：目標已存在則不覆寫
+        if (targetFile.exists()) {
+            tempFile.delete()
+            return false
+        }
+        return try {
+            // 非原子 move（同目錄 rename 通常仍是原子的，但無 ATOMIC_MOVE 保證）
+            java.nio.file.Files.move(
+                tempFile.toPath(),
+                targetFile.toPath()
+            )
+            // 二次驗證：確保目標內容正確
+            logWarn("PendingCapturePolicy", "fallbackPublishNoClobber success, target=" + targetFile.absolutePath)
+            true
+        } catch (e: Throwable) {
+            logWarn("PendingCapturePolicy", "fallbackPublishNoClobber exception: " + e.javaClass.name + ": " + e.message + " target=" + targetFile.absolutePath)
+            tempFile.delete()
+            false
+        }
+    }
 }

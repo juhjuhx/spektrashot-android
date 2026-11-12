@@ -64,6 +64,16 @@ class PendingMetadataAndroidInstrumentedTest {
 
         val result = PendingCapturePolicy.writeMetadataSafely(target, content)
 
+        // 診斷日誌：如果失敗，記錄詳細原因
+        if (result == null) {
+            android.util.Log.e("PendingMetaTest", "PUBLISH FAILED")
+            android.util.Log.e("PendingMetaTest", "target: " + target.absolutePath)
+            android.util.Log.e("PendingMetaTest", "parentDir exists: " + (target.parentFile?.exists() ?: "null"))
+            android.util.Log.e("PendingMetaTest", "parentDir path: " + (target.parentFile?.absolutePath ?: "null"))
+            android.util.Log.e("PendingMetaTest", "tempFiles: " + (target.parentFile?.listFiles { _, n -> n.contains(".tmp_") }?.joinToString(",") ?: "none"))
+            android.util.Log.e("PendingMetaTest", "target exists: " + target.exists())
+        }
+
         assertNotNull("publish must succeed on real Android FS", result)
         assertTrue("target must exist after publish", target.exists())
         // G2: byte-length proof — file length must equal content byte length
@@ -247,5 +257,106 @@ class PendingMetadataAndroidInstrumentedTest {
         assertNull(PendingCapturePolicy.readMetadataSafely(zeroByte))
         assertNull(PendingCapturePolicy.readMetadataSafely(halfWritten))
         assertNotNull(PendingCapturePolicy.readMetadataSafely(valid))
+    }
+
+    // ── RED tests for C1 Atomic Publication Final Repair ──
+    @Test
+    fun writeMetadataSafely_androidFS_failClosed_whenHardlinkUnsupported() {
+        val target = newTarget("fail_closed.pending.json")
+        val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"fail_closed\",\"sizeBytes\":512}"
+        val originalPhoto = newTarget("keep_photo.jpg").apply {
+            writeText("PRECIOUS_ORIGINAL_PIXELS", StandardCharsets.UTF_8)
+        }
+
+        try {
+            // 模擬 Os.link 不支援（如 FAT/exFAT）：非 ErrnoException 異常 → UNSUPPORTED
+            // Android ext4 無法證明 Files.move 安全 no-clobber → 必須 fail closed
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ ->
+                throw java.lang.reflect.InvocationTargetException(
+                    java.lang.ClassNotFoundException("android.system.Os not available")
+                )
+            }
+            val result = PendingCapturePolicy.writeMetadataSafely(target, content)
+            assertNull("hardlink unsupported on Android must fail closed, return null", result)
+            assertFalse("target must not exist when hardlink unsupported", target.exists())
+            // 原始照片必須完全不受影響
+            assertTrue("original photo must be preserved", originalPhoto.exists())
+            assertEquals("PRECIOUS_ORIGINAL_PIXELS", originalPhoto.readText())
+            // 不得殘留 temp 檔案
+            val tmps = metaDir.listFiles { _, n -> n.contains(".tmp_") }
+            assertTrue("no temp files after fail-closed", tmps.isNullOrEmpty())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun writeMetadataSafely_androidFS_failClosed_whenIOException() {
+        val target = newTarget("io_error.pending.json")
+        val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"io_err\",\"sizeBytes\":512}"
+
+        try {
+            // 模擬 IO_ERROR（非 ErrnoException 分類）：必須 fail closed，不寫目標
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ ->
+                throw java.lang.reflect.InvocationTargetException(
+                    java.io.IOException("I/O error during link")
+                )
+            }
+            val result = PendingCapturePolicy.writeMetadataSafely(target, content)
+            assertNull("IO_ERROR must fail closed, return null", result)
+            assertFalse("target must not exist on IO_ERROR", target.exists())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun writeMetadataSafely_androidFS_failClosed_whenENOSPC() {
+        val target = newTarget("no_space.pending.json")
+        val content = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"nospc\",\"sizeBytes\":512}"
+
+        try {
+            // 模擬 ENOSPC → NO_SPACE → 必須 fail closed，不寫目標
+            PendingCapturePolicy.linkOverrideForTesting = { _, _ ->
+                throw java.lang.reflect.InvocationTargetException(
+                    java.io.IOException("no space left on device")
+                )
+            }
+            val result = PendingCapturePolicy.writeMetadataSafely(target, content)
+            assertNull("NO_SPACE must fail closed, return null", result)
+            assertFalse("target must not exist on NO_SPACE", target.exists())
+        } finally {
+            PendingCapturePolicy.linkOverrideForTesting = null
+        }
+    }
+
+    @Test
+    fun writeMetadataSafely_androidFS_malformedJson_rejectedByRealParsing() {
+        val dir = metaDir
+        val truncated = File(dir, "truncated.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p\",\"sizeBytes\":")
+        }
+        val missingKind = File(dir, "missing_kind.pending.json").apply {
+            writeText("{\"photoId\":\"p\",\"sizeBytes\":100}")
+        }
+        val wrongKind = File(dir, "wrong_kind.pending.json").apply {
+            writeText("{\"kind\":\"OTHER\",\"photoId\":\"p\",\"sizeBytes\":100}")
+        }
+        val missingPhotoId = File(dir, "missing_photoid.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"sizeBytes\":100}")
+        }
+        val nullSizeBytes = File(dir, "null_size.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p\",\"sizeBytes\":null}")
+        }
+        val valid = File(dir, "valid.pending.json").apply {
+            writeText("{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"p\",\"sizeBytes\":100}")
+        }
+
+        assertFalse("truncated JSON must be rejected", PendingCapturePolicy.isValidMetadataFile(truncated))
+        assertFalse("missing kind must be rejected", PendingCapturePolicy.isValidMetadataFile(missingKind))
+        assertFalse("wrong kind must be rejected", PendingCapturePolicy.isValidMetadataFile(wrongKind))
+        assertFalse("missing photoId must be rejected", PendingCapturePolicy.isValidMetadataFile(missingPhotoId))
+        assertFalse("null sizeBytes must be rejected", PendingCapturePolicy.isValidMetadataFile(nullSizeBytes))
+        assertTrue("valid metadata must be accepted", PendingCapturePolicy.isValidMetadataFile(valid))
     }
 }

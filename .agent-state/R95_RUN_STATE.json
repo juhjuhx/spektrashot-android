@@ -97,7 +97,7 @@
     "pr28Status": "DRAFT, OOM MemoryBudgetController, awaiting ChatGPT review",
     "pr29Url": "https://github.com/juhjuhx/spektrashot-android/pull/29",
     "pr29Branch": "feat/r9-7-t05-roll-develop-export",
-    "pr29Head": "23a0daa",
+    "pr29Head": "83b497f",
     "pr29Status": "OPEN, TASK 05 F-03 multi-page Contact Sheet + Room v4 migration, awaiting ChatGPT review",
     "localApkSha256": "089b316ee017339eb4de4f2de8e6a460f44cc48f3ae2956260bc11391324bea5",
     "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT CODE APPROVED for all PRs: #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4)",

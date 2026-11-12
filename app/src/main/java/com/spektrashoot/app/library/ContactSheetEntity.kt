@@ -1,6 +1,7 @@
 package com.spektrashoot.app.library
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
@@ -9,7 +10,10 @@ import androidx.room.PrimaryKey
  * A contact sheet is a printed summary of a film roll: thumbnails arranged
  * in a grid with frame numbers, film name, roll name, and date.
  */
-@Entity(tableName = "contact_sheets")
+@Entity(
+    tableName = "contact_sheets",
+    indices = [Index("rollId")]
+)
 data class ContactSheetEntity(
     @PrimaryKey val sheetId: String,
     val rollId: String,

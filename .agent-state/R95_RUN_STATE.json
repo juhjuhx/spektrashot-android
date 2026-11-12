@@ -145,8 +145,8 @@
     },
     "updatedAt": "2026-11-13T02:49:00+08:00"
   },
-  "nextAction": "All R9.7 tasks CODE_DONE/CODE_VERIFIED locally. D:/666 consolidation complete (copies only, originals preserved). Blocked externally: ChatGPT CODE APPROVED for all 8 PRs (#21–#30), CI K-03 blocked (no workflow scope), DEVICE_PENDING (no X200 Pro/MIAD01). Next: promote DRAFT PRs (#22/#25/#26/#28) to OPEN → ChatGPT review → merge dependency order → TASK 08 Vulkan perf (DEVICE_PENDING) → Level B device acceptance.",
-  "nextExactAction": "1) Promote PR #22/#25/#26/#28 from DRAFT to OPEN: gh pr ready 22; gh pr ready 25; gh pr ready 26; gh pr ready 28. 2) Submit all PRs for ChatGPT CODE APPROVED review. 3) On approval: gh pr merge 21 --merge; verify main CI + APK + tree check. Then merge #22, #23, #25, #28, #29 in dependency order. 4) TASK 08 Vulkan perf: DEVICE_PENDING — requires X200 Pro/MIAD01 for real Vulkan measurement, cannot self-verify. 5) TASK 09 Integration Gate: full regression suite after all PRs merged. 6) TASK 10 APK Packaging: build Level A Engineering Preview APK with SHA/hash/cert traceable. 7) D:/666 consolidation: inventory → backup → SHA-256 → worktree-safe move → rollback map.",
+  "nextAction": "All R9.7 tasks CODE_DONE/CODE_VERIFIED locally. D:/666 consolidation complete (copies only, originals preserved). All DRAFT PRs promoted to OPEN. 8 PRs (#21–#30) all OPEN, MERGEABLE, reviewDecision=\"\" — awaiting ChatGPT CODE APPROVED. BLOCKED: (1) ChatGPT review required for merge; (2) CI K-03 no workflow scope, ci.yml not editable, CI runs fail ~3s/0 steps; (3) DEVICE_PENDING — no X200 Pro/MIAD01 for TASK 08 Vulkan perf.",
+  "nextExactAction": "BLOCKED_ON_EXTERNAL: 1) Submit all 8 PRs for ChatGPT CODE APPROVED review. 2) On approval: merge in dependency order #21→#22→#23→#25→#26→#28→#29→#30. 3) Verify main CI + APK after merge. 4) TASK 08 Vulkan perf: DEVICE_PENDING — requires X200 Pro/MIAD01. 5) Level B device acceptance. 6) D:/666 consolidation verified.",
   "remainingRisks": [
     "X200 Pro / MIAD01 實機仍 DEVICE_PENDING（Emulator 已驗證 Room migration 與 Concurrency，但不等於實機）",
     "Orphan / Pending 檔案只標記，不自動補登（需使用者決定卷/格，deferred by design）",

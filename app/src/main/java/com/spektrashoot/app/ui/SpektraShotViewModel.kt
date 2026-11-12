@@ -893,9 +893,27 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         while (bounds.outHeight / sample > maxDim || bounds.outWidth / sample > maxDim) {
             sample *= 2
         }
-        BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
-            inSampleSize = sample
-        })
+        // T03: Memory budget admission gate
+        val safeSample = com.spektrashoot.app.render.MemoryBudgetController.computeSafeInSampleSize(
+            bounds.outWidth, bounds.outHeight, maxDim
+        )
+        if (safeSample > sample) sample = safeSample
+        try {
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+                inSampleSize = sample
+            })
+            if (bmp == null) {
+                com.spektrashoot.app.render.MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("darkroom decode null"))
+            }
+            bmp
+        } catch (oom: OutOfMemoryError) {
+            com.spektrashoot.app.render.MemoryBudgetController.onOutOfMemoryError(oom)
+            val retry = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+                inSampleSize = sample * 2
+            })
+            if (retry != null) com.spektrashoot.app.render.MemoryBudgetController.resetOomTightening()
+            retry
+        }
     } catch (e: Throwable) {
         Log.w("SpektraShotVM", "暗房預覽解碼失敗: ${e.message}")
         null

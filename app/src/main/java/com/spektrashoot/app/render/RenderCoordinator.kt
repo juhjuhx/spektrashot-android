@@ -175,11 +175,42 @@ class RenderCoordinator(private val context: Context) {
             sample *= 2
             longEdge /= 2
         }
+        // T03: Memory budget admission gate — if heap headroom is too low,
+        // increase inSampleSize to stay within budget.
+        val safeSample = MemoryBudgetController.computeSafeInSampleSize(
+            bounds.outWidth, bounds.outHeight, maxLongEdge
+        )
+        if (safeSample > sample) {
+            Log.i(TAG, "T03 OOM gate: preview sample $sample → $safeSample (heap pressure)")
+            sample = safeSample
+        }
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        return BitmapFactory.decodeFile(file.absolutePath, opts)
+        return try {
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (bmp == null) {
+                MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("preview decode returned null"))
+            }
+            bmp
+        } catch (t: OutOfMemoryError) {
+            MemoryBudgetController.onOutOfMemoryError(t)
+            Log.w(TAG, "T03 OOM: preview decode OOM, sample=$sample — retry with 2x downscale")
+            val retryOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample * 2
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            try {
+                val retry = BitmapFactory.decodeFile(file.absolutePath, retryOpts)
+                if (retry != null) MemoryBudgetController.resetOomTightening()
+                retry
+            } catch (t2: OutOfMemoryError) {
+                MemoryBudgetController.onOutOfMemoryError(t2)
+                Log.w(TAG, "T03 OOM: retry also OOM, sample=${sample * 2} → give up")
+                null
+            }
+        }
     }
 
     /**
@@ -232,12 +263,42 @@ class RenderCoordinator(private val context: Context) {
             }
         }
 
+        // T03: Memory budget admission gate — if heap headroom is too low,
+        // increase inSampleSize to stay within budget.
+        val safeSample = MemoryBudgetController.computeSafeInSampleSize(
+            bounds.outWidth, bounds.outHeight, policy.previewMaxLongEdge
+        )
+        if (safeSample > sample) {
+            Log.i(TAG, "T03 OOM gate: export sample $sample → $safeSample (heap pressure)")
+            sample = safeSample
+        }
+
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return try {
-            BitmapFactory.decodeFile(file.absolutePath, opts)
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (bmp == null) {
+                MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("export decode returned null"))
+            }
+            bmp
+        } catch (t: OutOfMemoryError) {
+            MemoryBudgetController.onOutOfMemoryError(t)
+            Log.w(TAG, "T03 OOM: export decode OOM, sample=$sample — retry with 2x downscale")
+            val retryOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample * 2
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            try {
+                val retry = BitmapFactory.decodeFile(file.absolutePath, retryOpts)
+                if (retry != null) MemoryBudgetController.resetOomTightening()
+                retry
+            } catch (t2: OutOfMemoryError) {
+                MemoryBudgetController.onOutOfMemoryError(t2)
+                Log.w(TAG, "T03 OOM: export retry also OOM, sample=${sample * 2} → give up")
+                null
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "decodeForExport 失敗 (sample=$sample): ${t.message}")
             null

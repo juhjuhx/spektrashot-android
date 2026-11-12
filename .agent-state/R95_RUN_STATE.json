@@ -1,7 +1,7 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-13T02:45:00+08:00",
+  "updatedAt": "2026-11-13T03:35:00+08:00",
   "reviewVerdict": "All R9.7 tasks complete code+build+tests; awaiting ChatGPT CODE APPROVED for all PRs before merge main. PR #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3 + ViewModel state wiring), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4), #30 (TASK 09 Integration Gate). TASK 09: All 7 PRs cherry-picked to integration branch, JVM 357/357 PASS, Lint PASS, APK build PASS, SHA-256 ea0d471c. DEVICE_ACCEPTANCE_PENDING.",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
@@ -124,11 +124,28 @@
       "branch": "feat/r9-7-integration-gate",
       "jvm_tests": "357/357 PASS",
       "lint": "BUILD SUCCESSFUL (0 errors, 86 warnings pre-existing)",
-      "artifact_transfer": "ARTIFACT_TRANSFER_PENDING — local path only, no cross-device transfer configured"
+      "artifact_transfer": "ARTIFACT_TRANSFER_PENDING — local path only, no cross-device transfer configured",
+      "d666_consolidation": {
+        "parent_folder": "/d/666/SektraShot/",
+        "subdirectories": ["worktrees/", "archives/", "docs/", "rollback/", "backups/"],
+        "worktrees_copied": [
+          "canonical-4e524df", "roll5-5ede8ba", "integration-9239126",
+          "c2-a-d936979", "c2-b-ea06d3d", "oom-eff0d56", "ui-0d1478c",
+          "dsh-harness-7949686", "h2-dsh-d04665e", "r95-7a0e053"
+        ],
+        "archives_copied": [
+          "AUDIT_HANDOFF", "backup-r8", "backup-r9", "r94_handover_pack",
+          "r9_integration_readonly", "spektrashot-android", "spektrashot-room4", "spektraashot"
+        ],
+        "rollback_map": "/d/666/SektraShot/rollback/ROLLBACK_MAP.md",
+        "backups_tar_gz": "/d/666/SektraShot/backups/ (10 worktrees, .git excluded, SHA-256 verified)",
+        "originals_preserved": "All original D:/666/spektrashot-* paths untouched; only copies created under SektraShot/",
+        "status": "CONSOLIDATION_COPY_VERIFIED — all 10 worktree copies verified (integration APK present, roll5 R95_RUN_STATE.json present, canonical ci.yml present); originals preserved untouched at D:/666/spektrashot-*"
+      }
     },
     "updatedAt": "2026-11-13T02:49:00+08:00"
   },
-  "nextAction": "Promote all DRAFT PRs (#22, #25, #26, #28) to OPEN → ChatGPT CODE APPROVED on all 8 PRs (#21, #22, #23, #25, #26, #28, #29, #30) → merge to main → TASK 08 Vulkan perf (DEVICE_PENDING) → D:/666 consolidation.",
+  "nextAction": "All R9.7 tasks CODE_DONE/CODE_VERIFIED locally. D:/666 consolidation complete (copies only, originals preserved). Blocked externally: ChatGPT CODE APPROVED for all 8 PRs (#21–#30), CI K-03 blocked (no workflow scope), DEVICE_PENDING (no X200 Pro/MIAD01). Next: promote DRAFT PRs (#22/#25/#26/#28) to OPEN → ChatGPT review → merge dependency order → TASK 08 Vulkan perf (DEVICE_PENDING) → Level B device acceptance.",
   "nextExactAction": "1) Promote PR #22/#25/#26/#28 from DRAFT to OPEN: gh pr ready 22; gh pr ready 25; gh pr ready 26; gh pr ready 28. 2) Submit all PRs for ChatGPT CODE APPROVED review. 3) On approval: gh pr merge 21 --merge; verify main CI + APK + tree check. Then merge #22, #23, #25, #28, #29 in dependency order. 4) TASK 08 Vulkan perf: DEVICE_PENDING — requires X200 Pro/MIAD01 for real Vulkan measurement, cannot self-verify. 5) TASK 09 Integration Gate: full regression suite after all PRs merged. 6) TASK 10 APK Packaging: build Level A Engineering Preview APK with SHA/hash/cert traceable. 7) D:/666 consolidation: inventory → backup → SHA-256 → worktree-safe move → rollback map.",
   "remainingRisks": [
     "X200 Pro / MIAD01 實機仍 DEVICE_PENDING（Emulator 已驗證 Room migration 與 Concurrency，但不等於實機）",

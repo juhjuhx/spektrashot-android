@@ -229,18 +229,23 @@ class SpectralSession(
      */
     fun exportJpeg(targetFile: File, quality: Int = 95, tier: String = "full"): IntArray? {
         check(!isClosed) { "Session 已關閉" }
-        try {
-            val targetDir = targetFile.parentFile
-            if (targetDir != null && !targetDir.exists()) targetDir.mkdirs()
+        // F-05：exportJpeg 寫入 process-global result slot（renderBegin/copy/end 交易）。
+        // 整個 native exportJpeg 呼叫必須在 JniTransactionLock 內原子執行，
+        // 防止平行 BatchDevelopmentCoordinator Session 交錯覆蓋彼此的輸出。
+        return JniTransactionLock.withLock {
+            try {
+                val targetDir = targetFile.parentFile
+                if (targetDir != null && !targetDir.exists()) targetDir.mkdirs()
 
-            val stats = nativeSession.exportJpeg(targetFile.absolutePath, quality, 0, tier)
-            if (stats != null && targetFile.exists() && targetFile.length() > 0) {
-                return stats
+                val stats = nativeSession.exportJpeg(targetFile.absolutePath, quality, 0, tier)
+                if (stats != null && targetFile.exists() && targetFile.length() > 0) {
+                    return@withLock stats
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "exportJpeg 失敗: ${e.message}", e)
             }
-        } catch (e: Throwable) {
-            Log.e(TAG, "exportJpeg 失敗: ${e.message}", e)
+            return@withLock null
         }
-        return null
     }
 
     override fun close() {

@@ -27,7 +27,13 @@ data class ContactSheetEntity(
     val thumbnailSizePx: Int,
     val outputUri: String? = null,
     val createdAt: Long,
-    val status: String = "pending" // pending / exported / failed
+    val status: String = "pending", // pending / exported / failed
+    /** JSON array of per-page output URIs (one entry per page). Null when single-page (legacy). */
+    val pageUris: String? = null,
+    /** JSON array of per-page statuses (one entry per page: pending/exported/failed). Null when single-page (legacy). */
+    val pageStatuses: String? = null,
+    /** Total pages computed from frames / (columns×rows). Null when single-page (legacy). */
+    val totalPages: Int? = null
 )
 
 /**

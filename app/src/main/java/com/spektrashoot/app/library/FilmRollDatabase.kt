@@ -24,10 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecipeSnapshotEntity::class,
         ContactSheetEntity::class
     ],
-    version = 3,
-    // B-02：Room Testing 需要真實匯出的 schema（MigrationTestHelper 從
-    // test assets 讀 {canonicalName}/{version}.json）。見 app/build.gradle.kts
-    // 的 room.schemaLocation 與 androidTest assets srcDirs。
+    version = 4,
     exportSchema = true
 )
 abstract class FilmRollDatabase : RoomDatabase() {
@@ -50,7 +47,7 @@ abstract class FilmRollDatabase : RoomDatabase() {
                     FilmRollDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -143,6 +140,18 @@ abstract class FilmRollDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS index_recipe_snapshots_rollId " +
                         "ON recipe_snapshots(rollId)"
                 )
+            }
+        }
+
+        /**
+         * R9.5-C1-S2 — v3 → v4：contact_sheets 新增 pageUris / pageStatuses / totalPages
+         * 欄位（R9.5 F-03 Contact Sheet 多頁）。單頁舊表以 NULL 保留相容。
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageUris TEXT")
+                db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageStatuses TEXT")
+                db.execSQL("ALTER TABLE contact_sheets ADD COLUMN totalPages INTEGER")
             }
         }
     }

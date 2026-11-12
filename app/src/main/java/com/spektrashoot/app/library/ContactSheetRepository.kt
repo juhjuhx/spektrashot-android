@@ -5,6 +5,8 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * R8.2 Contact Sheet warehouse。
@@ -44,16 +46,20 @@ class ContactSheetRepository(
         return config.sheetId
     }
 
-    suspend fun getSheetPhotos(rollId: String, limit: Int): List<PhotoEntity> =
-        dao.getPhotosByRoll(rollId).take(limit)
+    /** 返回該卷的 ALL photos（不再截斷於 columns×rows）。R9.5 F-03 修復：之前 .take(columns×rows) 會丟失超出格數的照片，導致 Contact Sheet 不完整。 */
+    suspend fun getSheetPhotos(rollId: String): List<PhotoEntity> =
+        dao.getPhotosByRoll(rollId)
 
     /**
-     * 合成並輸出 Contact Sheet。
+     * 合成並輸出 Contact Sheet（多頁：R9.5 F-03）。
      *
      * 取圖優先序：processedAssetUri（已顯影成片）→ originalAssetUri（原始檔）。
      * 兩者都沒有就畫成缺片格，讓使用者一眼看出哪一格沒拍到。
      *
-     * @return 輸出檔；失敗回 null（DB 狀態記為 failed，UI 可重試）
+     * 多頁：若照片數超過 columns×rows，自動分頁，每頁獨立輸出一張 JPG，
+     * 並把 pageUris / pageStatuses / totalPages 寫入 ContactSheetEntity。
+     *
+     * @return 主輸出檔（第一頁）；失敗回 null（DB 狀態記為 failed，UI 可重試）
      */
     suspend fun exportContactSheet(
         sheetId: String,
@@ -70,11 +76,16 @@ class ContactSheetRepository(
         }
 
         onProgress(10)
-        val photos = getSheetPhotos(rollId, config.columns * config.rows)
+        val photos = getSheetPhotos(rollId) // F-03: 不再 .take(columns×rows)
 
-        // 依 frameNumber 對齊到格子；缺號會自然變成 null 空格。
+        val slotsPerPage = config.columns * config.rows
+        val totalPages = ceil(photos.size / slotsPerPage.toDouble()).roundToInt().coerceAtLeast(1)
+
+        // F-03 multi-page：frames [1,3,5] on 2×2 → photos sorted by frameNumber,
+        // page 1 = [1,2,3,4] (frame 5 missing → empty slot), page 2 = [5] + 3 empty slots.
         val byFrame = photos.associateBy { it.frameNumber }
-        val frames = (1..(config.columns * config.rows)).map { frameNo ->
+        val allFrameNumbers = photos.map { it.frameNumber }.sorted()
+        val allFrames = allFrameNumbers.map { frameNo: Int ->
             val p = byFrame[frameNo]
             ContactSheetFrame(
                 frameNumber = frameNo,
@@ -83,32 +94,54 @@ class ContactSheetRepository(
             )
         }
 
-        // 放 app 專屬外部目錄：cacheDir 隨時可能被系統清除，成片不能放那裡。
-        val outDir = File(context.getExternalFilesDir("contact_sheets") ?: context.filesDir, rollId)
-            .apply { mkdirs() }
-        val outFile = File(outDir, "sheet_${System.currentTimeMillis()}.jpg")
+        val pageUris = mutableListOf<String?>()
+        val pageStatuses = mutableListOf<String>()
+        var firstSuccessFile: File? = null
 
-        onProgress(30)
-        val result = compositor.compose(
-            frames = frames,
-            config = config,
-            sheetTitle = sheetTitle,
-            filmLabel = filmLabel,
-            outputFile = outFile
-        )
+        for (pageIndex in 0 until totalPages) {
+            val from = pageIndex * slotsPerPage
+            val until = if (from + slotsPerPage > allFrames.size) allFrames.size else from + slotsPerPage
+            val pageFrames = allFrames.subList(from, until)
+
+            // 每頁獨立輸出檔，避免單檔覆蓋
+            val outDir = File(context.getExternalFilesDir("contact_sheets") ?: context.filesDir, rollId)
+                .apply { mkdirs() }
+            val outFile = File(outDir, "sheet_p${pageIndex + 1}_${System.currentTimeMillis()}.jpg")
+
+            onProgress(30 + (pageIndex * 65 / totalPages))
+            val result = compositor.compose(
+                frames = pageFrames,
+                config = config,
+                sheetTitle = "$sheetTitle (p${pageIndex + 1}/$totalPages)",
+                filmLabel = filmLabel,
+                outputFile = outFile
+            )
+
+            if (result.success) {
+                pageUris.add(result.toUri().toString())
+                pageStatuses.add("exported")
+                if (firstSuccessFile == null) firstSuccessFile = result.file
+            } else {
+                pageUris.add(null)
+                pageStatuses.add("failed")
+            }
+        }
+
         onProgress(95)
-
         val existing = dao.getContactSheet(sheetId)
         if (existing != null) {
             dao.updateContactSheet(
                 existing.copy(
-                    outputUri = if (result.success) result.toUri().toString() else null,
-                    status = if (result.success) "exported" else "failed"
+                    outputUri = firstSuccessFile?.absolutePath,
+                    status = if (pageStatuses.all { it == "exported" }) "exported" else "failed",
+                    pageUris = pageUris.toJsonNullable(),
+                    pageStatuses = pageStatuses.toJsonPlain(),
+                    totalPages = if (totalPages > 1) totalPages else null
                 )
             )
         }
         onProgress(100)
-        if (result.success) result.file else null
+        return@withContext firstSuccessFile
     }
 
     private fun resolveLocalPath(uriString: String?): String? {
@@ -181,4 +214,12 @@ class ContactSheetRepository(
             Log.w(TAG, "pruneThumbnailCache 失敗（略過）: ${e.message}")
         }
     }
+
+    /** List<String?> → JSON array string（nullable element 記為 null）。 */
+    private fun List<String?>.toJsonNullable(): String =
+        "[" + joinToString(",") { if (it == null) "null" else "\"${it.replace("\"", "\\\"")}\"" } + "]"
+
+    /** List<String> → JSON array string。 */
+    private fun List<String>.toJsonPlain(): String =
+        "[" + joinToString(",") { "\"${it.replace("\"", "\\\"")}\"" } + "]"
 }

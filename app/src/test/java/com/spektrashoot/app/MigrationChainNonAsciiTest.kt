@@ -35,13 +35,14 @@ class MigrationChainNonAsciiTest {
     }
 
     @Test
-    fun `v1 to v2 to v3 chain keeps both migrations registered`() {
+    fun `v1 to v2 to v3 to v4 chain keeps all migrations registered`() {
         val f = java.io.File("app/src/main/java/com/spektrashoot/app/library/FilmRollDatabase.kt")
         val db = (if (f.isFile) f else java.io.File("src/main/java/com/spektrashoot/app/library/FilmRollDatabase.kt")).readText()
         assertTrue(db.contains("val MIGRATION_1_2 = object : Migration(1, 2)"))
         assertTrue(db.contains("val MIGRATION_2_3 = object : Migration(2, 3)"))
-        assertTrue(db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3)"))
-        assertTrue("version 3", db.contains("version = 3"))
+        assertTrue(db.contains("val MIGRATION_3_4 = object : Migration(3, 4)"))
+        assertTrue(db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)"))
+        assertTrue("version 4", db.contains("version = 4"))
     }
 
     @Test

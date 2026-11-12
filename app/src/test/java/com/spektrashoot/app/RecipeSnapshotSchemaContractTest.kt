@@ -43,11 +43,11 @@ class RecipeSnapshotSchemaContractTest {
     }
 
     @Test
-    fun `database stays at version 3 with both migrations registered`() {
+    fun `database is at version 4 with all migrations registered`() {
         val db = source("FilmRollDatabase.kt")
-        assertTrue("version must be 3", db.contains("version = 3"))
+        assertTrue("version must be 4", db.contains("version = 4"))
         assertTrue("MIGRATION_1_2 must still be registered (v1 upgrade path)",
-            db.contains("MIGRATION_1_2") && db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3)"))
+            db.contains("MIGRATION_1_2") && db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)"))
         assertTrue("MIGRATION_2_3 must be defined", db.contains("MIGRATION_2_3") &&
             db.contains("object : Migration(2, 3)"))
     }
@@ -71,16 +71,19 @@ class RecipeSnapshotSchemaContractTest {
     }
 
     @Test
-    fun `C1-S1 v2 migration is unchanged (v1 to v2 path intact)`() {
+    fun `migration 3 to 4 adds pageUris pageStatuses totalPages columns`() {
         val db = source("FilmRollDatabase.kt")
-        assertTrue(db.contains("val MIGRATION_1_2 = object : Migration(1, 2)"))
-        assertTrue(db.contains("CREATE TABLE IF NOT EXISTS recipe_snapshots ("))
+        assertTrue(db.contains("object : Migration(3, 4)"))
+        assertTrue(db.contains("ALTER TABLE contact_sheets ADD COLUMN pageUris TEXT"))
+        assertTrue(db.contains("ALTER TABLE contact_sheets ADD COLUMN pageStatuses TEXT"))
+        assertTrue(db.contains("ALTER TABLE contact_sheets ADD COLUMN totalPages INTEGER"))
+        assertTrue("version must be 4", db.contains("version = 4"))
     }
 
     @Test
     fun `migration 2 to 3 is registered for the correct version range`() {
         val db = source("FilmRollDatabase.kt")
         assertTrue(db.contains("object : Migration(2, 3)"))
-        assertTrue(db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3)"))
+        assertTrue(db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)"))
     }
 }

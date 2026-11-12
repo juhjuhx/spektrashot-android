@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "taskId": "SPK-R97-H2-PENDING-METADATA-INTERRUPTED-RECOVERY",
+  "kind": "bugfix",
+  "riskLevel": "medium",
+  "mode": "one_shot",
+  "repo": "juhjuhx/spektrashot-android",
+  "worktree": "D:/666/spektrashot-h2-dsh",
+  "branch": "h2/dsh-router-one-shot",
+  "baseSha": "6232e74d0a195d20930421d826c62b87e71dcf5c",
+  "allowedPaths": [
+    "app/src/androidTest/java/com/spektrashoot/app/PendingMetadataAndroidInstrumentedTest.kt"
+  ],
+  "acceptance": [
+    "Interrupted mid-publish: no partial metadata file visible at target path",
+    "Temp file cleaned up after interruption",
+    "Interrupted publish does not clobber existing valid metadata",
+    "One focused Android instrumentation test"
+  ],
+  "dependsOn": ["PR #21 (C1 G2/G3 writeMetadataSafely)"],
+  "sourceRefs": [
+    "https://github.com/juhjuhx/spektrashot-android/pull/21",
+    "https://github.com/juhjuhx/spektrashot-android/issues/24"
+  ],
+  "nextExactAction": "Add Android instrumentation test for interrupted publish recovery on real Android FS in PendingMetadataAndroidInstrumentedTest.kt",
+  "contextVersion": 1,
+  "modelRoute": {"profile": "economy", "provider": "our-free-model", "model": "combo:1", "reasoningEffort": null}
+}

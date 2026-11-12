@@ -248,4 +248,37 @@ class PendingMetadataAndroidInstrumentedTest {
         assertNull(PendingCapturePolicy.readMetadataSafely(halfWritten))
         assertNotNull(PendingCapturePolicy.readMetadataSafely(valid))
     }
+
+    @Test
+    fun writeMetadataSafely_androidFS_interruptedPublish_doesNotClobberExistingMetadata() {
+        val target = newTarget("existing.pending.json")
+        val originalMetadata = "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"photo_existing\",\"sizeBytes\":2048}"
+        target.writeText(originalMetadata, StandardCharsets.UTF_8)
+
+        val originalPhoto = newTarget("photo_existing.jpg").apply {
+            writeText("PRECIOUS_USER_PHOTO_BYTES", StandardCharsets.UTF_8)
+        }
+
+        try {
+            PendingCapturePolicy.faultInjectionDuringWrite = {
+                throw java.io.IOException("SIMULATED_INTERRUPT_DURING_PUBLISH")
+            }
+            val result = PendingCapturePolicy.writeMetadataSafely(
+                target,
+                "{\"kind\":\"PENDING_CAPTURE\",\"photoId\":\"photo_interrupted\",\"sizeBytes\":4096}"
+            )
+
+            assertNull("interrupted publish must return null", result)
+            // Target path must still hold the original valid metadata — never clobbered
+            assertEquals("existing metadata must remain intact", originalMetadata, target.readText())
+            // No partial/incomplete metadata visible at target
+            val tmps = metaDir.listFiles { _, n -> n.contains(".tmp_") }
+            assertTrue("temp files must be cleaned up after interrupted publish", tmps.isNullOrEmpty())
+            // Original user photo must never be deleted
+            assertTrue("original user photo must be preserved", originalPhoto.exists())
+            assertEquals("PRECIOUS_USER_PHOTO_BYTES", originalPhoto.readText())
+        } finally {
+            PendingCapturePolicy.faultInjectionDuringWrite = null
+        }
+    }
 }

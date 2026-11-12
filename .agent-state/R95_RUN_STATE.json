@@ -1,8 +1,8 @@
 {
   "schemaVersion": 8,
   "mission": "SPEKTRASHOT_AUTONOMOUS_R95_R96",
-  "updatedAt": "2026-11-13T02:08:00+08:00",
-  "reviewVerdict": "All R9.7 tasks complete code+build+tests; awaiting ChatGPT CODE APPROVED for all PRs before merge main. PR #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3 + ViewModel state wiring), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4).",
+  "updatedAt": "2026-11-13T02:45:00+08:00",
+  "reviewVerdict": "All R9.7 tasks complete code+build+tests; awaiting ChatGPT CODE APPROVED for all PRs before merge main. PR #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3 + ViewModel state wiring), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4), #30 (TASK 09 Integration Gate). TASK 09: All 7 PRs cherry-picked to integration branch, JVM 357/357 PASS, Lint PASS, APK build PASS, SHA-256 ea0d471c. DEVICE_ACCEPTANCE_PENDING.",
   "c1GatesVerification": [
     "Gate C1-A (Recipe Freeze): Shutter onClick 凍結不可變 JSON；FilmRecipe.fromJsonString 於顯影/提交階段還原，不讀 live currentRecipe；Room 寫入相同 JSON；ShutterRecipeFreezeChainTest 7/7 PASS",
     "Gate C1-B (Durable Capture): 不變式 CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING；RealRoomLastFrameConcurrencyInstrumentedTest 切換至 file-backed Room（G3），新增 realRoom_fileBacked_closeReopen_persistsData：A 卷剩一格兩快門，Room 僅一筆 commit、第二張原圖實體持久化且 byte 完整、中繼資料可解析、清快取後原圖仍在、Orphan 對帳掃描可發現、不轉投 B 卷、close→reopen 後資料完整存活；connectedDebugAndroidTest => 25/25 PASS on emulator (6 pre-existing + 19 new G2/G3 metadata/concurrency)",
@@ -12,7 +12,10 @@
   ],
   "baseline": {
     "mergedMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
-    "mergeCommitParents": ["80ee9c5aca8133dc91c7a93f348ff966f48ea056", "061295af2972584180d4bea90bc9c6fef33727ed"],
+    "mergeCommitParents": [
+      "80ee9c5aca8133dc91c7a93f348ff966f48ea056",
+      "061295af2972584180d4bea90bc9c6fef33727ed"
+    ],
     "mainCiRun": "42220398754",
     "mainCiStatus": "SUCCESS (build 6m40s; JVM Tests + Lint + Native CMake + Assemble Debug APK + APK SHA-256 all pass)",
     "mainApkSha256": "c7d262f6ee2883f5449dac8bc1ab6f8d0ccb4379c28de830dd1ba39dd958bd29",
@@ -103,12 +106,24 @@
     "mergeStatus": "DO_NOT_MERGE — awaiting ChatGPT CODE APPROVED for all PRs: #21 (C1 createNewFile), #22 (C2-A Room v4), #23 (C2-B JniTransactionLock), #25 (UI M3), #26 (DSH Harness), #28 (OOM MemoryBudget), #29 (TASK 05 F-03 multi-page + Room v4)",
     "treeCheck": "0 deletions; canonical 2 uncommitted files preserved; no ci.yml / version bump / extra UI refactor; no secrets; no force push"
   },
-  "nextAction": "All R9.7 code tasks 01–07 complete. Next: 1) Promote DRAFT PRs (#22/#25/#26/#28) to OPEN for ChatGPT review. 2) ChatGPT CODE APPROVED → merge all PRs → verify main CI + APK. 3) TASK 08 Vulkan perf (DEVICE_PENDING, requires X200 Pro/MIAD01). 4) TASK 09 Integration Gate (full regression suite post-merge). 5) TASK 10 APK Packaging (Level A Engineering Preview). 6) D:/666 workspace consolidation.",
+  "nextAction": "Promote all DRAFT PRs (#22, #25, #26, #28) to OPEN → ChatGPT CODE APPROVED on all 8 PRs (#21, #22, #23, #25, #26, #28, #29, #30) → merge to main → TASK 08 Vulkan perf (DEVICE_PENDING) → D:/666 consolidation.",
   "nextExactAction": "1) Promote PR #22/#25/#26/#28 from DRAFT to OPEN: gh pr ready 22; gh pr ready 25; gh pr ready 26; gh pr ready 28. 2) Submit all PRs for ChatGPT CODE APPROVED review. 3) On approval: gh pr merge 21 --merge; verify main CI + APK + tree check. Then merge #22, #23, #25, #28, #29 in dependency order. 4) TASK 08 Vulkan perf: DEVICE_PENDING — requires X200 Pro/MIAD01 for real Vulkan measurement, cannot self-verify. 5) TASK 09 Integration Gate: full regression suite after all PRs merged. 6) TASK 10 APK Packaging: build Level A Engineering Preview APK with SHA/hash/cert traceable. 7) D:/666 consolidation: inventory → backup → SHA-256 → worktree-safe move → rollback map.",
   "remainingRisks": [
     "X200 Pro / MIAD01 實機仍 DEVICE_PENDING（Emulator 已驗證 Room migration 與 Concurrency，但不等於實機）",
     "Orphan / Pending 檔案只標記，不自動補登（需使用者決定卷/格，deferred by design）",
     "效能 PERF_UNMEASURED，未量測不得宣稱提升",
     "K-03 workflow scope 仍 BLOCKED；ci.yml 未碰"
-  ]
+  ],
+  "task09": {
+    "status": "CODE_DONE",
+    "description": "Integration Gate: all 7 R9.7 PRs (#21, #22, #23, #25, #26, #28, #29) cherry-picked onto single branch",
+    "branch": "feat/r9-7-integration-gate",
+    "head": "9239126",
+    "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/30",
+    "jvmTests": "357/357 PASS",
+    "lint": "BUILD SUCCESSFUL (0 errors)",
+    "apkSha256": "ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec",
+    "apkSize": 84625452,
+    "device": "DEVICE_ACCEPTANCE_PENDING"
+  }
 }

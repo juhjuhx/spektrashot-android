@@ -59,7 +59,7 @@ def validate_task(task: dict) -> None:
     if not isinstance(allowed, list) or not allowed:
         raise ContractError("allowedPaths must have at least one repo-relative file")
     for p in allowed:
-        if not isinstance(p, str) or not p or "\\" in p:
+        if not isinstance(p, str) or not p or "\\" in p or ":" in p:
             raise ContractError("allowedPaths must use repo-relative POSIX syntax")
         path = PurePosixPath(p)
         if path.is_absolute() or ".." in path.parts or "." == p:
@@ -87,7 +87,7 @@ def choose_model(task: dict, registry: dict, *, now: datetime | None = None) -> 
     required = RISK_MIN_TIER[task["riskLevel"]]
     candidates = []
     for p in registry["profiles"]:
-        if not isinstance(p, dict) or not p.get("enabled"):
+        if not isinstance(p, dict) or p.get("enabled") is not True:
             continue
         if p.get("tier") not in (1, 2, 3, 4) or p["tier"] < required:
             continue

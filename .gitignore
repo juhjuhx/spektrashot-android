@@ -10,3 +10,7 @@ captures
 .cxx
 *.apk
 dist/
+
+# DSH Builder Harness runtime: never commit local model routes, context or sessions
+/.agent-state/harness/runtime/
+/.agent-state/harness/model_profiles.local.json

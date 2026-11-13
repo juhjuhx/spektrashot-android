@@ -5,7 +5,7 @@
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "216a1c5 (TASK 02 native JNI mutex committed + pushed fast-forward 65bde40→216a1c5)",
+    "localHead": "3ed0389 (Task B Contact Sheet upsert committed + pushed fast-forward 216a1c5→3ed0389)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -39,7 +39,7 @@
     "app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt (developmentOutputDir filesDir fallback)",
     "app/src/test/java/com/spektrashoot/app/ContactSheetPageJsonTest.kt (NEW, 14 tests)",
     "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp (TASK 02 native-side mutex + session ownership for static g_result slot — committed 216a1c5)",
-    "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java (Session.copyArgbRange/renderEnd pass sessionHandle — committed 216a1c5)",
+    "app/src/test/java/com/spektrashoot/app/ContactSheetUpsertTest.kt (TASK 03 upsert data-consistency tests — committed 3ed0389)",
   ],
   "testEvidence": {
     "jvmTests": 487,
@@ -49,7 +49,7 @@
     "lintErrors": 0,
     "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin => BUILD SUCCESSFUL; :app:buildCMakeDebug => BUILD SUCCESSFUL",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "163e1de91a6c890c328d2eb12bb6da5914d07a9736ba9fa156594a40bfb29654",
+    "apkSha256": "90b4a59c58ba2ff3902fcb542b97c7747b1e977ac4d45f661278383f83594f2a",
     "apkSizeBytes": 90093145,
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
@@ -57,11 +57,11 @@
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "216a1c5",
+    "commitSha": "3ed0389",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "216a1c5 (pushed fast-forward 65bde40→216a1c5)",
+    "remoteHead": "3ed0389 (pushed fast-forward 216a1c5→3ed0389)",
     "mergeStatus": "OPEN — awaiting ChatGPT CODE APPROVED before merge",
     "treeCheck": "working tree clean; all changes committed"
   },
@@ -80,5 +80,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "Task B: Contact Sheet upsert fix — replace dao.updateContactSheet with insert/upsert in ContactSheetRepository.kt retry block; add ContactSheetEntity upsert tests (first create/partial failure/successful retry/persistence recovery). Then commit/push PR #31 new HEAD, update APK SHA-256, submit for independent review.",
+  "nextExactAction": "ChatGPT CODE APPROVED on PR #31 (HEAD 3ed0389 already pushed to origin feat/r9-7-integration-recovery). After approval, follow merge order #21→#22→#23→#25→#26→#28→#29→#30→#31, then verify main CI + APK. TASK 08 Vulkan perf DEVICE_PENDING until X200 Pro/MIAD01 attached.",
 }

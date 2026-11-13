@@ -237,8 +237,33 @@ JNI(jstring, nativeProgressJson)(JNIEnv* env, jclass, jlong sessionHandle) {
     return out;
 }
 
+// ---------------------------------------------------------------------------
+// Process-level mutex for the JNI result slot (F-05 native side).
+// Java-side JniTransactionLock holds across the entire Render→Copy→End
+// transaction, but native code must also protect g_result in case any
+// caller bypasses Java-level synchronization.
+// g_owner_session records which spk_session owns the current result slot;
+// only that session may copy from or release it, preventing cross-session
+// Render→Copy→End interleaving at the native level too.
+static std::mutex g_result_mutex;
+static spk_result g_result{};
+static bool g_result_valid = false;
+static jlong g_owner_session = 0;
+
+// Forward declarations of helpers defined below (used by nativeCloseSession which
+// appears earlier in this translation unit).
+static void g_result_release();
+static bool g_result_owned_by(jlong sessionHandle);
+
 JNI(void, nativeCloseSession)(JNIEnv*, jclass, jlong sessionHandle) {
-    if (sessionHandle) spk_session_release(reinterpret_cast<spk_session*>(sessionHandle));
+    if (!sessionHandle) return;
+    // If this session owns the result slot, release it so a subsequent session
+    // does not copy stale pixels or leak the buffer.
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        if (g_result_owned_by(sessionHandle)) g_result_release();
+    }
+    spk_session_release(reinterpret_cast<spk_session*>(sessionHandle));
 }
 
 JNI(void, nativeSetParams)(JNIEnv* env, jclass, jlong sessionHandle, jstring paramsJson) {
@@ -414,28 +439,25 @@ JNI(jstring, nativeGetLastTrace)(JNIEnv* env, jclass) {
 
 
 // ---------------------------------------------------------------------------
-// Process-level mutex for the JNI result slot (F-05 native side).
-// Java-side JniTransactionLock holds across the entire Render→Copy→End
-// transaction, but native code must also protect g_result in case any
-// caller bypasses Java-level synchronization.
-static std::mutex g_result_mutex;
-static spk_result g_result{};
-static bool g_result_valid = false;
-
 // Helpers executed under g_result_mutex.
 static void g_result_begin(spk_result* out) {
     spk_result_free(out);
     std::memset(out, 0, sizeof *out);
 }
 
-static void g_result_assign(spk_result& in) {
+static void g_result_assign(spk_result& in, jlong owner) {
     spk_result_free(&g_result);
     g_result = in;
     g_result_valid = true;
+    g_owner_session = owner;
 }
 
 static void g_result_release() {
-    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; }
+    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; g_owner_session = 0; }
+}
+
+static bool g_result_owned_by(jlong sessionHandle) {
+    return g_result_valid && g_owner_session == sessionHandle;
 }
 
 JNI(jintArray, nativeRenderBegin)(JNIEnv* env, jclass, jlong sessionHandle, jstring tier) {
@@ -466,7 +488,7 @@ JNI(jintArray, nativeRenderBegin)(JNIEnv* env, jclass, jlong sessionHandle, jstr
     }
     {
         std::lock_guard<std::mutex> lk(g_result_mutex);
-        g_result_assign(local);
+        g_result_assign(local, sessionHandle);
     }
 
     jintArray out = env->NewIntArray(2);
@@ -513,7 +535,7 @@ JNI(jintArray, nativeExportSource)(JNIEnv* env, jclass, jlong sessionHandle, jst
     }
     {
         std::lock_guard<std::mutex> lk(g_result_mutex);
-        g_result_assign(local);
+        g_result_assign(local, sessionHandle);
     }
 
     jintArray out = env->NewIntArray(2);
@@ -523,31 +545,52 @@ JNI(jintArray, nativeExportSource)(JNIEnv* env, jclass, jlong sessionHandle, jst
     return out;
 }
 
-JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jintArray dst, jint rowOffset, jint rowCount) {
-    spk_result snapshot{};
+JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jlong sessionHandle, jintArray dst, jint rowOffset, jint rowCount) {
+    // Hold the mutex for the ENTIRE pixel read. A shallow copy of spk_result
+    // shares the rgba16 pointer with g_result; releasing the lock before the
+    // read loop lets another thread (renderEnd/reprint/renderBegin) free that
+    // buffer, producing a use-after-free. We deep-copy the row range under the
+    // lock, then release and convert from our own private buffer.
+    std::vector<uint16_t> px_copy;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    uint32_t row_stride_px = 0;
     {
         std::lock_guard<std::mutex> lk(g_result_mutex);
+        if (!g_result_owned_by(sessionHandle)) {
+            throw_runtime(env, "result slot not owned by this session");
+            return -1;
+        }
         if (!g_result_valid) { throw_runtime(env, "no rendered result"); return -1; }
-        snapshot = g_result;
+        w = g_result.width;
+        h = g_result.height;
+        row_stride_px = g_result.row_stride_px;
+        if (rowOffset < 0 || rowCount <= 0 || uint32_t(rowOffset) >= h) return 0;
+        uint32_t rows = uint32_t(rowCount);
+        if (uint32_t(rowOffset) + rows > h) rows = h - uint32_t(rowOffset);
+        px_copy.resize(size_t(rows) * w * 4);
+        const uint16_t* src_base = g_result.rgba16;
+        for (uint32_t y = 0; y < rows; ++y) {
+            const uint16_t* src = src_base + size_t(rowOffset + y) * row_stride_px * 4;
+            uint16_t* dst_line = px_copy.data() + size_t(y) * w * 4;
+            std::memcpy(dst_line, src, size_t(w) * 4 * sizeof(uint16_t));
+        }
     }
-    const uint32_t w = snapshot.width;
-    const uint32_t h = snapshot.height;
-    if (rowOffset < 0 || rowCount <= 0 || uint32_t(rowOffset) >= h) return 0;
-    uint32_t rows = uint32_t(rowCount);
-    if (uint32_t(rowOffset) + rows > h) rows = h - uint32_t(rowOffset);
+
+    if (w == 0 || h == 0) return 0;
 
     const jsize cap = env->GetArrayLength(dst);
+    const uint32_t rows = static_cast<uint32_t>(px_copy.size()) / (w * 4);
     if (jsize(rows) * jsize(w) > cap) { throw_runtime(env, "argb array too small"); return -1; }
 
     std::vector<jint> tmp(size_t(rows) * w);
-    const uint16_t* px = snapshot.rgba16;
     for (uint32_t y = 0; y < rows; ++y) {
-        const uint16_t* src = px + size_t(rowOffset + y) * snapshot.row_stride_px * 4;
+        const uint16_t* px = px_copy.data() + size_t(y) * w * 4;
         jint* line = tmp.data() + size_t(y) * w;
         for (uint32_t x = 0; x < w; ++x) {
-            const uint16_t r = src[x * 4 + 0];
-            const uint16_t g = src[x * 4 + 1];
-            const uint16_t b = src[x * 4 + 2];
+            const uint16_t r = px[x * 4 + 0];
+            const uint16_t g = px[x * 4 + 1];
+            const uint16_t b = px[x * 4 + 2];
             line[x] = jint(0xFF000000u)
                     | (jint((r & 0xFF00u) << 8))
                     | (jint(g & 0xFF00u))
@@ -558,8 +601,9 @@ JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jintArray dst, jint rowOffse
     return jint(rows * w);
 }
 
-JNI(void, nativeRenderEnd)(JNIEnv*, jclass) {
+JNI(void, nativeRenderEnd)(JNIEnv*, jclass, jlong sessionHandle) {
     std::lock_guard<std::mutex> lk(g_result_mutex);
+    if (!g_result_owned_by(sessionHandle)) return;
     g_result_release();
 }
 
@@ -915,7 +959,7 @@ JNI(jintArray, nativeReprint)(JNIEnv* env, jclass, jlong sessionHandle, jstring 
     // store in global result slot so copyArgbRange can read it
     {
         std::lock_guard<std::mutex> lk(g_result_mutex);
-        g_result_assign(result);
+        g_result_assign(result, sessionHandle);
     }
     jintArray out = env->NewIntArray(2);
     if (!out) return nullptr;

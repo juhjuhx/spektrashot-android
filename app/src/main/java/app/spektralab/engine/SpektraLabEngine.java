@@ -184,7 +184,7 @@ public class SpektraLabEngine implements AutoCloseable {
          */
         public int copyArgbRange(int[] dst, int rowOffset, int rowCount) {
             synchronized (RENDER_LOCK) {
-                return nativeCopyArgbRange(dst, rowOffset, rowCount);
+                return nativeCopyArgbRange(handle, dst, rowOffset, rowCount);
             }
         }
 
@@ -224,7 +224,7 @@ public class SpektraLabEngine implements AutoCloseable {
 
         public void renderEnd() {
             synchronized (RENDER_LOCK) {
-                nativeRenderEnd();
+                nativeRenderEnd(handle);
             }
         }
 
@@ -269,8 +269,8 @@ public class SpektraLabEngine implements AutoCloseable {
     private static native String nativeGetLastTrace();
     private static native int[] nativeRenderBegin(long sessionHandle, String tier);
     private static native int[] nativeExportSource(long sessionHandle, String tier);
-    private static native int nativeCopyArgbRange(int[] dst, int rowOffset, int rowCount);
-    private static native void nativeRenderEnd();
+    private static native int nativeCopyArgbRange(long sessionHandle, int[] dst, int rowOffset, int rowCount);
+    private static native void nativeRenderEnd(long sessionHandle);
     private static native int[] nativeExportJpeg(long handle, String path, int quality, int stripRows, String tier);
     private static native int[] nativeExportTiff(long handle, String path, String tier);
     private static native int[] nativeExportDng(long handle, String path, String tier);

@@ -335,8 +335,24 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     // recoverRoll: resume interrupted export, reconcile orphan markers back into Room
     // ========================================================================
 
-    /** 全卷匯出：將該卷所有 renderStatus == "developed" 的幀匯出為 JPGs + sidecar metadata。 */
     suspend fun exportRoll(rollId: String): RollExportResult {
+        // R97-FIX-01: Storage availability check before entering DB transaction —
+        // getExternalFilesDir(DIRECTORY_PICTURES) may return null on devices without
+        // external storage; never fall back to cacheDir for user photo exports.
+        val externalPictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        if (externalPictures == null) {
+            val roll = dao.getRoll(rollId) ?: error("Roll not found: $rollId")
+            return RollExportResult(
+                rollId = rollId,
+                rollName = roll.rollName,
+                totalDeveloped = 0,
+                exportedCount = 0,
+                alreadyExportedCount = 0,
+                failedCount = 0,
+                frames = emptyList()
+            )
+        }
+
         return database.withTransaction {
             val roll = dao.getRoll(rollId)
                 ?: error("Roll not found: $rollId")
@@ -344,9 +360,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                 .filter { it.renderStatus == "developed" }
                 .sortedBy { it.frameNumber ?: 0 }
 
-            val outDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-                ?: context.cacheDir
-            val rollOutDir = File(outDir, "SpektraShot/exports/$rollId")
+            val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
             rollOutDir.mkdirs()
 
             val exported = mutableListOf<ExportedFrame>()
@@ -355,7 +369,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
 
             for (photo in photos) {
                 val frameNumber = photo.frameNumber ?: 0
-                val originalUri = photo.originalAssetUri ?: photo.originalAssetUri
+                val originalUri = photo.originalAssetUri ?: photo.processedAssetUri
                 if (originalUri.isNullOrEmpty()) {
                     failedFrames++
                     continue
@@ -406,6 +420,25 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
 
     /** 全卷恢復：續跑中斷的匯出、比對孤兒標記回寫 Room、標記完成/失敗。 */
     suspend fun recoverRoll(rollId: String): RollRecoveryResult {
+        // R97-FIX-01: Storage availability check before entering DB transaction —
+        // getExternalFilesDir(DIRECTORY_PICTURES) may return null on devices without
+        // external storage; never fall back to cacheDir for user photo exports.
+        val externalPictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        if (externalPictures == null) {
+            val roll = dao.getRoll(rollId) ?: error("Roll not found: $rollId")
+            val photos = dao.getPhotosByRoll(rollId)
+                .filter { it.renderStatus == "developed" }
+                .sortedBy { it.frameNumber ?: 0 }
+            return RollRecoveryResult(
+                rollId = rollId,
+                totalDeveloped = photos.size,
+                resumedExports = 0,
+                orphanMarkersCleared = 0,
+                stillMissing = photos.size,
+                allComplete = false
+            )
+        }
+
         return database.withTransaction {
             val roll = dao.getRoll(rollId)
                 ?: error("Roll not found: $rollId")
@@ -413,9 +446,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                 .filter { it.renderStatus == "developed" }
                 .sortedBy { it.frameNumber ?: 0 }
 
-            val outDir = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-                ?: context.cacheDir
-            val rollOutDir = File(outDir, "SpektraShot/exports/$rollId")
+            val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
 
             var resumedExports = 0
             var orphanMarkersCleared = 0

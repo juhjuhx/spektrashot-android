@@ -158,7 +158,7 @@ class ContactSheetPageJsonTest {
     }
 
     @Test
-    fun `recalcOverallStatus empty statuses returns failed`() {
-        assertEquals("failed", recalcOverallStatus(emptyList(), emptyList()))
+    fun `recalcOverallStatus empty statuses returns empty`() {
+        assertEquals("empty", recalcOverallStatus(emptyList(), emptyList()))
     }
 }

@@ -282,6 +282,160 @@ class ContactSheetUpsertTest {
         assertEquals("exported", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
     }
 
+    // ── R97-02 C1: First export overallStatus must reflect actual results ──
+    // C1: existing == null path must not fall back to "failed" when all pages succeed.
+    // All success → exported, partial → partial, all fail → failed.
+
+    @Test
+    fun testC1FirstExportAllSucceedsOverallStatusExported() {
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/a/p1.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/a/p2.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/a/p3.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(
+            existingUris = emptyList(),
+            existingStatuses = emptyList(),
+            existingErrors = emptyList(),
+            incomingResults = incomingResults
+        )
+
+        assertEquals("exported", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+        assertEquals(listOf("/a/p1.jpg", "/a/p2.jpg", "/a/p3.jpg"), merged.pageUris)
+        merged.pageStatuses.forEach { assertEquals("exported", it) }
+        merged.pageErrors.forEach { assertNull(it) }
+    }
+
+    @Test
+    fun testC1FirstExportPartialFailureOverallStatusPartial() {
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/a/p1.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = null, status = "failed", error = "ENCODE_FAILED"),
+            ContactSheetPageResult(uri = "/a/p3.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(
+            existingUris = emptyList(),
+            existingStatuses = emptyList(),
+            existingErrors = emptyList(),
+            incomingResults = incomingResults
+        )
+
+        assertEquals("partial", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+        assertEquals("exported", merged.pageStatuses[0])
+        assertEquals("failed", merged.pageStatuses[1])
+        assertEquals("ENCODE_FAILED", merged.pageErrors[1])
+        assertEquals("exported", merged.pageStatuses[2])
+    }
+
+    @Test
+    fun testC1FirstExportAllFailedOverallStatusFailed() {
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = null, status = "failed", error = "IO_ERROR"),
+            ContactSheetPageResult(uri = null, status = "failed", error = "NO_SPACE")
+        )
+
+        val merged = mergePageResults(
+            existingUris = emptyList(),
+            existingStatuses = emptyList(),
+            existingErrors = emptyList(),
+            incomingResults = incomingResults
+        )
+
+        assertEquals("failed", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+        merged.pageStatuses.forEach { assertEquals("failed", it) }
+        assertNull(merged.pageUris[0])
+        assertNull(merged.pageUris[1])
+    }
+
+    @Test
+    fun testC1FirstExportNoPagesOverallStatusEmpty() {
+        val merged = mergePageResults(
+            existingUris = emptyList(),
+            existingStatuses = emptyList(),
+            existingErrors = emptyList(),
+            incomingResults = emptyList()
+        )
+
+        assertEquals(0, merged.pageUris.size)
+        assertEquals("empty", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
+    // ── R97-02 C2: Retry must return merged results (UI Result == Room Stored State) ──
+    // C2: The overallStatus, success, reason must come from merged results,
+    // not from the original incoming pageUris/pageStatuses/pageErrors.
+
+    @Test
+    fun testC2RetryReturnsMergedNotOriginal() {
+        val existingUris = listOf("/a/p1.jpg", null)
+        val existingStatuses = listOf("exported", "failed")
+        val existingErrors = listOf(null, "ENCODE_FAILED")
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/a/p1.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/a/p2_recovered.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+
+        assertEquals("/a/p2_recovered.jpg", merged.pageUris[1])
+        assertEquals("exported", merged.pageStatuses[1])
+        assertNull(merged.pageErrors[1])
+
+        assertEquals("exported", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
+    @Test
+    fun testC2RetryMissingPageNotTreatedAsSuccess() {
+        val existingUris = listOf("/a/p1.jpg", null)
+        val existingStatuses = listOf("exported", "failed")
+        val existingErrors = listOf(null, "NO_SPACE")
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/a/p1.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+
+        assertNull(merged.pageUris[1])
+        assertEquals("failed", merged.pageStatuses[1])
+        assertEquals("NO_SPACE", merged.pageErrors[1])
+
+        assertEquals("partial", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
+    // ── R97-02 C3: Retry must read existing state before compositing (reuse successful pages) ──
+    // C3: Existing exported page with file present → reused, not recomposited.
+
+    @Test
+    fun testC3RetryReusesExistingExportedPage() {
+        val existingUris = listOf("/a/p1.jpg", null, "/a/p3.jpg")
+        val existingStatuses = listOf("exported", "failed", "exported")
+        val existingErrors = listOf(null, "NO_SPACE", null)
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/a/p1.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/a/p2_retried.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/a/p3.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+
+        assertEquals("/a/p1.jpg", merged.pageUris[0])
+        assertEquals("exported", merged.pageStatuses[0])
+        assertNull(merged.pageErrors[0])
+
+        assertEquals("/a/p2_retried.jpg", merged.pageUris[1])
+        assertEquals("exported", merged.pageStatuses[1])
+        assertNull(merged.pageErrors[1])
+
+        assertEquals("/a/p3.jpg", merged.pageUris[2])
+        assertEquals("exported", merged.pageStatuses[2])
+
+        assertEquals("exported", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
     @Test
     fun testRetryIncomingLongerMissingPagesFilled() {
         val existingUris = listOf("/a/p1.jpg")

@@ -213,6 +213,12 @@ class ContactSheetRepository(
         val outDir = File(context.getExternalFilesDir("contact_sheets") ?: context.filesDir, rollId)
             .apply { mkdirs() }
 
+        // R97-02 C3: Read existing state BEFORE compositing to avoid duplicate output.
+        val existing = dao.getContactSheet(sheetId)
+        val existingUris = if (existing != null) existing.pageUris.splitToListOrEmptyIfNull() else emptyList()
+        val existingStatuses = if (existing != null) existing.pageStatuses.splitToListOrEmptyIfNull() else emptyList()
+        val existingErrors = if (existing != null) existing.pageErrors.splitToListOrEmptyIfNull() else emptyList()
+
         val pageUris = mutableListOf<String?>()   // nullable per page: index aligned
         val pageStatuses = mutableListOf<String>() // one entry per page, always aligned
         val pageErrors = mutableListOf<String?>()  // nullable per page
@@ -222,6 +228,21 @@ class ContactSheetRepository(
 
         for (page in pages) {
             pageIndex++
+            val existingIndex = pageIndex - 1
+
+            // C3: Reuse existing successful page if file still exists (avoid duplicate JPG output).
+            if (existingIndex < existingUris.size && existingUris[existingIndex] != null) {
+                val existingFile = File(existingUris[existingIndex]!!)
+                if (existingFile.exists()) {
+                    pageUris.add(existingUris[existingIndex])
+                    pageStatuses.add(existingStatuses.getOrElse(existingIndex) { "exported" } ?: "exported")
+                    pageErrors.add(null)
+                    anySuccess = true
+                    onProgress(30 + (pageIndex * 60 / pages.size).coerceAtMost(90))
+                    continue
+                }
+            }
+
             val frames = page.slots.mapIndexed { idx, slot ->
                 val sourcePath = resolveLocalPath(slot.photo?.processedAssetUri) ?: resolveLocalPath(slot.photo?.originalAssetUri)
                 ContactSheetFrame(
@@ -253,15 +274,12 @@ class ContactSheetRepository(
             }
         }
 
-        var overallStatus: String? = null
+        // C1: Calculate overallStatus from actual results (independent of existing != null).
+        val overallStatus = recalcOverallStatus(pageStatuses, pageErrors)
 
-        val existing = dao.getContactSheet(sheetId)
         if (existing != null) {
             // Retry protection (R97-01): URI+status+error 原子性更新。
             // 避免頁面出現「URI=/a/p2.jpg 但 status=failed、error=ENCODE_FAILED」這類不一致狀態。
-            val existingUris = existing.pageUris.splitToListOrEmptyIfNull()
-            val existingStatuses = existing.pageStatuses.splitToListOrEmptyIfNull() as List<String>
-            val existingErrors = existing.pageErrors.splitToListOrEmptyIfNull()
             val incomingResults = pageUris.indices.map { i ->
                 ContactSheetPageResult(
                     uri = pageUris[i],
@@ -269,8 +287,9 @@ class ContactSheetRepository(
                     error = pageErrors[i]
                 )
             }
-            val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
-            overallStatus = recalcOverallStatus(merged.pageStatuses, merged.pageErrors)
+            val merged = mergePageResults(existingUris, existingStatuses.map { it ?: "pending" }, existingErrors, incomingResults)
+
+            // C2: Return merged results so UI Result == Room Stored State.
             dao.updateContactSheet(
                 existing.copy(
                     outputUri = merged.pageUris.filterNotNull().lastOrNull(),
@@ -278,8 +297,19 @@ class ContactSheetRepository(
                     pageStatuses = encodePageList(merged.pageStatuses),
                     pageErrors = if (merged.pageErrors.all { it == null }) null else encodePageList(merged.pageErrors),
                     totalPages = pages.size,
-                    status = overallStatus
+                    status = recalcOverallStatus(merged.pageStatuses, merged.pageErrors)
                 )
+            )
+            onProgress(100)
+            return@withContext ContactSheetExportResult(
+                success = allSuccess,
+                pageUris = merged.pageUris,
+                pageStatuses = merged.pageStatuses,
+                pageErrors = merged.pageErrors,
+                pageCount = pageIndex,
+                totalPages = pages.size,
+                overallStatus = recalcOverallStatus(merged.pageStatuses, merged.pageErrors),
+                reason = if (allSuccess) null else if (anySuccess) "PARTIAL_FAILURE" else "ALL_FAILED"
             )
         } else {
             dao.insertContactSheet(
@@ -434,7 +464,8 @@ internal fun <T : Any?> mergeByPageIndex(
 /** Recalculate overall status after merge: exported if all pages success, partial if any, failed otherwise. */
 internal fun recalcOverallStatus(statuses: List<String?>, errors: List<String?>): String {
     val nonNullStatuses = statuses.filterNotNull()
-    val allSuccess = nonNullStatuses.all { it == "exported" } && nonNullStatuses.isNotEmpty()
+    if (nonNullStatuses.isEmpty()) return "empty"
+    val allSuccess = nonNullStatuses.all { it == "exported" }
     val anySuccess = nonNullStatuses.any { it == "exported" }
     return when {
         allSuccess -> "exported"

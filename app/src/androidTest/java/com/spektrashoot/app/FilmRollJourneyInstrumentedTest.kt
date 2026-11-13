@@ -58,7 +58,7 @@ class FilmRollJourneyInstrumentedTest {
         db = Room.inMemoryDatabaseBuilder(context, FilmRollDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        repo = FilmRollRepository(db)
+        repo = FilmRollRepository(db, context)
         useCase = FilmRollUseCase(context, repo)
         sheetRepo = ContactSheetRepository(context, db)
     }

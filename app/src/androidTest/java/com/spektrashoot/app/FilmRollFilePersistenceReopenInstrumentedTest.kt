@@ -68,7 +68,7 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
 
         // --- Phase 1: write data ---
         activeDb = openDb()
-        val repo = FilmRollRepository(activeDb)
+        val repo = FilmRollRepository(activeDb, context)
         val useCase = FilmRollUseCase(context, repo)
 
         repo.createRoll(
@@ -100,7 +100,7 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
 
         // --- Phase 2: reopen and verify ---
         activeDb = openDb()
-        val repo2 = FilmRollRepository(activeDb)
+        val repo2 = FilmRollRepository(activeDb, context)
 
         val rollAfter = repo2.getRoll(rollId)
         assertNotNull("roll must survive reopen", rollAfter)
@@ -125,7 +125,7 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
     @Test
     fun fileBackedRoom_v3Lifecycle_reopenDataSurvives() = runBlocking {
         activeDb = openDb()
-        val repo = FilmRollRepository(activeDb)
+        val repo = FilmRollRepository(activeDb, context)
 
         val rollId = "v3mig_${System.currentTimeMillis()}"
         repo.createRoll(
@@ -150,7 +150,7 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
         // Close and reopen
         activeDb.close()
         activeDb = openDb()
-        val repo2 = FilmRollRepository(activeDb)
+        val repo2 = FilmRollRepository(activeDb, context)
 
         val roll = repo2.getRoll(rollId)
         assertNotNull("roll must survive v3 reopen", roll)
@@ -166,7 +166,7 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
         val rollB = "wrong_b_${System.currentTimeMillis()}"
 
         activeDb = openDb()
-        val repo = FilmRollRepository(activeDb)
+        val repo = FilmRollRepository(activeDb, context)
 
         repo.createRoll(
             rollId = rollA, rollName = "A", filmStock = "a_stock",
@@ -194,7 +194,7 @@ class FilmRollFilePersistenceReopenInstrumentedTest {
         // Close and reopen
         activeDb.close()
         activeDb = openDb()
-        val repo2 = FilmRollRepository(activeDb)
+        val repo2 = FilmRollRepository(activeDb, context)
 
         assertEquals("Roll A must have 1 photo", 1, repo2.getPhotosByRoll(rollA).size)
         assertEquals("Roll B must have 0 photos (wrong-roll protection)", 0, repo2.getPhotosByRoll(rollB).size)

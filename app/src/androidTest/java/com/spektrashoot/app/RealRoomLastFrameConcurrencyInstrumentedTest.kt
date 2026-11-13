@@ -62,7 +62,7 @@ class RealRoomLastFrameConcurrencyInstrumentedTest {
         db = Room.databaseBuilder(context.applicationContext, FilmRollDatabase::class.java, dbFile.absolutePath)
             .allowMainThreadQueries()
             .build()
-        repo = FilmRollRepository(db)
+        repo = FilmRollRepository(db, context)
         useCase = FilmRollUseCase(context, repo)
     }
 
@@ -130,7 +130,7 @@ class RealRoomLastFrameConcurrencyInstrumentedTest {
             .allowMainThreadQueries()
             .build()
         try {
-            val repo2 = FilmRollRepository(db2)
+            val repo2 = FilmRollRepository(db2, context)
             val photosA = repo2.getPhotosByRoll(rollId)
             assertEquals("after close→reopen, Room must still contain exactly 1 photo", 1, photosA.size)
             assertEquals(ctx.photoId, photosA[0].photoId)

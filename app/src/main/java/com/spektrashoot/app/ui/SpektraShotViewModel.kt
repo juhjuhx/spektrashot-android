@@ -90,7 +90,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // 且自持一個 scope 讓 onCleared() 能明確取消，生命週期更直觀。
     private val rollScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val filmRollDatabase = FilmRollDatabase.getInstance(application)
-    val filmRollRepository = FilmRollRepository(filmRollDatabase)
+    val filmRollRepository = FilmRollRepository(filmRollDatabase, application)
     val filmRollUseCase = FilmRollUseCase(application, filmRollRepository)
     val contactSheetRepository = ContactSheetRepository(application, filmRollDatabase)
 

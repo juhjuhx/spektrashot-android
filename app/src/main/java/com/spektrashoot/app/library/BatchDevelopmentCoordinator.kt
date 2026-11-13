@@ -166,7 +166,7 @@ class CoroutineWorkerCompat(
         Log.i(TAG, "doWork: roll=$rollId recipeId=$recipeId")
 
         val db       = FilmRollDatabase.getInstance(applicationContext)
-        val repo     = FilmRollRepository(db)
+        val repo     = FilmRollRepository(db, applicationContext)
         val recipeRepo = RecipeRepository(applicationContext)
 
         val roll = repo.getRoll(rollId)

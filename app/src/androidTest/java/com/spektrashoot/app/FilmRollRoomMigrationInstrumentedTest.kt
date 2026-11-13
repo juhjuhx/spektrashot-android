@@ -124,6 +124,40 @@ class FilmRollRoomMigrationInstrumentedTest {
     }
 
     @Test
+    fun migrate3to4_contactSheetsGetsPageColumnsPreservesExistingRows() {
+        helper.createDatabase(DB_NAME, 3).apply {
+            execSQL("INSERT INTO contact_sheets VALUES ('cs_v3','卷A','A sheet',4,6,200,'/out/a1.jpg',1000,'exported')")
+            close()
+        }
+        val migrated = helper.runMigrationsAndValidate(
+            DB_NAME, 4, true,
+            FilmRollDatabase.MIGRATION_3_4
+        )
+        assertEquals(1, queryLong(migrated, "SELECT COUNT(*) FROM contact_sheets"))
+        assertEquals("cs_v3", queryString(migrated, "SELECT sheetId FROM contact_sheets"))
+        assertEquals("A sheet", queryString(migrated, "SELECT sheetName FROM contact_sheets WHERE sheetId='cs_v3'"))
+        assertEquals("exported", queryString(migrated, "SELECT status FROM contact_sheets WHERE sheetId='cs_v3'"))
+        val pageUris = queryString(migrated, "SELECT pageUris FROM contact_sheets WHERE sheetId='cs_v3'")
+        val pageStatuses = queryString(migrated, "SELECT pageStatuses FROM contact_sheets WHERE sheetId='cs_v3'")
+        val pageErrors = queryString(migrated, "SELECT pageErrors FROM contact_sheets WHERE sheetId='cs_v3'")
+        val totalPages = queryLong(migrated, "SELECT totalPages FROM contact_sheets WHERE sheetId='cs_v3'")
+        assertTrue(pageUris.isEmpty())
+        assertTrue(pageStatuses.isEmpty())
+        assertTrue(pageErrors.isEmpty())
+        assertEquals(-1L, totalPages)
+        val names = mutableListOf<String>()
+        migrated.query("PRAGMA table_info(contact_sheets)").use { c ->
+            val idx = c.getColumnIndex("name")
+            while (c.moveToNext()) names.add(c.getString(idx))
+        }
+        assertTrue("pageUris column must exist in v4", names.contains("pageUris"))
+        assertTrue("pageStatuses column must exist in v4", names.contains("pageStatuses"))
+        assertTrue("pageErrors column must exist in v4", names.contains("pageErrors"))
+        assertTrue("totalPages column must exist in v4", names.contains("totalPages"))
+        migrated.close()
+    }
+
+    @Test
     fun migrationDoesNotCorruptPhotoFrameContactSheetLinkage() {
         helper.createDatabase(DB_NAME, 2).apply { seedV2(this); close() }
         val migrated = helper.runMigrationsAndValidate(

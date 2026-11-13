@@ -4,25 +4,41 @@ import android.content.Context
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONException
 import java.io.File
 
-private fun encodePageList(values: List<String?>): String {
-    return "[" + values.map { if (it == null) "null" else "\"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" }.joinToString(",") + "]"
+fun encodePageList(values: List<String?>): String {
+    val arr = JSONArray()
+    values.forEach { arr.put(it) } // JSONArray.put(null) stores JSON null
+    return arr.toString()
 }
 
-private fun decodePageList(json: String?): List<String?> {
+fun decodePageList(json: String?): List<String?> {
     if (json.isNullOrBlank()) return emptyList()
     val trimmed = json.trim()
-    if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
-        // 向下相容：舊版逗號串接格式
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+        // JSON 陣列格式（支援 null）
+        return try {
+            val arr = JSONArray(trimmed)
+            (0 until arr.length()).map { i ->
+                if (arr.isNull(i)) null else arr.getString(i)
+            }
+        } catch (e: JSONException) {
+            // 損毀資料：回退為空清單，避免寫入損毀 JSON 導致整頁丟失
+            emptyList()
+        }
+    }
+    if (trimmed.startsWith("[") || trimmed.endsWith("]")) {
+        // 形似 JSON 陣列但不完整：視為損毀，不嘗試逗號拆分
+        return emptyList()
+    }
+    if (trimmed.contains(",")) {
+        // 向下相容：舊版逗號串接格式（非 JSON，直接拆分）
         return trimmed.split(",").map { if (it.isNotBlank()) it else null }
     }
-    val inner = trimmed.substring(1, trimmed.length - 1)
-    if (inner.isBlank()) return emptyList()
-    return inner.split(",").map { s ->
-        s.trim().takeIf { it == "null" }?.let { null }
-            ?: if (s.startsWith("\"") && s.endsWith("\"")) s.substring(1, s.length - 1) else s.takeIf { it.isNotBlank() }
-    }
+    // 沒有逗號、非 JSON 陣列：視為垃圾資料，回退空清單
+    return emptyList()
 }
 
 /**
@@ -172,18 +188,14 @@ class ContactSheetRepository(
 
         val existing = dao.getContactSheet(sheetId)
         if (existing != null) {
-            overallStatus = when {
-                allSuccess && pages.isNotEmpty() -> "exported"
-                anySuccess -> "partial"
-                else -> "failed"
-            }
             // Retry protection: already-exported pages keep their URIs; only missing/null pages are refilled.
             val existingUris = existing.pageUris.splitToListOrEmptyIfNull()
             val existingStatuses = existing.pageStatuses.splitToListOrEmptyIfNull()
             val existingErrors = existing.pageErrors.splitToListOrEmptyIfNull()
-            val finalUris = existingUris.plusIfShort(pageUris)
-            val finalStatuses = existingStatuses.plusIfShort(pageStatuses)
-            val finalErrors = existingErrors.plusIfShort(pageErrors)
+            val finalUris = mergeByPageIndex(existingUris, pageUris) { _ -> }
+            val finalStatuses = mergeByPageIndex(existingStatuses, pageStatuses.map { it as String? }) { _ -> }
+            val finalErrors = mergeByPageIndex(existingErrors, pageErrors) { _ -> }
+            overallStatus = recalcOverallStatus(finalStatuses, finalErrors)
             dao.updateContactSheet(
                 existing.copy(
                     outputUri = finalUris.filterNotNull().lastOrNull(),
@@ -312,15 +324,46 @@ class ContactSheetRepository(
     /** Room ColumnInfo 字符串可能舊格式（逗號串接）或新格式（JSON 陣列，支援 null）→ 轉成 List。 */
     private fun String?.splitToListOrEmptyIfNull(): List<String?> = decodePageList(this)
 
-    /** 重試保護：當現有清單較短時，用新頁面填補缺頁，避免索引錯位。 */
-    private fun List<String?>.plusIfShort(other: List<String?>): List<String?> {
-        if (size >= other.size) return this
-        return this.plus(other.subList(size, other.size))
-    }
-
-    /** Room ColumnInfo 字符串可能舊格式（逗號串接）或新格式（JSON 陣列）→ 轉成 List<String>（非 null）。 */
+    /** 舊版逗號串接清單轉 List（保留向下相容，不再用於 JSON 編解碼）。 */
     private fun String?.splitToStringListOrEmpty(): List<String> {
         val nullable = decodePageList(this)
         return nullable.filterNotNull()
+    }
+}
+
+/** 頁面級合併（retry/restart 保護）：以 pageIndex 對齊合併結果。
+ *
+ * 保護規則：
+ *  1. 已成功導出的頁面（existing URI 不為 null）保留，不被覆寫。
+ *  2. 失敗頁面（existing URI 為 null 或狀態 "failed"）用本次結果填補。
+ *  3. 缺頁（existing 清單較短）用本次頁面填充。
+ *  4. 合併後重新計算 overallStatus。
+ */
+internal fun <T : Any?> mergeByPageIndex(
+    existing: List<T?>,
+    incoming: List<T?>,
+    onMerged: (List<T?>) -> Unit
+): List<T?> {
+    val maxSize = maxOf(existing.size, incoming.size)
+    val result = mutableListOf<T?>()
+    for (i in 0 until maxSize) {
+        val existingVal = if (i < existing.size) existing[i] else null
+        val incomingVal = if (i < incoming.size) incoming[i] else null
+        // 已成功頁面保留，不覆寫；否則用新結果
+        result.add(if (existingVal != null) existingVal else incomingVal)
+    }
+    onMerged(result)
+    return result
+}
+
+/** Recalculate overall status after merge: exported if all pages success, partial if any, failed otherwise. */
+internal fun recalcOverallStatus(statuses: List<String?>, errors: List<String?>): String {
+    val nonNullStatuses = statuses.filterNotNull()
+    val allSuccess = nonNullStatuses.all { it == "exported" } && nonNullStatuses.isNotEmpty()
+    val anySuccess = nonNullStatuses.any { it == "exported" }
+    return when {
+        allSuccess -> "exported"
+        anySuccess -> "partial"
+        else -> "failed"
     }
 }

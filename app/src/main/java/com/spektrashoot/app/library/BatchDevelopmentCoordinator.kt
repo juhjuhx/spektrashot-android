@@ -39,10 +39,10 @@ import java.util.concurrent.TimeUnit
  *  - Original JPEG is NEVER overwritten; output goes to a per-frame unique path.
  *  - Roll status: all success → DEVELOPED, partial → PARTIALLY_DEVELOPED, all fail → ERROR.
  */
-/** Persistent output directory for developed frames (NOT cacheDir — survives cache trim). */
+/** Persistent output directory for developed frames (filesDir — survives cache trim and app restart). */
 private fun developmentOutputDir(context: Context): File {
     val root = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
-        ?: context.cacheDir
+        ?: context.filesDir
     val dir = File(root, BatchDevelopmentCoordinator.DEV_OUTPUT_SUBDIR)
     if (!dir.exists()) dir.mkdirs()
     return dir

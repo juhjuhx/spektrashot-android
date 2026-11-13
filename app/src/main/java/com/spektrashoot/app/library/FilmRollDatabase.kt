@@ -54,8 +54,8 @@ abstract class FilmRollDatabase : RoomDatabase() {
 
         // v1 → v2：加入配方快照與 Contact Sheet 表。
         val MIGRATION_1_2 = object : Migration(1, 2) {
-            override fun migrate(database: SupportSQLiteDatabase) {
-                database.execSQL(
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
                     "CREATE TABLE IF NOT EXISTS recipe_snapshots (" +
                         "recipeId TEXT NOT NULL, " +
                         "rollId TEXT, " +
@@ -63,7 +63,7 @@ abstract class FilmRollDatabase : RoomDatabase() {
                         "capturedAt INTEGER NOT NULL, " +
                         "PRIMARY KEY(recipeId))"
                 )
-                database.execSQL(
+                db.execSQL(
                     "CREATE TABLE IF NOT EXISTS contact_sheets (" +
                         "sheetId TEXT NOT NULL, " +
                         "rollId TEXT NOT NULL, " +
@@ -76,24 +76,24 @@ abstract class FilmRollDatabase : RoomDatabase() {
                         "status TEXT NOT NULL, " +
                         "PRIMARY KEY(sheetId))"
                 )
-                database.execSQL(
+                db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_contact_sheets_rollId " +
                         "ON contact_sheets(rollId)"
                 )
                 // v1 的 photos / roll_frames 沒有 FK 索引，補上以免 Room 的
                 // schema 驗證在升級後判定不一致。
-                database.execSQL(
+                db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_photos_rollId ON photos(rollId)"
                 )
-                database.execSQL(
+                db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_photos_captureTimestamp " +
                         "ON photos(captureTimestamp)"
                 )
-                database.execSQL(
+                db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_roll_frames_rollId " +
                         "ON roll_frames(rollId)"
                 )
-                database.execSQL(
+                db.execSQL(
                     "CREATE INDEX IF NOT EXISTS index_roll_frames_photoId " +
                         "ON roll_frames(photoId)"
                 )

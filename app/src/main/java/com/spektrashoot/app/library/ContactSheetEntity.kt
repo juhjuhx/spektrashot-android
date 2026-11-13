@@ -32,6 +32,8 @@ data class ContactSheetEntity(
     val pageUris: String? = null,
     /** JSON array of per-page statuses (one entry per page: pending/exported/failed). Null when single-page (legacy). */
     val pageStatuses: String? = null,
+    /** JSON array of per-page error messages (one entry per page). Null when all pages succeeded or legacy. */
+    val pageErrors: String? = null,
     /** Total pages computed from frames / (columns×rows). Null when single-page (legacy). */
     val totalPages: Int? = null
 )

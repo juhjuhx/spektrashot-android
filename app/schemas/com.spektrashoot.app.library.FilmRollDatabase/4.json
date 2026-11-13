@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 4,
-    "identityHash": "d70b1122a6dbc269c731768a73bd1229",
+    "identityHash": "072c6bf9e1a9d63f3bf1e78e8ad2d8ff",
     "entities": [
       {
         "tableName": "film_rolls",
@@ -419,7 +419,7 @@
       },
       {
         "tableName": "contact_sheets",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sheetId` TEXT NOT NULL, `rollId` TEXT NOT NULL, `sheetName` TEXT NOT NULL, `columns` INTEGER NOT NULL, `rows` INTEGER NOT NULL, `thumbnailSizePx` INTEGER NOT NULL, `outputUri` TEXT, `createdAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `pageUris` TEXT, `pageStatuses` TEXT, `totalPages` INTEGER, PRIMARY KEY(`sheetId`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sheetId` TEXT NOT NULL, `rollId` TEXT NOT NULL, `sheetName` TEXT NOT NULL, `columns` INTEGER NOT NULL, `rows` INTEGER NOT NULL, `thumbnailSizePx` INTEGER NOT NULL, `outputUri` TEXT, `createdAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `pageUris` TEXT, `pageStatuses` TEXT, `pageErrors` TEXT, `totalPages` INTEGER, PRIMARY KEY(`sheetId`))",
         "fields": [
           {
             "fieldPath": "sheetId",
@@ -485,6 +485,11 @@
             "affinity": "TEXT"
           },
           {
+            "fieldPath": "pageErrors",
+            "columnName": "pageErrors",
+            "affinity": "TEXT"
+          },
+          {
             "fieldPath": "totalPages",
             "columnName": "totalPages",
             "affinity": "INTEGER"
@@ -511,7 +516,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'd70b1122a6dbc269c731768a73bd1229')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '072c6bf9e1a9d63f3bf1e78e8ad2d8ff')"
     ]
   }
 }

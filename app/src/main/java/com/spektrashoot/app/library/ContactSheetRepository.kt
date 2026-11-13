@@ -6,6 +6,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private fun encodePageList(values: List<String?>): String {
+    return "[" + values.map { if (it == null) "null" else "\"" + it.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" }.joinToString(",") + "]"
+}
+
+private fun decodePageList(json: String?): List<String?> {
+    if (json.isNullOrBlank()) return emptyList()
+    val trimmed = json.trim()
+    if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) {
+        // 向下相容：舊版逗號串接格式
+        return trimmed.split(",").map { if (it.isNotBlank()) it else null }
+    }
+    val inner = trimmed.substring(1, trimmed.length - 1)
+    if (inner.isBlank()) return emptyList()
+    return inner.split(",").map { s ->
+        s.trim().takeIf { it == "null" }?.let { null }
+            ?: if (s.startsWith("\"") && s.endsWith("\"")) s.substring(1, s.length - 1) else s.takeIf { it.isNotBlank() }
+    }
+}
+
 /**
  * R8.2 Contact Sheet warehouse。
  *
@@ -92,6 +111,9 @@ class ContactSheetRepository(
                 success = false,
                 pageUris = emptyList(),
                 pageStatuses = emptyList(),
+                pageErrors = emptyList(),
+                pageCount = 0,
+                totalPages = 0,
                 overallStatus = "failed",
                 reason = "ROLL_NOT_FOUND"
             )
@@ -106,8 +128,9 @@ class ContactSheetRepository(
         val outDir = File(context.getExternalFilesDir("contact_sheets") ?: context.filesDir, rollId)
             .apply { mkdirs() }
 
-        val pageUris = mutableListOf<String>()
-        val pageStatuses = mutableListOf<String>()
+        val pageUris = mutableListOf<String?>()   // nullable per page: index aligned
+        val pageStatuses = mutableListOf<String>() // one entry per page, always aligned
+        val pageErrors = mutableListOf<String?>()  // nullable per page
         var anySuccess = false
         var allSuccess = true
         var pageIndex = 0
@@ -135,9 +158,12 @@ class ContactSheetRepository(
             if (result.success) {
                 pageUris.add(outFile.absolutePath)
                 pageStatuses.add("exported")
+                pageErrors.add(null)
                 anySuccess = true
             } else {
+                pageUris.add(null)
                 pageStatuses.add("failed")
+                pageErrors.add("ENCODE_FAILED")
                 allSuccess = false
             }
         }
@@ -151,12 +177,39 @@ class ContactSheetRepository(
                 anySuccess -> "partial"
                 else -> "failed"
             }
+            // Retry protection: already-exported pages keep their URIs; only missing/null pages are refilled.
+            val existingUris = existing.pageUris.splitToListOrEmptyIfNull()
+            val existingStatuses = existing.pageStatuses.splitToListOrEmptyIfNull()
+            val existingErrors = existing.pageErrors.splitToListOrEmptyIfNull()
+            val finalUris = existingUris.plusIfShort(pageUris)
+            val finalStatuses = existingStatuses.plusIfShort(pageStatuses)
+            val finalErrors = existingErrors.plusIfShort(pageErrors)
             dao.updateContactSheet(
                 existing.copy(
-                    outputUri = pageUris.lastOrNull(),
-                    pageUris = if (pageUris.isEmpty()) null else pageUris.joinToString(","),
-                    pageStatuses = if (pageStatuses.isEmpty()) null else pageStatuses.joinToString(","),
+                    outputUri = finalUris.filterNotNull().lastOrNull(),
+                    pageUris = if (finalUris.all { it == null }) null else encodePageList(finalUris),
+                    pageStatuses = encodePageList(finalStatuses),
+                    pageErrors = if (finalErrors.all { it == null }) null else encodePageList(finalErrors),
+                    totalPages = pages.size,
                     status = overallStatus
+                )
+            )
+        } else {
+            dao.updateContactSheet(
+                ContactSheetEntity(
+                    sheetId = sheetId,
+                    rollId = rollId,
+                    sheetName = config.sheetName,
+                    columns = config.columns,
+                    rows = config.rows,
+                    thumbnailSizePx = config.thumbnailSizePx,
+                    outputUri = pageUris.filterNotNull().lastOrNull(),
+                    createdAt = System.currentTimeMillis(),
+                    status = overallStatus ?: "failed",
+                    pageUris = if (pageUris.all { it == null }) null else encodePageList(pageUris),
+                    pageStatuses = encodePageList(pageStatuses),
+                    pageErrors = if (pageErrors.all { it == null }) null else encodePageList(pageErrors),
+                    totalPages = pages.size
                 )
             )
         }
@@ -165,16 +218,22 @@ class ContactSheetRepository(
             success = allSuccess,
             pageUris = pageUris,
             pageStatuses = pageStatuses,
+            pageErrors = pageErrors,
+            pageCount = pageIndex,
+            totalPages = pages.size,
             overallStatus = overallStatus ?: "failed",
             reason = if (allSuccess) null else if (anySuccess) "PARTIAL_FAILURE" else "ALL_FAILED"
         )
     }
 
-    /** Contact Sheet 輸出結果：每頁 URI 與狀態，供 UI 分頁瀏覽與重開。 */
+    /** Contact Sheet 輸出結果：每頁 URI（nullable）與狀態，供 UI 分頁瀏覽與重開。 */
     data class ContactSheetExportResult(
         val success: Boolean,              // 所有頁面是否都成功
-        val pageUris: List<String>,        // 各頁輸出檔案的絕對路徑
-        val pageStatuses: List<String>,    // 各頁狀態：exported / failed
+        val pageUris: List<String?>,       // 各頁輸出檔案絕對路徑；失敗頁面為 null（index 對齊）
+        val pageStatuses: List<String>,    // 各頁狀態：exported / failed（index 對齊）
+        val pageErrors: List<String?>,     // 各頁錯誤訊息；成功頁面為 null（index 對齊）
+        val pageCount: Int,                // 實際輸出頁數
+        val totalPages: Int,               // 規劃總頁數
         val overallStatus: String,         // exported / partial / failed
         val reason: String? = null
     )
@@ -248,5 +307,20 @@ class ContactSheetRepository(
             // 快取清理失敗不應影響 Contact Sheet 合成；只記錄，不拋出。
             Log.w(TAG, "pruneThumbnailCache 失敗（略過）: ${e.message}")
         }
+    }
+
+    /** Room ColumnInfo 字符串可能舊格式（逗號串接）或新格式（JSON 陣列，支援 null）→ 轉成 List。 */
+    private fun String?.splitToListOrEmptyIfNull(): List<String?> = decodePageList(this)
+
+    /** 重試保護：當現有清單較短時，用新頁面填補缺頁，避免索引錯位。 */
+    private fun List<String?>.plusIfShort(other: List<String?>): List<String?> {
+        if (size >= other.size) return this
+        return this.plus(other.subList(size, other.size))
+    }
+
+    /** Room ColumnInfo 字符串可能舊格式（逗號串接）或新格式（JSON 陣列）→ 轉成 List<String>（非 null）。 */
+    private fun String?.splitToStringListOrEmpty(): List<String> {
+        val nullable = decodePageList(this)
+        return nullable.filterNotNull()
     }
 }

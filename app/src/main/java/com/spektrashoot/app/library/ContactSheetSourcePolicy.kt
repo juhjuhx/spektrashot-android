@@ -146,11 +146,20 @@ object ContactSheetSourcePolicy {
      *
      * @param photos 已排序的照片（[selectPhotos] 的輸出）
      */
+    /**
+     * 多頁版面切分。每頁的格號為全域連續編號（1-based），
+     * 頁數由「最高有效格號（max frameNumber）」決定，而非照片張數 ——
+     * 這樣缺格（例如 [1,3,5]）仍能正確分頁，page 2 會包含 frame 5。
+     *
+     * 修復（2026-11-13 PR #31）：舊版以 `photos.size` 計算 pageCount，
+     * 導致 [1,3,5]@2×2 只產出 1 頁（ceil(3/4)=1），frame 5 被截斷。
+     */
     fun planPages(photos: List<PhotoEntity>, layout: Layout): List<Page> {
         val slots = layout.slots.coerceAtLeast(1)
         val photoByFrame = photos.associateBy { it.frameNumber }
-        val totalPhotos = photos.size
-        val pageCount = if (totalPhotos == 0) 1 else ((totalPhotos + slots - 1) / slots).coerceAtLeast(1)
+        val maxFrame = photos.maxOfOrNull { it.frameNumber } ?: 0
+        val effectiveSlots = maxOf(slots, maxFrame.coerceAtLeast(1))
+        val pageCount = if (maxFrame == 0) 1 else ((maxFrame + slots - 1) / slots).coerceAtLeast(1)
 
         return (0 until pageCount).map { pageIndex ->
             val pageSlots = (0 until slots).map { slotIndex ->
@@ -175,7 +184,8 @@ object ContactSheetSourcePolicy {
         val photoCount: Int,
         val pageCount: Int,
         val totalSlots: Int,
-        val printedCount: Int
+        val printedCount: Int,
+        val highestEffectiveFrameNumber: Int
     ) {
         /** 所有照片是否都能被印到（沒有一張因為版面而遺失）。 */
         val allPhotosPrinted: Boolean get() = printedCount == photoCount
@@ -187,7 +197,8 @@ object ContactSheetSourcePolicy {
             photoCount = photos.size,
             pageCount = pages.size,
             totalSlots = pages.sumOf { it.slots.size },
-            printedCount = pages.sumOf { it.filledCount }
+            printedCount = pages.sumOf { it.filledCount },
+            highestEffectiveFrameNumber = photos.maxOfOrNull { it.frameNumber } ?: 0
         )
     }
 }

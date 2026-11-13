@@ -152,6 +152,7 @@ abstract class FilmRollDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageUris TEXT")
                 db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageStatuses TEXT")
                 db.execSQL("ALTER TABLE contact_sheets ADD COLUMN totalPages INTEGER")
+                db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageErrors TEXT")
             }
         }
     }

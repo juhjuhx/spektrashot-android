@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-13T15:52:00+08:00",
+  "updatedAt": "2026-11-13T19:04:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "90b36df (TASK 02 native JNI mutex committed + pushed fast-forward 8850cf3→90b36df)",
+    "localHead": "216a1c5 (TASK 02 native JNI mutex committed + pushed fast-forward 65bde40→216a1c5)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -24,7 +24,7 @@
     "FIXED: mergeByPageIndex/recalcOverallStatus moved to top-level internal functions for unit test access",
     "FIXED: BatchDevelopmentCoordinator developmentOutputDir cacheDir fallback → filesDir fallback ('filesDir — survives cache trim and app restart')",
     "NEW: ContactSheetPageJsonTest.kt — 14 tests encode/decode/mergeByPageIndex/recalcOverallStatus",
-    "TASK 02: Native JNI Result Ownership — spektralab_jni.cpp: process-level mutex g_result_mutex protects static g_result slot (F-05 native side); helpers g_result_begin/g_result_assign/g_result_release under lock; nativeRenderBegin/nativeExportSource render into local spk_result then mutex-assign; nativeCopyArgbRange snapshots under lock then reads; nativeRenderEnd/nativeReprint mutex-protected; removed leftover duplicate code",
+    "TASK 02: Native JNI Result Ownership — committed 216a1c5 on feat/r9-7-integration-recovery (fast-forward 65bde40→216a1c5). spektralab_jni.cpp: process-level mutex g_result_mutex protects static g_result slot (F-05 native side); helpers g_result_begin/g_result_assign/g_result_release under lock; nativeRenderBegin/nativeExportSource render into local spk_result then mutex-assign with sessionHandle owner; nativeCopyArgbRange snapshots under lock then reads from deep copy (fixes use-after-free between unlock and read loop); nativeRenderEnd/nativeReprint mutex-protected with ownership check; nativeCloseSession releases slot if closing session owns it; removed leftover duplicate code. Java SpektraLabEngine.java Session.copyArgbRange/renderEnd pass sessionHandle to native. Kotlin SpectralSession.kt unchanged.",
     "TODO #4: Room v1/v2/v3→v4 instrumentation tests data retention — ANDROID_TEST_PENDING (no emulator)",
     "TODO #8: Android Instrumentation/Lint rerun + APK new SHA-256 — Lint PASS assembleDebug PASS done; Instrumentation RUN_PENDING"
   ],
@@ -38,7 +38,8 @@
     "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt (encodePageList/decodePageList/mergeByPageIndex/recalcOverallStatus top-level internal)",
     "app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt (developmentOutputDir filesDir fallback)",
     "app/src/test/java/com/spektrashoot/app/ContactSheetPageJsonTest.kt (NEW, 14 tests)",
-    "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp (TASK 02 native-side mutex for static g_result slot)"
+    "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp (TASK 02 native-side mutex + session ownership for static g_result slot — committed 216a1c5)",
+    "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java (Session.copyArgbRange/renderEnd pass sessionHandle — committed 216a1c5)",
   ],
   "testEvidence": {
     "jvmTests": 487,
@@ -48,19 +49,19 @@
     "lintErrors": 0,
     "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin => BUILD SUCCESSFUL; :app:buildCMakeDebug => BUILD SUCCESSFUL",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "bf26d206088cfc1c3de4b91c73f860e6a2a6ed75b4fceb1651f25a66e28c0f62",
-    "apkSizeBytes": 90085025,
+    "apkSha256": "163e1de91a6c890c328d2eb12bb6da5914d07a9736ba9fa156594a40bfb29654",
+    "apkSizeBytes": 90093145,
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
     "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "90b36df",
+    "commitSha": "216a1c5",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "90b36df (pushed fast-forward 8850cf3→90b36df)",
+    "remoteHead": "216a1c5 (pushed fast-forward 65bde40→216a1c5)",
     "mergeStatus": "OPEN — awaiting ChatGPT CODE APPROVED before merge",
     "treeCheck": "working tree clean; all changes committed"
   },
@@ -79,5 +80,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "Wait for ChatGPT CODE APPROVED on PR #31 (HEAD 90b36df already pushed to origin feat/r9-7-integration-recovery). After approval, follow merge order #21→#22→#23→#25→#26→#28→#29→#30→#31, then verify main CI + APK. TASK 08 and Level B remain DEVICE_PENDING until X200 Pro/MIAD01 attached."
+  "nextExactAction": "Task B: Contact Sheet upsert fix — replace dao.updateContactSheet with insert/upsert in ContactSheetRepository.kt retry block; add ContactSheetEntity upsert tests (first create/partial failure/successful retry/persistence recovery). Then commit/push PR #31 new HEAD, update APK SHA-256, submit for independent review.",
 }

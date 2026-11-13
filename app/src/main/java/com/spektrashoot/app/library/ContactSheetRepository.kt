@@ -207,7 +207,7 @@ class ContactSheetRepository(
                 )
             )
         } else {
-            dao.updateContactSheet(
+            dao.insertContactSheet(
                 ContactSheetEntity(
                     sheetId = sheetId,
                     rollId = rollId,

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-13T19:04:00+08:00",
+  "updatedAt": "2026-11-13T21:00:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "3ed0389 (Task B Contact Sheet upsert committed + pushed fast-forward 216a1c5→3ed0389)",
+    "localHead": "c69cc61 (R97-01 Contact Sheet Retry Atomic Page State committed + pushed fast-forward 74f71f6→c69cc61)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "PR #31 Integration Recovery — complete (JVM 487/487 PASS, Lint PASS, assembleDebug PASS, APK built) + TASK 02 Native JNI Result Ownership — implemented, built, tested",
+  "currentSlice": "R97-01 Contact Sheet Retry Atomic Page State — complete (JVM 502/502 PASS, Lint PASS, assembleDebug PASS, commit c69cc61 pushed fast-forward 74f71f6→c69cc61). PR #31 Integration Recovery — complete (JVM 487/487 PASS, Lint PASS, assembleDebug PASS, APK built) + TASK 02 Native JNI Result Ownership — implemented, built, tested",
   "scope": [
     "FIXED: planPages pageCount based on max effective frameNumber not photo count — [1,3,5]@2×2 yields 2 pages frame 5 on page 2",
     "FIXED: ContactSheetRepository encodePageList/decodePageList replaced custom string parsing with real JSONArray (org.json:json:20240303); decodePageList rejects incomplete JSON → emptyList; legacy comma format preserved when commas present",
@@ -24,6 +24,8 @@
     "FIXED: mergeByPageIndex/recalcOverallStatus moved to top-level internal functions for unit test access",
     "FIXED: BatchDevelopmentCoordinator developmentOutputDir cacheDir fallback → filesDir fallback ('filesDir — survives cache trim and app restart')",
     "NEW: ContactSheetPageJsonTest.kt — 14 tests encode/decode/mergeByPageIndex/recalcOverallStatus",
+    "R97-01 DONE: ContactSheetPageResult(data class uri/status/error) + ContactSheetPageMergeResult + mergePageResults top-level internal — atomic per-page merge (existing exported never overwritten; failed→success recovers atomically; index alignment; overallStatus recalculated). exportContactSheet() retry path replaced 3× independent mergeByPageIndex calls with single mergePageResults call.",
+    "NEW: ContactSheetUpsertTest.kt — +5 R97-01 tests (testMergePageResultsExistingExportedNotOverwritten, testMergePageResultsFailedToSuccessRecoversFileAtomically, testMergePageResultsFailedToSuccessWithErrorPreserved, testMergePageResultsMismatchedLengthsAlignedByIndex, testMergePageResultsExistingLongerExtraPagesPreserved). Total 502 JVM tests.",
     "TASK 02: Native JNI Result Ownership — committed 216a1c5 on feat/r9-7-integration-recovery (fast-forward 65bde40→216a1c5). spektralab_jni.cpp: process-level mutex g_result_mutex protects static g_result slot (F-05 native side); helpers g_result_begin/g_result_assign/g_result_release under lock; nativeRenderBegin/nativeExportSource render into local spk_result then mutex-assign with sessionHandle owner; nativeCopyArgbRange snapshots under lock then reads from deep copy (fixes use-after-free between unlock and read loop); nativeRenderEnd/nativeReprint mutex-protected with ownership check; nativeCloseSession releases slot if closing session owns it; removed leftover duplicate code. Java SpektraLabEngine.java Session.copyArgbRange/renderEnd pass sessionHandle to native. Kotlin SpectralSession.kt unchanged.",
     "TODO #4: Room v1/v2/v3→v4 instrumentation tests data retention — ANDROID_TEST_PENDING (no emulator)",
     "TODO #8: Android Instrumentation/Lint rerun + APK new SHA-256 — Lint PASS assembleDebug PASS done; Instrumentation RUN_PENDING"
@@ -35,14 +37,17 @@
     "CI K-03 verification — gh CLI lacks workflow scope"
   ],
   "changedFiles": [
-    "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt (encodePageList/decodePageList/mergeByPageIndex/recalcOverallStatus top-level internal)",
+    "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt (encodePageList/decodePageList/mergeByPageIndex/recalcOverallStatus top-level internal; R97-01 mergePageResults/ContactSheetPageResult/ContactSheetPageMergeResult added)",
     "app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt (developmentOutputDir filesDir fallback)",
     "app/src/test/java/com/spektrashoot/app/ContactSheetPageJsonTest.kt (NEW, 14 tests)",
     "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp (TASK 02 native-side mutex + session ownership for static g_result slot — committed 216a1c5)",
-    "app/src/test/java/com/spektrashoot/app/ContactSheetUpsertTest.kt (TASK 03 upsert data-consistency tests — committed 3ed0389)",
+    "app/src/test/java/com/spektrashoot/app/ContactSheetUpsertTest.kt (TASK 03 upsert data-consistency tests + R97-01 mergePageResults tests — committed c69cc61)",
+    "docs/superpowers/plans/2026-11-13-r97-engineering-completion.md (NEW, R9.7 plan)",
+    "docs/agent-harness/R97_AUTONOMOUS_TODO.md (NEW, 12-task TODO table)",
+    ".agent-state/R95_RUN_STATE.json (schemaVersion 4)"
   ],
   "testEvidence": {
-    "jvmTests": 487,
+    "jvmTests": 502,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
@@ -57,11 +62,11 @@
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "3ed0389",
+    "commitSha": "c69cc61",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "3ed0389 (pushed fast-forward 216a1c5→3ed0389)",
+    "remoteHead": "c69cc61 (pushed fast-forward 74f71f6→c69cc61)",
     "mergeStatus": "OPEN — awaiting ChatGPT CODE APPROVED before merge",
     "treeCheck": "working tree clean; all changes committed"
   },
@@ -80,5 +85,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "ChatGPT CODE APPROVED on PR #31 (HEAD 3ed0389 already pushed to origin feat/r9-7-integration-recovery). After approval, follow merge order #21→#22→#23→#25→#26→#28→#29→#30→#31, then verify main CI + APK. TASK 08 Vulkan perf DEVICE_PENDING until X200 Pro/MIAD01 attached.",
+  "nextExactAction": "ChatGPT CODE APPROVED on PR #31 (HEAD c69cc61 = R97-01 complete, pushed fast-forward 74f71f6→c69cc61). After approval, follow merge order #21→#22→#23→#25→#26→#28→#29→#30→#31, then verify main CI + APK. TASK 08 Vulkan perf DEVICE_PENDING until X200 Pro/MIAD01 attached.",
 }

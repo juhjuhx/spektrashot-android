@@ -336,7 +336,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     // ========================================================================
 
     suspend fun exportRoll(rollId: String): RollExportResult {
-        // R97-FIX-01: Storage availability check before entering DB transaction —
+        // R97-FIX-01: Storage availability check before any I/O —
         // getExternalFilesDir(DIRECTORY_PICTURES) may return null on devices without
         // external storage; never fall back to cacheDir for user photo exports.
         val externalPictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
@@ -353,76 +353,93 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             )
         }
 
-        return database.withTransaction {
-            val roll = dao.getRoll(rollId)
+        // R97-FIX-02: Phase 1 — read roll + developed photos in a short read transaction.
+        // File I/O must NOT happen inside database.withTransaction (holds DB lock during
+        // slow file ops; no atomicity between file write and DB state).
+        val (roll, photos) = database.withTransaction {
+            val r = dao.getRoll(rollId)
                 ?: error("Roll not found: $rollId")
-            val photos = dao.getPhotosByRoll(rollId)
+            val ps = dao.getPhotosByRoll(rollId)
                 .filter { it.renderStatus == "developed" }
                 .sortedBy { it.frameNumber ?: 0 }
+            Pair(r, ps)
+        }
 
-            val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
-            rollOutDir.mkdirs()
+        val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
+        rollOutDir.mkdirs()
 
-            val exported = mutableListOf<ExportedFrame>()
-            var skippedAlreadyExported = 0
-            var failedFrames = 0
+        val exported = mutableListOf<ExportedFrame>()
+        var skippedAlreadyExported = 0
+        var failedFrames = 0
 
-            for (photo in photos) {
-                val frameNumber = photo.frameNumber ?: 0
-                val originalUri = photo.originalAssetUri ?: photo.processedAssetUri
-                if (originalUri.isNullOrEmpty()) {
-                    failedFrames++
-                    continue
-                }
-
-                val originalFile = File(originalUri)
-                val finalOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.jpg")
-
-                // C3: 已匯出則不重複覆寫（原圖不可刪除或覆寫）
-                if (finalOut.exists() && finalOut.length() > 0L) {
-                    skippedAlreadyExported++
-                    exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "already_exported"))
-                    continue
-                }
-
-                try {
-                    // 原子寫入：先寫 .partial，成功後 rename 為最終檔（避免 process death 留下 half-written）
-                    val tempOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.partial")
-                    copyFile(FileInputStream(originalFile), FileOutputStream(tempOut))
-                    tempOut.renameTo(finalOut)
-
-                    // Sidecar metadata（純 JSON，可隨時重開再調整）
-                    val sidecar = File(rollOutDir, "${rollId}_frame_${frameNumber}.json")
-                    val meta = buildString {
-                        append("{\"rollId\":\"$rollId\",\"frameNumber\":$frameNumber,")
-                        append("\"originalAssetUri\":\"$originalUri\",\"processedAssetUri\":\"${finalOut.absolutePath}\",")
-                        append("\"renderStatus\":\"exported\",\"exportedAt\":${System.currentTimeMillis()}}")
-                    }
-                    FileOutputStream(sidecar).use { out -> out.write(meta.toByteArray()) }
-
-                    exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "exported"))
-                } catch (e: Exception) {
-                    failedFrames++
-                }
+        // Phase 2 — file I/O outside any DB transaction.
+        for (photo in photos) {
+            val frameNumber = photo.frameNumber ?: 0
+            val originalUri = photo.originalAssetUri ?: photo.processedAssetUri
+            if (originalUri.isNullOrEmpty()) {
+                failedFrames++
+                continue
             }
 
-            RollExportResult(
-                rollId = rollId,
-                rollName = roll.rollName,
-                totalDeveloped = photos.size,
-                exportedCount = exported.count { it.status == "exported" },
-                alreadyExportedCount = skippedAlreadyExported,
-                failedCount = failedFrames,
-                frames = exported
-            )
+            val originalFile = File(originalUri)
+            val finalOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.jpg")
+
+            // C3: 已匯出則不重複覆寫（原圖不可刪除或覆寫）
+            if (finalOut.exists() && finalOut.length() > 0L) {
+                skippedAlreadyExported++
+                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "already_exported"))
+                continue
+            }
+
+            try {
+                // 原子寫入：先寫 .partial，成功後 rename 為最終檔（避免 process death 留下 half-written）
+                val tempOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.partial")
+                copyFile(FileInputStream(originalFile), FileOutputStream(tempOut))
+                tempOut.renameTo(finalOut)
+
+                // Sidecar metadata（純 JSON，可隨時重開再調整）
+                val sidecar = File(rollOutDir, "${rollId}_frame_${frameNumber}.json")
+                val meta = buildString {
+                    append("{\"rollId\":\"$rollId\",\"frameNumber\":$frameNumber,")
+                    append("\"originalAssetUri\":\"$originalUri\",\"processedAssetUri\":\"${finalOut.absolutePath}\",")
+                    append("\"renderStatus\":\"exported\",\"exportedAt\":${System.currentTimeMillis()}}")
+                }
+                FileOutputStream(sidecar).use { out -> out.write(meta.toByteArray()) }
+
+                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "exported"))
+            } catch (e: Exception) {
+                failedFrames++
+            }
         }
+
+        // Phase 3 — write back to Room in a separate write transaction.
+        // Mark exported frames as processed so recoverRoll can resume correctly.
+        database.withTransaction {
+            for (frame in exported) {
+                if (frame.status == "exported") {
+                    val photo = photos.firstOrNull { it.frameNumber == frame.frameNumber }
+                    photo?.let {
+                        dao.updatePhotoDevelopment(rollId, frame.frameNumber, frame.outputPath, "exported")
+                        dao.updateFrameDevelopment(rollId, frame.frameNumber, frame.outputPath, "exported")
+                    }
+                }
+            }
+        }
+
+        return RollExportResult(
+            rollId = rollId,
+            rollName = roll.rollName,
+            totalDeveloped = photos.size,
+            exportedCount = exported.count { it.status == "exported" },
+            alreadyExportedCount = skippedAlreadyExported,
+            failedCount = failedFrames,
+            frames = exported
+        )
     }
 
     /** 全卷恢復：續跑中斷的匯出、比對孤兒標記回寫 Room、標記完成/失敗。 */
     suspend fun recoverRoll(rollId: String): RollRecoveryResult {
-        // R97-FIX-01: Storage availability check before entering DB transaction —
-        // getExternalFilesDir(DIRECTORY_PICTURES) may return null on devices without
-        // external storage; never fall back to cacheDir for user photo exports.
+        // R97-FIX-01: Storage availability check before any I/O.
         val externalPictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
         if (externalPictures == null) {
             val roll = dao.getRoll(rollId) ?: error("Roll not found: $rollId")
@@ -439,51 +456,59 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             )
         }
 
-        return database.withTransaction {
-            val roll = dao.getRoll(rollId)
+        // R97-FIX-02: Phase 1 — read roll + developed photos in a short read transaction.
+        // File I/O must NOT happen inside database.withTransaction.
+        val (roll, photos) = database.withTransaction {
+            val r = dao.getRoll(rollId)
                 ?: error("Roll not found: $rollId")
-            val photos = dao.getPhotosByRoll(rollId)
+            val ps = dao.getPhotosByRoll(rollId)
                 .filter { it.renderStatus == "developed" }
                 .sortedBy { it.frameNumber ?: 0 }
+            Pair(r, ps)
+        }
 
-            val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
+        val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
 
-            var resumedExports = 0
-            var orphanMarkersCleared = 0
-            var stillMissing = 0
+        var resumedExports = 0
+        var orphanMarkersCleared = 0
+        var stillMissing = 0
 
-            for (photo in photos) {
-                val frameNumber = photo.frameNumber ?: 0
-                val finalOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.jpg")
+        // Phase 2 — file system checks outside any DB transaction.
+        for (photo in photos) {
+            val frameNumber = photo.frameNumber ?: 0
+            val finalOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.jpg")
 
-                if (!finalOut.exists() || finalOut.length() == 0L) {
-                    // 僅剩 .partial 或完全缺失 → 視為仍需匯出（尚未完成）
-                    stillMissing++
-                    continue
-                }
-
-                // 檢查 Room 是否已有 processedAssetReference
-                val processed = photo.processedAssetUri
-                if (processed.isNullOrEmpty() || processed != finalOut.absolutePath) {
-                    // 匯出檔存在但 Room 未記錄 → 寫回 Room（恢復孤兒關聯）
-                    dao.updatePhotoDevelopment(rollId, frameNumber, finalOut.absolutePath, "exported")
-                    dao.updateFrameDevelopment(rollId, frameNumber, finalOut.absolutePath, "exported")
-                    resumedExports++
-                }
-
-                // 檢查是否有孤兒標記可清除（該檔已被 Room 參照）
-                orphanMarkersCleared += clearOrphanMarkerFor(finalOut.absolutePath)
+            if (!finalOut.exists() || finalOut.length() == 0L) {
+                // 僅剩 .partial 或完全缺失 → 視為仍需匯出（尚未完成）
+                stillMissing++
+                continue
             }
 
-            RollRecoveryResult(
-                rollId = rollId,
-                totalDeveloped = photos.size,
-                resumedExports = resumedExports,
-                orphanMarkersCleared = orphanMarkersCleared,
-                stillMissing = stillMissing,
-                allComplete = stillMissing == 0
-            )
+            // 檢查 Room 是否有 processedAssetReference（讀取，不寫）
+            val processed = photo.processedAssetUri
+            val roomRecorded = processed?.isNotEmpty() == true && processed == finalOut.absolutePath
+
+            // Phase 3 — if file exists but Room not recorded → write back in separate transaction.
+            if (!roomRecorded) {
+                database.withTransaction {
+                    dao.updatePhotoDevelopment(rollId, frameNumber, finalOut.absolutePath, "exported")
+                    dao.updateFrameDevelopment(rollId, frameNumber, finalOut.absolutePath, "exported")
+                }
+                resumedExports++
+            }
+
+            // 檢查是否有孤兒標記可清除（該檔已被 Room 參照）
+            orphanMarkersCleared += clearOrphanMarkerFor(finalOut.absolutePath)
         }
+
+        return RollRecoveryResult(
+            rollId = rollId,
+            totalDeveloped = photos.size,
+            resumedExports = resumedExports,
+            orphanMarkersCleared = orphanMarkersCleared,
+            stillMissing = stillMissing,
+            allComplete = stillMissing == 0
+        )
     }
 
     private fun clearOrphanMarkerFor(absolutePath: String): Int {

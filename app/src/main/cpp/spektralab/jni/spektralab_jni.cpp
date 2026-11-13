@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
+#include <mutex>
 #include <jpeglib.h>
 #include <string>
 #include <vector>
@@ -413,13 +414,29 @@ JNI(jstring, nativeGetLastTrace)(JNIEnv* env, jclass) {
 
 
 // ---------------------------------------------------------------------------
-// Direct ARGB path: no ByteBuffer, no endianness, no stride arithmetic in Java.
-//
-// nativeRenderBegin renders and keeps the result alive; returns {w, h}.
-// nativeCopyArgbRange converts whole rows to opaque ARGB into `out`.
-// ---------------------------------------------------------------------------
+// Process-level mutex for the JNI result slot (F-05 native side).
+// Java-side JniTransactionLock holds across the entire Render→Copy→End
+// transaction, but native code must also protect g_result in case any
+// caller bypasses Java-level synchronization.
+static std::mutex g_result_mutex;
 static spk_result g_result{};
 static bool g_result_valid = false;
+
+// Helpers executed under g_result_mutex.
+static void g_result_begin(spk_result* out) {
+    spk_result_free(out);
+    std::memset(out, 0, sizeof *out);
+}
+
+static void g_result_assign(spk_result& in) {
+    spk_result_free(&g_result);
+    g_result = in;
+    g_result_valid = true;
+}
+
+static void g_result_release() {
+    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; }
+}
 
 JNI(jintArray, nativeRenderBegin)(JNIEnv* env, jclass, jlong sessionHandle, jstring tier) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
@@ -427,27 +444,34 @@ JNI(jintArray, nativeRenderBegin)(JNIEnv* env, jclass, jlong sessionHandle, jstr
     const char* t = env->GetStringUTFChars(tier, nullptr);
     if (!t) { throw_runtime(env, "tier is null"); return nullptr; }
 
-    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; }
-    std::memset(&g_result, 0, sizeof g_result);
+    spk_result local{};
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        g_result_begin(&local);
+    }
 
-    spk_status st = spk_render(session, t, &g_result);
+    spk_status st = spk_render(session, t, &local);
     env->ReleaseStringUTFChars(tier, t);
     if (st != SPK_OK) {
         char msg[512];
         std::snprintf(msg, sizeof msg, "spk_render failed (%d): %s", (int)st, spk_last_error(session ? nullptr : nullptr));
         throw_runtime(env, msg);
+        spk_result_free(&local);
         return nullptr;
     }
-    if (!g_result.rgba16 || g_result.width == 0 || g_result.height == 0) {
-        spk_result_free(&g_result);
+    if (!local.rgba16 || local.width == 0 || local.height == 0) {
+        spk_result_free(&local);
         throw_runtime(env, "render produced no pixels");
         return nullptr;
     }
-    g_result_valid = true;
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        g_result_assign(local);
+    }
 
     jintArray out = env->NewIntArray(2);
     if (!out) return nullptr;
-    jint dims[2] = {(jint)g_result.width, (jint)g_result.height};
+    jint dims[2] = {(jint)local.width, (jint)local.height};
     env->SetIntArrayRegion(out, 0, 2, dims);
     return out;
 }
@@ -466,36 +490,48 @@ JNI(jintArray, nativeExportSource)(JNIEnv* env, jclass, jlong sessionHandle, jst
     const char* t = tier ? env->GetStringUTFChars(tier, nullptr) : nullptr;
     if (!t) { throw_runtime(env, "tier is null"); return nullptr; }
 
-    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; }
-    std::memset(&g_result, 0, sizeof g_result);
+    spk_result local{};
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        g_result_begin(&local);
+    }
 
-    spk_status st = spk_export_source(session, t, &g_result);
+    spk_status st = spk_export_source(session, t, &local);
     env->ReleaseStringUTFChars(tier, t);
     if (st != SPK_OK) {
         char msg[512];
         std::snprintf(msg, sizeof msg, "spk_export_source failed (%d): %s",
                       (int)st, spk_last_error(nullptr));
         throw_runtime(env, msg);
+        spk_result_free(&local);
         return nullptr;
     }
-    if (!g_result.rgba16 || g_result.width == 0 || g_result.height == 0) {
-        spk_result_free(&g_result);
+    if (!local.rgba16 || local.width == 0 || local.height == 0) {
+        spk_result_free(&local);
         throw_runtime(env, "source export produced no pixels");
         return nullptr;
     }
-    g_result_valid = true;
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        g_result_assign(local);
+    }
 
     jintArray out = env->NewIntArray(2);
     if (!out) return nullptr;
-    jint dims[2] = {(jint)g_result.width, (jint)g_result.height};
+    jint dims[2] = {(jint)local.width, (jint)local.height};
     env->SetIntArrayRegion(out, 0, 2, dims);
     return out;
 }
 
 JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jintArray dst, jint rowOffset, jint rowCount) {
-    if (!g_result_valid) { throw_runtime(env, "no rendered result"); return -1; }
-    const uint32_t w = g_result.width;
-    const uint32_t h = g_result.height;
+    spk_result snapshot{};
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        if (!g_result_valid) { throw_runtime(env, "no rendered result"); return -1; }
+        snapshot = g_result;
+    }
+    const uint32_t w = snapshot.width;
+    const uint32_t h = snapshot.height;
     if (rowOffset < 0 || rowCount <= 0 || uint32_t(rowOffset) >= h) return 0;
     uint32_t rows = uint32_t(rowCount);
     if (uint32_t(rowOffset) + rows > h) rows = h - uint32_t(rowOffset);
@@ -504,9 +540,9 @@ JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jintArray dst, jint rowOffse
     if (jsize(rows) * jsize(w) > cap) { throw_runtime(env, "argb array too small"); return -1; }
 
     std::vector<jint> tmp(size_t(rows) * w);
-    const uint16_t* px = g_result.rgba16;
+    const uint16_t* px = snapshot.rgba16;
     for (uint32_t y = 0; y < rows; ++y) {
-        const uint16_t* src = px + size_t(rowOffset + y) * g_result.row_stride_px * 4;
+        const uint16_t* src = px + size_t(rowOffset + y) * snapshot.row_stride_px * 4;
         jint* line = tmp.data() + size_t(y) * w;
         for (uint32_t x = 0; x < w; ++x) {
             const uint16_t r = src[x * 4 + 0];
@@ -523,7 +559,8 @@ JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jintArray dst, jint rowOffse
 }
 
 JNI(void, nativeRenderEnd)(JNIEnv*, jclass) {
-    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; }
+    std::lock_guard<std::mutex> lk(g_result_mutex);
+    g_result_release();
 }
 
 // ---------------------------------------------------------------------------
@@ -876,9 +913,10 @@ JNI(jintArray, nativeReprint)(JNIEnv* env, jclass, jlong sessionHandle, jstring 
         return nullptr;
     }
     // store in global result slot so copyArgbRange can read it
-    if (g_result_valid) { spk_result_free(&g_result); g_result_valid = false; }
-    g_result = result;
-    g_result_valid = true;
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        g_result_assign(result);
+    }
     jintArray out = env->NewIntArray(2);
     if (!out) return nullptr;
     jint dims[2] = {(jint)result.width, (jint)result.height};

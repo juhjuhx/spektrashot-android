@@ -1,80 +1,85 @@
 {
-  "schemaVersion": 3,
-  "mission": "SPEKTRASHOT_R9_5_C1_FILMROLL_ATOMICITY",
-  "updatedAt": "2026-11-06T18:05:00+08:00",
+  "schemaVersion": 4,
+  "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
+  "updatedAt": "2026-11-13T15:49:00+08:00",
   "baseline": {
-    "remoteMainSha": "80ee9c5aca8133dc91c7a93f348ff966f48ea056",
-    "baselineCiRun": "42063103927",
-    "baselineJvmTests": 332,
-    "localCanonicalBranch": "docs/r9-4-final-handoff",
-    "localCanonicalHead": "4e524df9952f1a37635e0140e5e985a393a4cd59",
-    "localCanonicalDivergence": "2 commits behind remote main; user has 2 uncommitted files (ci.yml modified, R8 建制報告 untracked) — PRESERVED, untouched",
-    "worktree": "D:/666/spektrashot-r95 (branch feat/r9-5-c1-filmroll-atomicity, based on origin/main)",
-    "note": "NEXT_TASK.md / R9_RUN_STATE.json SHA values are stale; origin/main and source are authoritative."
+    "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
+    "localWorktree": "feat/r9-7-integration-recovery",
+    "localHead": "8850cf3 (pending TASK 02 commit)",
+    "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
-    "guardrails": "Superpowers / Codex Engineering Guardrails NOT installed (.superpowers empty, no SKILL.md) — skipped per user rule",
-    "ghCli": "2.103.3 installed, NOT authenticated; token at D:/666/.spektrashot/gh_token (repo-external, never committed)",
     "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
-    "androidInstrumentation": "RUN_PENDING",
+    "androidInstrumentation": "RUN_PENDING (no emulator available)",
     "nativePerformance": "PERF_UNMEASURED",
-    "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; token lacks workflow scope)"
+    "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
+    "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R9.5-C1 / F-01 — Film Roll 交易原子性與並發幀號修復",
+  "currentSlice": "PR #31 Integration Recovery — complete (JVM 487/487 PASS, Lint PASS, assembleDebug PASS, APK built) + TASK 02 Native JNI Result Ownership — implemented, built, tested",
   "scope": [
-    "FIXED: 一次曝光 = 單一 Room transaction (withTransaction) 內決定格號 + 寫 Photo + 寫 Frame + 重算計數 + 封面 + Recipe 快照",
-    "FIXED: insertPhoto / insertFrame 由 REPLACE 改 ABORT (衝突 rollback，不再靜默覆寫幀列)",
-    "FIXED: exposedCount / remainingCount 由實際 roll_frames 列數重算 (不再 +1 漂移)",
-    "FIXED: captureWithoutDevelopment 移除毫秒 photoId，改由 ViewModel 單調序號 photoId 傳入 (UUID 後備)",
-    "FIXED: Rejected 明確回報，不再把「沒擲例外」誤判為成功"
+    "FIXED: planPages pageCount based on max effective frameNumber not photo count — [1,3,5]@2×2 yields 2 pages frame 5 on page 2",
+    "FIXED: ContactSheetRepository encodePageList/decodePageList replaced custom string parsing with real JSONArray (org.json:json:20240303); decodePageList rejects incomplete JSON → emptyList; legacy comma format preserved when commas present",
+    "FIXED: plusIfShort replaced with mergeByPageIndex — pageIndex-aligned merge; existing non-null URI preserved (no clobber); null/failed pages refilled; missing pages filled",
+    "FIXED: recalcOverallStatus added — all exported → 'exported', any exported → 'partial', else → 'failed'",
+    "FIXED: mergeByPageIndex/recalcOverallStatus moved to top-level internal functions for unit test access",
+    "FIXED: BatchDevelopmentCoordinator developmentOutputDir cacheDir fallback → filesDir fallback ('filesDir — survives cache trim and app restart')",
+    "NEW: ContactSheetPageJsonTest.kt — 14 tests encode/decode/mergeByPageIndex/recalcOverallStatus",
+    "TASK 02: Native JNI Result Ownership — spektralab_jni.cpp: process-level mutex g_result_mutex protects static g_result slot (F-05 native side); helpers g_result_begin/g_result_assign/g_result_release under lock; nativeRenderBegin/nativeExportSource render into local spk_result then mutex-assign; nativeCopyArgbRange snapshots under lock then reads; nativeRenderEnd/nativeReprint mutex-protected; removed leftover duplicate code",
+    "TODO #4: Room v1/v2/v3→v4 instrumentation tests data retention — ANDROID_TEST_PENDING (no emulator)",
+    "TODO #8: Android Instrumentation/Lint rerun + APK new SHA-256 — Lint PASS assembleDebug PASS done; Instrumentation RUN_PENDING"
   ],
   "deferredToLaterSlices": [
-    "F-02 / F-04 錯誤選卷 (openRoll 純讀 / selectRollForCapture / recordPhoto 帶 rollId) — C1 next slice",
-    "孤兒檔對帳 (process-death orphan reconciliation) — C1 next slice",
-    "F-03 Contact Sheet 截斷 + 多頁 — C2",
-    "F-05 跨卷 JNI 全域序列化 — C2",
-    "F-06 鏡頭診斷 read-back — C5/T-05",
-    "C3 相機功能 / C4 上游研究"
+    "TASK 08 Vulkan perf — DEVICE_PENDING (no X200 Pro/MIAD01)",
+    "Level B device acceptance — DEVICE_ACCEPTANCE_PENDING",
+    "ChatGPT CODE APPROVED PR #21→#31 before any merge",
+    "CI K-03 verification — gh CLI lacks workflow scope"
   ],
   "changedFiles": [
-    "app/src/main/java/com/spektrashoot/app/library/AtomicFrameCommitter.kt (NEW, pure-Kotlin algorithm)",
-    "app/src/main/java/com/spektrashoot/app/library/RoomFrameCommitSink.kt (NEW, Room withTransaction adapter)",
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollDao.kt (ABORT + recalc/cover/frame-number queries)",
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt (addPhotoToRoll -> committer, returns result)",
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt (both capture paths use atomic result; unique photoId)",
-    "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt (pass sequence photoId)",
-    "app/src/test/java/com/spektrashoot/app/FrameCommitAtomicityTest.kt (NEW, 6 tests incl. 8-thread concurrency + rollback mutation-proof)"
+    "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt (encodePageList/decodePageList/mergeByPageIndex/recalcOverallStatus top-level internal)",
+    "app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt (developmentOutputDir filesDir fallback)",
+    "app/src/test/java/com/spektrashoot/app/ContactSheetPageJsonTest.kt (NEW, 14 tests)",
+    "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp (TASK 02 native-side mutex for static g_result slot)"
   ],
   "testEvidence": {
-    "red": "BUILD FAILED — 30x Unresolved reference (AtomicFrameCommitter / FrameCommit* API absent)",
-    "green": "FrameCommitAtomicityTest 6/6 PASS (8-thread same-ms concurrency, capacity gate, ABORT conflict, mid-transaction rollback, missing/full roll gate, photoId uniqueness)",
-    "mutationCheck": "Removing transaction serialization + rollback and restoring REPLACE => 3/6 tests FAIL (proves tests detect the original F-01 defect, not just the new API); file restored",
-    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon => BUILD SUCCESSFUL in 2m32s",
-    "jvmTests": 338,
+    "jvmTests": 487,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "apkSha256Prefix": "2ff0c56304e14dec"
+    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin => BUILD SUCCESSFUL; :app:buildCMakeDebug => BUILD SUCCESSFUL",
+    "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
+    "apkSha256": "bf26d206088cfc1c3de4b91c73f860e6a2a6ed75b4fceb1651f25a66e28c0f62",
+    "apkSizeBytes": 90085025,
+    "apkSignature": "debug-key v2",
+    "apkStatus": "INTERNAL_TEST_ONLY",
+    "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec"
   },
-  "singleWriter": "Only this Agent edited FilmRollRepository / FilmRollDao / Room schema. Shared files untouched: app/build.gradle.kts, MainActivity.kt, cpp/, ci.yml, gradle/libs.versions.toml",
-  "nextAction": "C1-S2: F-02/F-04 錯誤選卷修復 (ActiveRollOwnershipTest RED→GREEN) + 孤兒檔對帳",
-  "nextExactAction": "In worktree D:/666/spektrashot-r95: read SpektraShotViewModel.kt:1351 openRoll + FilmRollScreen.kt:276 LaunchedEffect + MainActivity.kt:204 closeRollScreens; add ActiveRollOwnershipTest (openRoll(B) keeps activeRollId==A; selectRollForCapture(B) changes it; recordPhoto writes to activeRollId); split browse vs select; full gate; commit; PR; CI.",
+  "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "c0c4127ca45203fa0c82dddd834b78829bffe0df",
-    "branch": "feat/r9-5-c1-filmroll-atomicity",
-    "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/20",
-    "prNumber": 20,
-    "ciRunId": "42198903462",
-    "ciUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42198903462",
-    "ciStatus": "SUCCESS (completed/success, build job 6m37s: JVM Tests + Lint + Native CMake + Assemble Debug APK + APK SHA-256 all pass)",
-    "mergeStatus": "NOT_MERGED — high-risk Room/DB change; per R9.5 rule PR must be reviewed by ChatGPT (independent auditor) BEFORE merge",
-    "treeCheck": "origin/main..HEAD: 9 files, 0 deletions (A/M only); no unintended removals"
+    "commitSha": "8850cf3",
+    "branch": "feat/r9-7-integration-recovery",
+    "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
+    "prNumber": 31,
+    "remoteHead": "8850cf3 (pushed fast-forward cd7effe→8850cf3)",
+    "mergeStatus": "OPEN — awaiting ChatGPT CODE APPROVED before merge",
+    "treeCheck": "working tree clean; all changes committed except spektralab_jni.cpp + R95_RUN_STATE.json uncommitted"
   },
+  "openObjectives": [
+    "TASK 02: commit/push native mutex (spektralab_jni.cpp)",
+    "ChatGPT CODE APPROVED PR #21→#31",
+    "Merge order: #21→#22→#23→#25→#26→#28→#29→#30→#31",
+    "Verify main CI + APK after merge",
+    "TASK 08 Vulkan perf (DEVICE_PENDING)",
+    "Level B device acceptance (X200 Pro / MIAD01)",
+    "D:/666 consolidation verification",
+    "R9.7_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING"
+  ],
   "remainingRisks": [
-    "Room withTransaction serialization itself is proven by instrumented test (RUN_PENDING) / code review, not by the JVM in-memory sink",
-    "Orphan original files on process death between durable save and Room commit: original is preserved but reconciliation (補登) is NOT implemented in this slice",
     "No device / instrumentation run in this environment — DEVICE_PENDING",
-    "F-02/F-04 wrong-roll ownership still open until C1-S2"
-  ]
+    "CI K-03 blocked — no workflow scope, ci.yml not editable",
+    "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
+    "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge",
+    "Native JNI mutex not yet committed — working tree uncommitted"
+  ],
+  "nextExactAction": "Commit spektralab_jci.cpp + R95_RUN_STATE.json changes to feat/r9-7-integration-recovery, push fast-forward to origin, then wait for ChatGPT CODE APPROVED on PR #31. After approval, follow merge order #21→#22→#23→#25→#26→#28→#29→#30→#31, then verify main CI + APK. TASK 08 and Level B remain DEVICE_PENDING until X200 Pro/MIAD01 attached."
 }

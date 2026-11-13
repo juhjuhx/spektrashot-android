@@ -204,27 +204,39 @@ object PendingCapturePolicy {
             return true
         }
 
-        // 優先：createNewFile（POSIX O_CREAT|O_EXCL，真正的 atomic exclusive create）
-        // 先預檢查避免不必要的例外；createNewFile 本身會再檢查一次。
+        // 快速防護：若目標已存在，嚴格遵守 no-clobber，絕不覆寫、不刪除原檔。
         if (targetFile.exists()) {
             tempFile.delete()
             return false
         }
-        try {
-            val created = targetFile.createNewFile()
-            if (!created) {
+
+        // 原子 no-clobber 發布原語（優先級由高到低）：
+        //   1. Files.createLink (hard-link, Android API 26+)：
+        //      POSIX link(2) 是「檢查不存在 + 建立連結」不可拆解的原子操作，
+        //      目標若已存在拋出 FileAlreadyExistsException（EEXIST），絕不覆寫。
+        //      連結建立後，目標即指向完整的暫存檔內容，讀者不會看到空檔或半成品。
+        //   2. 若檔案系統不支援 hard-link：fail-closed，回傳 false。
+        //      絕不使用 createNewFile() 建立空白目標後再寫入（會暴露不完整的 metadata）。
+        val linkResult = tryOsLink(tempFile, targetFile)
+        when (linkResult) {
+            LinkOutcome.SUCCESS -> {
+                tempFile.delete()
+                return true
+            }
+            LinkOutcome.EEXIST -> {
                 // 併發寫入者已搶先建立目標：不覆寫
                 tempFile.delete()
                 return false
             }
-            // 原子發布：將 temp 內容寫入剛建立的 target
-            targetFile.writeBytes(tempFile.readBytes())
-            tempFile.delete()
-            return true
-        } catch (e: Throwable) {
-            logWarn("PendingCapturePolicy", "createNewFile publish exception: " + e.javaClass.name + ": " + e.message + " target=" + targetFile.absolutePath)
-            tempFile.delete()
-            return false
+            LinkOutcome.UNSUPPORTED,
+            LinkOutcome.PERMISSION_ERROR,
+            LinkOutcome.IO_ERROR,
+            LinkOutcome.NO_SPACE -> {
+                logWarn("PendingCapturePolicy", "publishAtomicNoClobber: hard-link unavailable (" + linkResult +
+                    "), fail-closed, target=" + targetFile.absolutePath)
+                tempFile.delete()
+                return false
+            }
         }
     }
 

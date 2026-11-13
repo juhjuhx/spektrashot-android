@@ -97,5 +97,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-07 Material 3 Runtime Integration — check if Material 3 wiring already present in MainActivity/RenderCoordinator+ViewModel (T05 PR #25 already wired CameraUiState/DarkroomUiState commit 0d1478c). Verify lens/Zoom/EV/Crop/screen width/font scale at runtime. If wiring missing, implement. After R97-07, R97-08 Crop / Output Fidelity.",
+  "nextExactAction": "R97-07 Material 3 Runtime Integration — check if Material 3 wiring already present in MainActivity/RenderCoordinator+ViewModel (T05 PR #25 already wired CameraUiState/DarkroomUiState commit 0d1478c). Verify lens/Zoom/EV/Crop/screen width/font scale at runtime. If wiring missing, implement. After R97-07, R97-08 Crop / Output Fidelity."
 }

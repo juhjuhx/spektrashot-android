@@ -12,6 +12,8 @@
 #include <cstring>
 #include <chrono>
 #include <mutex>
+#include <condition_variable>
+#include <map>
 #include <jpeglib.h>
 #include <string>
 #include <vector>
@@ -185,6 +187,13 @@ JNI(void, nativeDestroyEngine)(JNIEnv*, jclass, jlong handle) {
     if (handle) spk_engine_destroy(reinterpret_cast<spk_engine*>(handle));
 }
 
+// Forward declarations of session lifecycle helpers (used by nativeOpenSession /
+// nativeCloseSession which appear earlier in this translation unit).
+static void registerSession(jlong sessionHandle);
+static void waitUntilIdle(jlong sessionHandle);
+static void g_result_release();
+static bool g_result_owned_by(jlong sessionHandle);
+
 JNI(jlong, nativeOpenSession)(JNIEnv* env, jclass, jlong engineHandle,
     jobject pixels, jint width, jint height, jint channels) {
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
@@ -217,6 +226,9 @@ JNI(jlong, nativeOpenSession)(JNIEnv* env, jclass, jlong engineHandle,
         throw_runtime(env, msg);
         return 0;
     }
+    // R97-03: register session under lifecycle guard so close() cannot race
+    // with concurrent renderBegin/copy/renderEnd/reprint/exportJpeg.
+    registerSession(reinterpret_cast<jlong>(session));
     return reinterpret_cast<jlong>(session);
 }
 
@@ -250,19 +262,102 @@ static spk_result g_result{};
 static bool g_result_valid = false;
 static jlong g_owner_session = 0;
 
-// Forward declarations of helpers defined below (used by nativeCloseSession which
-// appears earlier in this translation unit).
+// ---------------------------------------------------------------------------
+// R97-03: Native session lifecycle state guard (F-05).
+// SessionBusyGuard prevents close() racing with renderBegin/copy/renderEnd/
+// reprint/exportJpeg on the same spk_session. Each SessionInfo tracks
+// state (OPEN/CLOSING/CLOSED) + an active-call counter guarded by
+// g_result_mutex. nativeCloseSession sets CLOSING, waits for busy==0,
+// releases g_result if owned, then erases and spk_session_release.
+// ---------------------------------------------------------------------------
+enum class SessionState { OPEN, CLOSING, CLOSED };
+
+struct SessionInfo {
+    SessionState state = SessionState::OPEN;
+    int busyCalls = 0;
+};
+
+static std::map<jlong, SessionInfo> g_sessions;
+
+// RAII guard: asserts OPEN, increments busyCalls on entry, decrements +
+// notifies on exit. Throws Java runtime exception if session is closing/closed.
+class SessionBusyGuard {
+public:
+    SessionBusyGuard(JNIEnv* env, jlong sessionHandle)
+        : env_(env), sessionHandle_(sessionHandle), acquired_(false) {}
+    ~SessionBusyGuard() {
+        if (!acquired_) return;
+        std::unique_lock<std::mutex> lk(g_result_mutex);
+        auto it = g_sessions.find(sessionHandle_);
+        if (it != g_sessions.end()) {
+            --it->second.busyCalls;
+            if (it->second.busyCalls == 0 && it->second.state == SessionState::CLOSING) {
+                lk.unlock();
+                g_close_cv.notify_all();
+            }
+        }
+    }
+    bool acquire() {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        auto it = g_sessions.find(sessionHandle_);
+        if (it == g_sessions.end()) { throw_runtime(env_, "session already closed"); return false; }
+        if (it->second.state != SessionState::OPEN) { throw_runtime(env_, "session closing/closed"); return false; }
+        ++it->second.busyCalls;
+        acquired_ = true;
+        return true;
+    }
+    void beginClosing() {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        auto it = g_sessions.find(sessionHandle_);
+        if (it != g_sessions.end()) it->second.state = SessionState::CLOSING;
+    }
+    void markClosed() {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        g_sessions.erase(sessionHandle_);
+    }
+    static std::condition_variable& closeCV() { return g_close_cv; }
+
+private:
+    JNIEnv* env_;
+    jlong sessionHandle_;
+    bool acquired_;
+    static std::condition_variable g_close_cv;
+};
+
+std::condition_variable SessionBusyGuard::g_close_cv;
+
+static void registerSession(jlong sessionHandle) {
+    std::lock_guard<std::mutex> lk(g_result_mutex);
+    g_sessions[sessionHandle] = SessionInfo{};
+}
+
+static void waitUntilIdle(jlong sessionHandle) {
+    std::unique_lock<std::mutex> lk(g_result_mutex);
+    SessionBusyGuard::closeCV().wait(lk, [&] {
+        auto it = g_sessions.find(sessionHandle);
+        if (it == g_sessions.end()) return true;
+        return it->second.state != SessionState::CLOSING || it->second.busyCalls == 0;
+    });
+}
+
 static void g_result_release();
 static bool g_result_owned_by(jlong sessionHandle);
 
 JNI(void, nativeCloseSession)(JNIEnv*, jclass, jlong sessionHandle) {
     if (!sessionHandle) return;
-    // If this session owns the result slot, release it so a subsequent session
-    // does not copy stale pixels or leak the buffer.
+    // R97-03: session lifecycle guard. Set CLOSING, wait for any in-flight
+    // render/copy/reprint/export to drain (busyCalls == 0), release g_result if
+    // owned, mark closed, then release the native spk_session. This prevents
+    // close() racing with renderBegin/copy/renderEnd/reprint/exportJpeg on the
+    // same session handle (F-05).
+    SessionBusyGuard guard(nullptr, sessionHandle);
+    guard.beginClosing();
+    waitUntilIdle(sessionHandle);
     {
         std::lock_guard<std::mutex> lk(g_result_mutex);
         if (g_result_owned_by(sessionHandle)) g_result_release();
     }
+    guard.markClosed();
     spk_session_release(reinterpret_cast<spk_session*>(sessionHandle));
 }
 
@@ -463,6 +558,8 @@ static bool g_result_owned_by(jlong sessionHandle) {
 JNI(jintArray, nativeRenderBegin)(JNIEnv* env, jclass, jlong sessionHandle, jstring tier) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
     if (!session) { throw_runtime(env, "session is null"); return nullptr; }
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     const char* t = env->GetStringUTFChars(tier, nullptr);
     if (!t) { throw_runtime(env, "tier is null"); return nullptr; }
 
@@ -509,6 +606,8 @@ JNI(jintArray, nativeRenderBegin)(JNIEnv* env, jclass, jlong sessionHandle, jstr
 JNI(jintArray, nativeExportSource)(JNIEnv* env, jclass, jlong sessionHandle, jstring tier) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
     if (!session) { throw_runtime(env, "session is null"); return nullptr; }
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     const char* t = tier ? env->GetStringUTFChars(tier, nullptr) : nullptr;
     if (!t) { throw_runtime(env, "tier is null"); return nullptr; }
 
@@ -546,6 +645,9 @@ JNI(jintArray, nativeExportSource)(JNIEnv* env, jclass, jlong sessionHandle, jst
 }
 
 JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jlong sessionHandle, jintArray dst, jint rowOffset, jint rowCount) {
+    // R97-03: session lifecycle guard — prevent close() racing with copy.
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return -1;
     // Hold the mutex for the ENTIRE pixel read. A shallow copy of spk_result
     // shares the rgba16 pointer with g_result; releasing the lock before the
     // read loop lets another thread (renderEnd/reprint/renderBegin) free that
@@ -601,7 +703,9 @@ JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jlong sessionHandle, jintArr
     return jint(rows * w);
 }
 
-JNI(void, nativeRenderEnd)(JNIEnv*, jclass, jlong sessionHandle) {
+JNI(void, nativeRenderEnd)(JNIEnv* env, jclass, jlong sessionHandle) {
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return;
     std::lock_guard<std::mutex> lk(g_result_mutex);
     if (!g_result_owned_by(sessionHandle)) return;
     g_result_release();
@@ -790,6 +894,8 @@ JNI(jintArray, nativeExportJpeg)(JNIEnv* env, jclass, jlong sessionHandle,
                                  jstring path, jint quality, jint stripRows, jstring tier) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
     if (!session) { throw_runtime(env, "session is null"); return nullptr; }
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     const char* p = env->GetStringUTFChars(path, nullptr);
     std::string outPath = p ? p : "";
     if (p) env->ReleaseStringUTFChars(path, p);
@@ -869,6 +975,8 @@ JNI(jintArray, nativeExportJpeg)(JNIEnv* env, jclass, jlong sessionHandle,
 JNI(jintArray, nativeExportTiff)(JNIEnv* env, jclass, jlong sessionHandle, jstring path, jstring tier) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
     if (!session) { throw_runtime(env, "session is null"); return nullptr; }
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     const char* p = env->GetStringUTFChars(path, nullptr);
     std::string outPath = p ? p : "";
     if (p) env->ReleaseStringUTFChars(path, p);
@@ -940,6 +1048,8 @@ JNI(jintArray, nativeExportDng)(JNIEnv* env, jclass, jlong, jstring, jstring) {
 JNI(jintArray, nativeReprint)(JNIEnv* env, jclass, jlong sessionHandle, jstring tier) {
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
     if (!session) { throw_runtime(env, "session is null"); return nullptr; }
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     const char* t = tier ? env->GetStringUTFChars(tier, nullptr) : nullptr;
     const char* tierStr = t ? t : "live";
     spk_result result{};

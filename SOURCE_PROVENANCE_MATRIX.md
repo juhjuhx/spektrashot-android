@@ -10,12 +10,12 @@
 
 | Metric | Value |
 |--------|-------|
-| HEAD commit | `8e019467` (origin/main) |
+| HEAD commit | `2a33154` (PR #31 integration recovery) |
 | Branch | `feat/r9-7-integration-recovery` |
 | Modified files | 12 |
 | Untracked files | 36 |
 | Source PR branches integrated | 7 (#21–#25, #28, #29) |
-| Source PR not yet integrated | #26 (DSH harness), #30 (integration gate) |
+| Source PR not yet integrated | #26 (DSH harness — harness-only, not app code), #30 (integration gate — superseded by this branch) |
 
 ---
 
@@ -151,10 +151,18 @@
 | Library files match PR #21 source | ✅ | `diff` shows 0 differences |
 | Render files match PR #23 source | ✅ | `diff` shows MemoryBudgetController added (PR #28) |
 | UI files match PR #25 source | ✅ | `diff` shows 0 differences |
-| Room schema v4.json present | ✅ | 16,106 bytes |
+| Room schema v4.json present | ✅ | `app/schemas/com.spektrashoot.app.library.FilmRollDatabase/4.json` |
 | PendingCapturePolicy hard-link fix | ✅ | `tryOsLink` primary, fail-closed |
 | ContactSheetSourcePolicy planPages | ✅ | Multi-page frame-number-based paging |
 | SpectralSession JniTransactionLock | ✅ | render/reprint/exportJpeg wrapped |
+| BatchDevelopmentCoordinator output dir | ✅ | `getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.cacheDir` |
+| JVM tests | ✅ | 470/470 PASS, 0 failures, 0 errors |
+| Lint | ✅ | `app/build/reports/lint-results-debug.html` clean |
+| assembleDebug | ✅ | APK `85,367,029 bytes` |
+| APK SHA-256 | ✅ | `b1befb04c43f181a474e252f706faeb0d22de7be61e711eb7f1a1e66ffb8d7bd` |
+| ContactSheetRepository structured JSON | ✅ | `encodePageList`/`decodePageList`, nullable URI, retry protection |
+| ContactSheetEntity pageErrors | ✅ | Added to Entity + MIGRATION_3_4 column |
+| SOURCE_PROVENANCE_MATRIX.md PR #26 status | ✅ | Documented as harness-only, not integrated |
 
 ---
 

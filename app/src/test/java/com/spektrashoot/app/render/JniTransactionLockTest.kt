@@ -1,6 +1,9 @@
 package com.spektrashoot.app.render
 
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -12,6 +15,9 @@ import org.junit.Test
  * 2. 交易內不允許其他交易插入。
  * 3. 異常時鎖正確釋放（不會死鎖）。
  * 4. 多個並行交易正確序列化（不丟失、不重疊）。
+ * 5. 多 Session 模擬 process-global result slot：在 JniTransactionLock 保護下，
+ *    renderBegin→copy→renderEnd 不會被另一 Session 的 renderBegin 覆寫。
+ * 6. Cancellation 中斷後鎖正確釋放，下一筆交易可獲得鎖。
  */
 class JniTransactionLockTest {
 
@@ -32,16 +38,16 @@ class JniTransactionLockTest {
                 order.add("B_end")
             }
         }
-        t1.start(); t2.start()
-        t1.join(); t2.join()
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
 
         val seq = order.toList()
-        // 驗證序列：A 和 B 的 start/end 必須各自連續（無交錯）
         val aStartIdx = seq.indexOf("A_start")
         val aEndIdx = seq.indexOf("A_end")
         val bStartIdx = seq.indexOf("B_start")
         val bEndIdx = seq.indexOf("B_end")
-        // 不可能 A_start < B_start < A_end < B_end（交錯）
         val interleaved = aStartIdx < bStartIdx && bStartIdx < aEndIdx && aEndIdx < bEndIdx
         val reversed = bStartIdx < aStartIdx && aStartIdx < bEndIdx && bEndIdx < aEndIdx
         assertTrue(
@@ -64,7 +70,6 @@ class JniTransactionLockTest {
             marker.add("caught")
         }
         assertTrue("exception was thrown and caught", threw)
-        // 鎖已釋放：再呼叫 withLock 不會死鎖
         var released = false
         JniTransactionLock.withLock {
             released = true
@@ -81,14 +86,13 @@ class JniTransactionLockTest {
         val threads = (0 until n).map { i ->
             Thread {
                 JniTransactionLock.withLock {
-                    Thread.sleep(10) // simulate JNI work
+                    Thread.sleep(10)
                     completions.add(i)
                 }
             }
         }
         threads.forEach { it.start() }
         threads.forEach { it.join() }
-        // 所有 n 個交易都完成了（不丟失）
         assertTrue("all $n transactions completed, got ${completions.size}", completions.size == n)
     }
 
@@ -99,7 +103,7 @@ class JniTransactionLockTest {
             JniTransactionLock.withLock {
                 order.add("A_begin")
                 Thread.sleep(10)
-                order.add("A_mid") // 此處 run2 不應插入
+                order.add("A_mid")
                 Thread.sleep(10)
                 order.add("A_end")
             }
@@ -111,18 +115,17 @@ class JniTransactionLockTest {
                 order.add("B_end")
             }
         }
-        t1.start(); t2.start()
-        t1.join(); t2.join()
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
 
         val seq = order.toList()
-        // 任何交易的三段必須連續（無其他交易插入）
         val aBeginIdx = seq.indexOf("A_begin")
         val aMidIdx = seq.indexOf("A_mid")
         val aEndIdx = seq.indexOf("A_end")
         val bStartIdx = seq.indexOf("B_start")
         val bEndIdx = seq.indexOf("B_end")
-
-        // A 的交易：A_begin → A_mid → A_end 之間不能有其他交易的操作
         val aSpan = aBeginIdx..aEndIdx
         val bInASpan = bStartIdx in aSpan || bEndIdx in aSpan
         val bSpan = bStartIdx..bEndIdx
@@ -132,5 +135,112 @@ class JniTransactionLockTest {
             "B must not interleave into A's transaction: $seq",
             !bInASpan && !aInBSpan
         )
+    }
+
+    /**
+     * TODO #6 — 多 Session global slot 競爭模擬。
+     * SpektraLab JNI 引擎使用 process-global g_result slot（spektralab_jni.cpp:421）。
+     * 若 Session A.renderBegin() 填入 slot，Session B.renderBegin() 立即覆寫，
+     * 則 A.copyArgbRange() 會複製 B 的像素。JniTransactionLock 必須確保
+     * renderBegin→copy→renderEnd 整段不被其他 Session 插入。
+     *
+     * 模擬方式：兩個 Session 共用一個 AtomicReference 作為 g_result，
+     * renderBegin 寫入自己的 ID，copy 讀取 ID，renderEnd 清除。
+     * 若無鎖保護，copy 會讀到錯誤 Session 的 ID；有鎖後必須是自己的 ID。
+     */
+    @Test
+    fun `multi-session render-copy-end is atomic under JniTransactionLock`() {
+        val gResult = AtomicReference<String?>(null) // process-global result slot
+        val results = ConcurrentLinkedQueue<String?>()
+
+        val sessionA = object {
+            fun renderBegin() { gResult.set("A") }
+            fun copy() { results.add(gResult.get()) }
+            fun renderEnd() { gResult.set(null) }
+        }
+        val sessionB = object {
+            fun renderBegin() { gResult.set("B") }
+            fun copy() { results.add(gResult.get()) }
+            fun renderEnd() { gResult.set(null) }
+        }
+
+        val t1 = Thread {
+            JniTransactionLock.withLock {
+                sessionA.renderBegin()
+                Thread.sleep(2)
+                sessionA.copy()
+                sessionA.renderEnd()
+            }
+        }
+        val t2 = Thread {
+            JniTransactionLock.withLock {
+                sessionB.renderBegin()
+                Thread.sleep(2)
+                sessionB.copy()
+                sessionB.renderEnd()
+            }
+        }
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+        val collected = results.toList()
+        assertEquals(2, collected.size)
+        assertTrue("Session A must read its own slot A, got $collected", collected.contains("A"))
+        assertTrue("Session B must read its own slot B, got $collected", collected.contains("B"))
+        assertNull("g_result must be null after both sessions end", gResult.get())
+    }
+
+    @Test
+    fun `cancellation inside transaction releases lock`() {
+        val marker = ConcurrentLinkedQueue<String>()
+        var interrupted = false
+        val t = Thread {
+            try {
+                JniTransactionLock.withLock {
+                    marker.add("acquired")
+                    Thread.sleep(5000)
+                }
+            } catch (e: InterruptedException) {
+                interrupted = true
+                marker.add("interrupted")
+            }
+        }
+        t.start()
+        Thread.sleep(100)
+        assertTrue("t acquired lock", marker.contains("acquired"))
+
+        t.interrupt()
+        t.join()
+        assertTrue("t was interrupted", interrupted)
+
+        var nextAcquired = false
+        JniTransactionLock.withLock {
+            nextAcquired = true
+            marker.add("next_after_cancel")
+        }
+        assertTrue("lock acquired after cancellation", nextAcquired)
+        assertTrue("next transaction ran after cancellation", marker.contains("next_after_cancel"))
+    }
+
+    @Test
+    fun `close during transaction frees slot`() {
+        val gResult = AtomicReference<String?>(null)
+        var closed = false
+        val nativeClose = { gResult.set(null); closed = true }
+
+        JniTransactionLock.withLock {
+            gResult.set("active")
+            nativeClose()
+            assertEquals("slot cleared after close", null, gResult.get())
+        }
+
+        assertTrue("session closed", closed)
+        assertNull("g_result null after close+lock release", gResult.get())
+
+        var reacquired = false
+        JniTransactionLock.withLock { reacquired = true }
+        assertTrue("lock reacquired after close", reacquired)
     }
 }

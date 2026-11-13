@@ -59,6 +59,75 @@ fun decodePageList(json: String?): List<String?> {
  *    與多頁輸出需求。
  *   3. DB 只記錄第一張檔案的 outputUri 與其餘頁碼於 sheetName（或可擴充）。
  */
+data class ContactSheetPageResult(
+    val uri: String?,       // 輸出檔案絕對路徑；失敗頁面為 null
+    val status: String,     // "exported" / "failed"
+    val error: String?      // 成功頁面為 null；失敗頁面有錯誤訊息
+)
+
+internal data class ContactSheetPageMergeResult(
+    val pageUris: List<String?>,
+    val pageStatuses: List<String>,
+    val pageErrors: List<String?>
+)
+
+internal fun mergePageResults(
+    existingUris: List<String?>,
+    existingStatuses: List<String>,
+    existingErrors: List<String?>,
+    incomingResults: List<ContactSheetPageResult>
+): ContactSheetPageMergeResult {
+    val maxSize = maxOf(existingUris.size, incomingResults.size)
+    val mergedUris = mutableListOf<String?>()
+    val mergedStatuses = mutableListOf<String>()
+    val mergedErrors = mutableListOf<String?>()
+
+    for (i in 0 until maxSize) {
+        val existingUri = if (i < existingUris.size) existingUris[i] else null
+        val existingStatus = if (i < existingStatuses.size) existingStatuses[i] else "pending"
+        val existingError = if (i < existingErrors.size) existingErrors[i] else null
+        val incoming = if (i < incomingResults.size) incomingResults[i] else null
+
+        if (existingUri != null) {
+            // 已成功頁面保留，不覆寫（原子：uri+status+error 全部保留）
+            mergedUris.add(existingUri)
+            mergedStatuses.add(existingStatus)
+            mergedErrors.add(existingError)
+        } else {
+            // 失敗或缺頁：用本次結果原子替換
+            if (incoming != null) {
+                if (incoming.status == "exported") {
+                    // 失敗→成功原子恢復：uri+status+error 一起替換，error 清為 null
+                    mergedUris.add(incoming.uri)
+                    mergedStatuses.add("exported")
+                    mergedErrors.add(null)
+                } else if (incoming.uri == null) {
+                    // 同頁面仍失敗，且傳入 uri 為 null：更新錯誤訊息
+                    mergedUris.add(null)
+                    mergedStatuses.add("failed")
+                    mergedErrors.add(incoming.error)
+                } else {
+                    // 傳入失敗頁面且 uri 不為 null：不可信，保留現狀
+                    mergedUris.add(null)
+                    mergedStatuses.add(existingStatus)
+                    mergedErrors.add(existingError)
+                }
+            } else {
+                // 沒有本次結果，保持現狀（失敗/缺）
+                mergedUris.add(null)
+                mergedStatuses.add(existingStatus)
+                mergedErrors.add(existingError)
+            }
+        }
+    }
+
+    return ContactSheetPageMergeResult(
+        pageUris = mergedUris,
+        pageStatuses = mergedStatuses,
+        pageErrors = mergedErrors
+    )
+}
+
 class ContactSheetRepository(
     private val context: Context,
     private val database: FilmRollDatabase
@@ -188,20 +257,26 @@ class ContactSheetRepository(
 
         val existing = dao.getContactSheet(sheetId)
         if (existing != null) {
-            // Retry protection: already-exported pages keep their URIs; only missing/null pages are refilled.
+            // Retry protection (R97-01): URI+status+error 原子性更新。
+            // 避免頁面出現「URI=/a/p2.jpg 但 status=failed、error=ENCODE_FAILED」這類不一致狀態。
             val existingUris = existing.pageUris.splitToListOrEmptyIfNull()
-            val existingStatuses = existing.pageStatuses.splitToListOrEmptyIfNull()
+            val existingStatuses = existing.pageStatuses.splitToListOrEmptyIfNull() as List<String>
             val existingErrors = existing.pageErrors.splitToListOrEmptyIfNull()
-            val finalUris = mergeByPageIndex(existingUris, pageUris) { _ -> }
-            val finalStatuses = mergeByPageIndex(existingStatuses, pageStatuses.map { it as String? }) { _ -> }
-            val finalErrors = mergeByPageIndex(existingErrors, pageErrors) { _ -> }
-            overallStatus = recalcOverallStatus(finalStatuses, finalErrors)
+            val incomingResults = pageUris.indices.map { i ->
+                ContactSheetPageResult(
+                    uri = pageUris[i],
+                    status = pageStatuses[i],
+                    error = pageErrors[i]
+                )
+            }
+            val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+            overallStatus = recalcOverallStatus(merged.pageStatuses, merged.pageErrors)
             dao.updateContactSheet(
                 existing.copy(
-                    outputUri = finalUris.filterNotNull().lastOrNull(),
-                    pageUris = if (finalUris.all { it == null }) null else encodePageList(finalUris),
-                    pageStatuses = encodePageList(finalStatuses),
-                    pageErrors = if (finalErrors.all { it == null }) null else encodePageList(finalErrors),
+                    outputUri = merged.pageUris.filterNotNull().lastOrNull(),
+                    pageUris = if (merged.pageUris.all { it == null }) null else encodePageList(merged.pageUris),
+                    pageStatuses = encodePageList(merged.pageStatuses),
+                    pageErrors = if (merged.pageErrors.all { it == null }) null else encodePageList(merged.pageErrors),
                     totalPages = pages.size,
                     status = overallStatus
                 )

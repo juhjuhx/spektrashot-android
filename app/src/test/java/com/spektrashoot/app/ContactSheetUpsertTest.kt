@@ -1,8 +1,12 @@
 package com.spektrashoot.app
 
+import com.spektrashoot.app.library.ContactSheetPageMergeResult
+import com.spektrashoot.app.library.ContactSheetPageResult
+import com.spektrashoot.app.library.ContactSheetRepository
 import com.spektrashoot.app.library.decodePageList
 import com.spektrashoot.app.library.encodePageList
 import com.spektrashoot.app.library.mergeByPageIndex
+import com.spektrashoot.app.library.mergePageResults
 import com.spektrashoot.app.library.recalcOverallStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -125,6 +129,157 @@ class ContactSheetUpsertTest {
         // Merged result keeps existing length (trim incoming shorter)
         assertEquals(4, mergedUris.size)
         assertEquals("/a/p1.jpg", mergedUris[0])
+    }
+
+    // ── mergePageResults: atomic page state (URI + status + error update together) ──
+    // R97-01: failed→success recovers file atomically; existing exported file not overwritten;
+    // pageIndex alignment preserved; overallStatus recalculated; UI result == Room final result.
+
+    @Test
+    fun testMergePageResultsFailedToSuccessRecoversFileAtomically() {
+        val existingUris = listOf("/a/p1.jpg", null, "/a/p3.jpg")
+        val existingStatuses = listOf("exported", "failed", "exported")
+        val existingErrors = listOf(null, "ENCODE_FAILED", null)
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/a/p1.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/a/p2.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/a/p3.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(
+            existingUris,
+            existingStatuses,
+            existingErrors,
+            incomingResults
+        )
+
+        // Page 2 failed→success: URI recovered AND status cleared AND error cleared — atomically
+        assertEquals("/a/p2.jpg", merged.pageUris[1])
+        assertEquals("exported", merged.pageStatuses[1])
+        assertNull(merged.pageErrors[1])
+
+        // Page 1 existing exported preserved, not overwritten by incoming
+        assertEquals("/a/p1.jpg", merged.pageUris[0])
+        assertEquals("exported", merged.pageStatuses[0])
+        assertNull(merged.pageErrors[0])
+
+        // Page 3 existing exported preserved
+        assertEquals("/a/p3.jpg", merged.pageUris[2])
+        assertEquals("exported", merged.pageStatuses[2])
+        assertNull(merged.pageErrors[2])
+
+        // All pages exported → overall status exported
+        assertEquals("exported", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
+    @Test
+    fun testMergePageResultsExistingExportedNotOverwritten() {
+        val existingUris = listOf("/a/p1.jpg", null, null)
+        val existingStatuses = listOf("exported", "failed", "failed")
+        val existingErrors = listOf(null, "IO_ERROR", "NO_SPACE")
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/b/p1.jpg", status = "failed", error = "IO_ERROR"), // overwrite attempt — must NOT clobber
+            ContactSheetPageResult(uri = "/b/p2.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/b/p3.jpg", status = "failed", error = "ENCODE_FAILED") // still failed
+        )
+
+        val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+
+        // Page 1 existing exported preserved even though incoming says failed
+        assertEquals("/a/p1.jpg", merged.pageUris[0])
+        assertEquals("exported", merged.pageStatuses[0])
+        assertNull(merged.pageErrors[0])
+
+        // Page 2 failed→success recovered atomically (URI+status+error together)
+        assertEquals("/b/p2.jpg", merged.pageUris[1])
+        assertEquals("exported", merged.pageStatuses[1])
+        assertNull(merged.pageErrors[1])
+
+        // Page 3 failed stays failed
+        assertNull(merged.pageUris[2])
+        assertEquals("failed", merged.pageStatuses[2])
+        assertEquals("NO_SPACE", merged.pageErrors[2])
+
+        // One success out of three → partial
+        assertEquals("partial", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
+    @Test
+    fun testMergePageResultsFailedToSuccessWithErrorPreserved() {
+        val existingUris = listOf(null, null)
+        val existingStatuses = listOf("failed", "failed")
+        val existingErrors = listOf("ENCODE_FAILED", "NO_SPACE")
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/a/p1.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = null, status = "failed", error = "IO_ERROR")
+        )
+
+        val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+
+        // Page 1 recovered: URI + status + error all cleared together
+        assertEquals("/a/p1.jpg", merged.pageUris[0])
+        assertEquals("exported", merged.pageStatuses[0])
+        assertNull(merged.pageErrors[0])
+
+        // Page 2 stays failed with new error (replaces old error for same page index)
+        assertNull(merged.pageUris[1])
+        assertEquals("failed", merged.pageStatuses[1])
+        assertEquals("IO_ERROR", merged.pageErrors[1])
+
+        assertEquals("partial", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
+    @Test
+    fun testMergePageResultsMismatchedLengthsAlignedByIndex() {
+        val existingUris = listOf("/a/p1.jpg")
+        val existingStatuses = listOf("exported")
+        val existingErrors = listOf(null)
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/b/p1.jpg", status = "exported", error = null),
+            ContactSheetPageResult(uri = "/b/p2.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+
+        // Incoming longer than existing → missing pages filled
+        assertEquals(2, merged.pageUris.size)
+        assertEquals(2, merged.pageStatuses.size)
+        assertEquals(2, merged.pageErrors.size)
+
+        // Page 1 existing preserved
+        assertEquals("/a/p1.jpg", merged.pageUris[0])
+        assertEquals("exported", merged.pageStatuses[0])
+
+        // Page 2 filled from incoming
+        assertEquals("/b/p2.jpg", merged.pageUris[1])
+        assertEquals("exported", merged.pageStatuses[1])
+
+        assertEquals("exported", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
+    }
+
+    @Test
+    fun testMergePageResultsExistingLongerExtraPagesPreserved() {
+        val existingUris = listOf("/a/p1.jpg", "/a/p2.jpg", "/a/p3.jpg")
+        val existingStatuses = listOf("exported", "exported", "exported")
+        val existingErrors = listOf(null, null, null)
+
+        val incomingResults = listOf(
+            ContactSheetPageResult(uri = "/b/p1.jpg", status = "exported", error = null)
+        )
+
+        val merged = mergePageResults(existingUris, existingStatuses, existingErrors, incomingResults)
+
+        // Existing longer than incoming → extra pages preserved
+        assertEquals(3, merged.pageUris.size)
+        assertEquals("/a/p1.jpg", merged.pageUris[0])
+        assertEquals("/a/p2.jpg", merged.pageUris[1])
+        assertEquals("/a/p3.jpg", merged.pageUris[2])
+
+        assertEquals("exported", recalcOverallStatus(merged.pageStatuses, merged.pageErrors))
     }
 
     @Test

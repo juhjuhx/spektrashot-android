@@ -82,6 +82,25 @@ android {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+
+    // B-02：MigrationTestHelper 從 androidTest assets 讀取
+    // {DB canonicalName}/{version}.json。三個版本集中在官方 app/schemas/：
+    //  - 3.json 由 KAPT 依目前 Entity 自動匯出（真實 v3）；
+    //  - 1.json / 2.json 依歷史 Git commit / Entity / MIGRATION_1_2 重建
+    //    （正式舊版，不是拿 v3 冒充）。
+    // 單一 assets 來源，避免重複資產合併錯誤。
+    sourceSets {
+        getByName("androidTest") {
+            assets.srcDirs("schemas")
+        }
+    }
+}
+
+// B-02：Room schema 匯出位置（AGP/KAPT）。
+kapt {
+    arguments {
+        arg("room.schemaLocation", "$projectDir/schemas")
+    }
 }
 
 dependencies {
@@ -92,6 +111,8 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.espresso.core)
+    // F-21-04 / B-02: 真正的 Room MigrationTestHelper（v2→v3 / v1→v2→v3 開庫驗證）。
+    androidTestImplementation(libs.androidx.room.testing)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)

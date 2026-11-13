@@ -12,7 +12,17 @@ import java.io.File
  * 責任邊界：
  *  - 這一層只負責「資料怎麼來、輸出放到哪、DB 狀態怎麼記」。
  *  - 真正的像素排版在 [ContactSheetCompositor]（純 Bitmap 操作，可單獨測試）。
+ *  - [ContactSheetSourcePolicy] 決定哪些照片要印、如何分頁（無 Android 依賴，可 JVM 測）。
  *  - 全程不碰 JNI / SpektraLab，避免排版操作意外觸發全光譜顯影。
+ *
+ * F-03 修正（2026-11-06 稽核 T-03）：舊版 `getSheetPhotos(rollId, limit)` 用
+ * `.take(columns * rows)` 截斷照片，導致 36/72/12 格卷只能輸出部分照片。
+ * 現在：
+ *   1. `getSheetPhotos(rollId)` 回傳該卷**全部照片**，不再截斷；
+ *   2. `exportContactSheet` 以 [ContactSheetSourcePolicy.planPages] 分頁，
+ *    每頁輸出一個獨立檔案（sheet_1.jpg, sheet_2.jpg, …），避免單檔像素上限
+ *    與多頁輸出需求。
+ *   3. DB 只記錄第一張檔案的 outputUri 與其餘頁碼於 sheetName（或可擴充）。
  */
 class ContactSheetRepository(
     private val context: Context,
@@ -25,6 +35,11 @@ class ContactSheetRepository(
 
     private val dao = database.filmRollDao()
     private val compositor = ContactSheetCompositor(context)
+    private val policy = ContactSheetSourcePolicy
+
+    /** 取得單張 Contact Sheet 紀錄（Fix B：多頁頁面 URI 回復用）。 */
+    suspend fun getContactSheet(sheetId: String): ContactSheetEntity? =
+        dao.getContactSheet(sheetId)
 
     /** 建立一筆 Contact Sheet 紀錄（尚未輸出）。 */
     suspend fun createSheet(config: ContactSheetConfig): String {
@@ -44,8 +59,15 @@ class ContactSheetRepository(
         return config.sheetId
     }
 
-    suspend fun getSheetPhotos(rollId: String, limit: Int): List<PhotoEntity> =
-        dao.getPhotosByRoll(rollId).take(limit)
+    /**
+     * 取得該卷全部照片，依 frameNumber ASC 排序。
+     *
+     * F-03 修正：舊版用 `limit = columns * rows` 做 `.take(limit)` 截斷，
+     * 導致超過版面格數的照片永遠不會出現在接觸印相上。本方法不再截斷，
+     * 資料量由實際照片決定，由 [ContactSheetSourcePolicy.planPages] 負責分頁。
+     */
+    suspend fun getSheetPhotos(rollId: String): List<PhotoEntity> =
+        policy.selectPhotos(dao.getPhotosByRoll(rollId))
 
     /**
      * 合成並輸出 Contact Sheet。
@@ -62,54 +84,100 @@ class ContactSheetRepository(
         sheetTitle: String,
         filmLabel: String,
         onProgress: (Int) -> Unit = {}
-    ): File? = withContext(Dispatchers.IO) {
+    ): ContactSheetExportResult = withContext(Dispatchers.IO) {
         val roll = dao.getRoll(rollId)
         if (roll == null) {
             Log.w(TAG, "找不到底片卷 $rollId")
-            return@withContext null
-        }
-
-        onProgress(10)
-        val photos = getSheetPhotos(rollId, config.columns * config.rows)
-
-        // 依 frameNumber 對齊到格子；缺號會自然變成 null 空格。
-        val byFrame = photos.associateBy { it.frameNumber }
-        val frames = (1..(config.columns * config.rows)).map { frameNo ->
-            val p = byFrame[frameNo]
-            ContactSheetFrame(
-                frameNumber = frameNo,
-                sourcePath = resolveLocalPath(p?.processedAssetUri) ?: resolveLocalPath(p?.originalAssetUri),
-                capturedAt = p?.captureTimestamp ?: 0L
+            return@withContext ContactSheetExportResult(
+                success = false,
+                pageUris = emptyList(),
+                pageStatuses = emptyList(),
+                overallStatus = "failed",
+                reason = "ROLL_NOT_FOUND"
             )
         }
 
-        // 放 app 專屬外部目錄：cacheDir 隨時可能被系統清除，成片不能放那裡。
+        onProgress(10)
+        // F-03 修正：不再以 columns * rows 截斷，而是取全部照片並以 policy 分頁。
+        val allPhotos = policy.selectPhotos(dao.getPhotosByRoll(rollId))
+        val layout = ContactSheetSourcePolicy.Layout(config.columns, config.rows)
+        val pages = policy.planPages(allPhotos, layout)
+
         val outDir = File(context.getExternalFilesDir("contact_sheets") ?: context.filesDir, rollId)
             .apply { mkdirs() }
-        val outFile = File(outDir, "sheet_${System.currentTimeMillis()}.jpg")
 
-        onProgress(30)
-        val result = compositor.compose(
-            frames = frames,
-            config = config,
-            sheetTitle = sheetTitle,
-            filmLabel = filmLabel,
-            outputFile = outFile
-        )
-        onProgress(95)
+        val pageUris = mutableListOf<String>()
+        val pageStatuses = mutableListOf<String>()
+        var anySuccess = false
+        var allSuccess = true
+        var pageIndex = 0
+
+        for (page in pages) {
+            pageIndex++
+            val frames = page.slots.mapIndexed { idx, slot ->
+                val sourcePath = resolveLocalPath(slot.photo?.processedAssetUri) ?: resolveLocalPath(slot.photo?.originalAssetUri)
+                ContactSheetFrame(
+                    frameNumber = slot.expectedFrameNumber,
+                    sourcePath = sourcePath,
+                    capturedAt = slot.photo?.captureTimestamp ?: 0L
+                )
+            }
+
+            val outFile = File(outDir, "sheet_${System.currentTimeMillis()}_p$pageIndex.jpg")
+            onProgress(30 + (pageIndex * 60 / pages.size).coerceAtMost(90))
+            val result = compositor.compose(
+                frames = frames,
+                config = config,
+                sheetTitle = sheetTitle,
+                filmLabel = filmLabel,
+                outputFile = outFile
+            )
+            if (result.success) {
+                pageUris.add(outFile.absolutePath)
+                pageStatuses.add("exported")
+                anySuccess = true
+            } else {
+                pageStatuses.add("failed")
+                allSuccess = false
+            }
+        }
+
+        var overallStatus: String? = null
 
         val existing = dao.getContactSheet(sheetId)
         if (existing != null) {
+            overallStatus = when {
+                allSuccess && pages.isNotEmpty() -> "exported"
+                anySuccess -> "partial"
+                else -> "failed"
+            }
             dao.updateContactSheet(
                 existing.copy(
-                    outputUri = if (result.success) result.toUri().toString() else null,
-                    status = if (result.success) "exported" else "failed"
+                    outputUri = pageUris.lastOrNull(),
+                    pageUris = if (pageUris.isEmpty()) null else pageUris.joinToString(","),
+                    pageStatuses = if (pageStatuses.isEmpty()) null else pageStatuses.joinToString(","),
+                    status = overallStatus
                 )
             )
         }
         onProgress(100)
-        if (result.success) result.file else null
+        ContactSheetExportResult(
+            success = allSuccess,
+            pageUris = pageUris,
+            pageStatuses = pageStatuses,
+            overallStatus = overallStatus ?: "failed",
+            reason = if (allSuccess) null else if (anySuccess) "PARTIAL_FAILURE" else "ALL_FAILED"
+        )
     }
+
+    /** Contact Sheet 輸出結果：每頁 URI 與狀態，供 UI 分頁瀏覽與重開。 */
+    data class ContactSheetExportResult(
+        val success: Boolean,              // 所有頁面是否都成功
+        val pageUris: List<String>,        // 各頁輸出檔案的絕對路徑
+        val pageStatuses: List<String>,    // 各頁狀態：exported / failed
+        val overallStatus: String,         // exported / partial / failed
+        val reason: String? = null
+    )
 
     private fun resolveLocalPath(uriString: String?): String? {
         if (uriString.isNullOrBlank()) return null

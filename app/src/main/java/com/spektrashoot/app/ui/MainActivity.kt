@@ -206,6 +206,8 @@ class MainActivity : ComponentActivity() {
         selectedRollId = null
         showContactSheet = false
         contactSheetRollId = null
+        // R9.5-C1-S2 / F-02：離開卷畫面只清瀏覽態，保留拍攝卷。
+        viewModel.onCloseRollScreens()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -982,9 +984,13 @@ fun CameraScreen(
                         )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            // B-04：在 shutter onClick 當下凍結不可變 Capture Context，
+                            // 同一份 context 傳入 onSuccess 回呼；onSuccess 之後
+                            // 不得再讀 activeRollId / captureMode 決定曝光歸屬。
+                            val frozen = viewModel.beginShutterCapture(cameraManager)
                             cameraManager.takePhoto(
                                 onSuccess = { file ->
-                                    viewModel.processCapturedFile(file, context, cameraManager)
+                                    viewModel.processCapturedFile(file, context, cameraManager, frozen)
                                 },
                                 onError = { err ->
                                     viewModel.errorMessage = err
@@ -1366,39 +1372,13 @@ fun DarkroomSliderRow(
     valueDisplay: String,
     onValueChange: (Float) -> Unit
 ) {
-    val skin = LocalCameraSkin.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(36.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = skin.secondaryTextColor,
-            modifier = Modifier.width(68.dp),
-            maxLines = 1
-        )
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = valueRange,
-            colors = SliderDefaults.colors(
-                thumbColor = skin.primaryColor,
-                activeTrackColor = skin.primaryColor
-            ),
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = valueDisplay,
-            style = MaterialTheme.typography.labelSmall,
-            color = skin.onSurfaceColor,
-            modifier = Modifier.width(58.dp),
-            textAlign = TextAlign.End,
-            maxLines = 1
-        )
-    }
+    com.spektrashoot.app.ui.components.LabeledValueSlider(
+        label = label,
+        value = value,
+        onValueChange = onValueChange,
+        valueRange = valueRange,
+        valueDisplay = valueDisplay
+    )
 }
 
 /**

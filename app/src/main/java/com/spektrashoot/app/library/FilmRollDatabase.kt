@@ -24,8 +24,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecipeSnapshotEntity::class,
         ContactSheetEntity::class
     ],
-    version = 2,
-    exportSchema = false
+    version = 4,
+    exportSchema = true
 )
 abstract class FilmRollDatabase : RoomDatabase() {
 
@@ -47,7 +47,7 @@ abstract class FilmRollDatabase : RoomDatabase() {
                     FilmRollDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -97,6 +97,61 @@ abstract class FilmRollDatabase : RoomDatabase() {
                     "CREATE INDEX IF NOT EXISTS index_roll_frames_photoId " +
                         "ON roll_frames(photoId)"
                 )
+            }
+        }
+
+        /**
+         * R9.5-C1-S2 — v2 → v3：recipe_snapshots 由 (recipeId) 主鍵改為
+         * (snapshotId) 主鍵，修復「同一配方跨卷／跨幀 REPLACE 覆寫歷史」。
+         *
+         * 作法：建立新表 → 逐列由舊欄位推導穩定 snapshotId 並搬移（保留
+         * recipeJson / rollId / capturedAt，不丟任何資料）→ 刪除舊表 → 改名。
+         * 純 SQL，無需 Kotlin 讀取；同一舊列重跑會得到同一 snapshotId（冪等）。
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS recipe_snapshots_new (" +
+                        "snapshotId TEXT NOT NULL, " +
+                        "recipeId TEXT NOT NULL, " +
+                        "rollId TEXT, " +
+                        "recipeJson TEXT NOT NULL, " +
+                        "capturedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(snapshotId))"
+                )
+                // legacySnapshotId = 'snap_legacy_' || length(recipeId) || '_' ||
+                //   recipeId || '_' || length(COALESCE(rollId,'unassigned')) || '_' ||
+                //   COALESCE(rollId,'unassigned') || '_' || capturedAt
+                // 與 RecipeSnapshotKeyPolicy.legacySnapshotId() 完全一致；
+                // 命名空間 'snap_legacy_' 與 production 'snap_photo_' 不重疊。
+                db.execSQL(
+                    "INSERT OR IGNORE INTO recipe_snapshots_new " +
+                        "(snapshotId, recipeId, rollId, recipeJson, capturedAt) " +
+                        "SELECT " +
+                        "  'snap_legacy_' || LENGTH(recipeId) || '_' || recipeId || '_' || " +
+                        "  LENGTH(COALESCE(rollId,'unassigned')) || '_' || " +
+                        "  COALESCE(rollId,'unassigned') || '_' || capturedAt, " +
+                        "  recipeId, rollId, recipeJson, capturedAt " +
+                        "FROM recipe_snapshots"
+                )
+                db.execSQL("DROP TABLE recipe_snapshots")
+                db.execSQL("ALTER TABLE recipe_snapshots_new RENAME TO recipe_snapshots")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_recipe_snapshots_rollId " +
+                        "ON recipe_snapshots(rollId)"
+                )
+            }
+        }
+
+        /**
+         * R9.5-C1-S2 — v3 → v4：contact_sheets 新增 pageUris / pageStatuses / totalPages
+         * 欄位（R9.5 F-03 Contact Sheet 多頁）。單頁舊表以 NULL 保留相容。
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageUris TEXT")
+                db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageStatuses TEXT")
+                db.execSQL("ALTER TABLE contact_sheets ADD COLUMN totalPages INTEGER")
             }
         }
     }

@@ -73,8 +73,15 @@ fun ContactSheetScreen(
     var rows by remember { mutableIntStateOf(6) }
     var isExporting by remember { mutableStateOf(false) }
     var exportedFile by remember { mutableStateOf<File?>(null) }
+    // F-21-01：進入本畫面時明確載入**這個 rollId** 的資料（純讀），
+    // 不假設呼叫端已把 currentRoll 設對。
+    androidx.compose.runtime.LaunchedEffect(rollId) {
+        viewModel.openRoll(rollId)
+    }
+    // 同卷防線：只有 rollId 相符的資料才顯示，避免 A 照片配 B 名稱。
     val photos: List<PhotoEntity> = viewModel.currentRollPhotos
-    val roll = viewModel.currentRoll
+        .filter { it.rollId == rollId }
+    val roll = viewModel.currentRoll?.takeIf { it.rollId == rollId }
 
     // 檔案座標：滑桿變動時只重排版，不重算
     val previewSlots = remember(columns, rows, photos) {
@@ -257,7 +264,8 @@ fun ContactSheetScreen(
             Button(
                 onClick = {
                     isExporting = true
-                    viewModel.exportContactSheet(columns = columns, rows = rows) { file ->
+                    // F-21-01：把本畫面的目標卷明確傳入，不依賴 activeRollId。
+                    viewModel.exportContactSheet(explicitRollId = rollId, columns = columns, rows = rows) { file ->
                         isExporting = false
                         exportedFile = file
                         if (file != null) {

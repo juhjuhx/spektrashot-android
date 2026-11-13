@@ -212,9 +212,21 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         focalLengthMm: Float? = null,
         equivalentFocalLengthMm: Float? = null,
         iso: Int? = null,
-        shutterSpeed: String? = null
+        shutterSpeed: String? = null,
+        /**
+         * T-01：快門當下凍結的完整配方 JSON。非 null 時**優先**使用，
+         * Photo / Frame / RecipeSnapshot 三處一律寫這個不可變字串，
+         * 不再從 live FilmRecipe 重新 toJsonString()（避免回呼後配方被改）。
+         * null 時退回 [recipeSnapshot]（相簿匯入等非快門路徑）。
+         */
+        frozenRecipeJson: String? = null
     ): FrameCommitResult {
-        val recipeJson = recipeSnapshot?.toJsonString()
+        val recipeJson = frozenRecipeJson ?: recipeSnapshot?.toJsonString()
+        // recipeId 也必須來自凍結的 JSON（不可讀 live recipe.recipeId）。
+        val effectiveRecipeId = frozenRecipeJson?.let { json ->
+            try { org.json.JSONObject(json).optString("recipeId", recipeSnapshot?.recipeId ?: "") }
+            catch (_: Throwable) { recipeSnapshot?.recipeId ?: "" }
+        } ?: recipeSnapshot?.recipeId ?: ""
 
         val photo = PhotoEntity(
             photoId = photoId,
@@ -247,11 +259,14 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
             captureTimestamp = captureTimestamp,
             renderStatus = renderStatus
         )
-        val snapshot = recipeSnapshot?.let { recipe ->
+        val snapshot = recipeJson?.let { json ->
             RecipeSnapshotEntity(
-                recipeId = recipe.recipeId,
+                // R9.5-C1-S2：一格曝光一筆快照，以全域唯一 photoId 為鍵。
+                // T-01：recipeJson 直接取凍結的 JSON，不重新序列化 live 物件。
+                snapshotId = RecipeSnapshotKeyPolicy.snapshotId(photoId = photoId),
+                recipeId = effectiveRecipeId,
                 rollId = rollId,
-                recipeJson = recipe.toJsonString(),
+                recipeJson = json,
                 capturedAt = captureTimestamp
             )
         }

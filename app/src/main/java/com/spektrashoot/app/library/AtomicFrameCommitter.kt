@@ -1,5 +1,7 @@
 package com.spektrashoot.app.library
 
+import kotlinx.coroutines.CancellationException
+
 /**
  * R9.5-C1 / F-01 — 一次曝光的「交易原子性」提交演算法（純 Kotlin，無 Android 依賴）。
  *
@@ -53,12 +55,16 @@ object AtomicFrameCommitter {
                 next
             }
             FrameCommitResult.Committed(frameNumber)
+        } catch (e: CancellationException) {
+            // R9.5-C1-S2：結構化並發 —— 協程取消必須原樣向上傳播，
+            // 不能被 catch-all 轉成 Rejected「正常返回」（舊缺陷）。
+            throw e
         } catch (e: CommitGateException) {
             FrameCommitResult.Rejected(e.reason)
         } catch (e: FrameConflictException) {
             FrameCommitResult.Rejected("FRAME_CONFLICT: ${e.message}")
         } catch (e: Exception) {
-            // 任何未預期例外都必須變成「明確拒絕 + rollback」，絕不靜默吞掉。
+            // 其餘未預期例外才變成「明確拒絕 + rollback」，絕不靜默吞掉。
             FrameCommitResult.Rejected("COMMIT_FAILED: ${e.message}")
         }
 }

@@ -577,6 +577,14 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     }
 
     /**
+     * R97-P1-02 — 檢查檔尾時讀取的位元組數。
+     *
+     * 4KB 足以涵蓋 EOI 前的任何段尾與編碼器補位元組，同時讓每次身份驗證
+     * 的 I/O 維持在固定小額度，可以放進熱路徑。
+     */
+    private val TAIL_PROBE_BYTES = 4096
+
+    /**
      * R97-P0-03 — 驗證既有匯出成品的身份。
      *
      * 讀 sidecar、讀成品檔頭 3 bytes，交給 [ExportIdentityPolicy] 判定。
@@ -597,14 +605,29 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             null
         }
 
-        val jpegMagicOk = try {
+        // R97-P1-02：只看魔數擋不住截斷。寫入途中斷電會留下開頭正確、
+        // 內容殘缺的檔案；它通過魔數檢查就被當成「已匯出」，使用者開起來
+        // 是灰畫面，而且系統永遠不會重試。改為同時檢查 SOI 與 EOI。
+        val integrity = try {
             FileInputStream(finalOut).use { input ->
                 val header = ByteArray(3)
-                val read = input.read(header)
-                read == 3 && ExportIdentityPolicy.looksLikeJpeg(header)
+                if (input.read(header) != 3) {
+                    JpegIntegrity.Verdict.TOO_SHORT
+                } else {
+                    val length = finalOut.length()
+                    val tailSize = minOf(TAIL_PROBE_BYTES.toLong(), length).toInt()
+                    val tail = ByteArray(tailSize)
+                    input.channel.position((length - tailSize).coerceAtLeast(0L))
+                    val read = input.read(tail)
+                    if (read <= 0) {
+                        JpegIntegrity.Verdict.TRUNCATED
+                    } else {
+                        JpegIntegrity.validateHeaderAndTail(header, tail, length)
+                    }
+                }
             }
         } catch (e: Exception) {
-            false
+            JpegIntegrity.Verdict.TRUNCATED
         }
 
         return ExportIdentityPolicy.verify(
@@ -614,7 +637,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             sidecarJson = sidecarJson,
             fileExists = finalOut.exists(),
             fileLength = finalOut.length(),
-            jpegMagicOk = jpegMagicOk
+            jpegMagicOk = integrity == JpegIntegrity.Verdict.VALID
         )
     }
 

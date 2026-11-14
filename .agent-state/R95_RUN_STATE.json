@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-14T15:18:00+08:00",
+  "updatedAt": "2026-11-14T15:25:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "f3d786e (R97-C03 export state separation pushed fast-forward 489cc79→f3d786e)",
+    "localHead": "9431e20 (R97-C04 stale .partial cleanup pushed fast-forward f3d786e→9431e20)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-C04 complete — crash/retry correctness. recoverRoll now deletes stale .partial files left by process death (previously they accumulated forever and were never counted); RollRecoveryResult gained stalePartialsRemoved; ExportStatePolicy gained partialFileName() and exportRoll uses it so the temp name is deterministic and derived from the final name. ExportRecoveryPolicyTest 10 tests covering: .partial never counts as complete, partial-only frames retried, 12/36/72-frame rolls complete only when every frame is present, existing complete file is already_exported not rewritten, zero-length final file not treated as done, retry targets the same deterministic path. JVM 549/549 PASS, Lint PASS, assembleDebug PASS, full gate BUILD SUCCESSFUL 1m 50s. APK SHA-256 c95c463d16efa61edd8cae969f7b89695f54818fab9287bc298beaac025a6f71, INTERNAL_TEST_ONLY. Next: R97-C05 Contact Sheet result consistency.",
+  "currentSlice": "R97-C05 complete — Contact Sheet result consistency. Two defects fixed: (1) page output filename was sheet_${System.currentTimeMillis()}_p$pageIndex.jpg so every retry minted a new file and left orphans that could not be mapped back to a page; now ContactSheetOutputNaming.pageFileName(rollId, pageNumber) is deterministic with rollId sanitised against path separators. (2) the reuse branch copied the stored status verbatim, so a page with a URI but status=failed was counted as a success; now reuse requires the file to exist AND be non-empty, and status is always derived as exported. ContactSheetOutputNamingTest 7 tests; all Contact Sheet suites green (7+14+11+7+22). JVM 556/556 PASS, Lint PASS, assembleDebug PASS, full gate BUILD SUCCESSFUL 2m 8s. APK SHA-256 c169eaeb7c7cd0aa0c2173f7853983cbcf15889d5ee07041b9b4375547980d27, INTERNAL_TEST_ONLY. Next: R97-C06 native session close/concurrency.",
   "scope": [
     "FIXED: planPages pageCount based on max effective frameNumber not photo count — [1,3,5]@2×2 yields 2 pages frame 5 on page 2",
     "FIXED: ContactSheetRepository encodePageList/decodePageList replaced custom string parsing with real JSONArray (org.json:json:20240303); decodePageList rejects incomplete JSON → emptyList; legacy comma format preserved when commas present",
@@ -50,14 +50,14 @@
     ".agent-state/R95_RUN_STATE.json (schemaVersion 4)"
   ],
   "testEvidence": {
-    "jvmTests": 549,
+    "jvmTests": 556,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
     "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin => BUILD SUCCESSFUL; :app:buildCMakeDebug => BUILD SUCCESSFUL",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "c95c463d16efa61edd8cae969f7b89695f54818fab9287bc298beaac025a6f71",
+    "apkSha256": "c169eaeb7c7cd0aa0c2173f7853983cbcf15889d5ee07041b9b4375547980d27",
     "apkSizeBytes": 89606537,
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
@@ -69,7 +69,7 @@
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "f3d786e (R97-C03 pushed fast-forward 489cc79→f3d786e); R97-C04 commit pending",
+    "remoteHead": "9431e20 (R97-C04 pushed fast-forward f3d786e→9431e20); R97-C05 commit pending",
     "mergeStatus": "OPEN — awaiting ChatGPT CODE APPROVED before merge",
     "treeCheck": "working tree clean; all changes committed"
   },
@@ -98,5 +98,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-C05 Contact Sheet result consistency — verify per-page status/URI alignment survives partial failure and retry, and that a failed page cannot be reported as exported."
+  "nextExactAction": "R97-C06 native session close/concurrency — verify close during render, double close, and cross-session result ownership under the SessionBusyGuard/g_owner_session design."
 }

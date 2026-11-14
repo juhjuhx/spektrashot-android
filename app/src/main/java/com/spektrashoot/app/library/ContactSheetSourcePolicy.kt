@@ -202,3 +202,44 @@ object ContactSheetSourcePolicy {
         )
     }
 }
+
+/**
+ * R97-C05 — Contact Sheet 輸出檔名政策（純 Kotlin，無 Android 依賴）。
+ *
+ * 歷史缺陷：每頁檔名是 `sheet_${System.currentTimeMillis()}_p$pageIndex.jpg`。
+ * 同一個頁面每重試一次就多一個新檔，磁碟上留下一堆無法對應頁碼的孤兒；
+ * 「這頁是否已輸出」也無法由檔名判斷，只能靠資料庫，資料庫與磁碟一旦
+ * 不同步就出現「狀態說已匯出、檔案其實不在」。
+ *
+ * 改成確定性命名後，檔名本身就是匯出真相，重試落在同一路徑。
+ */
+object ContactSheetOutputNaming {
+
+    /**
+     * 單頁輸出檔名（1-based 頁碼，與 ContactSheetPageResult 的 pageIndex 對齊）。
+     *
+     * rollId 會做安全化處理：路徑分隔符、空白與其他不適合出現在檔名的字元
+     * 一律換成底線，避免檔名逃出輸出目錄。
+     */
+    fun pageFileName(rollId: String, pageNumber: Int): String =
+        "sheet_${sanitise(rollId)}_p$pageNumber.jpg"
+
+    /** 單頁暫存檔名（與最終檔同名加 .partial，確保不會被誤認為成品）。 */
+    fun pagePartialFileName(rollId: String, pageNumber: Int): String =
+        pageFileName(rollId, pageNumber) + ".partial"
+
+    /** 把 rollId 轉成可安全放進檔名的形式。 */
+    internal fun sanitise(rollId: String): String {
+        val sb = StringBuilder(rollId.length)
+        for (ch in rollId) {
+            sb.append(
+                when {
+                    ch.isLetterOrDigit() || ch == '-' || ch == '_' || ch == '.' -> ch
+                    else -> '_'
+                }
+            )
+        }
+        val result = sb.toString().trim('.', '_')
+        return if (result.isEmpty()) "roll" else result
+    }
+}

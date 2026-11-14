@@ -230,12 +230,15 @@ class ContactSheetRepository(
             pageIndex++
             val existingIndex = pageIndex - 1
 
-            // C3: Reuse existing successful page if file still exists (avoid duplicate JPG output).
+            // C3: Reuse existing successful page if the file is still there and usable.
+            // R97-C05: 重用條件改成「檔案存在且非空」，狀態一律記 exported ——
+            // 舊版直接沿用資料庫裡的 status，若那筆是 failed 卻有 URI，就會出現
+            // 「狀態 failed 但計入成功」的矛盾結果。狀態由磁碟事實決定。
             if (existingIndex < existingUris.size && existingUris[existingIndex] != null) {
                 val existingFile = File(existingUris[existingIndex]!!)
-                if (existingFile.exists()) {
+                if (existingFile.exists() && existingFile.length() > 0L) {
                     pageUris.add(existingUris[existingIndex])
-                    pageStatuses.add(existingStatuses.getOrElse(existingIndex) { "exported" } ?: "exported")
+                    pageStatuses.add("exported")
                     pageErrors.add(null)
                     anySuccess = true
                     onProgress(30 + (pageIndex * 60 / pages.size).coerceAtMost(90))
@@ -252,7 +255,8 @@ class ContactSheetRepository(
                 )
             }
 
-            val outFile = File(outDir, "sheet_${System.currentTimeMillis()}_p$pageIndex.jpg")
+            // R97-C05: 確定性檔名 —— 重試落在同一路徑，不再每次產生孤兒檔。
+            val outFile = File(outDir, ContactSheetOutputNaming.pageFileName(rollId, pageIndex))
             onProgress(30 + (pageIndex * 60 / pages.size).coerceAtMost(90))
             val result = compositor.compose(
                 frames = frames,

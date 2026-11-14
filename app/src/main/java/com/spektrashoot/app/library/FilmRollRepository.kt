@@ -403,7 +403,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
 
             try {
                 // 原子寫入：先寫 .partial，成功後 rename 為最終檔（避免 process death 留下 half-written）
-                val tempOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.partial")
+                val tempOut = File(rollOutDir, ExportStatePolicy.partialFileName(rollId, frameNumber))
                 copyFile(FileInputStream(sourceFile), FileOutputStream(tempOut))
 
                 // R97-C02: rename 結果必須檢查；失敗即本次匯出失敗，不留半成品。
@@ -479,6 +479,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                 totalDeveloped = photos.size,
                 resumedExports = 0,
                 orphanMarkersCleared = 0,
+                stalePartialsRemoved = 0,
                 stillMissing = photos.size,
                 allComplete = false
             )
@@ -500,6 +501,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
 
         var resumedExports = 0
         var orphanMarkersCleared = 0
+        var stalePartialsRemoved = 0
         var stillMissing = 0
 
         // Phase 2 — file system checks outside any DB transaction.
@@ -508,6 +510,12 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             val finalOut = File(rollOutDir, ExportStatePolicy.exportFileName(rollId, frameNumber))
 
             if (!ExportStatePolicy.isExportComplete(finalOut.exists(), finalOut.length())) {
+                // R97-C04: process death 可能留下 .partial。它永遠不是成片，
+                // 重跑時必須清掉，否則每次中斷都堆積一個垃圾檔。
+                val stalePartial = File(rollOutDir, ExportStatePolicy.partialFileName(rollId, frameNumber))
+                if (stalePartial.exists()) {
+                    if (stalePartial.delete()) stalePartialsRemoved++
+                }
                 // 僅剩 .partial 或完全缺失 → 視為仍需匯出（尚未完成）
                 stillMissing++
                 continue
@@ -527,6 +535,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             totalDeveloped = photos.size,
             resumedExports = resumedExports,
             orphanMarkersCleared = orphanMarkersCleared,
+            stalePartialsRemoved = stalePartialsRemoved,
             stillMissing = stillMissing,
             allComplete = stillMissing == 0
         )
@@ -632,6 +641,8 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         val totalDeveloped: Int,
         val resumedExports: Int,
         val orphanMarkersCleared: Int,
+        /** R97-C04: 本次清掉的陳舊 .partial 檔數（process death 遺留）。 */
+        val stalePartialsRemoved: Int = 0,
         val stillMissing: Int,
         val allComplete: Boolean
     )

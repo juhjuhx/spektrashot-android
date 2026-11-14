@@ -47,6 +47,15 @@ object ExportStatePolicy {
         "${rollId}_frame_${frameNumber}.json"
 
     /**
+     * 匯出暫存檔的確定性檔名。
+     *
+     * R97-C04：process death 可能停在「已寫 .partial、尚未 rename」的中間狀態。
+     * .partial 永遠不是成片，重跑時必須清掉，否則每次中斷都堆積垃圾。
+     */
+    fun partialFileName(rollId: String, frameNumber: Int): String =
+        exportFileName(rollId, frameNumber) + ".partial"
+
+    /**
      * 由磁碟事實判定匯出狀態。
      *
      * @param fileExists 最終檔是否存在。

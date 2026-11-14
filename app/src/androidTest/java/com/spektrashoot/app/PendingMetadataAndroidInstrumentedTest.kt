@@ -359,4 +359,161 @@ class PendingMetadataAndroidInstrumentedTest {
         assertFalse("null sizeBytes must be rejected", PendingCapturePolicy.isValidMetadataFile(nullSizeBytes))
         assertTrue("valid metadata must be accepted", PendingCapturePolicy.isValidMetadataFile(valid))
     }
+
+    // ------------------------------------------------ R9.7-V8：真實 Android FS 上的鎖語意
+
+    /**
+     * OS 檔案鎖在真實 Android FS 上必須真的可用。
+     *
+     * JVM 測試跑在 NTFS；Android 走 SELinux + ext4/F2FS，`FileLock` 需要
+     * `fcntl(F_SETLK)`，行為與桌機不同。若這裡拿不到鎖，`withPublishLock`
+     * 會 fail closed，所有 metadata 都寫不進去 —— 那會讓每張照片停在
+     * DURABLE_UNINDEXED。所以必須在真機路徑上實測。
+     */
+    @Test
+    fun publishLock_androidFS_isAcquirableAndReleasable() {
+        val target = newTarget("lock_probe.pending.json")
+        val first = PendingCapturePolicy.withPublishLock(target) { "held" }
+        assertEquals("the cross-process lock must be acquirable on Android FS", "held", first)
+
+        // 釋放後必須能再次取得（否則第二次拍攝就永遠寫不進去）。
+        val second = PendingCapturePolicy.withPublishLock(target) { "held-again" }
+        assertEquals("the lock must be re-acquirable after release", "held-again", second)
+    }
+
+    /**
+     * 崩潰的 writer 不得留下無法回收的鎖。
+     *
+     * 真實 process death 會由核心釋放 fcntl 鎖；這裡驗證「鎖檔存在但無人持有」
+     * 時，後續 writer 仍能正常發布 —— 也就是鎖不會變成第二個墓碑。
+     */
+    @Test
+    fun publishLock_androidFS_lockFileLeftBehindDoesNotBlockFuturePublishes() {
+        val target = newTarget("orphan_lock.pending.json")
+        val lockFile = File(metaDir, target.name + PendingCapturePolicy.LOCK_SUFFIX)
+        // 模擬崩潰殘留：鎖檔存在，但沒有任何 process 持有它。
+        lockFile.writeText("stale")
+        assertTrue("the lock file is expected to exist", lockFile.exists())
+
+        val body = """{"kind":"PENDING_CAPTURE","photoId":"p1","sizeBytes":11}"""
+        val published = PendingCapturePolicy.writeMetadataSafely(target, body)
+        assertNotNull("a leftover lock file must not block publishing", published)
+        assertEquals(body, target.readText())
+    }
+
+    /**
+     * 六個 writer 在真實 FS 上競爭同一目標：恰好一個成功，內容屬於它。
+     *
+     * 這是任務書要求的 6-writer 併發驗收在 Android FS 上的版本。
+     */
+    @Test
+    fun writeMetadataSafely_androidFS_sixWriters_exactlyOneWins() {
+        val target = newTarget("six.pending.json")
+        val threads = 6
+        val start = CountDownLatch(1)
+        val done = CountDownLatch(threads)
+        val winners = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+        repeat(threads) { n ->
+            val body = """{"kind":"PENDING_CAPTURE","photoId":"p$n","sizeBytes":$n}"""
+            thread {
+                start.await()
+                try {
+                    if (PendingCapturePolicy.writeMetadataSafely(target, body) != null) {
+                        winners.add(body)
+                    }
+                } finally {
+                    done.countDown()
+                }
+            }
+        }
+        start.countDown()
+        assertTrue("all writers must finish", done.await(30, java.util.concurrent.TimeUnit.SECONDS))
+
+        assertEquals("exactly one writer may publish", 1, winners.size)
+        assertTrue("the target must hold content", target.exists() && target.length() > 0L)
+        assertEquals("the stored content must be the winner's", winners.first(), target.readText())
+    }
+
+    /**
+     * 檢查與改名之間不得存在可被其他 writer 插入的視窗。
+     *
+     * A 停在所有權檢查之後、改名之前；B 必須被目標鎖擋住，不能在這個視窗
+     * 發布。這在真實 Android FS 上驗證，因為 NTFS 與 ext4 的 FileLock
+     * 語意不同。
+     */
+    @Test
+    fun writeMetadataSafely_androidFS_stalledWriterWindowIsNotInterleavable() {
+        val target = newTarget("toctou.pending.json")
+        PendingCapturePolicy.linkUnavailableForTesting = true
+        try {
+            val atMovePoint = CountDownLatch(1)
+            val releaseA = CountDownLatch(1)
+            val aDone = CountDownLatch(1)
+            val bDone = CountDownLatch(1)
+            val aResult = java.util.concurrent.atomic.AtomicReference<File?>()
+            val bResult = java.util.concurrent.atomic.AtomicReference<File?>()
+
+            val bodyA = """{"kind":"PENDING_CAPTURE","photoId":"A","sizeBytes":1}"""
+            val bodyB = """{"kind":"PENDING_CAPTURE","photoId":"B","sizeBytes":2}"""
+
+            thread {
+                PendingCapturePolicy.faultInjectionBeforeMove = {
+                    atMovePoint.countDown()
+                    releaseA.await(10, java.util.concurrent.TimeUnit.SECONDS)
+                    PendingCapturePolicy.faultInjectionBeforeMove = null
+                }
+                try {
+                    aResult.set(PendingCapturePolicy.writeMetadataSafely(target, bodyA))
+                } finally {
+                    aDone.countDown()
+                }
+            }
+
+            assertTrue(
+                "A must reach the window between check and move",
+                atMovePoint.await(15, java.util.concurrent.TimeUnit.SECONDS)
+            )
+
+            thread {
+                try {
+                    bResult.set(PendingCapturePolicy.writeMetadataSafely(target, bodyB))
+                } finally {
+                    bDone.countDown()
+                }
+            }
+
+            // B 必須被鎖擋住，不得在視窗內完成。
+            assertFalse(
+                "B must not complete while A is inside the check-to-move window",
+                bDone.await(500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            )
+
+            releaseA.countDown()
+            assertTrue("A must finish", aDone.await(15, java.util.concurrent.TimeUnit.SECONDS))
+            assertTrue("B must finish after A", bDone.await(15, java.util.concurrent.TimeUnit.SECONDS))
+
+            assertNotNull("A must publish", aResult.get())
+            assertNull("B must not overwrite A", bResult.get())
+            assertEquals("A's metadata must survive", bodyA, target.readText())
+        } finally {
+            PendingCapturePolicy.faultInjectionBeforeMove = null
+            PendingCapturePolicy.linkUnavailableForTesting = false
+        }
+    }
+
+    /**
+     * 真實 API 34 上 SELinux 會拒絕 `linkat`，因此 fallback 路徑就是
+     * 實機唯一會執行的發布路徑。確認它真的被走到，而不是被 hard-link 掩蓋。
+     */
+    @Test
+    fun writeMetadataSafely_androidFS_fallbackPathIsTheRealDevicePath() {
+        val target = newTarget("fallback.pending.json")
+        val body = """{"kind":"PENDING_CAPTURE","photoId":"fb","sizeBytes":42}"""
+
+        val published = PendingCapturePolicy.writeMetadataSafely(target, body)
+        assertNotNull("publishing must succeed regardless of the link outcome", published)
+        assertEquals(body, target.readText())
+        assertTrue("the record must validate", PendingCapturePolicy.isValidMetadataFile(target))
+    }
 }

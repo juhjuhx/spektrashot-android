@@ -3,6 +3,7 @@ package com.spektrashoot.app
 import com.spektrashoot.app.library.PendingCapturePolicy
 import com.spektrashoot.app.library.PendingCapturePolicy.PublishVerdict
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -50,6 +51,7 @@ class PublishOwnershipPolicyTest {
         PendingCapturePolicy.faultInjectionBeforePublish = null
         PendingCapturePolicy.faultInjectionDuringWrite = null
         PendingCapturePolicy.faultInjectionAfterClaim = null
+        PendingCapturePolicy.faultInjectionBeforeMove = null
     }
 
     private fun metadataFile(): File = File(tmp.root, "photo_1.meta.json")
@@ -194,23 +196,34 @@ class PublishOwnershipPolicyTest {
 
         assertTrue("A must reach the claim point", afterClaim.await(10, TimeUnit.SECONDS))
 
-        // Writer B：A 的佔位已「過期」，B 接管並發布自己的內容。
+        // Writer B：A 停滯期間嘗試接管。R9.7-V8 起 A 持有目標鎖，
+        // 所以 B 會阻塞到 A 結束 —— 這正是修復的目的：協作的 writer
+        // 不能在同一個目標上交錯。
         val bContent = content(2)
-        val resultB = PendingCapturePolicy.writeMetadataSafely(target, bContent)
-        assertNotNull("B must publish successfully", resultB)
-        assertEquals(bContent, target.readText())
-        takeoverDone.countDown()
+        val bResult = AtomicReference<File?>()
+        val writerB = Thread { bResult.set(PendingCapturePolicy.writeMetadataSafely(target, bContent)) }
+        writerB.start()
 
+        // 讓 B 有機會真正阻塞在鎖上（若沒有鎖，B 會立刻發布成功）。
+        Thread.sleep(200)
+        assertTrue("B must be blocked while A holds the target lock", writerB.isAlive)
+
+        takeoverDone.countDown()
         writerA.join(15_000)
+        writerB.join(15_000)
         assertNull("A must not throw", errorA.get())
 
-        // 核心斷言：A 不得覆寫 B 的結果。
+        // A 先完成：它是唯一發布成功的一方。
+        assertNotNull("A holds the lock, so A publishes", resultA.get())
+        assertEquals(content(1), target.readText())
+
+        // B 隨後看到的是「已被佔用」，必須回報失敗而不是覆寫。
+        assertNull("B must not overwrite the writer that finished first", bResult.get())
         assertEquals(
-            "a stalled writer must never overwrite the writer that took over",
-            bContent,
+            "the first writer's metadata must survive",
+            content(1),
             target.readText()
         )
-        assertNull("A must report failure rather than claim success", resultA.get())
     }
 
     @Test
@@ -275,6 +288,103 @@ class PublishOwnershipPolicyTest {
         assertNull(
             "an in-flight writer's placeholder must not be stolen",
             PendingCapturePolicy.writeMetadataSafely(target, content(9))
+        )
+    }
+
+    // ------------------------------------------------ R9.7-V8：檢查與改名之間的 TOCTOU
+
+    /**
+     * 舊版的核心缺陷：所有權檢查與 `REPLACE_EXISTING` 改名之間沒有互斥。
+     *
+     * R9.7-V8 的修法是「不讓這個視窗存在」——目標鎖涵蓋 判定 → 發布 整段。
+     * 因此本測試驗證的是新契約：A 停在檢查與改名之間時，B 無法進入同一目標，
+     * A 完成後 B 看到的是已佔用、必須失敗。B 的內容永遠不會被 A 蓋掉，
+     * 因為 B 從頭到尾沒有機會寫入。
+     *
+     * 若把 `withPublishLock` 從 `writeMetadataSafely` 移除，B 會在 A 停滯時
+     * 立刻發布成功，A 醒來後 REPLACE_EXISTING 蓋掉 B —— 本測試就會 RED。
+     */
+    @Test
+    fun writerStalledAfterOwnershipCheckCannotBeInterleavedWithATakeover() {
+        val target = metadataFile()
+        PendingCapturePolicy.linkUnavailableForTesting = true
+
+        val atMovePoint = CountDownLatch(1)
+        val releaseA = CountDownLatch(1)
+        val resultA = AtomicReference<File?>()
+        val errorA = AtomicReference<Throwable?>()
+
+        val writerA = Thread {
+            try {
+                PendingCapturePolicy.faultInjectionBeforeMove = {
+                    // A 已通過所有權檢查，改名尚未發生 —— TOCTOU 視窗的正中央。
+                    atMovePoint.countDown()
+                    releaseA.await(10, TimeUnit.SECONDS)
+                    PendingCapturePolicy.faultInjectionBeforeMove = null
+                }
+                resultA.set(PendingCapturePolicy.writeMetadataSafely(target, content(1)))
+            } catch (e: Throwable) {
+                errorA.set(e)
+            }
+        }
+        writerA.start()
+
+        assertTrue(
+            "A must reach the point between the ownership check and the move",
+            atMovePoint.await(10, TimeUnit.SECONDS)
+        )
+
+        // B 在 A 停滯期間嘗試接管同一目標。
+        val bResult = AtomicReference<File?>()
+        val writerB = Thread { bResult.set(PendingCapturePolicy.writeMetadataSafely(target, content(2))) }
+        writerB.start()
+
+        Thread.sleep(200)
+        assertTrue(
+            "B must be blocked at the target lock while A is inside the window",
+            writerB.isAlive
+        )
+
+        releaseA.countDown()
+        writerA.join(15_000)
+        writerB.join(15_000)
+        assertNull("A must not throw", errorA.get())
+
+        // A 完成發布；B 之後只能失敗，不得覆寫。
+        assertNotNull("A must publish", resultA.get())
+        assertNull("B must not overwrite", bResult.get())
+        assertEquals("A's metadata must survive", content(1), target.readText())
+    }
+
+    /**
+     * 鎖必須可重入：同一執行緒在持有鎖時再次發布同一目標，
+     * 不能自我死鎖。這是 process 內 ReentrantLock 的存在理由。
+     */
+    @Test
+    fun publishLockIsReentrantForTheSameThread() {
+        val target = metadataFile()
+        val nested = PendingCapturePolicy.withPublishLock(target) {
+            PendingCapturePolicy.withPublishLock(target) { "inner-ok" }
+        }
+        assertEquals("inner-ok", nested)
+    }
+
+    /**
+     * 鎖檔不得被當成孤兒原圖候選，否則每次發布都會多出一個假的「孤兒」。
+     */
+    @Test
+    fun lockFileIsNotAnOrphanCandidate() {
+        val target = metadataFile()
+        val lockFile = File(target.parentFile, target.name + PendingCapturePolicy.LOCK_SUFFIX)
+        lockFile.writeText("lock")
+        val report = com.spektrashoot.app.library.OrphanAssetPolicy.reconcile(
+            persistentRoots = listOf(tmp.root),
+            referencedPaths = emptySet(),
+            markerDir = File(tmp.root, "markers")
+        )
+        assertTrue(
+            "the publish lock must never be reported as a recoverable original",
+            report.orphans.none { it.path.endsWith(PendingCapturePolicy.LOCK_SUFFIX) }
         )
     }
 }

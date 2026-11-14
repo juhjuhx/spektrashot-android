@@ -2,6 +2,11 @@ package com.spektrashoot.app.library
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.channels.FileChannel
+import java.nio.channels.FileLock
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 /**
  * B-05 — Pending Capture 持久區政策（純 Kotlin，可 JVM 測）。
@@ -101,6 +106,101 @@ object PendingCapturePolicy {
     internal var linkUnavailableForTesting: Boolean = false
 
     /**
+     * R9.7-V8 — 以「目標路徑」為單位的互斥，跨越整個 判定 → 發布 區段。
+     *
+     * ## 為什麼身份檢查不夠
+     *
+     * R97-QA-01 用 fileKey 判斷「我還持有我建的佔位嗎」，但那是一個
+     * **檢查-再-動作**（check-then-act）：檢查在 :449，改名在 :465，
+     * 兩者之間沒有任何互斥。A 通過檢查後停滯（Android 凍結背景 process
+     * 可達數十秒），B 接管並發布，A 醒來仍會 REPLACE_EXISTING 蓋掉 B。
+     * 身份檢查只是把視窗縮小，沒有關閉它。
+     *
+     * ## 兩層鎖，各解決一半
+     *
+     * 1. **process 內** [targetLocks]：同一 process 的多執行緒（前景拍攝 +
+     *    WorkManager 重試）用 ReentrantLock 序列化，可重入，不會自我死鎖。
+     * 2. **跨 process** OS 檔案鎖：對 `<target>.lock` 取 [FileLock]。
+     *    FileLock 屬於 process 而非 thread，所以第二層只在真正跨 process 時
+     *    才有作用；同 process 內必須先靠第一層（否則同一 process 的第二個
+     *    執行緒會拿到 OverlappingFileLockException）。
+     *
+     * 鎖檔名刻意不以 `.pending.json` 結尾，且 [OrphanAssetPolicy.isCandidate]
+     * 已排除 `.` 開頭與 metadata 後綴，不會被當成孤兒原圖。
+     */
+    private val targetLocks = ConcurrentHashMap<String, ReentrantLock>()
+
+    /**
+     * 目前執行緒已持有的鎖鍵。
+     *
+     * [ReentrantLock] 只讓**第一層**可重入；第二層的 [FileLock] 屬於 process，
+     * 同一 process 再次 `lock()` 同一個檔案會拋 OverlappingFileLockException。
+     * 所以必須自己記住「這個執行緒已經拿過這個目標」，重入時直接放行。
+     */
+    private val heldByThread = ThreadLocal.withInitial { HashSet<String>() }
+
+    /**
+     * 在 [block] 執行期間獨占 [targetFile] 的發布權。
+     *
+     * 涵蓋「判定能否接管 stale 佔位」與「實際發布」兩段 —— 只鎖發布的話，
+     * 兩個 writer 可以同時判定同一個佔位為 stale，然後輪流刪它。
+     *
+     * 取不到 OS 鎖時**不** fail open：寧可讓這次寫入失敗（照片仍是
+     * DURABLE_UNINDEXED，原圖還在），也不要兩個 writer 同時寫同一份 metadata。
+     */
+    internal fun <T> withPublishLock(targetFile: File, block: () -> T): T? {
+        val key = try {
+            targetFile.canonicalPath
+        } catch (_: Throwable) {
+            targetFile.absolutePath
+        }
+        val held = heldByThread.get()
+        if (held.contains(key)) {
+            // 同一執行緒重入：外層已持有兩層鎖，直接執行。
+            return block()
+        }
+        val local = targetLocks.computeIfAbsent(key) { ReentrantLock() }
+        local.lock()
+        try {
+            val lockFile = File(targetFile.parentFile ?: return null, targetFile.name + LOCK_SUFFIX)
+            return try {
+                RandomAccessFile(lockFile, "rw").use { raf ->
+                    raf.channel.lock().use { _ ->
+                        held.add(key)
+                        try {
+                            block()
+                        } finally {
+                            held.remove(key)
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                logWarn(
+                    "PendingCapturePolicy",
+                    "withPublishLock: cannot take cross-process lock, failing closed: " +
+                        e.javaClass.name + ": " + e.message + " target=" + targetFile.absolutePath
+                )
+                null
+            }
+        } finally {
+            local.unlock()
+        }
+    }
+
+    /** 發布鎖檔的後綴。不以 [METADATA_EXT] 結尾，避免被當成恢復記錄。 */
+    internal const val LOCK_SUFFIX = ".lock"
+
+    /**
+     * R9.7-V8：在**所有權檢查之後**、原子改名**之前**插入停滯點。
+     *
+     * 與 [faultInjectionAfterClaim] 的差別就是這次修復的核心：
+     * 那個鉤子在檢查之前觸發，重現不了「A 通過了身份檢查、正要改名時被 B 接管」
+     * 這個 TOCTOU 視窗。只有檢查與改名之間還有空隙，這個鉤子才會蓋掉 B 的結果。
+     */
+    @Volatile
+    internal var faultInjectionBeforeMove: (() -> Unit)? = null
+
+    /**
      * 驗證中繼資料檔案是否為完整、可恢復的 JSON 記錄。
      *
      * 必須滿足：
@@ -188,10 +288,23 @@ object PendingCapturePolicy {
         metadataFile: File,
         content: String
     ): File? {
+        val parent = metadataFile.parentFile ?: return null
+        if (!parent.exists()) parent.mkdirs()
+        // R9.7-V8：判定與發布必須在同一個互斥區段內完成。
+        // 只鎖發布是不夠的 —— 兩個 writer 可以同時把同一個佔位判定為 stale，
+        // 然後輪流刪掉對方剛建立的檔。
+        return withPublishLock(metadataFile) {
+            writeMetadataLocked(metadataFile, content)
+        }
+    }
+
+    private fun writeMetadataLocked(
+        metadataFile: File,
+        content: String
+    ): File? {
         val expectedBytes = content.toByteArray(Charsets.UTF_8)
 
         val parent = metadataFile.parentFile ?: return null
-        if (!parent.exists()) parent.mkdirs()
 
         // R97-P0-02：目標已存在時不能一律放棄。
         //
@@ -461,6 +574,14 @@ object PendingCapturePolicy {
                 return false
             }
         }
+
+        // R9.7-V8 測試接縫：**所有權檢查之後、原子改名之前**的停滯點。
+        //
+        // R97-QA-01 的 faultInjectionAfterClaim 在檢查之前觸發，因此重現不了
+        // 這個視窗 —— 那時 A 還沒通過檢查，B 就算接管，A 也會在檢查時發現。
+        // 真正的危險是「檢查已通過、改名還沒發生」：此刻 A 相信自己仍持有
+        // 佔位，而 B 可能已經把內容發布上去了。
+        faultInjectionBeforeMove?.invoke()
 
         return try {
             java.nio.file.Files.move(

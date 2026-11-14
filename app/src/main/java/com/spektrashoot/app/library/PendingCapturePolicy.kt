@@ -81,6 +81,26 @@ object PendingCapturePolicy {
     internal var faultInjectionDuringWrite: (() -> Unit)? = null
 
     /**
+     * R97-QA-01：在 claim 佔位**之後**、改名**之前**插入停滯點。
+     *
+     * 與 [faultInjectionBeforePublish] 不同 —— 那個在 claim 之前觸發，
+     * 重現不了「A 已持有佔位但停滯」這個所有權競爭的關鍵時刻。
+     */
+    @Volatile
+    internal var faultInjectionAfterClaim: (() -> Unit)? = null
+
+    /**
+     * R97-QA-01：強制走 hard-link 不可用時的回退路徑。
+     *
+     * 這不是憑空的測試鉤子 —— API 34 實機 SELinux 對 app 資料目錄的
+     * `linkat` 回 EACCES，回退路徑就是**實機上唯一會執行的路徑**。
+     * JVM 單元測試跑在 NTFS 上，`Files.createLink` 會成功，若不強制
+     * 就走不到真正有所有權缺陷的那段程式碼。
+     */
+    @Volatile
+    internal var linkUnavailableForTesting: Boolean = false
+
+    /**
      * 驗證中繼資料檔案是否為完整、可恢復的 JSON 記錄。
      *
      * 必須滿足：
@@ -238,8 +258,84 @@ object PendingCapturePolicy {
     }
 
     /**
-     * 執行原子且 no-clobber 的發布操作。
+     * R97-QA-01 — 發布能否由「當初 claim 佔位的那個 writer」完成。
+     *
+     * 舊版直接用 `Files.move(..., REPLACE_EXISTING)`，那是**無條件**覆寫：
+     * writer A 停滯超過 [PLACEHOLDER_STALE_AFTER_MS] 後被 B 判定為崩潰殘留、
+     * 佔位被刪、B 發布了自己的內容，A 醒來仍會蓋掉 B 的結果。
+     *
+     * Android 在記憶體壓力下會凍結背景 process 數十秒，而 60 秒門檻正是
+     * 為了跨過這種凍結 —— 所以「兩個 writer 同時存在」是設計上允許的，
+     * 必須有明確的所有權判定，不能靠時間推測。
+     *
+     * 判定依據是**檔案身份**（fileKey / inode），不是路徑存在性：
+     * 路徑可能還是那個路徑，但已經是別人的檔。
      */
+    internal enum class PublishVerdict {
+        /** 佔位仍是我的、仍是空的 —— 可以換上內容。 */
+        COMPLETE,
+
+        /** 佔位已被別人接管或已被寫入 —— 放棄，絕不覆寫。 */
+        LOST_OWNERSHIP,
+
+        /** 佔位不見了（被刪）—— 放棄。 */
+        PLACEHOLDER_GONE
+    }
+
+    /**
+     * 現在是否可以安全地把內容換上我 claim 的那個佔位。
+     *
+     * @param claimedFileKey claim 當下記下的檔案身份
+     * @param currentFileKey 發布前重讀的檔案身份（null 表示檔案不存在）
+     * @param currentLength  發布前重讀的檔案長度
+     */
+    internal fun canCompletePublish(
+        claimedFileKey: Any?,
+        currentFileKey: Any?,
+        currentLength: Long
+    ): PublishVerdict {
+        if (currentFileKey == null) return PublishVerdict.PLACEHOLDER_GONE
+        // 拿不到自己的身份就無法證明所有權 —— fail closed。
+        if (claimedFileKey == null) return PublishVerdict.LOST_OWNERSHIP
+        // 路徑上已經不是同一個檔案：B 刪掉並重建了。
+        if (claimedFileKey != currentFileKey) return PublishVerdict.LOST_OWNERSHIP
+        // 同一個檔案，但已經有內容：不是我還能覆寫的空白佔位。
+        if (currentLength > 0L) return PublishVerdict.LOST_OWNERSHIP
+        return PublishVerdict.COMPLETE
+    }
+
+    /**
+     * 檔案的穩定身份（inode 級別），用於判斷「還是不是同一個檔」。
+     *
+     * 優先使用 NIO 的 fileKey；平台不支援時退回
+     * 「建立時間 + 長度」的組合 —— 雖然較弱，但仍能區分
+     * 「刪掉重建」（建立時間不同）與「同一個檔」。
+     *
+     * @return 身份物件；檔案不存在時回傳 null。
+     */
+    internal fun fileIdentityOf(file: File): Any? {
+        if (!file.exists()) return null
+        return try {
+            val attrs = java.nio.file.Files.readAttributes(
+                file.toPath(),
+                java.nio.file.attribute.BasicFileAttributes::class.java
+            )
+            attrs.fileKey()
+                ?: FallbackIdentity(attrs.creationTime().toMillis(), attrs.size())
+        } catch (e: Throwable) {
+            // 平台不支援 readAttributes：退回 lastModified + 長度。
+            // 刪掉重建會讓 lastModified 改變，足以偵測接管。
+            try {
+                FallbackIdentity(file.lastModified(), file.length())
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    /** fileKey 不可用時的弱身份。 */
+    internal data class FallbackIdentity(val createdOrModified: Long, val size: Long)
+
     /**
      * 執行原子且 no-clobber 的發布操作。
      *
@@ -283,7 +379,11 @@ object PendingCapturePolicy {
         //      c) 改名失敗則刪掉自己剛建立的 0-byte 佔位，不留垃圾、不謊報成功。
         //      0-byte 佔位的短暫視窗對讀者是安全的：isValidMetadataFile() 明確拒絕
         //      0-byte / 半成品 JSON，恢復流程只會當成「尚無有效記錄」。
-        val linkResult = tryOsLink(tempFile, targetFile)
+        val linkResult = if (linkUnavailableForTesting) {
+            LinkOutcome.PERMISSION_ERROR
+        } else {
+            tryOsLink(tempFile, targetFile)
+        }
         when (linkResult) {
             LinkOutcome.SUCCESS -> {
                 tempFile.delete()
@@ -333,6 +433,35 @@ object PendingCapturePolicy {
             tempFile.delete()
             return false
         }
+
+        // R97-QA-01：記下我 claim 的佔位身份。改名後仍要用它確認
+        // 「現在要覆寫的，是不是我當初建立的那個檔」。
+        val claimedFileKey = fileIdentityOf(targetFile)
+
+        // 測試掛鉤：在 claim 之後、改名之前插入停滯點，
+        // 用來重現「A 停滯 → B 接管 → A 醒來」。
+        faultInjectionAfterClaim?.invoke()
+
+        // 改名之前重新確認所有權。若 B 已經接管（刪掉重建），
+        // 這裡必須放棄 —— 舊版直接 REPLACE_EXISTING，會蓋掉 B 的結果。
+        val currentFileKey = fileIdentityOf(targetFile)
+        val currentLength = try { targetFile.length() } catch (_: Throwable) { -1L }
+        when (canCompletePublish(claimedFileKey, currentFileKey, currentLength)) {
+            PublishVerdict.COMPLETE -> Unit
+            PublishVerdict.LOST_OWNERSHIP,
+            PublishVerdict.PLACEHOLDER_GONE -> {
+                logWarn(
+                    "PendingCapturePolicy",
+                    "publishByExclusiveCreateThenRename: ownership lost before rename " +
+                        "(claimed=" + claimedFileKey + " current=" + currentFileKey +
+                        " length=" + currentLength + "), target=" + targetFile.absolutePath
+                )
+                // 不要刪 targetFile —— 那可能已經是別人的有效檔案。
+                tempFile.delete()
+                return false
+            }
+        }
+
         return try {
             java.nio.file.Files.move(
                 tempFile.toPath(),
@@ -344,8 +473,11 @@ object PendingCapturePolicy {
         } catch (e: Throwable) {
             logWarn("PendingCapturePolicy", "publishByExclusiveCreateThenRename: atomic rename failed: " +
                 e.javaClass.name + ": " + e.message + " target=" + targetFile.absolutePath)
-            // 佔位是我們自己建的 0-byte 檔，刪掉以免留下垃圾狀態。
-            try { targetFile.delete() } catch (_: Throwable) {}
+            // 只有在佔位仍屬於我時才刪除；否則會刪掉別人的檔。
+            val afterKey = fileIdentityOf(targetFile)
+            if (claimedFileKey != null && afterKey == claimedFileKey) {
+                try { targetFile.delete() } catch (_: Throwable) {}
+            }
             tempFile.delete()
             false
         }

@@ -76,7 +76,69 @@ object ExportStatePolicy {
      * 匯出是否已完成（整卷 recoverRoll 的判定）。
      *
      * 只看成品是否存在且非空 —— 不讀 renderStatus，因為匯出不是顯影狀態。
+     *
+     * R97-P0-03：這只是**最低門檻**。真正的身份驗證見
+     * [ExportIdentityPolicy]，它會核對 sidecar 的 roll/frame/source 是否相符。
      */
     fun isExportComplete(fileExists: Boolean, fileLength: Long): Boolean =
         fileExists && fileLength > 0L
+
+    // ------------------------------------------------ R97-P0-01 來源選擇
+
+    /** 匯出成品固定是 JPEG（副檔名由 [exportFileName] 決定）。 */
+    private val JPEG_EXTENSIONS = setOf("jpg", "jpeg")
+
+    /**
+     * 這個 asset URI 是否可作為 **JPEG 匯出來源**。
+     *
+     * 允許：
+     *  - `content://` —— MediaStore 等 ContentProvider，沒有副檔名可判斷，
+     *    格式由執行期魔數驗證負責（見 [ExportIdentityPolicy]）。
+     *  - 副檔名為 jpg / jpeg。
+     *
+     * 拒絕：dng / raw / cr2 / nef / arw / heic / png / webp 等一切非 JPEG。
+     * 把 RAW 位元組寫成 `.jpg` 檔名會產生「看起來是 JPEG、實際是 RAW」的
+     * 錯誤檔案，任何依副檔名判斷的工具都會誤解它。
+     */
+    fun isJpegExportableSource(uri: String): Boolean {
+        if (uri.isBlank()) return false
+        if (uri.startsWith("content://", ignoreCase = true)) return true
+        val name = uri.substringAfterLast('/').substringBefore('?')
+        val ext = name.substringAfterLast('.', "").lowercase()
+        return ext in JPEG_EXTENSIONS
+    }
+
+    /**
+     * R97-P0-01 — 決定某格可用的匯出來源，沒有合法來源就回傳 null。
+     *
+     * 契約（與 R9.7 稽核 F-01 對齊）：
+     *  1. 只有**終態已顯影**的格可匯出（`developed` / `developed_fast`）。
+     *  2. 只用 **processedAssetUri**。成片缺失時**明確失敗**，
+     *     不得退回 `originalAssetUri` —— 舊實作正是在此把 DNG 當 JPEG 匯出。
+     *  3. 成片 URI 必須是 JPEG 家族或 `content://`。
+     *
+     * 原圖直接匯出若要做，是**另一個獨立操作**（見 [ExportSourceKind]），
+     * 不共用這條路徑，否則兩者語意會被永久混淆。
+     */
+    fun exportSourceFor(renderStatus: String?, processedAssetUri: String?): String? {
+        if (!isExportEligible(renderStatus)) return null
+        val processed = processedAssetUri?.takeUnless { it.isBlank() } ?: return null
+        if (!isJpegExportableSource(processed)) return null
+        return processed
+    }
+}
+
+/**
+ * R97-P0-01 — 匯出來源的種類。
+ *
+ * 分開定義是為了讓「原圖匯出」成為一個**顯式選擇**，而不是某條 fallback
+ * 分支的副作用。目前只實作 [DEVELOPED_JPEG]；[ORIGINAL_CAPTURE] 若未來
+ * 要做，必須有自己的入口、自己的檔名規則與自己的 UI 說明。
+ */
+enum class ExportSourceKind {
+    /** 已顯影成片 → JPEG 匯出。唯一已實作的種類。 */
+    DEVELOPED_JPEG,
+
+    /** 原始拍攝檔（RAW/DNG）。尚未實作；保留列舉以免未來又走回 fallback。 */
+    ORIGINAL_CAPTURE
 }

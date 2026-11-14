@@ -31,7 +31,34 @@ class ExportSidecarJsonTest {
         assertEquals("/data/pictures/processed_3.jpg", obj.getString("sourceAssetUri"))
         assertEquals("/data/exports/roll-1/roll-1_frame_3.jpg", obj.getString("outputPath"))
         assertEquals(1700000000000L, obj.getLong("exportedAt"))
-        assertEquals(1, obj.getInt("sidecarVersion"))
+        // R97-P0-03：v2 起記錄成品位元組數，讓身份驗證能偵測檔案被替換。
+        assertEquals(2, obj.getInt("sidecarVersion"))
+    }
+
+    @Test
+    fun sidecar_records_outputByteLength() {
+        val json = buildExportSidecarJson(
+            rollId = "roll-1",
+            frameNumber = 3,
+            sourceAssetUri = "/p/processed_3.jpg",
+            outputPath = "/e/roll-1_frame_3.jpg",
+            exportedAt = 1L,
+            outputByteLength = 81920L
+        )
+        assertEquals(81920L, JSONObject(json).getLong("outputByteLength"))
+    }
+
+    @Test
+    fun sidecar_byteLength_defaultsToZeroWhenUnknown() {
+        val json = buildExportSidecarJson(
+            rollId = "roll-1",
+            frameNumber = 3,
+            sourceAssetUri = "/p/processed_3.jpg",
+            outputPath = "/e/roll-1_frame_3.jpg",
+            exportedAt = 1L
+        )
+        // 0 代表「未記錄」；驗證端不得因此判定失敗（v1 相容路徑）。
+        assertEquals(0L, JSONObject(json).getLong("outputByteLength"))
     }
 
     @Test

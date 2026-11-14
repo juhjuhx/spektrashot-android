@@ -231,12 +231,17 @@ class ContactSheetRepository(
             val existingIndex = pageIndex - 1
 
             // C3: Reuse existing successful page if the file is still there and usable.
-            // R97-C05: 重用條件改成「檔案存在且非空」，狀態一律記 exported ——
-            // 舊版直接沿用資料庫裡的 status，若那筆是 failed 卻有 URI，就會出現
-            // 「狀態 failed 但計入成功」的矛盾結果。狀態由磁碟事實決定。
+            // R97-C05: 狀態一律記 exported —— 舊版直接沿用資料庫裡的 status，
+            // 若那筆是 failed 卻有 URI，就會出現「狀態 failed 但計入成功」的矛盾。
+            // R97-OCR-02 / F1：重用條件不能再只看「存在且非空」。斷電、滿盤或
+            // process 被殺會留下檔頭正確但內容截斷的頁面；那時舊條件成立，
+            // 頁面被記為 exported 並永久跳過重試，使用者每次重開都拿到同一張
+            // 殘缺頁面 —— 與 R97-P1-02 修掉的成片缺陷是同一類，只是發生在
+            // Contact Sheet 這條路徑上。改由 ContactSheetPageReusePolicy 判定，
+            // 它會讀檔頭與尾端視窗確認是完整 JPEG。
             if (existingIndex < existingUris.size && existingUris[existingIndex] != null) {
                 val existingFile = File(existingUris[existingIndex]!!)
-                if (existingFile.exists() && existingFile.length() > 0L) {
+                if (ContactSheetPageReusePolicy.isReusablePage(existingFile)) {
                     pageUris.add(existingUris[existingIndex])
                     pageStatuses.add("exported")
                     pageErrors.add(null)
@@ -247,7 +252,17 @@ class ContactSheetRepository(
             }
 
             val frames = page.slots.mapIndexed { idx, slot ->
-                val sourcePath = resolveLocalPath(slot.photo?.processedAssetUri) ?: resolveLocalPath(slot.photo?.originalAssetUri)
+                // R97-OCR-02 / F2：舊版是 `processedAssetUri ?: originalAssetUri`，
+                // 未顯影的幀會拿原圖頂替 —— JPEG 原圖看起來像「沒有底片模擬的成片」，
+                // DNG 原圖則解碼失敗變成空格，看起來像「這格沒拍到」。
+                // 兩種都與事實不符。Contact Sheet 是整卷的成品目錄，只放成片；
+                // 沒有成片就畫成缺片。判定沿用匯出那邊的權威定義。
+                val sourcePath = resolveLocalPath(
+                    ContactSheetSourceSelection.sourceUriFor(
+                        slot.photo?.renderStatus,
+                        slot.photo?.processedAssetUri
+                    )
+                )
                 ContactSheetFrame(
                     frameNumber = slot.expectedFrameNumber,
                     sourcePath = sourcePath,

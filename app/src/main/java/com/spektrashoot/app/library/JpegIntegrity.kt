@@ -33,7 +33,7 @@ object JpegIntegrity {
     }
 
     /** SOI 之後至少要有 3 個位元組，才有機會容納任何段或 EOI。 */
-    private const val MIN_SIZE = 3
+    const val MIN_SIZE = 3
 
     /**
      * 以完整內容驗證。

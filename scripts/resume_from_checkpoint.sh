@@ -54,9 +54,22 @@ if [ "$ACTUAL_HEAD" = "$WANT_HEAD" ]; then
   echo "OK: HEAD matches checkpoint exactly."
 elif git merge-base --is-ancestor "$WANT_HEAD" "$ACTUAL_HEAD" 2>/dev/null; then
   AHEAD="$(git rev-list --count "$WANT_HEAD..$ACTUAL_HEAD")"
-  echo "OK: checkpoint is an ancestor of HEAD — $AHEAD commit(s) landed since it was written."
-  echo "    The recorded gates describe $WANT_HEAD, not the current tree;"
-  echo "    re-run them before claiming they still hold."
+  SRC_CHANGED="$(git diff --name-only "$WANT_HEAD..$ACTUAL_HEAD" \
+    | grep -vE '^(\.agent-state/|AUDIT_HANDOFF/|docs/|scripts/|SOURCE_PROVENANCE_MATRIX\.md)' \
+    | wc -l | tr -d ' ')"
+  if [ "$AHEAD" = "1" ] && [ "$SRC_CHANGED" = "0" ]; then
+    echo "OK: one commit ahead, and it touched only state/docs."
+    echo "    That is the checkpoint's own commit — a checkpoint cannot record"
+    echo "    its own SHA. The recorded gates still describe this tree."
+  else
+    echo "OK: checkpoint is an ancestor of HEAD — $AHEAD commit(s) landed since it was written."
+    if [ "$SRC_CHANGED" = "0" ]; then
+      echo "    None of them touched source, so the recorded gates still apply."
+    else
+      echo "    $SRC_CHANGED source file(s) changed. The recorded gates describe"
+      echo "    $WANT_HEAD, not this tree — re-run them before citing them."
+    fi
+  fi
 else
   echo "FAIL: HEAD is not the checkpoint and does not descend from it."
   echo "      You are in the wrong worktree, or history was rewritten."

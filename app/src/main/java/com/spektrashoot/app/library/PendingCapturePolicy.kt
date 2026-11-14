@@ -125,6 +125,50 @@ object PendingCapturePolicy {
         }
     }
 
+    /**
+     * R97-P0-02 — 目標路徑目前的佔用狀態。
+     *
+     * 這是 no-clobber 與「崩潰殘留回收」之間的唯一判準，獨立成可測的純函式。
+     */
+    internal enum class PlaceDisposition {
+        /** 目標不存在，可以發布。 */
+        FREE,
+
+        /** 目標已被有意義的內容佔用（有效或不可解析的非空檔）—— 絕不覆寫。 */
+        OCCUPIED,
+
+        /** 目標是崩潰留下的 0-byte 佔位，且已足夠舊 —— 可安全接管。 */
+        STALE_PLACEHOLDER
+    }
+
+    /**
+     * 0-byte 佔位被視為「崩潰殘留」而非「進行中發布」的年齡門檻。
+     *
+     * 發布本身是「建立佔位 → 原子改名」兩步，中間視窗是微秒級；60 秒遠超
+     * 任何合理發布時間，因此超過門檻的 0-byte 檔不可能是進行中的 writer。
+     * 門檻太短會誤搶進行中的 writer，太長會讓崩潰後的照片多等一段時間。
+     */
+    const val PLACEHOLDER_STALE_AFTER_MS = 60_000L
+
+    /**
+     * 判定目標路徑是否可發布。
+     *
+     * @param nowMs 現在時間，供測試注入固定時鐘。
+     */
+    internal fun placeDisposition(targetFile: File, nowMs: Long = System.currentTimeMillis()): PlaceDisposition {
+        if (!targetFile.exists()) return PlaceDisposition.FREE
+        // 非空：不管是有效記錄還是半成品 JSON，都不是我們留下的 0-byte 佔位。
+        // 半成品可能是別的 writer 的資料，不得擅自刪除。
+        if (targetFile.length() > 0L) return PlaceDisposition.OCCUPIED
+        // 0-byte：可能是崩潰殘留，也可能是進行中的 writer。用年齡區分。
+        val age = nowMs - targetFile.lastModified()
+        return if (age >= PLACEHOLDER_STALE_AFTER_MS) {
+            PlaceDisposition.STALE_PLACEHOLDER
+        } else {
+            PlaceDisposition.OCCUPIED
+        }
+    }
+
     fun writeMetadataSafely(
         metadataFile: File,
         content: String
@@ -134,9 +178,29 @@ object PendingCapturePolicy {
         val parent = metadataFile.parentFile ?: return null
         if (!parent.exists()) parent.mkdirs()
 
-        // 快速防護：若目標已存在，嚴格遵守 no-clobber，絕不覆寫
-        if (metadataFile.exists()) {
-            return null
+        // R97-P0-02：目標已存在時不能一律放棄。
+        //
+        // `publishByExclusiveCreateThenRename` 先用 O_CREAT|O_EXCL 取得所有權，
+        // 再原子改名換上內容。若 process 正好死在兩步之間，目標會留下 0-byte
+        // 佔位。舊版這裡無條件 `return null`，於是那個佔位變成永久墓碑：
+        // 之後每次重試都被擋掉，原圖還在但恢復記錄永遠寫不進去，該張照片
+        // 永久停在 DURABLE_UNINDEXED。
+        //
+        // 判定交給 placeDisposition()：只有「0-byte 且已足夠舊」才可接管。
+        when (placeDisposition(metadataFile)) {
+            PlaceDisposition.FREE -> Unit
+            PlaceDisposition.OCCUPIED -> return null
+            PlaceDisposition.STALE_PLACEHOLDER -> {
+                // 崩潰殘留：接管它。刪除失敗就放棄（不強行覆寫）。
+                if (!metadataFile.delete()) {
+                    logWarn(
+                        "PendingCapturePolicy",
+                        "writeMetadataSafely: stale placeholder could not be reclaimed, target=" +
+                            metadataFile.absolutePath
+                    )
+                    return null
+                }
+            }
         }
 
         // 1. 寫入同目錄下的獨立暫存檔（保證相同檔案系統）

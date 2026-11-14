@@ -1,16 +1,59 @@
 # R97 Autonomous TODO — SpektraShot R9.7 Engineering Preview
 
-| Task ID | Priority | Depends On | Owner | Write Scope | Acceptance | State | Evidence | Next Exact Action |
-|---------|----------|------------|-------|-------------|------------|-------|----------|-------------------|
-| R97-01 | P0 | — | Luna | ContactSheetRepository.kt (+PageResult), ContactSheetPageJsonTest.kt, ContactSheetUpsertTest.kt | failed→success updates URI+Status+Error together; successful page w/ existing file not re-overwritten; page marked success but file missing recoverable; pageIndex/URI/status/error fully aligned; overallStatus recalculated from final pages; missing page not ignored as success; UI result == Room final result | ACTIVE | JVM tests, commit | Build failing test for PageResult merge alignment, then implement mergePageResults + fix exportContactSheet |
-| R97-02 | P0 | R97-01 | Luna | ContactSheetRepository.kt, ContactSheetUpsertTest.kt | First create all success → exported; partial → partial; all fail → failed; app restart finds correct record; no duplicate sheets; DAO write has test evidence | READY | JVM tests, commit | After R97-01, add first-create overallStatus tests + verify insertContactSheet path |
-| R97-03 | P0 | — | Luna | spektralab_jni.cpp, SpektraLabEngine.java, SpectralSession.kt, JniTransactionLock.kt | A/B session don't leak results; close during render no UAF; copy/end concurrent safe; cancel/fail/exception release resources; no deadlock; NDK build passes | READY | NDK build, JVM tests, commit | Review current native mutex implementation, add session lifecycle tests |
-| R97-04 | P0 | R97-01, R97-02 | Luna | FilmRollDatabase.kt, migration tests, schema v1–v4 JSON | Film Roll/Photo/Frame Number/Recipe Snapshot retained; non-ASCII OK; Contact Sheet data retained; FK/Index correct; Room schema validation passes | READY | Migration tests, commit | Inventory existing migrations, add historical DB fixture test |
-| R97-05 | P0 | R97-01, R97-02, R97-04 | Luna | BatchDevelopmentCoordinator.kt, ContactSheetSourcePolicy.kt, ContactSheetRepository.kt, DurableAssetStore.kt, OrphanAssetReconciler.kt | 12/36/72 full roll output; [1,3,5]@2×2 → 2 pages; cross-page gaps preserved; last partial page output; stable original↔output association; retry doesn't overwrite completed pages; app restart recovers; output not in cacheDir; OOM/IO/cancellation recoverable; orphan reconciliation only own artifacts | READY | JVM tests, commit | After R97-04, build full-roll export test with 12/36/72 frames |
-| R97-06 | P0 | — | Luna | MemoryBudgetController.kt, RenderCoordinator.kt, SpectralSession.kt, SpectralEngine.kt | Large resolution bitmap config; ARGB strip buffer; full-res export; FAST fallback; session cache; render cancellation; bitmap/direct buffer release; controlled memory pressure test | READY | JVM tests, commit | Review MemoryBudgetController, add memory pressure test |
-| R97-07 | P1 | — | Luna | MainActivity.kt, SpektraShotViewModel.kt, CameraUiState.kt, DarkroomUiState.kt, ui/components/ | FilmPicker, LensSelector, ZoomEVControl, AspectRatioPicker, ViewfinderOverlay, DiagnosticSheet, Darkroom controls wired; UI ops modify camera requests; state readable back; narrow screen/font scale/rotation/rebuild covered | READY | Build, UI tests | After P0 tasks, integrate Material 3 components with Camera runtime |
-| R97-08 | P1 | — | Luna | CropSpec.kt, output pipeline | 4:3/3:2/16:9/1:1; 24MP/50MP; preview==final output; orientation/mirror/sensor crop; invalid input; border/content not cross-contaminated; output doesn't change frame number | READY | JVM tests, commit | After P0 tasks, add crop fidelity tests |
-| R97-09 | P0 | — | Luna | local.properties, emulator config, Gradle | SDK/AVD/Gradle/JDK/NDK inventoried; emulator launched; Room migration + app launch + contact sheet persistence + native JNI + camera lifecycle verified on emulator | READY | Emulator logs, test results | Inventory Android SDK/AVD, attempt emulator bring-up |
-| R97-10 | P1 | — | Luna | .github/workflows/ci.yml (read-only, no write), PR #31 | CI status checked; merge order verified via ancestry/diff/blob provenance; PR #30 not mechanically merged; PR #26 DSH harness isolated | READY | CI run links, PR status | Check CI run 43418349392; document K-03 root cause |
-| R97-11 | P0 | All P0 | Luna | integration-new/app/build/outputs/apk/debug/ | ./gradlew :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug → BUILD SUCCESSFUL; lint 0 errors; ARM64 lib present; APK signed; SHA-256 recorded; version code/name recorded | READY | Gradle output, APK, SHA-256 | Run full gradle gate, produce final APK |
-| R97-12 | P2 | — | Luna | /d/666/SektraShot/{archives,backups,docs,rollback,worktrees/} | Read-only inventory; SHA-256 verified; rollback map updated; no destructive cleanup; no cross-worktree merge | READY | ROLLBACK_MAP.md, inventory | Verify existing consolidation, update rollback map |
+**Rebuilt from measured evidence** at source SHA `ca3c4a2`
+(2026-11-15 00:56 +08:00). The previous version of this file marked
+`R97-01` as ACTIVE and every later task as READY, which had been untrue
+since PR #31 opened. States below are what the repository, the JUnit XML,
+the APK and the emulator actually show — not what a previous plan said.
+
+Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUnitTest/*.xml`,
+`AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/APK_RECEIPT.md`,
+`/d/666/.spektrashot/logs/R97-QA-*.log`.
+
+| Task | Pri | State | Evidence | Next exact action |
+|---|---|---|---|---|
+| R97-01 Contact Sheet retry atomic page state | P0 | **DONE** | `ContactSheetUpsertTest` 17 tests; commit `c69cc61` | — |
+| R97-02 Contact Sheet first-export/retry consistency | P0 | **DONE** | `ContactSheetResultConsistencyTest` 9 tests; commit `e90af0e` | — |
+| R97-03 Native session lifecycle / JNI ownership | P0 | **DONE** | `SessionBusyGuard` on 8 JNI entry points; commit `116680d` | — |
+| R97-04 Room v3→v4 migration | P0 | **DONE (compile)** | `MIGRATION_3_4`; instrumentation covered by migration tests; commit `3dec85b` | — |
+| R97-05 Full roll export/recovery | P0 | **DONE** | `FilmRollRepository.exportRoll/recoverRoll`; commit `c0c05ed` | — |
+| R97-06 Memory budget | P0 | **DONE** | `MemoryBudgetControllerTest` 8 tests; commit `68790c6` | — |
+| R97-07 Material 3 / camera control truth | P1 | **DONE** | `CameraControlStatePolicy`; requested vs confirmed separated; commit `911a835` | — |
+| R97-08 Crop fidelity | P1 | **DONE** | `CropSpec.calculate` delegates to `AspectRatioPolicy.centerCrop`; commit `5d48477` | — |
+| R97-09 Emulator verification | P0 | **DONE** | emulator-5554 API 34; instrumentation OK (34 tests) at `efe2bff` | — |
+| R97-10 CI status | P1 | **EXTERNAL** | `gh` token lacks `workflow` scope; Actions billing/quota exhausted. `ci.yml` not editable by this agent | Requires owner action on GitHub account settings |
+| R97-11 APK | P0 | **DONE** | `e0b67214…ee5cbb`, 84,969,575 bytes, debug key, INTERNAL_TEST_ONLY; `APK_RECEIPT.md` §7 | — |
+| R97-12 D:/666 consolidation | P2 | **DONE (index only)** | 10/10 backup SHA-256 match; 11 worktrees intact; `D666_CONSOLIDATION_VERIFICATION.md` | Relocation remains PENDING_RELOCATION by design |
+| R97-C01 Export source selection | P0 | **DONE** | `FilmRollExportSourceTest` 12 tests; commit `ab649bb` | — |
+| R97-C02 Durable atomic export + sidecar | P0 | **DONE** | `ExportSidecarJsonTest`; commit `489cc79` | — |
+| R97-C03 Export state ≠ development state | P0 | **DONE** | `ExportStatePolicy`; commit `f3d786e` | — |
+| R97-C04 Stale `.partial` cleanup | P0 | **DONE** | `RollRecoveryResult.stalePartialsRemoved`; commit `9431e20` | — |
+| R97-C05 Deterministic Contact Sheet page files | P0 | **DONE** | `ContactSheetOutputNaming`; commit `6c9adf9` | — |
+| R97-C06 `close()` holds JniTransactionLock | P0 | **DONE** | `SessionClosePolicyTest` 9 tests; commit `3252054` | — |
+| R97-P0-01 Never export RAW as `.jpg` | P0 | **DONE** | `ExportStatePolicy.exportSourceFor`; commit `9ec121d` | — |
+| R97-P0-02 Reclaim stale metadata placeholders | P0 | **DONE** | `placeDisposition`; commit `eb7ec11` | — |
+| R97-P0-03 Export asset identity verification | P0 | **DONE** | `ExportIdentityPolicy` 13 tests; commit `9ec121d` | — |
+| R97-P0-04 Fault-injection regression | P0 | **DONE** | `ExportFaultInjectionTest` 16 tests; commit `6c5a608` | — |
+| R97-P1-01 Single Contact Sheet result source | P0 | **DONE** | `deriveExportResult`; commit `705db05` | — |
+| R97-P1-02 Truncated JPEG rejected | P0 | **DONE** | `JpegIntegrity` 14 tests; commit `2b75621` | — |
+| R97-P1-03 Strict metadata types/ranges | P0 | **DONE** | `MetadataValidation` 19 tests; commit `c97408b` | — |
+| R97-M01 Memory budget device-aware | P1 | **DONE** | `initialiseFromContext`, `consecutiveOomCount`; commit `bdb5108` | — |
+| R97-OCR-01/02 Review + fixes | P1 | **DONE** | `.opencodereview/rule.json` 12 rules; F1/F2 fixed; commit `dfa3509` | — |
+| R97-QA-01 Publish ownership protocol | P0 | **DONE** | `PublishOwnershipPolicyTest` 12 tests; commit `38c92ec` | — |
+| R97-QA-02 On-device product regression | P0 | **DONE** | `ProductRegressionInstrumentedTest` 8 tests; instrumentation OK (34); commit `efe2bff` | — |
+| REC-03 Checkpoint / auto-resume | P1 | **NEXT** | — | Create `.agent-state/CHECKPOINT.json` + a resume script that reads it |
+| INT-01 Final provenance | P0 | **NEXT** | — | Write `SOURCE_PROVENANCE_MATRIX.md` for PR #31 with per-commit provenance |
+| INT-02 Independent PR verdict | P0 | **EXTERNAL** | ChatGPT review has not been granted | Owner must obtain ChatGPT CODE APPROVED; this agent must not self-approve or merge |
+| TASK 08 Vulkan perf | P1 | **DEVICE_PENDING** | No X200 Pro / MIAD01 | Owner must attach hardware; no percentage will be claimed without measurement |
+| Level B device acceptance | P0 | **DEVICE_PENDING** | Same | Same |
+| Final progress report | P0 | **NEXT** | — | `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md` |
+
+## What this file will not claim
+
+- No merge has been performed. PR #31 remains an open draft with
+  `reviewDecision` empty.
+- No performance number is claimed. `VULKAN_PERF_UNMEASURED` stands until
+  real hardware is attached.
+- CI is not green. It has not run: the token lacks `workflow` scope and the
+  account's Actions quota is exhausted. Local gates are the evidence here,
+  and they are labelled as local gates.

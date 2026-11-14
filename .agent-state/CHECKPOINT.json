@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "taskId": "R97-REC-03",
+  "updatedAt": "2026-11-15T01:10:00+08:00",
+  "repository": "juhjuhx/spektrashot-android",
+  "worktree": "D:/666/spektrashot-canonical/integration-new",
+  "branch": "feat/r9-7-integration-recovery",
+  "baseSha": "ca3c4a206691ff6e6dd3867400c45b0a57ef9343",
+  "localHead": "ca3c4a206691ff6e6dd3867400c45b0a57ef9343",
+  "remoteHead": "ca3c4a206691ff6e6dd3867400c45b0a57ef9343",
+  "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
+  "pr": {
+    "number": 31,
+    "url": "https://github.com/juhjuhx/spektrashot-android/pull/31",
+    "state": "OPEN",
+    "isDraft": true,
+    "mergeable": "MERGEABLE",
+    "reviewDecision": ""
+  },
+  "gates": {
+    "jvmTests": 717,
+    "jvmFailures": 0,
+    "jvmErrors": 0,
+    "lint": "PASS",
+    "native": "PASS",
+    "assembleDebug": "PASS",
+    "instrumentation": "OK (34 tests)",
+    "instrumentationDevice": "emulator-5554 API 34 sdk_gphone64_x86_64"
+  },
+  "apk": {
+    "sourceSha": "efe2bff9986c80c062e84cbb0564b4138b8a528d",
+    "sha256": "e0b672143f67e214672efdaa080a9dea3fa30cedac106831e5409304d7ee5cbb",
+    "sizeBytes": 84969575,
+    "package": "com.spektrashoot.app.debug",
+    "versionName": "R9.4.0-alpha",
+    "versionCode": 14,
+    "signing": "debug",
+    "certSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
+    "status": "INTERNAL_TEST_ONLY"
+  },
+  "openObjectives": [
+    {
+      "id": "REC-03",
+      "state": "IN_PROGRESS",
+      "title": "Checkpoint / auto-resume",
+      "next": "This file + scripts/resume_from_checkpoint.sh; verify git HEAD matches baseSha then report first unfinished objective"
+    },
+    {
+      "id": "INT-01",
+      "state": "NEXT",
+      "title": "Final provenance matrix for PR #31",
+      "next": "Write SOURCE_PROVENANCE_MATRIX.md with per-commit provenance and blob SHAs"
+    },
+    {
+      "id": "INT-02",
+      "state": "EXTERNAL",
+      "title": "Independent PR verdict",
+      "next": "Owner obtains ChatGPT CODE APPROVED; this agent must not self-approve or self-merge"
+    },
+    {
+      "id": "TASK-08",
+      "state": "DEVICE_PENDING",
+      "title": "Vulkan native performance",
+      "next": "Attach X200 Pro / MIAD01; measure before stating any number. VULKAN_PERF_UNMEASURED stands"
+    },
+    {
+      "id": "LEVEL-B",
+      "state": "DEVICE_PENDING",
+      "title": "Level B device acceptance",
+      "next": "Attach X200 Pro / MIAD01"
+    },
+    {
+      "id": "R97-10",
+      "state": "EXTERNAL",
+      "title": "CI green",
+      "next": "Owner restores Actions billing and grants gh token the workflow OAuth scope"
+    },
+    {
+      "id": "D666-RELOCATION",
+      "state": "PENDING_RELOCATION",
+      "title": "D:/666 physical consolidation",
+      "next": "Deliberately not done; moving live git worktrees would break recorded paths. Index + verified backups exist instead"
+    }
+  ],
+  "externalBlockers": [
+    "INT-02: ChatGPT CODE APPROVED not granted",
+    "CI-01: GitHub Actions quota/billing exhausted",
+    "CI-02: gh token lacks workflow OAuth scope (has gist, read:org, repo)",
+    "DEVICE_PENDING: no X200 Pro / MIAD01 attached"
+  ],
+  "invariants": [
+    "Never merge PR #31 (self-merge forbidden)",
+    "Never force push",
+    "Never publish a public release",
+    "Never delete user photographs",
+    "Never reset/clean another worktree",
+    "Never claim an unmeasured performance number",
+    "Never claim CI green when CI has not run"
+  ],
+  "nextExactAction": "Run scripts/resume_from_checkpoint.sh to verify HEAD and enumerate unfinished objectives; then INT-01 SOURCE_PROVENANCE_MATRIX.md."
+}

@@ -395,16 +395,25 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                 // 原子寫入：先寫 .partial，成功後 rename 為最終檔（避免 process death 留下 half-written）
                 val tempOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.partial")
                 copyFile(FileInputStream(sourceFile), FileOutputStream(tempOut))
-                tempOut.renameTo(finalOut)
 
-                // Sidecar metadata（純 JSON，可隨時重開再調整）
-                val sidecar = File(rollOutDir, "${rollId}_frame_${frameNumber}.json")
-                val meta = buildString {
-                    append("{\"rollId\":\"$rollId\",\"frameNumber\":$frameNumber,")
-                    append("\"sourceAssetUri\":\"$sourceUri\",\"processedAssetUri\":\"${finalOut.absolutePath}\",")
-                    append("\"renderStatus\":\"exported\",\"exportedAt\":${System.currentTimeMillis()}}")
+                // R97-C02: rename 結果必須檢查；失敗即本次匯出失敗，不留半成品。
+                if (!publishAtomically(tempOut, finalOut)) {
+                    failedFrames++
+                    continue
                 }
-                FileOutputStream(sidecar).use { out -> out.write(meta.toByteArray()) }
+
+                // Sidecar metadata（合法 JSON，經原子發布；寫入失敗不影響成品身份）
+                val sidecar = File(rollOutDir, "${rollId}_frame_${frameNumber}.json")
+                writeSidecarAtomically(
+                    sidecar,
+                    buildExportSidecarJson(
+                        rollId = rollId,
+                        frameNumber = frameNumber,
+                        sourceAssetUri = sourceUri,
+                        outputPath = finalOut.absolutePath,
+                        exportedAt = System.currentTimeMillis()
+                    )
+                )
 
                 exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "exported", sourceUri))
             } catch (e: Exception) {
@@ -525,7 +534,66 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                 while (source.read(buffer).also { read = it } != -1) {
                     sink.write(buffer, 0, read)
                 }
+                // R97-C02: flush + sync so a power loss cannot publish a torn file.
+                sink.flush()
+                try {
+                    sink.fd.sync()
+                } catch (_: Exception) {
+                    // Some filesystems reject fd.sync on non-file streams; the
+                    // subsequent rename still gives us all-or-nothing visibility.
+                }
             }
+        }
+    }
+
+    /**
+     * R97-C02：原子發布暫存檔到最終路徑。
+     *
+     * 只有 rename 真正成功才算發布成功；失敗時清掉暫存檔，絕不留半成品讓它
+     * 之後被誤認為完整成片。既有成品不會被覆寫（no-clobber）。
+     *
+     * @return true 表示最終檔案已由本次呼叫發布。
+     */
+    private fun publishAtomically(tempOut: File, finalOut: File): Boolean {
+        if (finalOut.exists() && finalOut.length() > 0L) {
+            // 已存在的成品不覆寫；清掉本次暫存檔。
+            tempOut.delete()
+            return false
+        }
+        if (!tempOut.exists() || tempOut.length() <= 0L) {
+            tempOut.delete()
+            return false
+        }
+        val renamed = tempOut.renameTo(finalOut)
+        if (!renamed) {
+            // rename 失敗（跨檔案系統、權限、既有檔案競爭）：清掉暫存檔。
+            tempOut.delete()
+            return false
+        }
+        return finalOut.exists() && finalOut.length() > 0L
+    }
+
+    /**
+     * R97-C02：寫入 sidecar metadata（合法 JSON，經原子發布）。
+     * sidecar 寫入失敗不影響成品本身，但不會被誤判為已成功寫入。
+     */
+    private fun writeSidecarAtomically(sidecar: File, content: String): Boolean {
+        val temp = File(sidecar.parentFile, sidecar.name + ".partial")
+        return try {
+            FileOutputStream(temp).use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+                try {
+                    out.fd.sync()
+                } catch (_: Exception) {
+                }
+            }
+            val renamed = temp.renameTo(sidecar)
+            if (!renamed) temp.delete()
+            renamed
+        } catch (e: Exception) {
+            temp.delete()
+            false
         }
     }
 
@@ -621,4 +689,56 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
 internal fun selectExportSource(photo: PhotoEntity): String? {
     return photo.processedAssetUri.takeUnless { it.isNullOrEmpty() }
         ?: photo.originalAssetUri.takeUnless { it.isNullOrEmpty() }
+}
+
+/**
+ * R97-C02：把字串轉成合法的 JSON 字串內容（不含外層引號）。
+ *
+ * Sidecar 先前用字串拼接產生，路徑只要含引號、反斜線、換行或控制字元就會產生
+ * 無法解析的 JSON，metadata 永遠讀不回來。這裡做完整轉義。
+ */
+internal fun escapeJsonString(value: String): String {
+    val sb = StringBuilder(value.length + 8)
+    for (ch in value) {
+        when (ch) {
+            '"' -> sb.append("\\\"")
+            '\\' -> sb.append("\\\\")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            '\t' -> sb.append("\\t")
+            '\b' -> sb.append("\\b")
+            '\u000C' -> sb.append("\\f")
+            else -> {
+                if (ch < ' ') {
+                    sb.append("\\u")
+                    sb.append(String.format("%04x", ch.code))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+    }
+    return sb.toString()
+}
+
+/**
+ * R97-C02：產生匯出成品的 sidecar metadata（合法 JSON）。
+ *
+ * 這是唯一產生 sidecar 的地方；任何呼叫端都不得自行拼接 JSON 字串。
+ */
+internal fun buildExportSidecarJson(
+    rollId: String,
+    frameNumber: Int,
+    sourceAssetUri: String,
+    outputPath: String,
+    exportedAt: Long
+): String = buildString {
+    append("{\"sidecarVersion\":1,")
+    append("\"rollId\":\"").append(escapeJsonString(rollId)).append("\",")
+    append("\"frameNumber\":").append(frameNumber).append(",")
+    append("\"sourceAssetUri\":\"").append(escapeJsonString(sourceAssetUri)).append("\",")
+    append("\"outputPath\":\"").append(escapeJsonString(outputPath)).append("\",")
+    append("\"renderStatus\":\"exported\",")
+    append("\"exportedAt\":").append(exportedAt)
+    append("}")
 }

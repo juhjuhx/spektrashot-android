@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-14T20:10:00+08:00",
+  "updatedAt": "2026-11-14T20:45:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "705db05 (R97-P0-01 + P0-03 + P0-02 + P1-01 committed and pushed; chain 9514183→9ec121d→7143a4f→eb7ec11→705db05)",
+    "localHead": "c97408b (R97-P1-03 committed and pushed; chain 9514183→9ec121d→7143a4f→eb7ec11→705db05→2d3b54a→c97408b)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,8 +15,10 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-P0-01/P0-03/P0-02/P1-01 complete. Export source integrity, export asset identity verification, metadata stale-placeholder reclaim, and Contact Sheet single-source-of-truth result derivation. Full gate JVM 640/640 PASS, Lint PASS, assembleDebug PASS; emulator instrumentation 26/26 PASS on API 34. Next: R97-P1-02 export/recovery content integrity + R97-P1-03 metadata validator strict types.",
+  "currentSlice": "R97-P0-01/P0-02/P0-03/P1-01/P1-03 complete. Export source integrity, export asset identity, metadata placeholder reclaim, Contact Sheet single-source result, strict metadata validation. Full gate JVM 659/659 PASS, Lint PASS, assembleDebug PASS; emulator instrumentation 26/26 PASS on API 34. Next: R97-P1-02 export/recovery content integrity (JPEG decode validation).",
   "scope": [
+    "R97-P1-03 DONE — MetadataValidation.validate() enforces explicit types and ranges (kind must be the string PENDING_CAPTURE, photoId must be a non-blank string, sizeBytes must be a JSON number in [0, 512MB]) and returns a specific Reason per failure. PendingCapturePolicy.isValidMetadataFile delegates to it. Legacy records with only the three required fields still validate.",
+    "Flaky-test fix — `cancellation inside transaction releases lock` in JniTransactionLockTest.kt waited on Thread.sleep(100) for a background thread to acquire the lock; it passed 3/3 in isolation but failed under full-suite load. Now synchronises on a CountDownLatch and asserts the lock is genuinely free after the interrupted transaction unwinds.",
     "R97-P1-01 DONE — deriveExportResult() is the only path that builds a ContactSheetExportResult; first-create and retry branches both use it, so success/reason/overallStatus/pageCount/totalPages cannot drift. Normalises the three lists to the status length and downgrades \"exported with null URI\" to failed with MISSING_OUTPUT_URI.",
     "R97-P0-02 DONE — placeDisposition() replaces the unconditional exists() guard: FREE publishes, OCCUPIED (non-empty, or 0-byte younger than PLACEHOLDER_STALE_AFTER_MS=60s) is never touched, STALE_PLACEHOLDER (0-byte and older) is reclaimed. Fixes the permanent tombstone that left crashed captures stuck at DURABLE_UNINDEXED. Verified on real API 34 emulator: instrumentation 26/26 PASS.",
     "R97-P0-01 DONE — ExportStatePolicy.exportSourceFor() requires terminal-developed status, the processed asset only, and a JPEG-family extension (content:// accepted, magic checked at runtime). New ExportSourceKind makes original-capture export an explicit separate operation. FilmRollRepository.openSourceStream() handles content:// so MediaStore frames no longer fail silently via File(\"content://...\").",
@@ -102,27 +104,27 @@
     ".agent-state/R95_RUN_STATE.json (schemaVersion 4)"
   ],
   "testEvidence": {
-    "jvmTests": 640,
+    "jvmTests": 659,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "fullGate": "BUILD SUCCESSFUL in 4m 5s — :app:testDebugUnitTest :app:lintDebug :app:assembleDebug",
+    "fullGate": "BUILD SUCCESSFUL in 6m — :app:testDebugUnitTest :app:lintDebug :app:assembleDebug (--rerun-tasks)",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "9c2963b0a311c2955363b7efbe9a10deb8707859fe858defcf0efdacb83485a0",
+    "apkSha256": "a3a6c1a7d6489bf515892370a634e2d325ef023a45e4bbedb82227d15c4c8b47",
     "apkSizeBytes": 89606537,
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
     "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec",
-    "instrumentation": "26/26 PASS on emulator-5554 (API 34, sdk_gphone64_x86_64) via adb shell am instrument; Gradle connectedDebugAndroidTest cannot attach and is not the supported route"
+    "instrumentation": "26/26 PASS on emulator-5554 (API 34, sdk_gphone64_x86_64) via adb shell am instrument"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "705db0584e09",
+    "commitSha": "c97408bd4acc",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "705db0584e09",
+    "remoteHead": "c97408bd4acc",
     "mergeStatus": "OPEN",
     "treeCheck": "clean"
   },
@@ -151,5 +153,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-P1-02: harden export/recovery content integrity — decode-validate JPEG output rather than trusting the magic number alone, reject truncated files, and confirm sidecar/content correspondence on recovery."
+  "nextExactAction": "R97-P1-02: decode-validate exported JPEG output instead of trusting the magic number alone; reject truncated files so recovery does not count unreadable pages as complete."
 }

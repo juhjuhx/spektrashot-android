@@ -101,7 +101,7 @@
       "id": "SPK-F05",
       "severity": "P0",
       "title": "Process-global JNI result slot shared across sessions",
-      "state": "IMPLEMENTED_UNVERIFIED",
+      "state": "FIXED_AND_VERIFIED",
       "symptom": "Two concurrent renders — a darkroom preview and a background roll development — wrote into the same static spk_result slot. One session could read the other's pixels, and a copy could read a buffer already released.",
       "rootCause": "`static spk_result g_result` and `static bool g_result_valid` in spektralab_jni.cpp were process-global with no ownership, while the Kotlin side locked individual calls rather than the whole render/copy/end transaction.",
       "fix": "Native: g_owner_session ownership, g_result_assign / g_result_owned_by under a mutex, nativeCloseSession releases the slot only if it owns it, nativeCopyArgbRange deep-copies its row range under the lock. Kotlin: JniTransactionLock spans the transaction; SessionBusyGuard (RAII) on all eight mutating JNI entry points; nativeCloseSession now does beginClosing -> waitUntilIdle -> release-if-owned -> markClosed.",
@@ -121,11 +121,9 @@
         "JniTransactionLockTest (7)",
         "SessionClosePolicyTest (8)"
       ],
-      "evidence": {
-        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log",
-        "gap": "No instrumentation test runs two sessions with different source images through interleaved render/copy/end and compares output pixel hashes. The locking and ownership logic is JVM-verified; cross-session pixel-level correctness on a device is not."
-      },
-      "nextExactAction": "Write an instrumented two-session interleaved test that asserts per-session output hashes differ correctly and neither session's copy returns the other's pixels."
+      "evidence": "R97-V8-T2 commit efd003c. NativeSessionOwnershipInstrumentedTest drives real SpektraLabEngine -> JNI -> Vulkan sessions on emulator-5554 API 34, where SpectralEngine.initialize returned true (status=PASS). Six tests pass, including sessionA_renderCopyEnd_isNotPollutedByCompetingSessionB, which compares A's first render with B absent against A's first render with B competing (the pipeline carries seeded grain noise, so consecutive renders legitimately differ and only first renders are comparable). RED proof: removing JniTransactionLock from renderTierToBitmap makes that test fail. Logs R97-V8-T2-instrument2.log, R97-V8-T2-red.log.",
+      "nextExactAction": "Write an instrumented two-session interleaved test that asserts per-session output hashes differ correctly and neither session's copy returns the other's pixels.",
+      "residualGap": "The RED failure mode is A returning null under contention (interrupted copy), not the \"A receives B's pixels\" variant. Both are F-05 but they are different mechanisms; the pixel-substitution path has no direct test."
     },
     {
       "id": "SPK-P0-02",
@@ -447,11 +445,10 @@
         "CropSpecAuthorityTest (10)",
         "AspectRatioPolicyTest (12)"
       ],
-      "evidence": {
-        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
-      },
+      "evidence": "R97-08 commit 5d48477 unified CropSpec onto AspectRatioPolicy; R97-V8-T3 commit da05c7e unified the third copy (OutputComposition.cropToAspect, epsilon 0.01f) and R97-V8-T5 commit 20028ae collapsed the two remaining 0.0001f literals into one AspectRatioPolicy.CROP_EPSILON. CropAuthorityBoundaryTest 16 tests: 4001x4000, 4030x4000, 4041x4000, portrait equivalents, bounds/idempotence/degenerate inputs, film-format ratios that Option cannot express. RED: CROP_EPSILON back to 0.01f fails 3 tests, 2 of them behavioural. Logs R97-V8-T3-red2.log, R97-V8-T5-ocr-gate.log.",
       "gap": "OutputComposition.cropToAspect holds a THIRD copy at 0.01f, deliberately untouched: changing the composition path without a device to compare output framing would be an unverified visual change.",
-      "nextExactAction": "Compare preview framing against the exported JPEG on a device, then either delegate cropToAspect to the same authority or document why composition needs different rounding."
+      "nextExactAction": "Compare preview framing against the exported JPEG on a device, then either delegate cropToAspect to the same authority or document why composition needs different rounding.",
+      "residualGap": "The divergence band is 1%, not one pixel: 4030x4000 at 1:1 differed by 30 pixels before the fix. I initially asserted 4030x4000 was beyond both epsilons (it is not: 0.0075 < 0.01) and the failing assertion is what produced the right number."
     },
     {
       "id": "SPK-P0-001",
@@ -538,14 +535,38 @@
       },
       "nextExactAction": "Owner restores Actions billing. Until then local gates are the only evidence and are labelled as local.",
       "consequence": "No CI status may be claimed as green. This is recorded as EXTERNAL_PENDING, not as a code defect."
+    },
+    {
+      "id": "SPK-V8-T1",
+      "title": "Metadata publication check-then-act: stalled writer overwrites the writer that took over",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "library/PendingCapturePolicy.kt",
+      "rootCause": "R97-QA-01 proved ownership by file identity, but the identity check and the REPLACE_EXISTING rename were still two separate acts with no mutual exclusion. A could pass the check, be frozen by Android for longer than PLACEHOLDER_STALE_AFTER_MS, be taken over by B, then wake and overwrite B. Identity checking narrows the window; it does not close it. The only fault-injection seam fired before the check, so the window was untestable.",
+      "fix": "withPublishLock(targetFile, block): process-local ReentrantLock keyed by canonicalPath plus a cross-process FileLock on <target>.lock, with a ThreadLocal held-key set so a same-process second acquisition does not throw OverlappingFileLockException. Covers stale reclamation and publication together. Fails closed: if the OS lock cannot be taken the write returns null and the photo stays DURABLE_UNINDEXED rather than risking a double write. New faultInjectionBeforeMove seam fires after the ownership check and before Files.move.",
+      "evidence": "commit d739e42. PublishOwnershipPolicyTest 15 tests including writerStalledAfterOwnershipCheckCannotBeInterleavedWithATakeover and publishLockIsReentrantForTheSameThread; PendingMetadataAndroidInstrumentedTest +5 API 34 tests including writeMetadataSafely_androidFS_sixWriters_exactlyOneWins and writeMetadataSafely_androidFS_fallbackPathIsTheRealDevicePath. RED: removing withPublishLock fails 2 tests (R97-V8-T1-red.log). JVM 720/720, instrumentation OK (39 tests).",
+      "residualGap": "The old 'B wins while A stalls' test had to be rewritten: with the lock in place that outcome is impossible by design, so the test now asserts non-interleaving (B blocks) rather than B succeeding. Process-death release is covered by FileLock semantics and by publishLock_androidFS_lockFileLeftBehindDoesNotBlockFuturePublishes, but not by killing a process mid-write."
+    },
+    {
+      "id": "SPK-V8-T3",
+      "title": "Third crop geometry with a different epsilon: viewfinder said crop, output did not",
+      "severity": "P1",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "finish/OutputComposition.kt",
+      "rootCause": "cropToAspect implemented centre-crop independently with epsilon 0.01f while AspectRatioPolicy.centerCrop used 0.0001f. A 4030x4000 source has a 0.0075 ratio gap at 1:1, which exceeds 0.0001f and falls under 0.01f, so the overlay drew a crop guide and the exported frame came out 30 pixels wider. 4041x4000 is the first width where both agree.",
+      "fix": "cropToAspect delegates to new pure centerCropForAspect(), which reads AspectRatioPolicy.CROP_EPSILON. FilmFormatPreset is retained: it is a distinct product concept (which film format the roll is, with ratios like 1:1.414 that Option cannot express), so only the geometry was unified, not the preset model.",
+      "evidence": "commits da05c7e and 20028ae. CropAuthorityBoundaryTest 16 tests. RED: CROP_EPSILON back to 0.01f fails 3 tests including outputCompositionActuallyCropsTheThirtyPixelDivergenceCase (R97-V8-T3-red2.log). JVM 736/736, instrumentation OK (47 tests).",
+      "residualGap": "No pixel-level comparison of a rendered bitmap was made - the test asserts the crop rectangle, which is the input to Bitmap.createBitmap, not the resulting pixels. A device would be needed to compare exported pixels against the overlay."
     }
   ],
   "summary": {
-    "total": 21,
-    "FIXED_AND_VERIFIED": 16,
-    "IMPLEMENTED_UNVERIFIED": 2,
+    "FIXED_AND_VERIFIED": 19,
+    "IMPLEMENTED_UNVERIFIED": 1,
     "DEVICE_PENDING": 1,
     "NOT_STARTED": 1,
-    "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1
-  }
+    "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
+    "total": 23
+  },
+  "lastUpdated": "2026-11-15T02:47:00+08:00",
+  "lastVerifiedHead": "20028ae1b840570df4f4560338aff4891bb68424"
 }

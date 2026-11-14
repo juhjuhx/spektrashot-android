@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T01:32:00+08:00",
+  "updatedAt": "2026-11-15T02:48:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
   "baseSha": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "localHead": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "remoteHead": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "gatesMeasuredAt": "ac6710ca564c50c658ad3f2ba1357adcdc6c3169",
-  "gatesNote": "Gates last re-run at ac6710c: JVM 717/717, Lint PASS, assembleDebug PASS (BUILD SUCCESSFUL 3m 42s, 59 tasks). Every commit since then touched only documentation and state files, and the APK SHA-256 is unchanged at e0b67214..., so the 34-test instrumentation result still describes this exact binary. If a commit ever changes source, re-run the gate before citing these numbers.",
+  "localHead": "20028ae1b840570df4f4560338aff4891bb68424",
+  "remoteHead": "20028ae1b840570df4f4560338aff4891bb68424",
+  "gatesMeasuredAt": "2026-11-15T02:45:00+08:00",
+  "gatesNote": "Measured at 20028ae after the V8 T1/T2/T3/T5 product changes. The previous checkpoint recorded 717/717 and 34 instrumentation tests at efe2bff; both were re-executed, not carried forward, because product code changed in between.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
     "number": 31,
@@ -20,19 +20,21 @@
     "reviewDecision": ""
   },
   "gates": {
-    "jvmTests": 717,
+    "jvmTests": 736,
     "jvmFailures": 0,
     "jvmErrors": 0,
+    "jvmSkipped": 0,
     "lint": "PASS",
     "native": "PASS",
     "assembleDebug": "PASS",
-    "instrumentation": "OK (34 tests)",
-    "instrumentationDevice": "emulator-5554 API 34 sdk_gphone64_x86_64"
+    "instrumentation": "OK (47 tests)",
+    "instrumentationDevice": "emulator-5554 API 34 sdk_gphone64_x86_64",
+    "nativeBackendOnEmulator": "AVAILABLE — SpectralEngine.initialize() returned true, spectralSessionReadyStatus=PASS"
   },
   "apk": {
-    "sourceSha": "efe2bff9986c80c062e84cbb0564b4138b8a528d",
-    "sha256": "e0b672143f67e214672efdaa080a9dea3fa30cedac106831e5409304d7ee5cbb",
-    "sizeBytes": 84969575,
+    "sourceSha": "20028ae1b840570df4f4560338aff4891bb68424",
+    "sha256": "43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026",
+    "sizeBytes": 85547033,
     "package": "com.spektrashoot.app.debug",
     "versionName": "R9.4.0-alpha",
     "versionCode": 14,
@@ -99,5 +101,5 @@
     "Never claim an unmeasured performance number",
     "Never claim CI green when CI has not run"
   ],
-  "nextExactAction": "Nothing locally actionable. EXTERNAL: ChatGPT CODE APPROVED for PR #31 at 90033c3, then maintainer merge; Actions billing for CI. DEVICE_PENDING: X200 Pro / MIAD01 for TASK 08 Vulkan and Level B. Do not merge, do not force push, do not self-approve."
+  "nextExactAction": "V8 T6: refresh /d/666/SektraShot/INDEX.md with PR #31 head 20028ae, APK 43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026, this checkpoint, the 23-defect ledger and the external gates. Then write the V8 final report. Do not merge, do not force push, do not request independent approval on my own behalf."
 }

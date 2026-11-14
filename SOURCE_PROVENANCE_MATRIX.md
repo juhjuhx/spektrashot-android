@@ -206,3 +206,39 @@ python3 -c "import glob,xml.etree.ElementTree as E; \
 
 If the numbers above stop matching that output, this document is stale —
 regenerate it rather than trusting it.
+
+## V8 round — commits 62–71 (2026-11-15)
+
+Regenerated at HEAD `20028ae1b840570df4f4560338aff4891bb68424`.
+The 61-commit table above remains accurate for the commits it lists; this
+section records what the V8 round added. Regenerate rather than trust if
+`git rev-list --count 8e019467..HEAD` no longer returns 71.
+
+| # | Commit | Owns | State row? |
+|---|---|---|---|
+| 62 | `d739e42` | V8 T1: `withPublishLock` in `library/PendingCapturePolicy.kt`, `faultInjectionBeforeMove` seam, `PublishOwnershipPolicyTest` +3, `PendingMetadataAndroidInstrumentedTest` +5 | no |
+| 63 | `efd003c` | V8 T2: `NativeSessionOwnershipInstrumentedTest`, `NativeDeterminismProbeInstrumentedTest` | no |
+| 64 | `da05c7e` | V8 T3: `OutputComposition.centerCropForAspect`, `CropAuthorityBoundaryTest` | no |
+| 65 | `20028ae` | V8 T5: `AspectRatioPolicy.CROP_EPSILON` single constant, `OutputComposition` reads it | no |
+
+### Blob SHAs at `20028ae`
+
+| File | Blob |
+|---|---|
+| `app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt` | `73cb6549cee2` |
+| `app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt` | `6b2033b9e896` |
+| `app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt` | `1d13f83a397e` |
+| `app/src/main/java/com/spektrashoot/app/finish/CropSpec.kt` | `171871a448a7` |
+| `app/src/androidTest/java/com/spektrashoot/app/NativeSessionOwnershipInstrumentedTest.kt` | `cca4ae4b5582` |
+
+Note: `PendingCapturePolicy.kt` and `OutputComposition.kt` are PRE-BASE files
+(they existed before `8e019467`); the V8 commits modified them, they did not
+introduce them. `AspectRatioPolicy.kt`, `CropSpec.kt` and the new
+instrumented tests were added on this branch.
+
+### How to reproduce
+
+```bash
+git rev-parse HEAD:<path> | cut -c1-12      # blob SHA
+git rev-list --count 8e019467..HEAD          # commit count
+```

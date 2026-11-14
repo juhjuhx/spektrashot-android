@@ -1,8 +1,8 @@
 # R97 Final Progress Report — SpektraShot R9.7 Engineering Preview
 
-**Report date**: 2026-11-15 01:05 +08:00
-**Mode**: DSH Recovery & Autonomous Completion V7 — RECOVER_FIRST / LONG_CYCLE /
-SELF_RESUMING / IMPLEMENTATION_FIRST / SILENT_BY_DEFAULT
+**Report date**: 2026-11-15 02:52 +08:00 (V8 revision)
+**Mode**: DSH Recovery & Autonomous Completion V7 + V8 Independent Review Repair —
+IMPLEMENTATION_FIRST / LONG_CYCLE / SILENT_BY_DEFAULT / SELF_RESUME
 **Role of this agent**: builder/supervisor. Reviewer is ChatGPT, independently.
 **Status line**: `R9.7_ENGINEERING_PREVIEW_VERIFIED_ON_EMULATOR` +
 `DEVICE_ACCEPTANCE_PENDING` + `VULKAN_PERF_UNMEASURED`.
@@ -17,7 +17,7 @@ SELF_RESUMING / IMPLEMENTATION_FIRST / SILENT_BY_DEFAULT
 | Repository | `juhjuhx/spektrashot-android` (private) |
 | Base | `main` @ `8e019467145844dc226699c2748bb3a4ead34100` (unchanged this round) |
 | Branch | `feat/r9-7-integration-recovery` |
-| Local HEAD | `ca3c4a206691ff6e6dd3867400c45b0a57ef9343` |
+| Local HEAD | `20028ae1b840570df4f4560338aff4891bb68424` |
 | Remote HEAD | `ca3c4a206691ff6e6dd3867400c45b0a57ef9343` (verified via `git ls-remote`) |
 | Worktree | `D:/666/spektrashot-canonical/integration-new` |
 | Working tree | clean |
@@ -288,3 +288,79 @@ SOURCE_PROVENANCE_MATRIX.md for PR #31.
   no MIAD01 hardware, and no measurable Vulkan path.
 - No performance claim is made anywhere in this document.
 - No merge, no release, no approval is claimed.
+
+---
+
+## 11. V8 round — Independent Review Repair (2026-11-15)
+
+Reviewed HEAD at start of this round was `11d17e354b80586867d3f9ad37d1369e61194b1d`
+with verdict `CODE_APPROVED=NO / MERGE_HOLD`. Four slices landed on top of it.
+
+| Task | Commit | What changed | Proof |
+|---|---|---|---|
+| T1 metadata TOCTOU | `d739e42` | `withPublishLock` — process-local `ReentrantLock` keyed by canonical path plus a cross-process `FileLock` on `<target>.lock`; covers stale reclamation and publication together; fails closed; new `faultInjectionBeforeMove` seam after the ownership check | RED: removing the lock fails 2 tests. `PublishOwnershipPolicyTest` 15, +5 API 34 instrumented |
+| T2 real-JNI two-session | `efd003c` | `NativeSessionOwnershipInstrumentedTest` against actual Vulkan sessions, not mocks | 6 tests pass on emulator-5554 API 34. RED: removing `JniTransactionLock` from `renderTierToBitmap` fails the pollution test |
+| T3 crop authority | `da05c7e` | `OutputComposition.cropToAspect` no longer keeps a third geometry at epsilon `0.01f`; delegates to `centerCropForAspect` | `CropAuthorityBoundaryTest` 16 tests. RED: `0.01f` back fails 3, two behavioural |
+| T5 OCR rule review | `20028ae` | `CROP_EPSILON` collapsed to one constant in `AspectRatioPolicy`; `OutputComposition` reads it | Local `ocr delegate` mode; no external provider used |
+
+### Measured at `20028ae`
+
+| Gate | Result |
+|---|---|
+| JVM | **736 / 736 PASS**, 0 failures, 0 errors, 0 skipped |
+| Lint | PASS |
+| Native build | PASS |
+| assembleDebug | PASS |
+| Android instrumentation | **OK (47 tests)** on emulator-5554 API 34, `sdk_gphone64_x86_64` |
+| Native backend on emulator | **AVAILABLE** — `SpectralEngine.initialize()` returned `true`, `spectralSessionReadyStatus=PASS` |
+| APK SHA-256 | `43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026` |
+| APK size | 85,547,033 bytes |
+| Signing | debug, cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487` |
+| Status | `INTERNAL_TEST_ONLY` |
+
+The previous checkpoint recorded 717/717 and 34 instrumentation tests. Both were
+**re-executed**, not carried forward, because product code changed in between.
+
+### Two things I got wrong and corrected with measurement
+
+1. **A false F-05 positive.** I first asserted that a session's consecutive
+   renders produce identical pixels, and reported "cross-session pollution" when
+   they differed. `NativeDeterminismProbe` then measured three different
+   fingerprints from three renders of the *same* session, while two different
+   sessions' *first* renders agreed exactly — the pipeline carries seeded
+   grain/glare noise (`film_render.overscan.camera_seed` / `frame_seed` in
+   `app/src/main/cpp/spektralab/core/params.cpp:154-155`). The corrected test
+   compares first-render-without-competition against
+   first-render-with-competition, which is the only comparison the pipeline makes
+   stable.
+
+2. **The crop divergence band is 1%, not one pixel.** I wrote a test asserting
+   4030×4000 at 1:1 exceeded both epsilons. It does not: the gap is 0.0075,
+   under `0.01f`. The failing assertion produced the right number, and the test
+   now records that 4041×4000 is the first width where both implementations agree.
+
+3. **A leaked lock hold count.** My first reprint test called
+   `JniTransactionLock.tryAcquire()` without releasing, which blocked a later
+   `close()` and made two unrelated tests fail. Replaced with a `withLock` block
+   that throws, so the lock is exercised and released.
+
+### Residual gaps kept explicit
+
+- The T2 RED failure mode is "A returns null under contention" (interrupted
+  copy), not "A receives B's pixels". Both are F-05 but different mechanisms; the
+  pixel-substitution path has no direct test.
+- T3 asserts the crop rectangle, which is the input to `Bitmap.createBitmap`,
+  not the resulting pixels. Comparing exported pixels against the overlay needs a
+  device.
+- Process death mid-write is covered by `FileLock` semantics and by
+  `publishLock_androidFS_lockFileLeftBehindDoesNotBlockFuturePublishes`, but no
+  test actually kills a process during the write.
+
+### Review status
+
+`CODE_APPROVED=NO / MERGE_HOLD` still stands. The OCR pass in this round was
+**local Delegation Mode self-review** against `.opencodereview/rule.json`, not
+independent approval — no external LLM provider is configured or approved for
+this private repository, so `ocr review` (which requires one) was not used.
+Independent approval remains EXTERNAL.
+

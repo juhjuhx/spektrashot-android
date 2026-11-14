@@ -1,7 +1,7 @@
 # R97 Autonomous TODO — SpektraShot R9.7 Engineering Preview
 
-**Rebuilt from measured evidence** at source SHA `862dc16`
-(2026-11-15 01:22 +08:00). The previous version of this file marked
+**Rebuilt from measured evidence** at source SHA `20028ae`
+(2026-11-15 02:50 +08:00). The previous version of this file marked
 `R97-01` as ACTIVE and every later task as READY, which had been untrue
 since PR #31 opened. States below are what the repository, the JUnit XML,
 the APK and the emulator actually show — not what a previous plan said.
@@ -20,7 +20,7 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
 | R97-06 Memory budget | P0 | **DONE** | `MemoryBudgetControllerTest` 8 tests; commit `68790c6` | — |
 | R97-07 Material 3 / camera control truth | P1 | **DONE** | `CameraControlStatePolicy`; requested vs confirmed separated; commit `911a835` | — |
 | R97-08 Crop fidelity | P1 | **DONE** | `CropSpec.calculate` delegates to `AspectRatioPolicy.centerCrop`; commit `5d48477` | — |
-| R97-09 Emulator verification | P0 | **DONE** | emulator-5554 API 34; instrumentation OK (34 tests) at `efe2bff` | — |
+| R97-09 Emulator verification | P0 | **DONE** | emulator-5554 API 34; instrumentation OK (47 tests) at `20028ae` | — |
 | R97-10 CI status | P1 | **EXTERNAL** | Root cause confirmed from the GitHub check-run annotation: "The job was not started because recent account payments have failed or your spending limit needs to be increased." Job completes in 2 s with zero steps | Owner restores Actions billing. Separately, the token lacks `workflow` scope so `ci.yml` is not editable |
 | R97-11 APK | P0 | **DONE** | `e0b67214…ee5cbb`, 84,969,575 bytes, debug key, INTERNAL_TEST_ONLY; `APK_RECEIPT.md` §7 | — |
 | R97-12 D:/666 consolidation | P2 | **DONE (index only)** | 10/10 backup SHA-256 match; 11 worktrees intact; `D666_CONSOLIDATION_VERIFICATION.md` | Relocation remains PENDING_RELOCATION by design |
@@ -40,7 +40,11 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
 | R97-M01 Memory budget device-aware | P1 | **DONE** | `initialiseFromContext`, `consecutiveOomCount`; commit `bdb5108` | — |
 | R97-OCR-01/02 Review + fixes | P1 | **DONE** | `.opencodereview/rule.json` 12 rules; F1/F2 fixed; commit `dfa3509` | — |
 | R97-QA-01 Publish ownership protocol | P0 | **DONE** | `PublishOwnershipPolicyTest` 12 tests; commit `38c92ec` | — |
-| R97-QA-02 On-device product regression | P0 | **DONE** | `ProductRegressionInstrumentedTest` 8 tests; instrumentation OK (34); commit `efe2bff` | — |
+| R97-QA-02 On-device product regression | P0 | **DONE** | `ProductRegressionInstrumentedTest` 8 tests; instrumentation OK (34); commit `20028ae` | — |
+| R97-V8-T1 Metadata publication TOCTOU | P0 | **DONE** | `withPublishLock` (ReentrantLock + FileLock); `PublishOwnershipPolicyTest` 15 tests, +5 API 34 instrumented; commit `d739e42` | — |
+| R97-V8-T2 Real-JNI two-session acceptance | P0 | **DONE** | `NativeSessionOwnershipInstrumentedTest` 6 tests against real Vulkan sessions; commit `efd003c` | — |
+| R97-V8-T3 Crop authority unification | P1 | **DONE** | `CropAuthorityBoundaryTest` 16 tests; `OutputComposition` delegates to `centerCropForAspect`; commits `da05c7e`, `20028ae` | — |
+| R97-V8-T5 OCR rule review + single epsilon | P1 | **DONE** | `ocr delegate` local mode; found duplicate `0.0001f`; commit `20028ae` | — |
 | REC-03 Checkpoint / auto-resume | P1 | **DONE** | `.agent-state/CHECKPOINT.json` + `scripts/resume_from_checkpoint.sh`, drift detection exercised | — |
 | INT-01 Final provenance | P0 | **DONE** | `SOURCE_PROVENANCE_MATRIX.md` rebuilt: 61 commits, blob SHAs, ADDED vs PRE-BASE origin | — |
 | INT-02 Independent PR verdict | P0 | **EXTERNAL** | ChatGPT review has not been granted | Owner must obtain ChatGPT CODE APPROVED; this agent must not self-approve or merge |

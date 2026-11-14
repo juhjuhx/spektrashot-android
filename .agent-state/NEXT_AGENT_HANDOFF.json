@@ -7,7 +7,7 @@
   "acpStatus": "ACP_MCP_NOT_CONNECTED — no list_projects / dispatch_task / get_progress tools are exposed in this session. No job was dispatched and no project was created. Work ran through the local DSH harness instead.",
   "repo": "juhjuhx/spektrashot-android",
   "branch": "feat/r9-7-integration-recovery",
-  "headSha": "02e2a1447af85f060f004df40a35918087c6d6cd",
+  "headSha": "20028ae1b840570df4f4560338aff4891bb68424",
   "baseSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "pullRequest": {
@@ -26,15 +26,16 @@
     "observedTransitions": 0,
     "capabilityLayerUsed": "L4 — data ownership, concurrent publication, native session lifecycle"
   },
-  "completedSlice": "R97-REC-03 (checkpoint + resume) and INT-01 (provenance matrix rebuilt), plus the final V7 progress report and a regression ledger rebuilt for this branch.",
+  "completedSlice": "V8 T1 metadata TOCTOU (d739e42), T2 real-JNI two-session acceptance (efd003c), T3 crop authority unification (da05c7e), T5 OCR rule review -> single epsilon constant (20028ae)",
   "changedPaths": [
-    ".agent-state/CHECKPOINT.json",
-    ".agent-state/REGRESSION_LEDGER.json",
-    ".agent-state/R95_RUN_STATE.json",
-    "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md",
-    "SOURCE_PROVENANCE_MATRIX.md",
-    "docs/agent-harness/R97_AUTONOMOUS_TODO.md",
-    "scripts/resume_from_checkpoint.sh"
+    "app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt",
+    "app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt",
+    "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt",
+    "app/src/test/java/com/spektrashoot/app/PublishOwnershipPolicyTest.kt",
+    "app/src/test/java/com/spektrashoot/app/finish/CropAuthorityBoundaryTest.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/PendingMetadataAndroidInstrumentedTest.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/NativeSessionOwnershipInstrumentedTest.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/NativeDeterminismProbeInstrumentedTest.kt"
   ],
   "commandsExecuted": [
     "./gradlew :app:testDebugUnitTest --no-daemon -> exit 0, 717 tests",
@@ -100,35 +101,36 @@
   "blockers": [
     {
       "id": "INT-02",
-      "type": "EXTERNAL",
-      "detail": "ChatGPT has not returned CODE APPROVED for PR #31. reviewDecision is empty."
+      "state": "EXTERNAL",
+      "detail": "ChatGPT CODE APPROVED not granted; self-approval and self-merge forbidden"
     },
     {
       "id": "CI-01",
-      "type": "EXTERNAL",
-      "detail": "Actions billing exhausted. Confirmed from the check-run annotation: the job is not started because recent account payments failed or the spending limit needs increasing."
+      "state": "EXTERNAL",
+      "detail": "Actions quota/billing exhausted; job refused before it starts"
     },
     {
       "id": "CI-02",
-      "type": "EXTERNAL",
-      "detail": "gh token holds gist, read:org, repo — no workflow scope, so ci.yml cannot be edited."
+      "state": "EXTERNAL",
+      "detail": "gh token lacks workflow OAuth scope (has gist, read:org, repo)"
     },
     {
       "id": "DEVICE",
-      "type": "DEVICE_PENDING",
-      "detail": "No vivo X200 Pro and no MIAD01 attached. Level B acceptance and TASK 08 Vulkan measurement are impossible without them."
+      "state": "DEVICE_PENDING",
+      "detail": "no X200 Pro / MIAD01 attached"
+    },
+    {
+      "id": "VULKAN",
+      "state": "PERF_UNMEASURED",
+      "detail": "no perf numbers measured; none claimed"
     }
   ],
   "lastFailure": "CI run 43620381796 on 862dc16: conclusion failure in 2 s, zero steps, no log. Cause is the account billing refusal quoted above, not a test failure.",
   "artifactHashes": {
-    "apkSha256": "e0b672143f67e214672efdaa080a9dea3fa30cedac106831e5409304d7ee5cbb",
-    "apkSizeBytes": 84969575,
-    "apkPath": "app/build/outputs/apk/debug/app-debug.apk",
-    "apkArchivedPath": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/artifacts/R9.7-efe2bff/app-debug-efe2bff.apk",
-    "apkSourceSha": "efe2bff9986c80c062e84cbb0564b4138b8a528d",
-    "apkNote": "Byte-identical at the current HEAD because every commit since efe2bff touched only documentation and scripts. That is why the 34-test instrumentation result still describes this exact binary.",
-    "signature": "debug key C=US, O=Android, CN=Android Debug; cert SHA-256 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
-    "releaseStatus": "INTERNAL_TEST_ONLY"
+    "apkSha256": "43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026",
+    "apkSizeBytes": 85547033,
+    "apkStatus": "INTERNAL_TEST_ONLY",
+    "apkSourceSha": "20028ae1b840570df4f4560338aff4891bb68424"
   },
   "evidenceUrls": {
     "pr": "https://github.com/juhjuhx/spektrashot-android/pull/31",
@@ -140,9 +142,14 @@
     "checkpoint": ".agent-state/CHECKPOINT.json"
   },
   "levelStatus": {
-    "LevelA": "R9.7_ENGINEERING_PREVIEW_READY — local gates green (JVM 717/717, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK 34), APK identity verifiable, no known P0 that loses originals or corrupts the database.",
-    "LevelB": "DEVICE_ACCEPTANCE_PENDING — no X200 Pro, no MIAD01, Vulkan PERF_UNMEASURED."
+    "jvm": "736/736 PASS",
+    "androidTest": "OK (47 tests) emulator-5554 API 34",
+    "native": "PASS; native backend actually runs on the emulator (initialize=true, status=PASS)",
+    "lint": "PASS",
+    "ci": "EXTERNAL — Actions billing exhausted; no test has ever run on GitHub",
+    "device": "DEVICE_PENDING — no X200 Pro / MIAD01",
+    "vulkanPerf": "PERF_UNMEASURED"
   },
-  "nextExactAction": "Nothing locally actionable remains. Either (a) obtain independent ChatGPT CODE APPROVED for PR #31 at 02e2a14 and then let the maintainer merge, or (b) attach the X200 Pro to unblock TASK 08 Vulkan measurement and Level B acceptance, or (c) restore Actions billing so CI can actually run. Do not merge, do not force push, do not self-approve.",
-  "expectedResult": "A reviewer can verify every claim in the final report against the cited commit, test class, log file or annotation without trusting this summary."
+  "nextExactAction": "Refresh /d/666/SektraShot/INDEX.md (PR head 20028ae, APK 43c5d901..., 23-defect ledger, external gates), then write the V8 final report with measured numbers only.",
+  "expectedResult": "PR #31 head 20028ae with V8 T1/T2/T3/T5 landed and verified on API 34; remaining work EXTERNAL or DEVICE_PENDING; no merge, no force push, no self-approval."
 }

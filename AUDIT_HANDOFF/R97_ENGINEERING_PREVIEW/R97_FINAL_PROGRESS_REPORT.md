@@ -17,7 +17,7 @@ IMPLEMENTATION_FIRST / LONG_CYCLE / SILENT_BY_DEFAULT / SELF_RESUME
 | Repository | `juhjuhx/spektrashot-android` (private) |
 | Base | `main` @ `8e019467145844dc226699c2748bb3a4ead34100` (unchanged this round) |
 | Branch | `feat/r9-7-integration-recovery` |
-| Local HEAD | `20028ae1b840570df4f4560338aff4891bb68424` |
+| Local HEAD | `cf5587710ae2cb3fb567b5b84fbf0c2ba1cf3c35` |
 | Remote HEAD | `ca3c4a206691ff6e6dd3867400c45b0a57ef9343` (verified via `git ls-remote`) |
 | Worktree | `D:/666/spektrashot-canonical/integration-new` |
 | Working tree | clean |
@@ -364,3 +364,27 @@ independent approval — no external LLM provider is configured or approved for
 this private repository, so `ocr review` (which requires one) was not used.
 Independent approval remains EXTERNAL.
 
+### V8 delivery block
+
+| Field | Value |
+|---|---|
+| **HEAD** | `cf5587710ae2cb3fb567b5b84fbf0c2ba1cf3c35` (local == remote, verified with `git ls-remote`) |
+| **COMPLETED** | V8 T1 metadata TOCTOU (`d739e42`), T2 real-JNI two-session (`efd003c`), T3 crop authority (`da05c7e`), T5 OCR rule review + single epsilon (`20028ae`), T5 state documents (`cf55877`) |
+| **JVM** | 736 / 736 PASS, 0 failures, 0 errors, 0 skipped — measured at `20028ae`; `cf55877` changed only docs/state (verified with `git diff --name-only 20028ae..cf55877`) |
+| **ANDROID_TEST** | OK (47 tests) on emulator-5554, API 34, `sdk_gphone64_x86_64` |
+| **NATIVE** | PASS; the native backend genuinely runs on the emulator — `SpectralEngine.initialize()` returned `true`, `spectralSessionReadyStatus=PASS` |
+| **APK_SHA256** | `43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026`, 85,547,033 bytes, INTERNAL_TEST_ONLY |
+| **OCR** | Local Delegation Mode self-review against `.opencodereview/rule.json`. No external provider configured or approved for this private repo, so `ocr review` was not used. Found and fixed one real issue (duplicate `0.0001f` literal). **This is not independent approval.** |
+| **PR_VERDICT** | `CODE_APPROVED=NO / MERGE_HOLD` — unchanged. PR #31 is OPEN, draft, MERGEABLE, `reviewDecision=""` (no approving review), 129 files, +22987/−1672 |
+| **DEVICE** | `DEVICE_PENDING` — no X200 Pro / MIAD01 attached |
+| **CI** | `EXTERNAL` — Actions quota/billing exhausted; the job is refused before it starts, so no test has ever run on GitHub. Separately the `gh` token lacks the `workflow` OAuth scope, which only blocks editing `ci.yml` |
+| **D666** | 11 worktrees untouched at original paths; dirty files preserved (canonical 12, dsh-harness 2, h2-dsh 1, oom 1); backups 10/10 SHA-256 re-verified this round; relocation `PENDING_RELOCATION`; index refreshed at `/d/666/SektraShot/INDEX.md` |
+| **NEXT_ACTION** | Independent review of PR #31 at `cf55877`. If approved by the owner, merge is the owner's act — not mine. Nothing else is locally actionable: the remaining ledger entries are DEVICE_PENDING, IMPLEMENTED_UNVERIFIED-on-device, NOT_STARTED-by-design, or EXTERNAL. |
+
+### What this round did not do
+
+- Did not merge, did not force push, did not self-approve, did not release.
+- Did not delete, move or clean any worktree or user photograph.
+- Did not alter billing, permissions, `main`, or production signing.
+- Did not claim a Vulkan performance number — none was measured.
+- Did not claim CI green — CI has never run.

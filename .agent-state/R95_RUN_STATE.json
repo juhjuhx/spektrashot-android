@@ -1,7 +1,7 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-14T17:14:00+08:00",
+  "updatedAt": "2026-11-14T17:37:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-10 CI root cause RESOLVED (was recorded as K-03 \"workflow scope blocks ci.yml androidTest step\" — that was WRONG on both counts). ACTUAL CAUSE: every CI run on PR #31 fails at job start with 0 steps executed. gh run view 423... annotation reads \"The job was not started because recent account payments have failed or your spending limit needs to be increased.\" => GitHub Actions billing/spending limit, an account-level external blocker, not a repository or workflow defect. SECOND CORRECTION: .github/workflows/ci.yml contains NO androidTest / connected / instrument step at all (grep returns nothing); it runs JVM Tests, Lint, Native CMake, assembleDebug, APK SHA-256, upload. So the \"androidTest CI step blocked by workflow permission\" item is stale and must be dropped. THIRD: workflow scope IS still missing — verified by pushing a one-line probe change to ci.yml: \"refusing to allow an OAuth App to create or update workflow .github/workflows/ci.yml without `workflow` scope\"; token scopes are gist/read:org/repo only. Probe reverted, tree clean at a6058f9. Consequence: even if billing were fixed, adding an androidTest job to CI would need a token with workflow scope. Local gate remains authoritative: JVM 600/600, Lint PASS, assembleDebug PASS, instrumentation 26/26 on emulator-5554. Next: R97-11 final APK + evidence bundle.",
+  "currentSlice": "R97-11 complete — evidence bundle written to AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/ (EVIDENCE_BUNDLE.md, launch-ok.png, ui-launch.xml). APK NOT committed (86MB binary, AGENTS.md forbids). Verified on emulator-5554 (AVD spektra_r95_test, API 34): instrumentation 26/26 PASS via manual `adb shell am instrument -w -r com.spektrashoot.app.debug.test/androidx.test.runner.AndroidJUnitRunner` (Gradle connectedDebugAndroidTest cannot attach). App launch smoke test: no crash, UI renders correctly — verified 18 UI text nodes including film stock list (Portra 400/Gold 200/Fuji C200/Superia 400), aspect ratios (原始/4:3/3:2/1:1/16:9), lens line 單一光學鏡頭 · 主鏡 35mm, 對焦就緒. APK SHA-256 6875cb3e2cfb6afcc947bc038cb6b6ab02e9d67d4c8c190aafa8bdb8a70e4092, 89,606,537 bytes, debug-key v2, cert SHA-256 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487, INTERNAL_TEST_ONLY. Next: R97-12 D:/666 consolidation verification.",
   "scope": [
     "FIXED: planPages pageCount based on max effective frameNumber not photo count — [1,3,5]@2×2 yields 2 pages frame 5 on page 2",
     "FIXED: ContactSheetRepository encodePageList/decodePageList replaced custom string parsing with real JSONArray (org.json:json:20240303); decodePageList rejects incomplete JSON → emptyList; legacy comma format preserved when commas present",
@@ -66,6 +66,12 @@
       "status": "DONE_EXTERNAL_BLOCKED",
       "summary": "CI root cause = GitHub Actions billing/spending limit (job never starts, 0 steps). ci.yml has no androidTest step. workflow scope still absent (probe push rejected, reverted).",
       "evidence": "gh run view 43579137325 annotation; git push probe rejected then git reset --hard"
+    },
+    {
+      "id": "R97-11",
+      "status": "DONE",
+      "summary": "Evidence bundle + emulator verification: 26/26 instrumentation, launch smoke clean, APK hash/signature recorded",
+      "evidence": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/EVIDENCE_BUNDLE.md, /d/666/.spektrashot/logs/R97-11-instrument2.log"
     }
   ],
   "deferredToLaterSlices": [
@@ -98,7 +104,7 @@
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
     "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec",
-    "instrumentation": "26/26 PASS on emulator-5554 API 34 (adb shell am instrument -w -r com.spektrashoot.app.debug.test/androidx.test.runner.AndroidJUnitRunner)"
+    "instrumentation": "26/26 PASS on emulator-5554 (API 34) via manual adb am instrument; Gradle connectedDebugAndroidTest cannot attach"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
@@ -135,5 +141,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-11 — produce final INTERNAL_TEST_ONLY APK + evidence bundle for PR #31"
+  "nextExactAction": "R97-12 — verify D:/666 consolidation state (rollback map, worktree inventory, no uncommitted user work)"
 }

@@ -1,22 +1,23 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-14T22:53:00+08:00",
+  "updatedAt": "2026-11-15T00:22:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "dfa3509 (R97-OCR-02 Contact Sheet F1/F2 fixed)",
+    "localHead": "38c92ec (R97-QA-01 publish ownership protocol)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
     "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
-    "androidInstrumentation": "RUN_PENDING (no emulator available)",
+    "androidInstrumentation": "EMULATOR_AVAILABLE — AVD spektra_r95_test, emulator-5554, API 34; manual `adb shell am instrument` is the working route (gradle connectedAndroidTest fails to attach). Last full run: OK (26 tests) at 7794fff",
     "nativePerformance": "PERF_UNMEASURED",
-    "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
+    "k03Workflow": "BLOCKED_EXTERNAL — Actions billing/quota; `workflow` OAuth scope also missing (token has gist/read:org/repo only). ci.yml not editable by this agent.",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-OCR-01/02 complete. OpenCodeReview v1.13.9 found no LLM provider configured and the repo is private, so review ran in delegation mode (ocr delegate) with no code leaving the machine. Added .opencodereview/rule.json with 12 project rules (all merge_system_rule=true). Two Critical findings, both real data-correctness defects on the Contact Sheet path: F1 page reuse only checked exists()&&length()>0 (the P1-02 truncated-JPEG defect on a second path) -> ContactSheetPageReusePolicy now requires SOI+EOI via a 4KB tail window; F2 frames still fell back to originalAssetUri (the P0-01 defect) -> ContactSheetSourceSelection delegates to ExportStatePolicy.exportSourceFor and does not accept an original URI at all. Both proven RED by reverting each policy (4 and 2 failures). Gate: JVM 705/705, Lint PASS, externalNativeBuildDebug PASS, assembleDebug PASS. Emulator instrumentation OK (26 tests). Committed dfa3509, pushed 1405a55->dfa3509.",
+  "currentSlice": "R97-QA-01 complete — metadata publish ownership protocol. publishByExclusiveCreateThenRename replaced unconditional Files.move(REPLACE_EXISTING) with an explicit ownership check keyed on file identity (inode/fileKey), so a writer that stalled past the 60s lease can no longer overwrite the writer that took over. Committed 38c92ec, pushed fast-forward 1f39b47->38c92ec. JVM 717/717, Lint PASS, assembleDebug PASS.",
   "scope": [
+    "R97-QA-01 DONE — PublishVerdict{COMPLETE,LOST_OWNERSHIP,PLACEHOLDER_GONE} + canCompletePublish(claimedFileKey,currentFileKey,currentLength) + fileIdentityOf(file) in app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt. Fail-closed: unprovable claimed identity is LOST_OWNERSHIP. targetFile is deleted only when its identity is still our own. linkUnavailableForTesting forces the SELinux fallback path (the only path a real device executes). PublishOwnershipPolicyTest 12 tests; RED proof = stalledWriterDoesNotOverwriteTheWriterThatTookOver FAILED 1/12 exit 1.",
     "R97-P1-02 DONE — JpegIntegrity requires both SOI (FF D8) and EOI (FF D9); a file with a valid header but no end marker is TRUNCATED. Reads only 3 leading bytes and the last 4KB (TAIL_PROBE_BYTES), so it stays cheap enough for the hot reuse path. verifyExistingExport feeds it into the identity check, so exportRoll and recoverRoll both reject truncated output.",
     "R97-P0-04 DONE — ExportFaultInjectionTest 14 tests covering 12/36/72-frame independence, 6-thread same-frame publish races, .partial never complete, three crash points, externally moved/swapped output, corrupted and foreign-roll sidecars, redevelopment invalidation, original-capture preservation, idempotent retry, and no-overwrite for unverified verdicts.",
     "R97-P1-03 DONE — MetadataValidation.validate() enforces explicit types and ranges (kind must be the string PENDING_CAPTURE, photoId must be a non-blank string, sizeBytes must be a JSON number in [0, 512MB]) and returns a specific Reason per failure. PendingCapturePolicy.isValidMetadataFile delegates to it. Legacy records with only the three required fields still validate.",
@@ -111,28 +112,28 @@
     ".agent-state/R95_RUN_STATE.json (schemaVersion 4)"
   ],
   "testEvidence": {
-    "jvmTests": 705,
+    "jvmTests": 717,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "fullGate": "BUILD SUCCESSFUL in 6m 4s — :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug",
+    "fullGate": "BUILD SUCCESSFUL in 2m 22s — :app:testDebugUnitTest :app:lintDebug :app:assembleDebug (59 tasks)",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "70840fe2014cd67aad0010b0813496f0d11fd353d10e329d78ce620b4218dbea",
-    "apkSizeBytes": 85536789,
+    "apkSha256": "b33270b14354478bad296e0f00356ae0d2190b32eafa0e839d93ffa53c75548b",
+    "apkSizeBytes": 84969575,
     "apkSignature": "debug-key v2",
-    "apkStatus": "INTERNAL_TEST_ONLY",
+    "apkStatus": "INTERNAL_TEST_ONLY (clean build at 7794fff; stale after 38c92ec source change — must be rebuilt before the final receipt)",
     "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec",
-    "instrumentation": "OK (26 tests) on emulator-5554 API 34 via manual am instrument"
+    "instrumentation": "OK (26 tests) at 7794fff on emulator-5554 API 34 via manual am instrument"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "dfa3509",
+    "commitSha": "38c92ec",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "dfa3509",
-    "mergeStatus": "OPEN",
+    "remoteHead": "38c92ec",
+    "mergeStatus": "OPEN (draft) — reviewDecision empty, no approving review; self-merge forbidden",
     "treeCheck": "clean"
   },
   "openObjectives": [
@@ -160,5 +161,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-APK-01: build the APK receipt at the final HEAD (SHA-256, size, signature, native libs, package/version) and store it in the versioned artifact directory. Then R97-INT-01: assemble PR #31 provenance for an independent review request. Do NOT merge and do NOT reuse the old #21->#31 mechanical merge order."
+  "nextExactAction": "R97-QA-02: full Camera->Film Roll->Darkroom product regression on emulator-5554, then R97-QA-03 acceptance, then REC-02/REC-03 state+checkpoint, then D666-01/02/03, INT-01/02, final APK rebuild + R97_FINAL_PROGRESS_REPORT.md."
 }

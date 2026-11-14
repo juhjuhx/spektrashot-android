@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-15T00:22:00+08:00",
+  "updatedAt": "2026-11-15T00:56:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "38c92ec (R97-QA-01 publish ownership protocol)",
+    "localHead": "efe2bff (R97-QA-02 product regression)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,8 +15,9 @@
     "k03Workflow": "BLOCKED_EXTERNAL — Actions billing/quota; `workflow` OAuth scope also missing (token has gist/read:org/repo only). ci.yml not editable by this agent.",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-QA-01 complete — metadata publish ownership protocol. publishByExclusiveCreateThenRename replaced unconditional Files.move(REPLACE_EXISTING) with an explicit ownership check keyed on file identity (inode/fileKey), so a writer that stalled past the 60s lease can no longer overwrite the writer that took over. Committed 38c92ec, pushed fast-forward 1f39b47->38c92ec. JVM 717/717, Lint PASS, assembleDebug PASS.",
+  "currentSlice": "R97-QA-02 complete — on-device product regression. New ProductRegressionInstrumentedTest (8 tests) runs on file-backed Room + the real external files dir: 12/36/72 whole-roll export, idempotent re-export (bytes/length/mtime untouched), restart recovery via disk facts + sidecars, lost-frame re-export, originals byte-identical, developed-frame-not-original export, undeveloped ineligible, developed_fast eligible. Committed efe2bff, pushed fast-forward 1a4ce94->efe2bff. JVM 717/717, Lint PASS, assembleDebug PASS, instrumentation OK (34 tests) on emulator-5554 API 34.",
   "scope": [
+    "R97-QA-02 DONE — app/src/androidTest/java/com/spektrashoot/app/ProductRegressionInstrumentedTest.kt 8 tests. RED proof: reverting selectExportSource to `photo.originalAssetUri ?: photo.processedAssetUri` fails 3 of 8 (export_usesDevelopedFrameNotTheOriginalRaw, restart_recoveryFindsEveryExportedFrameOnDisk, recovery_reExportsFramesWhoseOutputWasLost); restored -> 8/8 pass.",
     "R97-QA-01 DONE — PublishVerdict{COMPLETE,LOST_OWNERSHIP,PLACEHOLDER_GONE} + canCompletePublish(claimedFileKey,currentFileKey,currentLength) + fileIdentityOf(file) in app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt. Fail-closed: unprovable claimed identity is LOST_OWNERSHIP. targetFile is deleted only when its identity is still our own. linkUnavailableForTesting forces the SELinux fallback path (the only path a real device executes). PublishOwnershipPolicyTest 12 tests; RED proof = stalledWriterDoesNotOverwriteTheWriterThatTookOver FAILED 1/12 exit 1.",
     "R97-P1-02 DONE — JpegIntegrity requires both SOI (FF D8) and EOI (FF D9); a file with a valid header but no end marker is TRUNCATED. Reads only 3 leading bytes and the last 4KB (TAIL_PROBE_BYTES), so it stays cheap enough for the hot reuse path. verifyExistingExport feeds it into the identity check, so exportRoll and recoverRoll both reject truncated output.",
     "R97-P0-04 DONE — ExportFaultInjectionTest 14 tests covering 12/36/72-frame independence, 6-thread same-frame publish races, .partial never complete, three crash points, externally moved/swapped output, corrupted and foreign-roll sidecars, redevelopment invalidation, original-capture preservation, idempotent retry, and no-overwrite for unverified verdicts.",
@@ -117,22 +118,22 @@
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "fullGate": "BUILD SUCCESSFUL in 2m 22s — :app:testDebugUnitTest :app:lintDebug :app:assembleDebug (59 tasks)",
-    "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "b33270b14354478bad296e0f00356ae0d2190b32eafa0e839d93ffa53c75548b",
+    "fullGate": "BUILD SUCCESSFUL in 1m 23s — :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest (90 tasks)",
+    "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk (clean rebuild at efe2bff; copy at AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/artifacts/R9.7-efe2bff/app-debug-efe2bff.apk)",
+    "apkSha256": "e0b672143f67e214672efdaa080a9dea3fa30cedac106831e5409304d7ee5cbb",
     "apkSizeBytes": 84969575,
     "apkSignature": "debug-key v2",
-    "apkStatus": "INTERNAL_TEST_ONLY (clean build at 7794fff; stale after 38c92ec source change — must be rebuilt before the final receipt)",
+    "apkStatus": "INTERNAL_TEST_ONLY — built at efe2bff from a clean tree; verified by instrumentation OK (34 tests) on that exact artifact",
     "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec",
-    "instrumentation": "OK (26 tests) at 7794fff on emulator-5554 API 34 via manual am instrument"
+    "instrumentation": "OK (34 tests) at efe2bff on emulator-5554 API 34 (sdk_gphone64_x86_64, 1080x1920) via manual am instrument — 26 pre-existing + 8 new ProductRegressionInstrumentedTest"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "38c92ec",
+    "commitSha": "efe2bff",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "38c92ec",
+    "remoteHead": "efe2bff",
     "mergeStatus": "OPEN (draft) — reviewDecision empty, no approving review; self-merge forbidden",
     "treeCheck": "clean"
   },
@@ -161,5 +162,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-QA-02: full Camera->Film Roll->Darkroom product regression on emulator-5554, then R97-QA-03 acceptance, then REC-02/REC-03 state+checkpoint, then D666-01/02/03, INT-01/02, final APK rebuild + R97_FINAL_PROGRESS_REPORT.md."
+  "nextExactAction": "REC-03 checkpoint/auto-resume, then D666-01/02/03 consolidation verification, then INT-01/02 provenance + independent verdict, then R97_FINAL_PROGRESS_REPORT.md. External and unchanged: CI-01 Actions billing, CI-02 missing workflow scope, LB-01 no X200 Pro/MIAD01, TASK 08 Vulkan DEVICE_PENDING."
 }

@@ -1,13 +1,15 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T01:10:00+08:00",
+  "updatedAt": "2026-11-15T01:20:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
-  "baseSha": "ca3c4a206691ff6e6dd3867400c45b0a57ef9343",
-  "localHead": "ca3c4a206691ff6e6dd3867400c45b0a57ef9343",
+  "baseSha": "ac6710ca564c50c658ad3f2ba1357adcdc6c3169",
+  "localHead": "ac6710ca564c50c658ad3f2ba1357adcdc6c3169",
   "remoteHead": "ca3c4a206691ff6e6dd3867400c45b0a57ef9343",
+  "gatesMeasuredAt": "ac6710ca564c50c658ad3f2ba1357adcdc6c3169",
+  "gatesNote": "Full gate re-run at ac6710c: JVM 717/717, Lint PASS, assembleDebug PASS (BUILD SUCCESSFUL 3m 42s, 59 tasks). The APK hash is byte-identical to the one measured at efe2bff (e0b67214...), because every commit after efe2bff touched only documentation and scripts. That is why the 34-test instrumentation result still describes this exact binary.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
     "number": 31,
@@ -41,15 +43,15 @@
   "openObjectives": [
     {
       "id": "REC-03",
-      "state": "IN_PROGRESS",
+      "state": "DONE",
       "title": "Checkpoint / auto-resume",
-      "next": "This file + scripts/resume_from_checkpoint.sh; verify git HEAD matches baseSha then report first unfinished objective"
+      "next": "Checkpoint + resume script committed and exercised; drift detection verified (ancestor -> OK, unrelated -> exit 3)"
     },
     {
       "id": "INT-01",
-      "state": "NEXT",
+      "state": "DONE",
       "title": "Final provenance matrix for PR #31",
-      "next": "Write SOURCE_PROVENANCE_MATRIX.md with per-commit provenance and blob SHAs"
+      "next": "SOURCE_PROVENANCE_MATRIX.md rebuilt: 61 commits, per-file blob SHAs, ADDED vs PRE-BASE origin, 717/717 gates"
     },
     {
       "id": "INT-02",
@@ -97,5 +99,5 @@
     "Never claim an unmeasured performance number",
     "Never claim CI green when CI has not run"
   ],
-  "nextExactAction": "Run scripts/resume_from_checkpoint.sh to verify HEAD and enumerate unfinished objectives; then INT-01 SOURCE_PROVENANCE_MATRIX.md."
+  "nextExactAction": "Both locally-actionable objectives are complete. The rest are EXTERNAL (INT-02 ChatGPT review, R97-10 CI billing/scope) or DEVICE_PENDING (TASK 08 Vulkan, Level B). Next useful local action: verify the branch is pushed and PR #31 reflects the new HEAD; do not merge."
 }

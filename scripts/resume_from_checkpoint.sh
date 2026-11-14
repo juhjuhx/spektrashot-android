@@ -50,12 +50,17 @@ echo "expected : $WANT_WORKTREE"
 echo "branch   : $ACTUAL_BRANCH (expected $WANT_BRANCH)"
 echo "HEAD     : $ACTUAL_HEAD"
 
-if [ "$ACTUAL_HEAD" != "$WANT_HEAD" ]; then
-  echo "WARN: HEAD differs from checkpoint ($WANT_HEAD)."
-  echo "      Work landed since the checkpoint was written, or you are in the wrong worktree."
-  STATUS=2
+if [ "$ACTUAL_HEAD" = "$WANT_HEAD" ]; then
+  echo "OK: HEAD matches checkpoint exactly."
+elif git merge-base --is-ancestor "$WANT_HEAD" "$ACTUAL_HEAD" 2>/dev/null; then
+  AHEAD="$(git rev-list --count "$WANT_HEAD..$ACTUAL_HEAD")"
+  echo "OK: checkpoint is an ancestor of HEAD — $AHEAD commit(s) landed since it was written."
+  echo "    The recorded gates describe $WANT_HEAD, not the current tree;"
+  echo "    re-run them before claiming they still hold."
 else
-  echo "OK: HEAD matches checkpoint."
+  echo "FAIL: HEAD is not the checkpoint and does not descend from it."
+  echo "      You are in the wrong worktree, or history was rewritten."
+  STATUS=3
 fi
 
 if [ "$ACTUAL_BRANCH" != "$WANT_BRANCH" ]; then

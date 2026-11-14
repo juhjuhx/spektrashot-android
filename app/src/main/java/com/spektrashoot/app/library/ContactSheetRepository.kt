@@ -305,15 +305,15 @@ class ContactSheetRepository(
                 )
             )
             onProgress(100)
-            return@withContext ContactSheetExportResult(
-                success = allSuccess,
+            // R97-P1-01：回傳結果必須由**同一份最終狀態**推導。
+            // 舊版把合併後的狀態寫進 Room，卻用本輪的 allSuccess/anySuccess 決定
+            // success/reason，於是「本輪全成功 + 舊頁仍失敗」會回報 success=true
+            // 而 overallStatus="partial"，UI 與 Room 直接矛盾。
+            return@withContext deriveExportResult(
                 pageUris = merged.pageUris,
                 pageStatuses = merged.pageStatuses,
                 pageErrors = merged.pageErrors,
-                pageCount = pageIndex,
-                totalPages = pages.size,
-                overallStatus = recalcOverallStatus(merged.pageStatuses, merged.pageErrors),
-                reason = if (allSuccess) null else if (anySuccess) "PARTIAL_FAILURE" else "ALL_FAILED"
+                totalPages = pages.size
             )
         } else {
             dao.insertContactSheet(
@@ -335,15 +335,12 @@ class ContactSheetRepository(
             )
         }
         onProgress(100)
-        ContactSheetExportResult(
-            success = allSuccess,
+        // R97-P1-01：與重試分支走同一條推導路徑，避免兩份語意分岔。
+        deriveExportResult(
             pageUris = pageUris,
             pageStatuses = pageStatuses,
             pageErrors = pageErrors,
-            pageCount = pageIndex,
-            totalPages = pages.size,
-            overallStatus = overallStatus ?: "failed",
-            reason = if (allSuccess) null else if (anySuccess) "PARTIAL_FAILURE" else "ALL_FAILED"
+            totalPages = pages.size
         )
     }
 
@@ -466,6 +463,66 @@ internal fun <T : Any?> mergeByPageIndex(
 }
 
 /** Recalculate overall status after merge: exported if all pages success, partial if any, failed otherwise. */
+/**
+ * R97-P1-01 — 由最終頁面狀態推導匯出結果（唯一真相來源）。
+ *
+ * 缺陷背景：重試分支把**合併後**的 pageUris/pageStatuses/pageErrors 寫進 Room，
+ * 卻用**本輪**的 allSuccess/anySuccess 決定回傳的 success 與 reason。兩個來源
+ * 不同，UI 顯示與 Room 儲存就會分歧。
+ *
+ * 現在 success / reason / overallStatus / pageCount / totalPages 全部由同一份
+ * 正規化後的頁面狀態推導，呼叫端不得自行組合。
+ *
+ * 正規化規則：
+ *  1. 三個清單對齊到 statuses 的長度；缺的 URI 補 null、缺的錯誤補 null。
+ *  2. `status == "exported"` 但 URI 為 null 是矛盾狀態（UI 無法開啟該頁），
+ *     降級為 failed 並補上原因。寧可讓使用者重試，也不回報無法使用的成功。
+ */
+internal fun deriveExportResult(
+    pageUris: List<String?>,
+    pageStatuses: List<String>,
+    pageErrors: List<String?>,
+    totalPages: Int
+): ContactSheetRepository.ContactSheetExportResult {
+    val count = pageStatuses.size
+
+    val normalisedUris = (0 until count).map { i -> pageUris.getOrNull(i) }
+    val normalisedErrors = (0 until count).map { i -> pageErrors.getOrNull(i) }
+    val normalisedStatuses = (0 until count).map { i ->
+        val status = pageStatuses[i]
+        val uri = normalisedUris[i]
+        if (status == "exported" && uri.isNullOrBlank()) "failed" else status
+    }
+    val fixedErrors = (0 until count).map { i ->
+        if (normalisedStatuses[i] == "failed" && normalisedErrors[i] == null) {
+            if (pageStatuses[i] == "exported") "MISSING_OUTPUT_URI" else "UNKNOWN_FAILURE"
+        } else {
+            normalisedErrors[i]
+        }
+    }
+
+    val overallStatus = recalcOverallStatus(normalisedStatuses, fixedErrors)
+    val success = overallStatus == "exported"
+
+    val reason = when {
+        success -> null
+        normalisedStatuses.isEmpty() -> "NO_PAGES"
+        overallStatus == "partial" -> "PARTIAL_FAILURE"
+        else -> "ALL_FAILED"
+    }
+
+    return ContactSheetRepository.ContactSheetExportResult(
+        success = success,
+        pageUris = normalisedUris,
+        pageStatuses = normalisedStatuses,
+        pageErrors = fixedErrors,
+        pageCount = count,
+        totalPages = totalPages,
+        overallStatus = overallStatus,
+        reason = reason
+    )
+}
+
 internal fun recalcOverallStatus(statuses: List<String?>, errors: List<String?>): String {
     val nonNullStatuses = statuses.filterNotNull()
     if (nonNullStatuses.isEmpty()) return "empty"

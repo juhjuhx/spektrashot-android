@@ -1,0 +1,148 @@
+{
+  "schemaVersion": 2,
+  "contextVersion": "R97-V7",
+  "taskId": "R97-REC-03-INT-01",
+  "projectId": null,
+  "acpJobId": null,
+  "acpStatus": "ACP_MCP_NOT_CONNECTED — no list_projects / dispatch_task / get_progress tools are exposed in this session. No job was dispatched and no project was created. Work ran through the local DSH harness instead.",
+  "repo": "juhjuhx/spektrashot-android",
+  "branch": "feat/r9-7-integration-recovery",
+  "headSha": "02e2a1447af85f060f004df40a35918087c6d6cd",
+  "baseSha": "8e019467145844dc226699c2748bb3a4ead34100",
+  "worktree": "D:/666/spektrashot-canonical/integration-new",
+  "pullRequest": {
+    "number": 31,
+    "url": "https://github.com/juhjuhx/spektrashot-android/pull/31",
+    "state": "OPEN",
+    "isDraft": true,
+    "mergeable": "MERGEABLE",
+    "reviewDecision": "",
+    "commitsAhead": 64,
+    "filesChanged": 122,
+    "filesChangedNote": "Measured as `git diff --name-only 8e019467..HEAD | wc -l` at 02e2a14, before the ledger and handoff were added. GitHub will report a slightly higher number once those land."
+  },
+  "modelRoute": {
+    "note": "No model rotation was observed in this session. All work ran under a single configured route; reporting more than one would be a fabrication.",
+    "observedTransitions": 0,
+    "capabilityLayerUsed": "L4 — data ownership, concurrent publication, native session lifecycle"
+  },
+  "completedSlice": "R97-REC-03 (checkpoint + resume) and INT-01 (provenance matrix rebuilt), plus the final V7 progress report and a regression ledger rebuilt for this branch.",
+  "changedPaths": [
+    ".agent-state/CHECKPOINT.json",
+    ".agent-state/REGRESSION_LEDGER.json",
+    ".agent-state/R95_RUN_STATE.json",
+    "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md",
+    "SOURCE_PROVENANCE_MATRIX.md",
+    "docs/agent-harness/R97_AUTONOMOUS_TODO.md",
+    "scripts/resume_from_checkpoint.sh"
+  ],
+  "commandsExecuted": [
+    "./gradlew :app:testDebugUnitTest --no-daemon -> exit 0, 717 tests",
+    "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon -> exit 0, BUILD SUCCESSFUL 3m 42s, 59 tasks",
+    "bash scripts/resume_from_checkpoint.sh -> exit 0 (ancestor HEAD reports the gap; unrelated HEAD exits 3)",
+    "git push origin feat/r9-7-integration-recovery -> ca3c4a2..02e2a14, no force"
+  ],
+  "decisions": [
+    "The checkpoint records an ancestor relationship rather than requiring exact HEAD equality. Requiring equality would make every resume after a normal commit fail, so the script distinguishes: exact match, ancestor (gates describe the older SHA, re-run before relying on them), and unrelated (exit 3, wrong worktree or rewritten history).",
+    "The provenance matrix records blob SHAs at HEAD, not just filenames. A filename cannot tell a reviewer whether the file still holds the fix it is credited with.",
+    "The provenance matrix distinguishes ADDED from PRE-BASE using git merge-base --is-ancestor, because saying a file was 'introduced by' a branch commit when it already existed in main is simply wrong.",
+    "A regression ledger was created for this branch instead of copying the canonical worktree's. That file was last updated 2026-11-12, before this branch existed, and its states would have been stale claims presented as current.",
+    "CI root cause is recorded as billing, confirmed from the check-run annotation, and explicitly separated from the missing workflow OAuth scope. The two had been conflated; only one of them causes the failure."
+  ],
+  "invariants": [
+    "Never merge PR #31 — self-merge and self-approval are forbidden.",
+    "Never force push.",
+    "Never publish a public release.",
+    "Never delete user photographs.",
+    "Never reset or clean another worktree.",
+    "Never claim an unmeasured performance number.",
+    "Never claim CI green when CI has not run.",
+    "Never promote IMPLEMENTED_UNVERIFIED to FIXED_AND_VERIFIED without the acceptance evidence."
+  ],
+  "openDefects": [
+    {
+      "id": "SPK-F05",
+      "state": "IMPLEMENTED_UNVERIFIED",
+      "reason": "Locking and ownership are JVM-verified; no instrumented two-session interleaved render/copy/end test with output hash comparison exists.",
+      "nextExactAction": "Write that instrumented test."
+    },
+    {
+      "id": "SPK-P0-001",
+      "state": "IMPLEMENTED_UNVERIFIED",
+      "reason": "The original failure was real-device ART OOM; no device is attached.",
+      "nextExactAction": "Measure 12/24/50 MP on the X200 Pro."
+    },
+    {
+      "id": "SPK-R97-07",
+      "state": "FIXED_AND_VERIFIED at policy level",
+      "reason": "HAL read-back on real hardware not verified.",
+      "nextExactAction": "Confirm a clamped zoom shows PENDING then CONFIRMED with the hardware value."
+    },
+    {
+      "id": "SPK-R97-08",
+      "state": "FIXED_AND_VERIFIED for CropSpec",
+      "reason": "OutputComposition.cropToAspect retains a third crop copy at 0.01f, deliberately untouched without a device to compare framing.",
+      "nextExactAction": "Compare preview framing against the exported JPEG on hardware."
+    },
+    {
+      "id": "SPK-P1-008",
+      "state": "DEVICE_PENDING",
+      "reason": "Vulkan timing requires a real GPU driver; the emulator uses swiftshader_indirect.",
+      "nextExactAction": "Add the timers, then measure p50/p95 on hardware."
+    },
+    {
+      "id": "SPK-P2-010",
+      "state": "NOT_STARTED",
+      "reason": "Rust migration has no FFI contract yet.",
+      "nextExactAction": "Extract pure functions and the FFI boundary first."
+    }
+  ],
+  "blockers": [
+    {
+      "id": "INT-02",
+      "type": "EXTERNAL",
+      "detail": "ChatGPT has not returned CODE APPROVED for PR #31. reviewDecision is empty."
+    },
+    {
+      "id": "CI-01",
+      "type": "EXTERNAL",
+      "detail": "Actions billing exhausted. Confirmed from the check-run annotation: the job is not started because recent account payments failed or the spending limit needs increasing."
+    },
+    {
+      "id": "CI-02",
+      "type": "EXTERNAL",
+      "detail": "gh token holds gist, read:org, repo — no workflow scope, so ci.yml cannot be edited."
+    },
+    {
+      "id": "DEVICE",
+      "type": "DEVICE_PENDING",
+      "detail": "No vivo X200 Pro and no MIAD01 attached. Level B acceptance and TASK 08 Vulkan measurement are impossible without them."
+    }
+  ],
+  "lastFailure": "CI run 43620381796 on 862dc16: conclusion failure in 2 s, zero steps, no log. Cause is the account billing refusal quoted above, not a test failure.",
+  "artifactHashes": {
+    "apkSha256": "e0b672143f67e214672efdaa080a9dea3fa30cedac106831e5409304d7ee5cbb",
+    "apkSizeBytes": 84969575,
+    "apkPath": "app/build/outputs/apk/debug/app-debug.apk",
+    "apkArchivedPath": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/artifacts/R9.7-efe2bff/app-debug-efe2bff.apk",
+    "apkSourceSha": "efe2bff9986c80c062e84cbb0564b4138b8a528d",
+    "apkNote": "Byte-identical at the current HEAD because every commit since efe2bff touched only documentation and scripts. That is why the 34-test instrumentation result still describes this exact binary.",
+    "signature": "debug key C=US, O=Android, CN=Android Debug; cert SHA-256 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
+    "releaseStatus": "INTERNAL_TEST_ONLY"
+  },
+  "evidenceUrls": {
+    "pr": "https://github.com/juhjuhx/spektrashot-android/pull/31",
+    "ciFailureAnnotation": "https://api.github.com/repos/juhjuhx/spektrashot-android/check-runs/132524531141/annotations",
+    "finalReport": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md",
+    "apkReceipt": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/APK_RECEIPT.md",
+    "provenance": "SOURCE_PROVENANCE_MATRIX.md",
+    "ledger": ".agent-state/REGRESSION_LEDGER.json",
+    "checkpoint": ".agent-state/CHECKPOINT.json"
+  },
+  "levelStatus": {
+    "LevelA": "R9.7_ENGINEERING_PREVIEW_READY — local gates green (JVM 717/717, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK 34), APK identity verifiable, no known P0 that loses originals or corrupts the database.",
+    "LevelB": "DEVICE_ACCEPTANCE_PENDING — no X200 Pro, no MIAD01, Vulkan PERF_UNMEASURED."
+  },
+  "nextExactAction": "Nothing locally actionable remains. Either (a) obtain independent ChatGPT CODE APPROVED for PR #31 at 02e2a14 and then let the maintainer merge, or (b) attach the X200 Pro to unblock TASK 08 Vulkan measurement and Level B acceptance, or (c) restore Actions billing so CI can actually run. Do not merge, do not force push, do not self-approve.",
+  "expectedResult": "A reviewer can verify every claim in the final report against the cited commit, test class, log file or annotation without trusting this summary."
+}

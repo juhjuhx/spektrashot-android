@@ -47,10 +47,25 @@ object MemoryBudgetController {
     /** Safety margin factor: we only use a fraction of available heap for a single allocation. */
     private const val ALLOCATION_SAFETY_FACTOR = 0.5 // 50% of free heap
 
-    /** Maximum single allocation (bytes) we will ever permit — 128 MB (48MP ARGB_8888). */
-    private const val MAX_SINGLE_ALLOCATION_BYTES = 128L * 1024 * 1024
+    /** Absolute ceiling for a single allocation — 128 MB (48MP ARGB_8888). */
+    private const val ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES = 128L * 1024 * 1024
 
-    /** OOM error count — if we see N OOMs in a row, we tighten the budget. */
+    /**
+     * R97-M01：低記憶體裝置的上限。
+     *
+     * `ActivityManager.isLowRamDevice()` 代表**系統整體**記憶體吃緊（不只是
+     * 本行程 heap），Android 對這類裝置常態回收背景程序。此時 128MB 的
+     * 單次配置等於直接把自己推上 OOM 邊緣，因此收緊到 1/4。
+     */
+    private const val LOW_RAM_MAX_SINGLE_ALLOCATION_BYTES = 32L * 1024 * 1024
+
+    /**
+     * 連續 OOM 次數門檻：達到這個次數才收緊預算。
+     *
+     * R97-M02：這個常數過去只宣告不使用，實作在**第一次** OOM 就永久砍半，
+     * 與 KDoc 描述的「N OOMs in a row」不符。一次瞬時 OOM（系統其他程序
+     * 短暫搶記憶體）不該讓整個行程之後都用一半預算。
+     */
     private const val OOM_TIGHTEN_THRESHOLD = 2
     private const val OOM_TIGHTEN_FACTOR = 0.5
 
@@ -59,6 +74,30 @@ object MemoryBudgetController {
     private val lock = Any()
     @Volatile
     private var oomTightening = false
+
+    /** 連續 OOM 計數；任何一次成功配置都會歸零。 */
+    @Volatile
+    private var consecutiveOomCount = 0
+
+    /** 目前生效的單次配置上限（由 initialise 依裝置能力決定）。 */
+    @Volatile
+    private var maxSingleAllocationBytes: Long = ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES
+
+    /** 最近一次 initialise 是否標記為低記憶體裝置。 */
+    @Volatile
+    private var lowRamDevice = false
+
+    /**
+     * 目前實際生效的單次配置上限。
+     *
+     * 把「裝置上限」與「OOM 收緊」合成**單一**數字，避免兩處各自判斷
+     * 造成重複砍半（先前 tightenedMax 與 maxSingleAllocationBytes 是兩個
+     * 獨立概念，對外回報的 ceiling 不會反映收緊狀態）。
+     */
+    private fun effectiveMaxSingleAllocationBytes(): Long {
+        val base = maxSingleAllocationBytes
+        return if (oomTightening) (base * OOM_TIGHTEN_FACTOR).toLong() else base
+    }
 
     /**
      * Initialise with actual device memory values.
@@ -69,7 +108,47 @@ object MemoryBudgetController {
         isLowRamDevice: Boolean = false,
         deviceLocalHeapBytes: Long = 0L
     ) {
-        logInfo("initialise totalMemMb=$totalMemMb lowRam=$isLowRamDevice deviceHeap=$deviceLocalHeapBytes")
+        synchronized(lock) {
+            lowRamDevice = isLowRamDevice
+            maxSingleAllocationBytes = if (isLowRamDevice) {
+                LOW_RAM_MAX_SINGLE_ALLOCATION_BYTES
+            } else {
+                ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES
+            }
+            // 重新初始化代表環境假設已更新，舊的收緊結論不再有效。
+            oomTightening = false
+            consecutiveOomCount = 0
+        }
+        logInfo(
+            "initialise totalMemMb=$totalMemMb lowRam=$isLowRamDevice " +
+                "deviceHeap=$deviceLocalHeapBytes -> maxSingleAlloc=" +
+                "${maxSingleAllocationBytes / 1024 / 1024}MB"
+        )
+    }
+
+    /**
+     * R97-M01：從 Android 的 ActivityManager / MemoryInfo 實際初始化。
+     *
+     * 過去 [initialise] 沒有任何呼叫點，於是 `isLowRamDevice` 與
+     * `totalMemMb` 是死參數：2GB 低階機與 16GB 旗艦拿到同一份預算。
+     * 由 MainActivity 在啟動時呼叫此函式。
+     */
+    fun initialiseFromContext(context: android.content.Context) {
+        try {
+            val am = context.getSystemService(android.content.Context.ACTIVITY_SERVICE)
+                as? android.app.ActivityManager
+            val mi = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(mi)
+            val totalMb = if (am != null) mi.totalMem / (1024L * 1024L) else 0L
+            initialise(
+                totalMemMb = totalMb,
+                isLowRamDevice = am?.isLowRamDevice ?: false,
+                deviceLocalHeapBytes = Runtime.getRuntime().maxMemory()
+            )
+        } catch (e: Throwable) {
+            logWarn("initialiseFromContext failed: " + e.javaClass.name + ": " + e.message)
+            initialise()
+        }
     }
 
     /**
@@ -82,18 +161,13 @@ object MemoryBudgetController {
      */
     fun canAllocateBitmap(requestedBytes: Long): Boolean {
         if (requestedBytes <= 0L) return false
-        if (requestedBytes > MAX_SINGLE_ALLOCATION_BYTES) {
-            logWarn("requested=$requestedBytes > max=$MAX_SINGLE_ALLOCATION_BYTES → reject")
+        val ceiling = effectiveMaxSingleAllocationBytes()
+        if (requestedBytes > ceiling) {
+            logWarn(
+                "requested=$requestedBytes > effectiveMax=$ceiling " +
+                    "(lowRam=$lowRamDevice oomTightening=$oomTightening) → reject"
+            )
             return false
-        }
-
-        // If OOM tightening is active, reject everything above the tightened threshold
-        if (oomTightening) {
-            val tightenedMax = MAX_SINGLE_ALLOCATION_BYTES * OOM_TIGHTEN_FACTOR
-            if (requestedBytes > tightenedMax) {
-                logWarn("OOM tightening active: requested=$requestedBytes > tightened=$tightenedMax → reject")
-                return false
-            }
         }
 
         val freeHeap = java.lang.Runtime.getRuntime().freeMemory()
@@ -130,8 +204,16 @@ object MemoryBudgetController {
      * Call from catch blocks that handle OutOfMemoryError.
      */
     fun onOutOfMemoryError(oome: OutOfMemoryError) {
-        synchronized(lock) { oomTightening = true }
-        logError("OOM caught: ${oome.message}")
+        val shouldTighten: Boolean
+        synchronized(lock) {
+            consecutiveOomCount++
+            shouldTighten = consecutiveOomCount >= OOM_TIGHTEN_THRESHOLD && !oomTightening
+            if (shouldTighten) oomTightening = true
+        }
+        logError(
+            "OOM caught (consecutive=$consecutiveOomCount, threshold=$OOM_TIGHTEN_THRESHOLD, " +
+                "tightened=$shouldTighten): ${oome.message}"
+        )
         // System.gc() is a best-effort hint — we don't rely on it
         System.gc()
     }
@@ -141,7 +223,20 @@ object MemoryBudgetController {
      * Call from a successful bitmap allocation that followed an OOM.
      */
     fun resetOomTightening() {
-        synchronized(lock) { oomTightening = false }
+        synchronized(lock) {
+            oomTightening = false
+            consecutiveOomCount = 0
+        }
+    }
+
+    /**
+     * R97-M02：記錄一次成功的配置，把「連續 OOM」計數歸零。
+     *
+     * 沒有這個訊號，「連續」就退化成「累計」：一週內偶發的兩次 OOM 也會
+     * 觸發收緊。呼叫端在 bitmap / native buffer 配置成功後呼叫一次。
+     */
+    fun noteAllocationSucceeded() {
+        synchronized(lock) { consecutiveOomCount = 0 }
     }
 
     /**
@@ -158,27 +253,21 @@ object MemoryBudgetController {
     fun computeSafeInSampleSize(originalWidth: Int, originalHeight: Int, maxLongEdge: Int = 2560): Int {
         if (originalWidth <= 0 || originalHeight <= 0) return 1
 
+        // R97-M01 修正：inSampleSize 是套在**原始尺寸**上的整數除數。
+        // 舊實作先把寬高按 maxLongEdge 縮小、再用 sample=1 去算記憶體，
+        // 於是 8000x6000 的來源回傳 sample=1 —— 呼叫端據此會解碼成完整
+        // 8000x6000（約 192MB），長邊上限與記憶體預算同時被繞過。
+        // 正確做法：先把 maxLongEdge 換算成「至少需要多大的 sample」。
+        val longEdge = maxOf(originalWidth, originalHeight)
         var sample = 1
-        val pixelsAfter = { w: Int, h: Int ->
-            val cw = minOf(w, maxLongEdge)
-            val ch = minOf(h, maxLongEdge)
-            cw.toLong() * ch.toLong() * 4L // ARGB_8888 = 4 bytes/pixel
+        while (longEdge / sample > maxLongEdge && sample < 64) {
+            sample *= 2
         }
 
-        // First apply the maxLongEdge constraint
-        var effW = originalWidth
-        var effH = originalHeight
-        val maxEdge = maxOf(effW, effH)
-        if (maxEdge > maxLongEdge) {
-            val ratio = maxEdge.toDouble() / maxLongEdge
-            effW = ((effW / ratio).toInt() / sample + 1)
-            effH = ((effH / ratio).toInt() / sample + 1)
-        }
-
-        // Then apply the memory budget constraint
+        // 再依記憶體預算繼續放大 sample（解碼後仍是 ARGB_8888 = 4 bytes/px）。
         while (sample < 64) {
-            val adjustedW = effW / sample
-            val adjustedH = effH / sample
+            val adjustedW = originalWidth / sample
+            val adjustedH = originalHeight / sample
             if (adjustedW <= 0 || adjustedH <= 0) return sample
             val bytes = adjustedW.toLong() * adjustedH.toLong() * 4L
             if (canAllocateBitmap(bytes)) return sample
@@ -199,16 +288,30 @@ object MemoryBudgetController {
         val used = total - free
         return "heap used=${used / 1024 / 1024}MB free=${free / 1024 / 1024}MB " +
             "max=${max / 1024 / 1024}MB oomTightening=$oomTightening " +
+            "consecutiveOom=$consecutiveOomCount lowRam=$lowRamDevice " +
             "minFree=${MIN_FREE_HEAP_BYTES / 1024 / 1024}MB safetyFactor=$ALLOCATION_SAFETY_FACTOR " +
-            "maxAlloc=${MAX_SINGLE_ALLOCATION_BYTES / 1024 / 1024}MB"
+            "maxAlloc=${maxSingleAllocationBytes / 1024 / 1024}MB"
     }
 
     /**
      * For JVM unit tests: reset OOM tightening.
      */
     fun resetForTesting() {
-        synchronized(lock) { oomTightening = false }
+        synchronized(lock) {
+            oomTightening = false
+            consecutiveOomCount = 0
+            maxSingleAllocationBytes = ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES
+            lowRamDevice = false
+        }
     }
+
+    /** For JVM unit tests: initialise without Android Context. */
+    fun initialiseForTesting(totalMemMb: Long, isLowRamDevice: Boolean, deviceLocalHeapBytes: Long) {
+        initialise(totalMemMb, isLowRamDevice, deviceLocalHeapBytes)
+    }
+
+    /** For JVM unit tests: the currently effective single-allocation ceiling. */
+    fun maxSingleAllocationBytesForTesting(): Long = effectiveMaxSingleAllocationBytes()
 
     /**
      * For JVM unit tests: get current OOM tightening state.

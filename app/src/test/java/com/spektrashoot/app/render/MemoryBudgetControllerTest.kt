@@ -57,17 +57,26 @@ class MemoryBudgetControllerTest {
     }
 
     @Test
-    fun oomTighteningIsRecordedAfterOom() {
-        // Verify tightening flag is recorded after OOMs (canAllocateBitmap itself
-        // does not change admission — oomTightening is state for callers to act on)
+    fun oomTighteningIsRecordedAfterTwoConsecutiveOoms() {
+        // R97-M02：門檻是「連續兩次」。單次 OOM 是雜訊，不得永久砍半預算
+        // （舊測試在此只丟一次就斷言已收緊，等於把缺陷寫成規格）。
         MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("test1"))
-        assertTrue(MemoryBudgetController.isOomTighteningActiveForTesting())
+        assertFalse(
+            "single OOM must not tighten",
+            MemoryBudgetController.isOomTighteningActiveForTesting()
+        )
+        MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("test2"))
+        assertTrue(
+            "two consecutive OOMs must tighten",
+            MemoryBudgetController.isOomTighteningActiveForTesting()
+        )
     }
 
     @Test
     fun resetOomTighteningClearsTightening() {
-        // Trigger tightening
+        // Trigger tightening (two consecutive)
         MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("r1"))
+        MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("r2"))
         assertTrue(MemoryBudgetController.isOomTighteningActiveForTesting())
 
         // Reset

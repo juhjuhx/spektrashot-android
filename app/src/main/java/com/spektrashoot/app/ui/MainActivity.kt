@@ -221,6 +221,12 @@ class MainActivity : ComponentActivity() {
         operationTracingEnabled = prefs.getBoolean(OP_PREFS_KEY, false)
         OperationTrace.setEnabled(operationTracingEnabled)
 
+        // R97-M01：用真實裝置能力初始化記憶體准入預算。
+        // 過去 MemoryBudgetController.initialise() 沒有任何呼叫點，
+        // 於是 isLowRamDevice / totalMemMb 是死參數——2GB 低階機與
+        // 16GB 旗艦拿到同一份 128MB 單次配置上限。
+        com.spektrashoot.app.render.MemoryBudgetController.initialiseFromContext(this)
+
         setContent {
             SpektraShotTheme(skin = activeSkin) {
                 val context = LocalContext.current

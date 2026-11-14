@@ -47,6 +47,23 @@ object JniTransactionLock {
     }
 
     /**
+     * R97-C06 — 嘗試在 [timeoutMs] 內取得交易鎖。
+     *
+     * 供契約測試判定「某一刻鎖是否被持有」用：若另一執行緒正持有鎖，
+     * 這裡會逾時並回傳 false。生產路徑不使用此方法。
+     */
+    fun tryAcquire(timeoutMs: Long): Boolean =
+        lock.tryLock(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+
+    /**
+     * R97-C06 — 目前執行緒是否持有交易鎖。
+     *
+     * 供契約測試判定某段程式碼「是否真的在鎖內執行」用，
+     * 讓測試不依賴執行緒時序（時序型測試會假通過）。生產路徑不使用。
+     */
+    fun isHeldByCurrentThread(): Boolean = lock.isHeldByCurrentThread
+
+    /**
      * Execute [block] under the process-level JNI transaction lock.
      * The lock is held for the entire duration of [block] and
      * released in a finally clause, even if [block] throws.

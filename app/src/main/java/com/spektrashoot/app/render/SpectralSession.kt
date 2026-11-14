@@ -248,15 +248,30 @@ class SpectralSession(
         }
     }
 
+    /**
+     * R97-C06：關閉必須與整個 Render→Copy→End 交易互斥。
+     *
+     * 原生 SessionBusyGuard 只在**單次** JNI 呼叫期間計數，交易中間的空隙
+     * busyCalls == 0。若 close() 在那個空隙釋放 spk_session，之後的
+     * renderEnd / copyArgbRange 就會對著已釋放的指標操作（use-after-free）。
+     *
+     * 因此關閉整段（重檢 isClosed、標記、釋放）都放進 JniTransactionLock，
+     * 並在鎖內重檢，避免兩個執行緒同時通過檢查而重複釋放。
+     */
     override fun close() {
-        if (!isClosed) {
-            _closed = true
-            try {
-                nativeSession.close()
-            } catch (e: Throwable) {
-                Log.w(TAG, "關閉 session 異常: ${e.message}")
+        SessionClosePolicy.closeGuarded(
+            // R97-C06: lambda，在鎖內求值。傳入已求值的 Boolean 會讓並發 close
+            // 雙雙看到 false 而重複釋放原生資源。
+            isClosed = { isClosed },
+            markClosed = { _closed = true },
+            releaseNative = {
+                try {
+                    nativeSession.close()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "關閉 session 異常: ${e.message}")
+                }
             }
-        }
+        )
     }
 }
 

@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-14T20:45:00+08:00",
+  "updatedAt": "2026-11-14T21:10:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "c97408b (R97-P1-03 committed and pushed; chain 9514183→9ec121d→7143a4f→eb7ec11→705db05→2d3b54a→c97408b)",
+    "localHead": "6c5a608 (all six V6 P0/P1 slices committed and pushed; chain 9514183→9ec121d→7143a4f→eb7ec11→705db05→2d3b54a→c97408b→de9b649→2b75621→6c5a608)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,8 +15,10 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-P0-01/P0-02/P0-03/P1-01/P1-03 complete. Export source integrity, export asset identity, metadata placeholder reclaim, Contact Sheet single-source result, strict metadata validation. Full gate JVM 659/659 PASS, Lint PASS, assembleDebug PASS; emulator instrumentation 26/26 PASS on API 34. Next: R97-P1-02 export/recovery content integrity (JPEG decode validation).",
+  "currentSlice": "All V6 P0/P1 slices complete: P0-01 export source integrity, P0-03 export asset identity, P0-02 metadata placeholder reclaim, P1-01 Contact Sheet single-source result, P1-03 strict metadata validation, P1-02 JPEG content integrity, P0-04 fault-injection regression. Full gate JVM 689/689 PASS, Lint PASS, assembleDebug PASS; emulator instrumentation 26/26 PASS. Next: R97-QA-01 regression evidence bundle at this HEAD.",
   "scope": [
+    "R97-P1-02 DONE — JpegIntegrity requires both SOI (FF D8) and EOI (FF D9); a file with a valid header but no end marker is TRUNCATED. Reads only 3 leading bytes and the last 4KB (TAIL_PROBE_BYTES), so it stays cheap enough for the hot reuse path. verifyExistingExport feeds it into the identity check, so exportRoll and recoverRoll both reject truncated output.",
+    "R97-P0-04 DONE — ExportFaultInjectionTest 14 tests covering 12/36/72-frame independence, 6-thread same-frame publish races, .partial never complete, three crash points, externally moved/swapped output, corrupted and foreign-roll sidecars, redevelopment invalidation, original-capture preservation, idempotent retry, and no-overwrite for unverified verdicts.",
     "R97-P1-03 DONE — MetadataValidation.validate() enforces explicit types and ranges (kind must be the string PENDING_CAPTURE, photoId must be a non-blank string, sizeBytes must be a JSON number in [0, 512MB]) and returns a specific Reason per failure. PendingCapturePolicy.isValidMetadataFile delegates to it. Legacy records with only the three required fields still validate.",
     "Flaky-test fix — `cancellation inside transaction releases lock` in JniTransactionLockTest.kt waited on Thread.sleep(100) for a background thread to acquire the lock; it passed 3/3 in isolation but failed under full-suite load. Now synchronises on a CountDownLatch and asserts the lock is genuinely free after the interrupted transaction unwinds.",
     "R97-P1-01 DONE — deriveExportResult() is the only path that builds a ContactSheetExportResult; first-create and retry branches both use it, so success/reason/overallStatus/pageCount/totalPages cannot drift. Normalises the three lists to the status length and downgrades \"exported with null URI\" to failed with MISSING_OUTPUT_URI.",
@@ -104,14 +106,14 @@
     ".agent-state/R95_RUN_STATE.json (schemaVersion 4)"
   ],
   "testEvidence": {
-    "jvmTests": 659,
+    "jvmTests": 689,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "fullGate": "BUILD SUCCESSFUL in 6m — :app:testDebugUnitTest :app:lintDebug :app:assembleDebug (--rerun-tasks)",
+    "fullGate": "BUILD SUCCESSFUL in 1m 54s — :app:testDebugUnitTest :app:lintDebug :app:assembleDebug",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "a3a6c1a7d6489bf515892370a634e2d325ef023a45e4bbedb82227d15c4c8b47",
+    "apkSha256": "71c954f6e649ed198e85e91a33c924dce7e51e50023a773311402153613430b4",
     "apkSizeBytes": 89606537,
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
@@ -120,11 +122,11 @@
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "c97408bd4acc",
+    "commitSha": "6c5a608f1dd0",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "c97408bd4acc",
+    "remoteHead": "6c5a608f1dd0",
     "mergeStatus": "OPEN",
     "treeCheck": "clean"
   },
@@ -153,5 +155,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-P1-02: decode-validate exported JPEG output instead of trusting the magic number alone; reject truncated files so recovery does not count unreadable pages as complete."
+  "nextExactAction": "R97-QA-01: produce a regression evidence bundle at 6c5a608 — JVM, Lint, Native CMake, Emulator instrumentation, each with sourceSha/command/exitCode/testCount/logPath."
 }

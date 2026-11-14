@@ -38,6 +38,14 @@ object OutputComposition {
     private const val TAG = "SpektraOutputCompose"
 
     /** 支援的輸出構圖比例。 */
+    /**
+     * 裁切比例判定容差 —— 與 [AspectRatioPolicy.centerCrop] 相同。
+     *
+     * 兩者必須是同一個值：不同值會讓「取景器顯示不需裁切」與
+     * 「成片實際被裁」同時成立，使用者看到的框與拿到的檔案不一致。
+     */
+    const val CROP_EPSILON = 0.0001f
+
     enum class FilmFormatPreset(
         val id: String,
         val label: String,
@@ -195,23 +203,50 @@ object OutputComposition {
         }
     }
 
-    /** 中心裁切到指定比例（保持最大可用面積，不變形）。 */
+    /**
+     * 中心裁切到指定片幅比例（保持最大可用面積，不變形）。
+     *
+     * R97-V8-T3 — 幾何一律委派給 [centerCropForAspect]。
+     *
+     * 這裡原本自己算了一份中心裁切，且 epsilon 用 0.01f，而
+     * [AspectRatioPolicy.centerCrop] 用 0.0001f。後果是分歧區間寬達 1%：
+     * 4030×4000 的來源在 1:1 片幅下，取景器導引顯示要裁、這裡卻原樣返回，
+     * 成片比導引寬 30 像素。片幅預設（FilmFormatPreset）本來就是不同的
+     * 產品概念 —— 它決定「這卷底片是什麼片幅」，保留；但**幾何**只有一份。
+     */
     fun cropToAspect(source: Bitmap, preset: FilmFormatPreset): Bitmap {
         if (preset == FilmFormatPreset.STOCK) return source
-        val target = preset.aspectW / preset.aspectH
-        val cur = source.width.toFloat() / source.height.toFloat()
-        if (kotlin.math.abs(cur - target) < 0.01f) return source
+        val rect = centerCropForAspect(source.width, source.height, preset.aspectW, preset.aspectH)
+        if (rect.left == 0 && rect.top == 0 && rect.width == source.width && rect.height == source.height) {
+            return source
+        }
+        return Bitmap.createBitmap(source, rect.left, rect.top, rect.width, rect.height)
+    }
+
+    /**
+     * 純幾何：把 [srcW]×[srcH] 中心裁切成 [aspectW]:[aspectH]。
+     *
+     * 與 [AspectRatioPolicy.centerCrop] 共用同一套規則與同一個 epsilon，
+     * 差別只在比例以浮點數傳入（片幅預設用 1f/1.414f 這種非整數比，
+     * 無法用 [AspectRatioPolicy.Option] 表達）。裁切矩形保證落在來源內。
+     */
+    fun centerCropForAspect(srcW: Int, srcH: Int, aspectW: Float, aspectH: Float): AspectRatioPolicy.CropRect {
+        if (srcW <= 0 || srcH <= 0) return AspectRatioPolicy.CropRect(0, 0, 0, 0)
+        if (aspectW <= 0f || aspectH <= 0f) return AspectRatioPolicy.CropRect(0, 0, srcW, srcH)
+        val target = aspectW / aspectH
+        val cur = srcW.toFloat() / srcH.toFloat()
+        if (kotlin.math.abs(cur - target) < CROP_EPSILON) return AspectRatioPolicy.CropRect(0, 0, srcW, srcH)
 
         return if (cur > target) {
             // 太寬 -> 裁左右
-            val w = (source.height * target).roundToInt().coerceIn(1, source.width)
-            val x = (source.width - w) / 2
-            Bitmap.createBitmap(source, x, 0, w, source.height)
+            val w = min(srcW, (srcH * target).roundToInt().coerceAtLeast(1))
+            val x = (srcW - w) / 2
+            AspectRatioPolicy.CropRect(x, 0, w, srcH)
         } else {
             // 太高 -> 裁上下
-            val h = (source.width / target).roundToInt().coerceIn(1, source.height)
-            val y = (source.height - h) / 2
-            Bitmap.createBitmap(source, 0, y, source.width, h)
+            val h = min(srcH, (srcW / target).roundToInt().coerceAtLeast(1))
+            val y = (srcH - h) / 2
+            AspectRatioPolicy.CropRect(0, y, srcW, h)
         }
     }
 

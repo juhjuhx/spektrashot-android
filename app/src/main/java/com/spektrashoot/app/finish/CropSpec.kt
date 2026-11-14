@@ -1,9 +1,5 @@
 package com.spektrashoot.app.finish
 
-import kotlin.math.abs
-import kotlin.math.min
-import kotlin.math.roundToInt
-
 /**
  * Versioned immutable crop contract across CameraX, Viewfinder Preview,
  * RAW capture, Gallery Import, and Output Export.
@@ -62,26 +58,16 @@ data class CropSpec(
                 )
             }
 
-            val targetRatio = AspectRatioPolicy.ratio(targetOption)
-            val cropRect: AspectRatioPolicy.CropRect = if (targetRatio == null) {
-                // STOCK: no cropping
-                AspectRatioPolicy.CropRect(0, 0, sourceWidth, sourceHeight)
-            } else {
-                val curRatio = sourceWidth.toFloat() / sourceHeight.toFloat()
-                if (abs(curRatio - targetRatio) < 0.001f) {
-                    AspectRatioPolicy.CropRect(0, 0, sourceWidth, sourceHeight)
-                } else if (curRatio > targetRatio) {
-                    // Source is wider than target -> crop left and right
-                    val targetW = min(sourceWidth, (sourceHeight * targetRatio).roundToInt().coerceAtLeast(1))
-                    val x = (sourceWidth - targetW) / 2
-                    AspectRatioPolicy.CropRect(x, 0, targetW, sourceHeight)
-                } else {
-                    // Source is taller than target -> crop top and bottom
-                    val targetH = min(sourceHeight, (sourceWidth / targetRatio).roundToInt().coerceAtLeast(1))
-                    val y = (sourceHeight - targetH) / 2
-                    AspectRatioPolicy.CropRect(0, y, sourceWidth, targetH)
-                }
-            }
+            // R97-08 — 單一裁切權威（SPK-P1-005）。
+            //
+            // 這裡**不得**再寫一份幾何。過去本檔自己重寫了一份中心裁切，
+            // 且 epsilon 用 0.001f，而 AspectRatioPolicy.centerCrop() 用
+            // 0.0001f。於是 4001×4000 的來源在目標 1:1 時：
+            //   CropSpec 認為「比例已相同、不需裁切」→ 取景器遮罩顯示無裁切
+            //   AspectRatioPolicy 認為需裁切 → 匯出 JPEG 實際被裁成 4000×4000
+            // 取景器導引與成片因此不一致。現在一律委派，兩者不可能再分岐。
+            val cropRect: AspectRatioPolicy.CropRect =
+                AspectRatioPolicy.centerCrop(sourceWidth, sourceHeight, targetOption)
 
             val normRect = NormalizedRect(
                 left = cropRect.left.toFloat() / sourceWidth.toFloat(),

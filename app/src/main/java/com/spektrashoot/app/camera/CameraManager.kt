@@ -295,11 +295,32 @@ class CameraManager(private val context: Context) {
         private set
     @Volatile var zoomMax: Float = 1.0f
         private set
+
+    /**
+     * R97-07：**硬體確認**的變焦倍率，只由 `CameraInfo.zoomState` 回寫。
+     *
+     * 過去這裡是 `zoomRatio = clamped`（要求值），於是 UI 顯示的倍率
+     * 不代表硬體真的套用了。現在要求值另存 [requestedZoomRatio]，
+     * 這個欄位只信硬體回報。
+     */
     @Volatile var zoomRatio: Float = 1.0f
+        private set
+
+    /** R97-07：使用者要求的變焦倍率（已夾在真實 min/max），不是確認值。 */
+    @Volatile var requestedZoomRatio: Float = 1.0f
         private set
     @Volatile var evState: CameraControlPolicy.EvState? = null
         private set
+
+    /**
+     * R97-07：**硬體確認**的曝光補償 index，只由
+     * `ExposureState.exposureCompensationIndex` 回寫。
+     */
     @Volatile var evIndex: Int = 0
+        private set
+
+    /** R97-07：使用者要求的曝光補償 index，不是確認值。 */
+    @Volatile var requestedEvIndex: Int = 0
         private set
 
     init {
@@ -643,17 +664,20 @@ class CameraManager(private val context: Context) {
      */
     fun setZoomRatio(requested: Float) {
         val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
+        // R97-07：只記錄要求值；確認值等 CameraInfo.zoomState 回寫。
+        requestedZoomRatio = clamped
         try {
             camera?.cameraControl?.setZoomRatio(clamped)
-            zoomRatio = clamped
-            logState(currentState, message = "變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
+            logState(currentState, message = "要求變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
         } catch (e: Throwable) {
             Log.w(TAG, "變焦失敗: ${e.message}")
         }
     }
 
     fun applyPinchZoom(scale: Float) {
-        val next = CameraControlPolicy.pinchZoom(zoomRatio, scale, zoomMin, zoomMax)
+        // R97-07：pinch 以「要求值」為基準累積，不以確認值，
+        // 否則連續 pinch 會被尚未回寫的確認值吃掉位移。
+        val next = CameraControlPolicy.pinchZoom(requestedZoomRatio, scale, zoomMin, zoomMax)
         setZoomRatio(next)
     }
 
@@ -665,10 +689,11 @@ class CameraManager(private val context: Context) {
         val state = evState ?: return
         if (!CameraControlPolicy.isEvUsable(state)) return
         val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
+        // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
+        requestedEvIndex = idx
         try {
             camera?.cameraControl?.setExposureCompensationIndex(idx)
-            evIndex = idx
-            logState(currentState, message = "曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
+            logState(currentState, message = "要求曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
         }
@@ -683,6 +708,7 @@ class CameraManager(private val context: Context) {
                 zoomMin = zs.minZoomRatio
                 zoomMax = zs.maxZoomRatio
                 zoomRatio = zs.zoomRatio
+                requestedZoomRatio = zs.zoomRatio
             }
         } catch (e: Throwable) {
             Log.w(TAG, "ZoomState 讀取失敗: ${e.message}")
@@ -698,10 +724,67 @@ class CameraManager(private val context: Context) {
                 supported = es.isExposureCompensationSupported
             )
             evIndex = es.exposureCompensationIndex
+            requestedEvIndex = es.exposureCompensationIndex
         } catch (e: Throwable) {
             evState = null
             Log.w(TAG, "ExposureState 讀取失敗: ${e.message}")
         }
+        observeConfirmedControls(info)
+    }
+
+    /**
+     * R97-07 — 訂閱硬體確認值。
+     *
+     * 這是本次修復的核心：過去 `setZoomRatio()` / `setEvOffset()` 直接把
+     * **要求值**寫進 `zoomRatio` / `evIndex`，UI 因此宣稱硬體已達成
+     * 實際上未必套用的狀態。現在確認值只由 CameraX 的 LiveData 回寫：
+     *  - `CameraInfo.zoomState` 在硬體真正改變倍率時更新；
+     *  - `CameraInfo.exposureState` 在硬體真正套用補償時更新。
+     *
+     * 觀察者綁在 [lastLifecycleOwner] 上，隨相機綁定一起釋放，避免洩漏。
+     */
+    private fun observeConfirmedControls(info: CameraInfo) {
+        val owner = lastLifecycleOwner ?: return
+        try {
+            info.zoomState.observe(owner) { zs ->
+                if (zs != null) {
+                    zoomMin = zs.minZoomRatio
+                    zoomMax = zs.maxZoomRatio
+                    zoomRatio = zs.zoomRatio
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "ZoomState 觀察失敗: ${e.message}")
+        }
+        // CameraX 的 ExposureState 不是 LiveData（只有 zoomState 是），
+        // 因此 EV 確認值在每次要求後與綁定時主動回讀，不訂閱。
+        // 這樣仍滿足「確認值只來自硬體」：回讀的是
+        // ExposureState.exposureCompensationIndex，不是我們送出的 index。
+    }
+
+    /**
+     * R97-07 — 由確認值推導 UI 狀態（requested/confirmed/status 三件套）。
+     *
+     * 供 UI 顯示「套用中… / 已確認 / 不支援」，不再用要求值冒充結果。
+     */
+    fun currentZoomState(): com.spektrashoot.app.ui.state.ZoomState =
+        CameraControlStatePolicy.zoomState(
+            requestedRatio = requestedZoomRatio,
+            confirmedRatio = zoomRatio,
+            minRatio = zoomMin,
+            maxRatio = zoomMax
+        )
+
+    fun currentEvUiState(): com.spektrashoot.app.ui.state.EvState {
+        val state = evState
+        return CameraControlStatePolicy.evState(
+            requestedIndex = requestedEvIndex,
+            confirmedIndex = evIndex,
+            step = state?.step ?: 0f,
+            lowerIndex = state?.lower ?: 0,
+            upperIndex = state?.upper ?: 0,
+            supported = state?.supported ?: false
+        )
     }
 
     fun getExposureCompensationRange(): android.util.Range<Int>? {

@@ -156,7 +156,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var lastRenderRoute: RenderCoordinator.RenderRoute by mutableStateOf(RenderCoordinator.RenderRoute.FAST)
 
     // R9.7 TASK 06 — Material 3 UI Runtime Integration: observable UI state
-    val cameraUiState: CameraUiState by mutableStateOf(CameraUiState())
+    // R97-07: 這個 state 過去從未被賦值、也沒有讀取者（死狀態）。
+    // 現在由 refreshCameraUiState() 用真實 CameraManager 值填充，
+    // 且 requested / confirmed / status 三件套分離，不再用要求值冒充結果。
+    var cameraUiState: CameraUiState by mutableStateOf(CameraUiState())
+        private set
     var darkroomUiState: DarkroomUiState by mutableStateOf(DarkroomUiState(
         currentStock = currentStock,
         availableStocks = FilmStockCatalogue.all,
@@ -444,6 +448,45 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /** 更新配方並觸發重新渲染（80ms debounce，拖動 slider 時只渲染最後值）。 */
+    /**
+     * R97-07 — 用真實 [CameraManager] 值刷新 [cameraUiState]。
+     *
+     * UI 由此取得「要求值 / 確認值 / 狀態」三件套：PENDING 顯示「套用中…」，
+     * UNSUPPORTED 顯示明確停用說明，絕不把要求值當成已達成。
+     */
+    fun refreshCameraUiState(cameraManager: CameraManager) {
+        val lens = cameraManager.activeLens
+        val catalog = cameraManager.catalog
+        val bound = cameraManager.boundCameraFacts
+        cameraUiState = cameraUiState.copy(
+            zoom = cameraManager.currentZoomState(),
+            exposure = cameraManager.currentEvUiState(),
+            lens = com.spektrashoot.app.ui.state.LensState(
+                requestedCameraId = bound.requestedCameraId,
+                // F-06：確認鏡頭只認「實際回讀的 boundCameraId」，不是要求值。
+                confirmedCameraId = bound.boundCameraId,
+                availableLenses = if (cameraManager.currentLensFacing ==
+                    android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+                ) catalog?.uiZoomStops() ?: emptyList() else emptyList(),
+                isBackFacing = cameraManager.currentLensFacing ==
+                    android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK,
+                mainEquivalentMm = catalog?.mainBackLens?.equivalentFocalLengthMm
+            ),
+            selectedAspectRatio = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(
+                currentRecipe.outputAspectRatio
+            ),
+            activePreset = currentPreset,
+            captureMode = captureMode,
+            flashMode = cameraManager.currentFlashMode,
+            captureFeedback = cameraManager.captureFeedback,
+            currentRoll = currentRoll
+        )
+        // lens 變數保留給未來裁切幾何用，避免未使用警告時被誤刪。
+        if (lens == null && catalog == null) {
+            // 尚未掃描到鏡頭目錄：保持其餘欄位原值，不捏造。
+        }
+    }
+
     /** R9.1：切換輸出畫幅比例；寫入配方（含 Snapshot）並持久化偏好。 */
     fun setOutputAspectRatio(id: String) {
         val option = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(id)

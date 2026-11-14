@@ -234,7 +234,7 @@ class CropAuthorityBoundaryTest {
         assertEquals(
             "the two crop implementations must share one tolerance",
             0.0001f,
-            OutputComposition.CROP_EPSILON,
+            AspectRatioPolicy.CROP_EPSILON,
             1e-9f
         )
     }

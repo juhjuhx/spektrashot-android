@@ -63,11 +63,20 @@ object AspectRatioPolicy {
      * 由來源尺寸算出「中心裁切」矩形。相同輸入必得相同輸出（可重現）。
      * 不變形、不放大；目標比來源寬時裁上下，目標比來源高時裁左右。
      */
+    /**
+     * 比例判定容差 —— 全專案唯一的裁切容差。
+     *
+     * [centerCrop] 與 [OutputComposition.centerCropForAspect] 都讀這個值。
+     * 兩處各寫一份字面量正是 R97-V8-T3 修掉的缺陷成因：0.01f 與 0.0001f
+     * 的差距讓 4030×4000 在取景器判定要裁、在成片卻原樣輸出。
+     */
+    const val CROP_EPSILON = 0.0001f
+
     fun centerCrop(srcW: Int, srcH: Int, option: Option): CropRect {
         if (srcW <= 0 || srcH <= 0) return CropRect(0, 0, 0, 0)
         val target = ratio(option) ?: return CropRect(0, 0, srcW, srcH)
         val cur = srcW.toFloat() / srcH.toFloat()
-        if (kotlin.math.abs(cur - target) < 0.0001f) return CropRect(0, 0, srcW, srcH)
+        if (kotlin.math.abs(cur - target) < CROP_EPSILON) return CropRect(0, 0, srcW, srcH)
 
         return if (cur > target) {
             // 來源較寬 → 目標較高 → 裁左右

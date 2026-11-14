@@ -38,14 +38,6 @@ object OutputComposition {
     private const val TAG = "SpektraOutputCompose"
 
     /** 支援的輸出構圖比例。 */
-    /**
-     * 裁切比例判定容差 —— 與 [AspectRatioPolicy.centerCrop] 相同。
-     *
-     * 兩者必須是同一個值：不同值會讓「取景器顯示不需裁切」與
-     * 「成片實際被裁」同時成立，使用者看到的框與拿到的檔案不一致。
-     */
-    const val CROP_EPSILON = 0.0001f
-
     enum class FilmFormatPreset(
         val id: String,
         val label: String,
@@ -235,7 +227,7 @@ object OutputComposition {
         if (aspectW <= 0f || aspectH <= 0f) return AspectRatioPolicy.CropRect(0, 0, srcW, srcH)
         val target = aspectW / aspectH
         val cur = srcW.toFloat() / srcH.toFloat()
-        if (kotlin.math.abs(cur - target) < CROP_EPSILON) return AspectRatioPolicy.CropRect(0, 0, srcW, srcH)
+        if (kotlin.math.abs(cur - target) < AspectRatioPolicy.CROP_EPSILON) return AspectRatioPolicy.CropRect(0, 0, srcW, srcH)
 
         return if (cur > target) {
             // 太寬 -> 裁左右

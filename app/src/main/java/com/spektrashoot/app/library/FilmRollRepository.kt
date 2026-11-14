@@ -341,26 +341,29 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         // external storage; never fall back to cacheDir for user photo exports.
         val externalPictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
         if (externalPictures == null) {
+            // R97-C03: 回報誠實的失敗數字，不能把「無法匯出」講成 0 失敗 0 待處理。
             val roll = dao.getRoll(rollId) ?: error("Roll not found: $rollId")
+            val eligible = dao.getPhotosByRoll(rollId)
+                .count { ExportStatePolicy.isExportEligible(it.renderStatus) }
             return RollExportResult(
                 rollId = rollId,
                 rollName = roll.rollName,
-                totalDeveloped = 0,
+                totalDeveloped = eligible,
                 exportedCount = 0,
                 alreadyExportedCount = 0,
-                failedCount = 0,
+                failedCount = eligible,
                 frames = emptyList()
             )
         }
 
-        // R97-FIX-02: Phase 1 — read roll + developed photos in a short read transaction.
-        // File I/O must NOT happen inside database.withTransaction (holds DB lock during
-        // slow file ops; no atomicity between file write and DB state).
+        // R97-C03: Phase 1 — 只讀顯影狀態為終態的格。
+        // 用 DevelopmentStatusPolicy.isTerminalDeveloped，讓 developed_fast（降級
+        // 但可用的成片）也能匯出；舊版寫死 == "developed" 會漏掉 FAST 成片。
         val (roll, photos) = database.withTransaction {
             val r = dao.getRoll(rollId)
                 ?: error("Roll not found: $rollId")
             val ps = dao.getPhotosByRoll(rollId)
-                .filter { it.renderStatus == "developed" }
+                .filter { ExportStatePolicy.isExportEligible(it.renderStatus) }
                 .sortedBy { it.frameNumber ?: 0 }
             Pair(r, ps)
         }
@@ -382,12 +385,19 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             }
 
             val sourceFile = File(sourceUri)
-            val finalOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.jpg")
+            val finalOut = File(rollOutDir, ExportStatePolicy.exportFileName(rollId, frameNumber))
 
             // C3: 已匯出則不重複覆寫（原圖不可刪除或覆寫）
-            if (finalOut.exists() && finalOut.length() > 0L) {
+            if (ExportStatePolicy.isExportComplete(finalOut.exists(), finalOut.length())) {
                 skippedAlreadyExported++
-                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "already_exported", sourceUri))
+                exported.add(
+                    ExportedFrame(
+                        frameNumber,
+                        finalOut.absolutePath,
+                        ExportStatePolicy.STATUS_ALREADY_EXPORTED,
+                        sourceUri
+                    )
+                )
                 continue
             }
 
@@ -403,7 +413,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                 }
 
                 // Sidecar metadata（合法 JSON，經原子發布；寫入失敗不影響成品身份）
-                val sidecar = File(rollOutDir, "${rollId}_frame_${frameNumber}.json")
+                val sidecar = File(rollOutDir, ExportStatePolicy.sidecarFileName(rollId, frameNumber))
                 writeSidecarAtomically(
                     sidecar,
                     buildExportSidecarJson(
@@ -415,25 +425,34 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                     )
                 )
 
-                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "exported", sourceUri))
+                // R97-C03: 狀態由磁碟事實決定，不由呼叫端自行宣稱。
+                val status = ExportStatePolicy.resolveStatus(
+                    fileExists = finalOut.exists(),
+                    fileLength = finalOut.length(),
+                    writtenByThisRun = true
+                )
+                if (status == ExportStatePolicy.STATUS_EXPORTED) {
+                    exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, status, sourceUri))
+                } else {
+                    // rename 回報成功但檔案不可用 → 明確記為失敗，不假裝匯出成功。
+                    failedFrames++
+                }
             } catch (e: Exception) {
                 failedFrames++
             }
         }
 
-        // Phase 3 — write back to Room in a separate write transaction.
-        // Mark exported frames as processed so recoverRoll can resume correctly.
-        database.withTransaction {
-            for (frame in exported) {
-                if (frame.status == "exported") {
-                    val photo = photos.firstOrNull { it.frameNumber == frame.frameNumber }
-                    photo?.let {
-                        dao.updatePhotoDevelopment(rollId, frame.frameNumber, frame.outputPath, "exported")
-                        dao.updateFrameDevelopment(rollId, frame.frameNumber, frame.outputPath, "exported")
-                    }
-                }
-            }
-        }
+        // R97-C03: Phase 3 deliberately does NOT write back to Room.
+        //
+        // 匯出是檔案層級的事實，不是顯影狀態。舊版在這裡寫
+        // `updatePhotoDevelopment(..., "exported")`，一次犯了兩個錯：
+        //   1. renderStatus 被改成 "exported"，isTerminalDeveloped() 回傳 false，
+        //      批次顯影會把已完成的格當成待處理而重跑，覆寫使用者成片；
+        //      recoverRoll 的 developed 過濾也再看不到這些格。
+        //   2. processedAssetUri 被匯出路徑覆寫，指向顯影成片的唯一指標永久遺失。
+        //
+        // 匯出成品路徑是確定性的（<rollId>_frame_<n>.jpg），檔案存在且非空
+        // 就是匯出真相，因此這裡不需要、也不應該留下任何資料庫寫入。
 
         return RollExportResult(
             rollId = rollId,
@@ -453,7 +472,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         if (externalPictures == null) {
             val roll = dao.getRoll(rollId) ?: error("Roll not found: $rollId")
             val photos = dao.getPhotosByRoll(rollId)
-                .filter { it.renderStatus == "developed" }
+                .filter { ExportStatePolicy.isExportEligible(it.renderStatus) }
                 .sortedBy { it.frameNumber ?: 0 }
             return RollRecoveryResult(
                 rollId = rollId,
@@ -465,13 +484,14 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             )
         }
 
-        // R97-FIX-02: Phase 1 — read roll + developed photos in a short read transaction.
+        // R97-FIX-02: Phase 1 — read roll + export-eligible photos in a short read transaction.
         // File I/O must NOT happen inside database.withTransaction.
+        // R97-C03: 用 ExportStatePolicy.isExportEligible，讓 developed_fast 也算可匯出。
         val (roll, photos) = database.withTransaction {
             val r = dao.getRoll(rollId)
                 ?: error("Roll not found: $rollId")
             val ps = dao.getPhotosByRoll(rollId)
-                .filter { it.renderStatus == "developed" }
+                .filter { ExportStatePolicy.isExportEligible(it.renderStatus) }
                 .sortedBy { it.frameNumber ?: 0 }
             Pair(r, ps)
         }
@@ -485,26 +505,18 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         // Phase 2 — file system checks outside any DB transaction.
         for (photo in photos) {
             val frameNumber = photo.frameNumber ?: 0
-            val finalOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.jpg")
+            val finalOut = File(rollOutDir, ExportStatePolicy.exportFileName(rollId, frameNumber))
 
-            if (!finalOut.exists() || finalOut.length() == 0L) {
+            if (!ExportStatePolicy.isExportComplete(finalOut.exists(), finalOut.length())) {
                 // 僅剩 .partial 或完全缺失 → 視為仍需匯出（尚未完成）
                 stillMissing++
                 continue
             }
 
-            // 檢查 Room 是否有 processedAssetReference（讀取，不寫）
-            val processed = photo.processedAssetUri
-            val roomRecorded = processed?.isNotEmpty() == true && processed == finalOut.absolutePath
-
-            // Phase 3 — if file exists but Room not recorded → write back in separate transaction.
-            if (!roomRecorded) {
-                database.withTransaction {
-                    dao.updatePhotoDevelopment(rollId, frameNumber, finalOut.absolutePath, "exported")
-                    dao.updateFrameDevelopment(rollId, frameNumber, finalOut.absolutePath, "exported")
-                }
-                resumedExports++
-            }
+            // R97-C03: 檔案存在即匯出完成 —— 匯出真相在磁碟，不在 Room。
+            // 舊版在這裡把 processedAssetUri 覆寫成匯出路徑，破壞了顯影成片指標；
+            // 現在只計數，不寫任何資料庫欄位。
+            resumedExports++
 
             // 檢查是否有孤兒標記可清除（該檔已被 Room 參照）
             orphanMarkersCleared += clearOrphanMarkerFor(finalOut.absolutePath)

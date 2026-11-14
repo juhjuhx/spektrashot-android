@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-14T16:32:00+08:00",
+  "updatedAt": "2026-11-14T16:52:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "5d48477 (R97-08 single crop authority, pushed fast-forward 3a0105f→5d48477)",
+    "localHead": "573a942 (R97-09 real-device metadata publish fix, pushed fast-forward 50fa67b→573a942)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-08 complete — crop geometry existed in two copies with different epsilons: AspectRatioPolicy.centerCrop() used 0.0001f while CropSpec.calculate() reimplemented it with 0.001f. A 4001x4000 source at 1:1 got no viewfinder guide (CropSpec said the ratio matched) but the exported JPEG was cut to 4000x4000 — viewfinder disagreed with the delivered image. CropSpec now delegates to AspectRatioPolicy.centerCrop(). JVM 588/588 PASS, Lint PASS, assembleDebug PASS, full gate BUILD SUCCESSFUL 1m 59s. Committed 5d48477 pushed 3a0105f→5d48477. Next: R97-09 Emulator / Instrumentation.",
+  "currentSlice": "R97-09 complete — emulator-5554 (API 34, Android 14, sdk_gphone64_x86_64) IS available; R97-09 is not DEVICE_PENDING. Manual instrumentation (gradle connectedDebugAndroidTest cannot attach; use adb) found 26 tests / 4 failures invisible to JVM. REAL DEFECT: PendingCapturePolicy.publishAtomicNoClobber() treated hard-link failure as terminal, but API 34 SELinux denies linkat() in the app data dir with EACCES -> writeMetadataSafely() could NEVER publish on a real device, silently downgrading every pending capture to DURABLE_UNINDEXED. Added publishByExclusiveCreateThenRename() fallback (O_CREAT|O_EXCL claim + Files.move ATOMIC_MOVE). Two instrumentation helpers also coerced NULL to \"\"/0. Now 26/26 PASS. JVM 588/588, Lint PASS, assembleDebug PASS. Next: R97-M01/M02 memory.",
   "scope": [
     "FIXED: planPages pageCount based on max effective frameNumber not photo count — [1,3,5]@2×2 yields 2 pages frame 5 on page 2",
     "FIXED: ContactSheetRepository encodePageList/decodePageList replaced custom string parsing with real JSONArray (org.json:json:20240303); decodePageList rejects incomplete JSON → emptyList; legacy comma format preserved when commas present",
@@ -48,6 +48,12 @@
       "status": "DONE",
       "summary": "CropSpec delegates to AspectRatioPolicy — one crop authority, no epsilon divergence",
       "evidence": "JVM 588/588, RED proof 4 CropSpecAuthorityTest failures"
+    },
+    {
+      "id": "R97-09",
+      "status": "DONE",
+      "summary": "Real-device metadata publish fixed (hard-link EACCES fallback); instrumentation 26/26 PASS on emulator-5554",
+      "evidence": "/d/666/.spektrashot/logs/R97-09-instrument-full.log, R97-09-gate.log"
     }
   ],
   "deferredToLaterSlices": [
@@ -73,21 +79,22 @@
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "fullGate": "BUILD SUCCESSFUL in 1m 59s (:app:testDebugUnitTest :app:lintDebug :app:assembleDebug)",
+    "fullGate": "BUILD SUCCESSFUL in 2m 30s (:app:testDebugUnitTest :app:lintDebug :app:assembleDebug)",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "eea2009f922c4324cef8e4477dbf8bbb84ea27850201cae9c3889a70b7f4a92a",
+    "apkSha256": "364bcfb64c477668a692eaf495d8003f36b6f9e6bfe09108c865e12e554647f3",
     "apkSizeBytes": 89606537,
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
-    "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec"
+    "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec",
+    "instrumentation": "26/26 PASS on emulator-5554 API 34 (adb shell am instrument -w -r com.spektrashoot.app.debug.test/androidx.test.runner.AndroidJUnitRunner)"
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "5d48477",
+    "commitSha": "573a942",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "5d48477",
+    "remoteHead": "573a942",
     "mergeStatus": "OPEN",
     "treeCheck": "working tree clean; all changes committed"
   },
@@ -116,5 +123,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-09 Emulator / Instrumentation — check for emulator availability; else record ANDROID_TEST_PENDING with exact command"
+  "nextExactAction": "R97-M01/M02 memory budget hardening — read MemoryBudgetController and its RenderCoordinator wiring"
 }

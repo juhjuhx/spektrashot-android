@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-15T00:56:00+08:00",
+  "updatedAt": "2026-11-15T01:22:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "efe2bff (R97-QA-02 product regression)",
+    "localHead": "862dc16 (R97-REC-03 + INT-01 complete)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_EXTERNAL — Actions billing/quota; `workflow` OAuth scope also missing (token has gist/read:org/repo only). ci.yml not editable by this agent.",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-QA-02 complete — on-device product regression. New ProductRegressionInstrumentedTest (8 tests) runs on file-backed Room + the real external files dir: 12/36/72 whole-roll export, idempotent re-export (bytes/length/mtime untouched), restart recovery via disk facts + sidecars, lost-frame re-export, originals byte-identical, developed-frame-not-original export, undeveloped ineligible, developed_fast eligible. Committed efe2bff, pushed fast-forward 1a4ce94->efe2bff. JVM 717/717, Lint PASS, assembleDebug PASS, instrumentation OK (34 tests) on emulator-5554 API 34.",
+  "currentSlice": "R97-REC-03 + INT-01 complete. Checkpoint file + resume script with drift detection (ancestor OK / unrelated exit 3). SOURCE_PROVENANCE_MATRIX.md rebuilt from git + JUnit XML: 61 commits enumerated, per-file blob SHAs at HEAD, ADDED vs PRE-BASE origin verified via git merge-base --is-ancestor, gates at 717/717. R97_FINAL_PROGRESS_REPORT.md delivered. R97_AUTONOMOUS_TODO.md rebuilt from measured evidence.",
   "scope": [
     "R97-QA-02 DONE — app/src/androidTest/java/com/spektrashoot/app/ProductRegressionInstrumentedTest.kt 8 tests. RED proof: reverting selectExportSource to `photo.originalAssetUri ?: photo.processedAssetUri` fails 3 of 8 (export_usesDevelopedFrameNotTheOriginalRaw, restart_recoveryFindsEveryExportedFrameOnDisk, recovery_reExportsFramesWhoseOutputWasLost); restored -> 8/8 pass.",
     "R97-QA-01 DONE — PublishVerdict{COMPLETE,LOST_OWNERSHIP,PLACEHOLDER_GONE} + canCompletePublish(claimedFileKey,currentFileKey,currentLength) + fileIdentityOf(file) in app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt. Fail-closed: unprovable claimed identity is LOST_OWNERSHIP. targetFile is deleted only when its identity is still our own. linkUnavailableForTesting forces the SELinux fallback path (the only path a real device executes). PublishOwnershipPolicyTest 12 tests; RED proof = stalledWriterDoesNotOverwriteTheWriterThatTookOver FAILED 1/12 exit 1.",
@@ -125,15 +125,16 @@
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY — built at efe2bff from a clean tree; verified by instrumentation OK (34 tests) on that exact artifact",
     "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec",
-    "instrumentation": "OK (34 tests) at efe2bff on emulator-5554 API 34 (sdk_gphone64_x86_64, 1080x1920) via manual am instrument — 26 pre-existing + 8 new ProductRegressionInstrumentedTest"
+    "instrumentation": "OK (34 tests) on emulator-5554 API 34 sdk_gphone64_x86_64 — measured at efe2bff, and still valid because the APK binary is byte-identical at this HEAD",
+    "jvmNote": "Full gate re-run at ac6710c: JVM 717/717, Lint PASS, assembleDebug PASS (BUILD SUCCESSFUL 3m 42s, 59 tasks). APK SHA-256 byte-identical to efe2bff."
   },
   "singleWriter": "Only this Agent edited ContactSheetRepository.kt / BatchDevelopmentCoordinator.kt / spektralab_jni.cpp in worktree feat/r9-7-integration-recovery. Shared files untouched.",
   "delivery": {
-    "commitSha": "efe2bff",
+    "commitSha": "862dc16",
     "branch": "feat/r9-7-integration-recovery",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/31",
     "prNumber": 31,
-    "remoteHead": "efe2bff",
+    "remoteHead": "862dc16",
     "mergeStatus": "OPEN (draft) — reviewDecision empty, no approving review; self-merge forbidden",
     "treeCheck": "clean"
   },
@@ -157,10 +158,10 @@
     "R9.7_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING"
   ],
   "remainingRisks": [
-    "No device / instrumentation run in this environment — DEVICE_PENDING",
-    "CI K-03 blocked — no workflow scope, ci.yml not editable",
-    "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
-    "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
+    "CI root cause CONFIRMED from the GitHub check-run annotation, not inferred: \"The job was not started because recent account payments have failed or your spending limit needs to be increased.\" The job never starts (2s, zero steps), so no test ever ran there. This is account billing, not a code defect and not a workflow-scope issue; the missing `workflow` OAuth scope is a separate limitation that blocks editing ci.yml.",
+    "No physical device — TASK 08 Vulkan performance is VULKAN_PERF_UNMEASURED and Level B acceptance is DEVICE_PENDING. Emulator verification is not device acceptance.",
+    "PR #31 cannot self-merge; requires independent ChatGPT review plus maintainer merge. reviewDecision is empty.",
+    "D:/666 physical relocation not performed (PENDING_RELOCATION) — moving live git worktrees would break recorded worktree paths. Index + verified backups exist instead."
   ],
-  "nextExactAction": "REC-03 checkpoint/auto-resume, then D666-01/02/03 consolidation verification, then INT-01/02 provenance + independent verdict, then R97_FINAL_PROGRESS_REPORT.md. External and unchanged: CI-01 Actions billing, CI-02 missing workflow scope, LB-01 no X200 Pro/MIAD01, TASK 08 Vulkan DEVICE_PENDING."
+  "nextExactAction": "No locally-actionable objective remains. EXTERNAL: obtain ChatGPT CODE APPROVED for PR #31 (head 862dc16), restore Actions billing. DEVICE_PENDING: attach X200 Pro / MIAD01 for TASK 08 Vulkan measurement and Level B acceptance. Do not merge, do not force push."
 }

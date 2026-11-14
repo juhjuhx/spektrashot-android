@@ -240,8 +240,8 @@ GenshinImpact, WSL, etc.), and no user photographs.
 | ID | Blocker | What is needed | Consequence if unresolved |
 |---|---|---|---|
 | **INT-02 / CI-03** | ChatGPT has not returned CODE APPROVED on PR #31 | Owner obtains the independent review | PR #31 stays an open draft; nothing merges |
-| **R97-10 / CI-01** | GitHub Actions quota/billing exhausted | Owner restores Actions billing | CI never runs; local gates are the only evidence, and are labelled as such |
-| **CI-02** | `gh` token lacks `workflow` OAuth scope (has `gist`, `read:org`, `repo`) | Owner re-authorises with `workflow` | `ci.yml` cannot be edited or fixed by this agent |
+| **R97-10 / CI-01** | **Confirmed root cause** (from the GitHub check-run annotation, not inferred): `The job was not started because recent account payments have failed or your spending limit needs to be increased.` | Owner restores Actions billing | CI never runs — the job completes in 2 s with zero steps; local gates are the only evidence, and are labelled as such |
+| **CI-02** | `gh` token lacks `workflow` OAuth scope (verified: `gist`, `read:org`, `repo` only) | Owner re-authorises with `workflow` | `ci.yml` cannot be edited or fixed by this agent — a separate limitation from the billing failure, and not the cause of it |
 | **TASK 08** | No X200 Pro / MIAD01 attached | Owner attaches hardware | `VULKAN_PERF_UNMEASURED` stands; no percentage will be claimed |
 | **Level B** | Same | Same | `DEVICE_ACCEPTANCE_PENDING` stands |
 

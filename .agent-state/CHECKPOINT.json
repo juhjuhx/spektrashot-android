@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T01:20:00+08:00",
+  "updatedAt": "2026-11-15T01:32:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
-  "baseSha": "ac6710ca564c50c658ad3f2ba1357adcdc6c3169",
-  "localHead": "ac6710ca564c50c658ad3f2ba1357adcdc6c3169",
-  "remoteHead": "ca3c4a206691ff6e6dd3867400c45b0a57ef9343",
+  "baseSha": "90033c3e72d0fb6256232e76abdef637c22e47dd",
+  "localHead": "90033c3e72d0fb6256232e76abdef637c22e47dd",
+  "remoteHead": "90033c3e72d0fb6256232e76abdef637c22e47dd",
   "gatesMeasuredAt": "ac6710ca564c50c658ad3f2ba1357adcdc6c3169",
-  "gatesNote": "Full gate re-run at ac6710c: JVM 717/717, Lint PASS, assembleDebug PASS (BUILD SUCCESSFUL 3m 42s, 59 tasks). The APK hash is byte-identical to the one measured at efe2bff (e0b67214...), because every commit after efe2bff touched only documentation and scripts. That is why the 34-test instrumentation result still describes this exact binary.",
+  "gatesNote": "Gates last re-run at ac6710c: JVM 717/717, Lint PASS, assembleDebug PASS (BUILD SUCCESSFUL 3m 42s, 59 tasks). Every commit since then touched only documentation and state files, and the APK SHA-256 is unchanged at e0b67214..., so the 34-test instrumentation result still describes this exact binary. If a commit ever changes source, re-run the gate before citing these numbers.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
     "number": 31,
@@ -99,5 +99,5 @@
     "Never claim an unmeasured performance number",
     "Never claim CI green when CI has not run"
   ],
-  "nextExactAction": "Both locally-actionable objectives are complete. The rest are EXTERNAL (INT-02 ChatGPT review, R97-10 CI billing/scope) or DEVICE_PENDING (TASK 08 Vulkan, Level B). Next useful local action: verify the branch is pushed and PR #31 reflects the new HEAD; do not merge."
+  "nextExactAction": "Nothing locally actionable. EXTERNAL: ChatGPT CODE APPROVED for PR #31 at 90033c3, then maintainer merge; Actions billing for CI. DEVICE_PENDING: X200 Pro / MIAD01 for TASK 08 Vulkan and Level B. Do not merge, do not force push, do not self-approve."
 }

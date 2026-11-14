@@ -1,7 +1,7 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-14T17:37:00+08:00",
+  "updatedAt": "2026-11-14T17:46:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-11 complete — evidence bundle written to AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/ (EVIDENCE_BUNDLE.md, launch-ok.png, ui-launch.xml). APK NOT committed (86MB binary, AGENTS.md forbids). Verified on emulator-5554 (AVD spektra_r95_test, API 34): instrumentation 26/26 PASS via manual `adb shell am instrument -w -r com.spektrashoot.app.debug.test/androidx.test.runner.AndroidJUnitRunner` (Gradle connectedDebugAndroidTest cannot attach). App launch smoke test: no crash, UI renders correctly — verified 18 UI text nodes including film stock list (Portra 400/Gold 200/Fuji C200/Superia 400), aspect ratios (原始/4:3/3:2/1:1/16:9), lens line 單一光學鏡頭 · 主鏡 35mm, 對焦就緒. APK SHA-256 6875cb3e2cfb6afcc947bc038cb6b6ab02e9d67d4c8c190aafa8bdb8a70e4092, 89,606,537 bytes, debug-key v2, cert SHA-256 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487, INTERNAL_TEST_ONLY. Next: R97-12 D:/666 consolidation verification.",
+  "currentSlice": "R97-12 complete — D:/666 consolidation verified, see AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/D666_CONSOLIDATION_VERIFICATION.md. 10/10 backup SHA-256 match ROLLBACK_MAP.md exactly. 11 worktrees reachable, none moved or deleted. 5 worktrees carry uncommitted work (spektrashot-canonical 9 files incl. M .github/workflows/ci.yml + untracked docs/; dsh-harness 2; h2-dsh 1; oom 1; integration-new 0) — ALL PRESERVED, nothing cleaned/reverted/overwritten. Not claimed: consolidation is not \"one parent folder\"; worktrees remain at original paths, /d/666/SektraShot/ holds backups+rollback+archives+docs. ALL R97 SLICES NOW DONE.",
   "scope": [
     "FIXED: planPages pageCount based on max effective frameNumber not photo count — [1,3,5]@2×2 yields 2 pages frame 5 on page 2",
     "FIXED: ContactSheetRepository encodePageList/decodePageList replaced custom string parsing with real JSONArray (org.json:json:20240303); decodePageList rejects incomplete JSON → emptyList; legacy comma format preserved when commas present",
@@ -72,6 +72,12 @@
       "status": "DONE",
       "summary": "Evidence bundle + emulator verification: 26/26 instrumentation, launch smoke clean, APK hash/signature recorded",
       "evidence": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/EVIDENCE_BUNDLE.md, /d/666/.spektrashot/logs/R97-11-instrument2.log"
+    },
+    {
+      "id": "R97-12",
+      "status": "DONE",
+      "summary": "10/10 backup hashes verified against rollback map; 11 worktrees inventoried; 5 worktrees with uncommitted work preserved untouched",
+      "evidence": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/D666_CONSOLIDATION_VERIFICATION.md"
     }
   ],
   "deferredToLaterSlices": [
@@ -141,5 +147,5 @@
     "Room v4 historical upgrade instrumentation tests cannot run without device/emulator",
     "PR #31 cannot self-merge; requires ChatGPT review + maintainer merge"
   ],
-  "nextExactAction": "R97-12 — verify D:/666 consolidation state (rollback map, worktree inventory, no uncommitted user work)"
+  "nextExactAction": "BLOCKED_EXTERNAL: PR #31 needs ChatGPT CODE APPROVED before merge. CI cannot run (Actions billing). Real-device validation needs X200 Pro/MIAD01. Nothing further can be advanced without one of these three."
 }

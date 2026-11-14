@@ -215,8 +215,15 @@ object PendingCapturePolicy {
         //      POSIX link(2) 是「檢查不存在 + 建立連結」不可拆解的原子操作，
         //      目標若已存在拋出 FileAlreadyExistsException（EEXIST），絕不覆寫。
         //      連結建立後，目標即指向完整的暫存檔內容，讀者不會看到空檔或半成品。
-        //   2. 若檔案系統不支援 hard-link：fail-closed，回傳 false。
-        //      絕不使用 createNewFile() 建立空白目標後再寫入（會暴露不完整的 metadata）。
+        //   2. hard-link 不可用時（Android SELinux 對 app 資料目錄的 linkat 回 EACCES，
+        //      實測 API 34 emulator 即如此）→ 改用「獨佔建立 + 原子改名」：
+        //      a) createNewFile() 對應 O_CREAT|O_EXCL，是「檢查不存在 + 建立」不可拆解，
+        //         只有一個寫入者能拿到所有權（其餘回 false，絕不覆寫既有目標）；
+        //      b) 再用 Files.move(ATOMIC_MOVE) 把已 fsync 的完整暫存檔換上去，
+        //         目標在改名瞬間就是完整內容，不會留下半成品。
+        //      c) 改名失敗則刪掉自己剛建立的 0-byte 佔位，不留垃圾、不謊報成功。
+        //      0-byte 佔位的短暫視窗對讀者是安全的：isValidMetadataFile() 明確拒絕
+        //      0-byte / 半成品 JSON，恢復流程只會當成「尚無有效記錄」。
         val linkResult = tryOsLink(tempFile, targetFile)
         when (linkResult) {
             LinkOutcome.SUCCESS -> {
@@ -233,10 +240,55 @@ object PendingCapturePolicy {
             LinkOutcome.IO_ERROR,
             LinkOutcome.NO_SPACE -> {
                 logWarn("PendingCapturePolicy", "publishAtomicNoClobber: hard-link unavailable (" + linkResult +
-                    "), fail-closed, target=" + targetFile.absolutePath)
-                tempFile.delete()
-                return false
+                    "), falling back to exclusive-create + atomic-rename, target=" + targetFile.absolutePath)
+                return publishByExclusiveCreateThenRename(tempFile, targetFile)
             }
+        }
+    }
+
+    /**
+     * R97-09 — hard-link 不可用時的 no-clobber 原子發布（Android 實機路徑）。
+     *
+     * 步驟不可交換：
+     *  1. `targetFile.createNewFile()`：O_CREAT|O_EXCL，原子地「確認不存在 + 建立」。
+     *     回傳 false 表示別的寫入者已持有 → 直接放棄，**絕不覆寫**。
+     *  2. `Files.move(ATOMIC_MOVE, REPLACE_EXISTING)`：把已 flush+fd.sync 的完整
+     *     暫存檔換上佔位。改名是原子的，讀者不會看到截斷內容。
+     *  3. 改名失敗 → 刪除自己建立的佔位，回傳 false（fail closed，不謊報）。
+     *
+     * 註：第 1 步到第 2 步之間目標是 0-byte。這是可接受的，因為
+     * [isValidMetadataFile] 拒絕 0-byte 與半成品 JSON，讀者只會判定
+     * 「尚無有效恢復記錄」，不會讀到壞資料；而所有權已由 O_EXCL 鎖定，
+     * 不會出現兩個寫入者都宣稱成功。
+     */
+    private fun publishByExclusiveCreateThenRename(tempFile: File, targetFile: File): Boolean {
+        val claimed = try {
+            targetFile.createNewFile()
+        } catch (e: Throwable) {
+            logWarn("PendingCapturePolicy", "publishByExclusiveCreateThenRename: claim failed: " +
+                e.javaClass.name + ": " + e.message)
+            false
+        }
+        if (!claimed) {
+            // 目標已存在（併發者持有）：不覆寫、不刪除別人的檔。
+            tempFile.delete()
+            return false
+        }
+        return try {
+            java.nio.file.Files.move(
+                tempFile.toPath(),
+                targetFile.toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING
+            )
+            true
+        } catch (e: Throwable) {
+            logWarn("PendingCapturePolicy", "publishByExclusiveCreateThenRename: atomic rename failed: " +
+                e.javaClass.name + ": " + e.message + " target=" + targetFile.absolutePath)
+            // 佔位是我們自己建的 0-byte 檔，刪掉以免留下垃圾狀態。
+            try { targetFile.delete() } catch (_: Throwable) {}
+            tempFile.delete()
+            false
         }
     }
 

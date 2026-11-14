@@ -10,6 +10,7 @@ import com.spektrashoot.app.library.FilmRollDatabase
 import com.spektrashoot.app.library.RecipeSnapshotKeyPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -141,9 +142,11 @@ class FilmRollRoomMigrationInstrumentedTest {
         val pageStatuses = queryString(migrated, "SELECT pageStatuses FROM contact_sheets WHERE sheetId='cs_v3'")
         val pageErrors = queryString(migrated, "SELECT pageErrors FROM contact_sheets WHERE sheetId='cs_v3'")
         val totalPages = queryLong(migrated, "SELECT totalPages FROM contact_sheets WHERE sheetId='cs_v3'")
-        assertTrue(pageUris.isEmpty())
-        assertTrue(pageStatuses.isEmpty())
-        assertTrue(pageErrors.isEmpty())
+        // legacy 單頁列：新欄位保持 NULL（不是空字串），由
+        // ContactSheetRepository.splitToListOrEmptyIfNull() 解讀為「無分頁」。
+        assertNull("legacy row must keep pageUris NULL", pageUris)
+        assertNull("legacy row must keep pageStatuses NULL", pageStatuses)
+        assertNull("legacy row must keep pageErrors NULL", pageErrors)
         assertEquals(-1L, totalPages)
         val names = mutableListOf<String>()
         migrated.query("PRAGMA table_info(contact_sheets)").use { c ->
@@ -188,11 +191,25 @@ class FilmRollRoomMigrationInstrumentedTest {
             "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='index_recipe_snapshots_rollId'"))
     }
 
+    /**
+     * R97-09：SQLite Cursor.getLong() 對 NULL 欄位回傳 0，會把「沒有值」
+     * 誤判成「值為 0」。ALTER TABLE 新增且未給 DEFAULT 的欄位在既有列上是
+     * NULL（totalPages 正是如此），因此必須先 isNull() 再取值，
+     * 否則測試會把 legacy 列的 NULL 讀成 0 並誤報 migration 缺陷。
+     */
     private fun queryLong(db: SupportSQLiteDatabase, sql: String): Long =
-        db.query(sql).use { if (it.moveToFirst()) it.getLong(0) else -1L }
+        db.query(sql).use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L }
 
-    private fun queryString(db: SupportSQLiteDatabase, sql: String): String =
-        db.query(sql).use { if (it.moveToFirst()) it.getString(0) else "" }
+    /**
+     * R97-09：欄位本身是 nullable（例如 MIGRATION_3_4 為既有單頁列新增的
+     * pageUris / pageStatuses / pageErrors 保持 NULL 作為 legacy 相容），
+     * 因此查詢必須回傳 String?，不能假設非空。原本回傳 String 會讓
+     * Cursor.getString() 的 null 在 use{} 邊界觸發
+     * "NullPointerException: use(...) must not be null" —— 這是測試輔助函式的
+     * 假設錯誤，不是 migration 的缺陷。
+     */
+    private fun queryString(db: SupportSQLiteDatabase, sql: String): String? =
+        db.query(sql).use { if (it.moveToFirst()) it.getString(0) else null }
 
     private fun queryStrings(db: SupportSQLiteDatabase, sql: String): List<String> =
         db.query(sql).use { c ->

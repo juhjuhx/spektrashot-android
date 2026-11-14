@@ -102,15 +102,10 @@ object PendingCapturePolicy {
         }
         if (text.isBlank()) return false
 
-        return try {
-            val json = org.json.JSONObject(text)
-            // 必要欄位驗證
-            json.has("kind") && json.getString("kind") == "PENDING_CAPTURE" &&
-                json.has("photoId") && !json.isNull("photoId") &&
-                json.has("sizeBytes") && !json.isNull("sizeBytes")
-        } catch (_: Throwable) {
-            false
-        }
+        // R97-P1-03：改走嚴格型別驗證。舊版只問「欄位存在且非 null」，
+        // 於是 sizeBytes:-1 或 photoId:123 這種記錄也會被當成合法，
+        // 而恢復流程正是拿這些欄位做實際決策。
+        return MetadataValidation.validate(text).isValid
     }
 
     /**

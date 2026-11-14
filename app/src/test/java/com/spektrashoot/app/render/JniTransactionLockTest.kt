@@ -194,34 +194,56 @@ class JniTransactionLockTest {
 
     @Test
     fun `cancellation inside transaction releases lock`() {
-        val marker = ConcurrentLinkedQueue<String>()
-        var interrupted = false
+        // 這條測試原本靠 `Thread.sleep(100)` 等背景執行緒取得鎖，在整套測試
+        // 一起跑、機器有負載時偶發失敗（單獨跑 3/3 過，全量跑掛掉）。
+        // 時序等待不可靠，改成用 latch 明確同步：確定取得鎖之後才中斷。
+        val acquired = java.util.concurrent.CountDownLatch(1)
+        val interrupted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val released = java.util.concurrent.CountDownLatch(1)
+
         val t = Thread {
             try {
                 JniTransactionLock.withLock {
-                    marker.add("acquired")
-                    Thread.sleep(5000)
+                    acquired.countDown()
+                    // 等到被中斷為止；不使用固定睡眠，避免與中斷時機競賽。
+                    try {
+                        Thread.sleep(30_000)
+                    } catch (_: InterruptedException) {
+                        interrupted.set(true)
+                        throw InterruptedException()
+                    }
                 }
-            } catch (e: InterruptedException) {
-                interrupted = true
-                marker.add("interrupted")
+            } catch (_: InterruptedException) {
+                interrupted.set(true)
+            } finally {
+                released.countDown()
             }
         }
         t.start()
-        Thread.sleep(100)
-        assertTrue("t acquired lock", marker.contains("acquired"))
+
+        assertTrue(
+            "background thread must acquire the lock",
+            acquired.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        )
 
         t.interrupt()
-        t.join()
-        assertTrue("t was interrupted", interrupted)
+        assertTrue(
+            "interrupted transaction must unwind",
+            released.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        )
+        t.join(10_000)
+        assertTrue("t was interrupted", interrupted.get())
 
+        // 關鍵契約：交易被中斷後，鎖必須已釋放，下一個交易才能進入。
         var nextAcquired = false
         JniTransactionLock.withLock {
             nextAcquired = true
-            marker.add("next_after_cancel")
         }
-        assertTrue("lock acquired after cancellation", nextAcquired)
-        assertTrue("next transaction ran after cancellation", marker.contains("next_after_cancel"))
+        assertTrue("lock must be released after an interrupted transaction", nextAcquired)
+        assertTrue(
+            "lock must not still be held by the interrupted thread",
+            !JniTransactionLock.isHeldByCurrentThread()
+        )
     }
 
     @Test

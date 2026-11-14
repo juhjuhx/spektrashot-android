@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-13T23:39:00+08:00",
+  "updatedAt": "2026-11-14T14:50:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-7-integration-recovery",
-    "localHead": "68790c6 (R97-06 Memory Budget committed + pushed fast-forward fd40c68→68790c6)",
+    "localHead": "5a6a766 (R97-FIX-02 transaction boundary separation committed + pushed fast-forward 9caad45→5a6a766)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_BY_PERMISSION (gh CLI no workflow scope; ci.yml not editable; CI_ROOT_CAUSE_UNVERIFIED)",
     "chatGptReview": "PENDING — PR #21→#31 all require ChatGPT CODE APPROVED before merge"
   },
-  "currentSlice": "R97-06 Memory Budget — complete (MemoryBudgetControllerTest.kt: 8 JVM tests covering canAllocateBitmap/canAllocateNativeBuffer admission logic, zero/negative rejection, max single allocation limit, native buffer stricter than bitmap, OOM tightening flag, resetOomTightening, diagnostics snapshot. MemoryBudgetController already wired in RenderCoordinator preview+export paths per AGENTS.md sole render scheduler architecture. JVM 8/8 PASS, Lint PASS, assembleDebug PASS). Committed 68790c6 pushed fast-forward fd40c68→68790c6.",
+  "currentSlice": "R97-C01 complete — export source selection fixed: exportRoll now calls selectExportSource() which prioritizes processedAssetUri (developed output JPG) over originalAssetUri, with original only as last-resort fallback and null (explicit failure) when both missing. ExportedFrame gained sourceAssetUri field for traceability; sidecar JSON key renamed originalAssetUri→sourceAssetUri. RED proven by restoring buggy order (exit 1, developed_frame_prefers_processedAssetUri FAILED), then GREEN restored. JVM 522/522 PASS (57 suites), Lint PASS, assembleDebug PASS, full gate BUILD SUCCESSFUL 3m 57s. APK SHA-256 e078dea04b8faca556a1f9d74c2c52745332e9d6dcd11855045479f9fa5737c8, 89,606,537 bytes, INTERNAL_TEST_ONLY. Next: R97-C02 durable atomic export.",
   "scope": [
     "FIXED: planPages pageCount based on max effective frameNumber not photo count — [1,3,5]@2×2 yields 2 pages frame 5 on page 2",
     "FIXED: ContactSheetRepository encodePageList/decodePageList replaced custom string parsing with real JSONArray (org.json:json:20240303); decodePageList rejects incomplete JSON → emptyList; legacy comma format preserved when commas present",
@@ -23,6 +23,7 @@
     "FIXED: recalcOverallStatus added — all exported → 'exported', any exported → 'partial', empty → 'empty', else → 'failed'",
     "FIXED: mergeByPageIndex/recalcOverallStatus moved to top-level internal functions for unit test access",
     "FIXED: BatchDevelopmentCoordinator developmentOutputDir cacheDir fallback → filesDir fallback ('filesDir — survives cache trim and app restart')",
+    "R97-FIX-02 DONE: exportRoll/recoverRoll restructured to separate file I/O from DB transactions — Phase 1 read roll+photos inside database.withTransaction; Phase 2 file I/O (.partial→rename + sidecar JSON) outside transaction; Phase 3 write back to Room in separate write transaction. Storage availability check returns empty result with allComplete=false when external storage unavailable (no cacheDir fallback per AGENTS.md). Commit 5a6a766 pushed 9caad45→5a6a766.",
     "NEW: ContactSheetPageJsonTest.kt — 14 tests encode/decode/mergeByPageIndex/recalcOverallStatus",
     "R97-01 DONE: ContactSheetPageResult(data class uri/status/error) + ContactSheetPageMergeResult + mergePageResults top-level internal — atomic per-page merge (existing exported never overwritten; failed→success recovers atomically; index alignment; overallStatus recalculated). exportContactSheet() retry path replaced 3× independent mergeByPageIndex calls with single mergePageResults call.",
     "R97-02 DONE: C1 overallStatus recalculated before existing-check so first export correctly reports exported/partial/failed/empty. C2 retry returns merged pageUris/pageStatuses/pageErrors so UI Result == Room Stored State; missing pages not treated as success. C3 existing exported pages read before compositing loop; reused if file exists; avoids duplicate JPG output.",
@@ -56,8 +57,8 @@
     "lintErrors": 0,
     "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin => BUILD SUCCESSFUL; :app:buildCMakeDebug => BUILD SUCCESSFUL",
     "apkPath": "/d/666/spektrashot-canonical/integration-new/app/build/outputs/apk/debug/app-debug.apk",
-    "apkSha256": "90b4a59c58ba2ff3902fcb542b97c7747b1e977ac4d45f661278383f83594f2a",
-    "apkSizeBytes": 90093145,
+    "apkSha256": "92fed2c36055106bc098ca41b27fa61c1c682585619528b5725d9e437bab121d",
+    "apkSizeBytes": 85369353,
     "apkSignature": "debug-key v2",
     "apkStatus": "INTERNAL_TEST_ONLY",
     "oldApkPreserved": "/d/666/spektrashot-integration/app/build/outputs/apk/debug/app-debug.apk SHA-256 ea0d471c343e93041a7e5bf0387cc3862f4d267230e7626cb4ec2a29ae513dec"

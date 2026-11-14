@@ -375,38 +375,38 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         // Phase 2 — file I/O outside any DB transaction.
         for (photo in photos) {
             val frameNumber = photo.frameNumber ?: 0
-            val originalUri = photo.originalAssetUri ?: photo.processedAssetUri
-            if (originalUri.isNullOrEmpty()) {
+            val sourceUri = selectExportSource(photo)
+            if (sourceUri.isNullOrEmpty()) {
                 failedFrames++
                 continue
             }
 
-            val originalFile = File(originalUri)
+            val sourceFile = File(sourceUri)
             val finalOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.jpg")
 
             // C3: 已匯出則不重複覆寫（原圖不可刪除或覆寫）
             if (finalOut.exists() && finalOut.length() > 0L) {
                 skippedAlreadyExported++
-                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "already_exported"))
+                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "already_exported", sourceUri))
                 continue
             }
 
             try {
                 // 原子寫入：先寫 .partial，成功後 rename 為最終檔（避免 process death 留下 half-written）
                 val tempOut = File(rollOutDir, "${rollId}_frame_${frameNumber}.partial")
-                copyFile(FileInputStream(originalFile), FileOutputStream(tempOut))
+                copyFile(FileInputStream(sourceFile), FileOutputStream(tempOut))
                 tempOut.renameTo(finalOut)
 
                 // Sidecar metadata（純 JSON，可隨時重開再調整）
                 val sidecar = File(rollOutDir, "${rollId}_frame_${frameNumber}.json")
                 val meta = buildString {
                     append("{\"rollId\":\"$rollId\",\"frameNumber\":$frameNumber,")
-                    append("\"originalAssetUri\":\"$originalUri\",\"processedAssetUri\":\"${finalOut.absolutePath}\",")
+                    append("\"sourceAssetUri\":\"$sourceUri\",\"processedAssetUri\":\"${finalOut.absolutePath}\",")
                     append("\"renderStatus\":\"exported\",\"exportedAt\":${System.currentTimeMillis()}}")
                 }
                 FileOutputStream(sidecar).use { out -> out.write(meta.toByteArray()) }
 
-                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "exported"))
+                exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, "exported", sourceUri))
             } catch (e: Exception) {
                 failedFrames++
             }
@@ -533,7 +533,8 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     data class ExportedFrame(
         val frameNumber: Int,
         val outputPath: String,
-        val status: String // "exported" | "already_exported"
+        val status: String, // "exported" | "already_exported"
+        val sourceAssetUri: String? // the URI of the source file that was exported (processedAssetUri preferred)
     )
 
     data class RollExportResult(
@@ -608,4 +609,16 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     fun close() {
         scope.cancel()
     }
+}
+
+/**
+ * R97-C01：成片來源選擇。
+ *
+ * 對於 renderStatus == "developed" 的照片，必須優先匯出 processedAssetUri（已顯影成片 JPG）。
+ * 原圖 (originalAssetUri) 只作為最後備援，且不能作為已顯影照片的替代來源。
+ * 如果兩者皆缺失，回傳 null 讓 caller 做明確失敗處理，不得靜默以原圖冒充顯影成片。
+ */
+internal fun selectExportSource(photo: PhotoEntity): String? {
+    return photo.processedAssetUri.takeUnless { it.isNullOrEmpty() }
+        ?: photo.originalAssetUri.takeUnless { it.isNullOrEmpty() }
 }

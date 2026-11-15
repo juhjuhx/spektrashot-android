@@ -125,6 +125,109 @@ static void throw_status(JNIEnv* env, spk_status st) {
     throw_runtime(env, msg);
 }
 
+// ---------------------------------------------------------------------------
+// R97-V10-P0-01: Native engine lifecycle registry.
+//
+// `handle != 0` cannot mean "still alive". The pointer value stays non-zero
+// after spk_engine_destroy frees it, so judging validity by pointer
+// non-zero-ness is judging a house by whether its street number still exists.
+// The registry is the only reliable source of truth for who is registered and
+// who is already gone.
+//
+// This mirrors the session registry further down (R97-03 / R97-V9-T1) for the
+// same reason: a memory-safety defect has to fail closed at the native
+// boundary rather than depend on every caller keeping the discipline.
+//
+// Three states, and the reason each exists:
+//   openSessions > 0  — a session is still using the engine's Vulkan device,
+//                       so destroying now would pull the floor out from under
+//                       a render that is legitimately in flight.
+//   closing == true   — close() was called. New sessions are refused, and the
+//                       engine-level query methods stop answering.
+//   destroyed == true — spk_engine_destroy has already run. Exactly one caller
+//                       sets it, which is what makes the release happen once.
+// ---------------------------------------------------------------------------
+struct EngineInfo {
+    int openSessions = 0;
+    bool closing = false;
+    bool destroyed = false;
+};
+
+static std::mutex g_engine_mutex;
+static std::map<jlong, EngineInfo> g_engines;
+
+enum class EngineCloseAction { NOT_REGISTERED, DEFERRED, DESTROY_NOW };
+
+static void registerEngine(jlong engineHandle) {
+    if (!engineHandle) return;
+    std::lock_guard<std::mutex> lk(g_engine_mutex);
+    g_engines[engineHandle] = EngineInfo{};
+}
+
+// True while the engine may still be used. A closing engine is NOT usable:
+// close() means "stop taking new work", not "still fine until you feel like it".
+static bool engineIsUsable(jlong engineHandle) {
+    if (!engineHandle) return false;
+    std::lock_guard<std::mutex> lk(g_engine_mutex);
+    auto it = g_engines.find(engineHandle);
+    return it != g_engines.end() && !it->second.closing && !it->second.destroyed;
+}
+
+// Reserve a session slot. Reserving BEFORE spk_open closes the window where a
+// concurrent close() could destroy the engine between the open succeeding and
+// the count being taken.
+static bool engineReserveSession(jlong engineHandle) {
+    if (!engineHandle) return false;
+    std::lock_guard<std::mutex> lk(g_engine_mutex);
+    auto it = g_engines.find(engineHandle);
+    if (it == g_engines.end() || it->second.closing || it->second.destroyed) return false;
+    ++it->second.openSessions;
+    return true;
+}
+
+// Undo a reservation that never became a live session (spk_open failed).
+static void engineUnreserveSession(jlong engineHandle) {
+    if (!engineHandle) return;
+    std::lock_guard<std::mutex> lk(g_engine_mutex);
+    auto it = g_engines.find(engineHandle);
+    if (it == g_engines.end()) return;
+    if (it->second.openSessions > 0) --it->second.openSessions;
+}
+
+// A session has really gone away. If close() was already waiting for this,
+// the deferred destroy happens now — outside the lock, so spk_engine_destroy
+// never runs while another thread is reading the registry.
+static void engineReleaseSession(jlong engineHandle) {
+    if (!engineHandle) return;
+    bool destroyNow = false;
+    {
+        std::lock_guard<std::mutex> lk(g_engine_mutex);
+        auto it = g_engines.find(engineHandle);
+        if (it == g_engines.end()) return;
+        if (it->second.openSessions > 0) --it->second.openSessions;
+        if (it->second.openSessions == 0 && it->second.closing && !it->second.destroyed) {
+            it->second.destroyed = true;
+            destroyNow = true;
+        }
+    }
+    if (destroyNow) spk_engine_destroy(reinterpret_cast<spk_engine*>(engineHandle));
+}
+
+// Decide what close() should do. Only the call that flips `closing` from false
+// to true may ever destroy, so a second close() is a no-op rather than a
+// double free.
+static EngineCloseAction engineBeginClose(jlong engineHandle) {
+    if (!engineHandle) return EngineCloseAction::NOT_REGISTERED;
+    std::lock_guard<std::mutex> lk(g_engine_mutex);
+    auto it = g_engines.find(engineHandle);
+    if (it == g_engines.end()) return EngineCloseAction::NOT_REGISTERED;
+    if (it->second.closing) return EngineCloseAction::DEFERRED;  // already closing
+    it->second.closing = true;
+    if (it->second.openSessions > 0) return EngineCloseAction::DEFERRED;
+    it->second.destroyed = true;
+    return EngineCloseAction::DESTROY_NOW;
+}
+
 JNI(void, nativeSetEnv)(JNIEnv* env, jclass, jstring name, jstring value) {
     if (!name || !value) return;
     const char* n = env->GetStringUTFChars(name, nullptr);
@@ -138,16 +241,18 @@ JNI(void, nativeSetEnv)(JNIEnv* env, jclass, jstring name, jstring value) {
 // asks before importing so it can cap the frame itself and say what it did,
 // instead of failing at render time inside a kernel.
 JNI(jlong, nativeMaxPlaneBytes)(JNIEnv*, jclass, jlong engineHandle) {
+    // R97-V10-P0-01: a closed engine answers nothing. The pointer stays
+    // non-zero after destroy, so the registry is the only honest check.
+    if (!engineIsUsable(engineHandle)) return 0;
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
-    if (!engine) return 0;
     return jlong(spk_max_plane_bytes(engine));
 }
 
 // The device as JSON (binding range, heaps, workgroup limits). The app's probe
 // reads this once per engine and derives the export tiers from it.
 JNI(jstring, nativeDeviceProfile)(JNIEnv* env, jclass, jlong engineHandle) {
+    if (!engineIsUsable(engineHandle)) return env->NewStringUTF("{}");
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
-    if (!engine) return env->NewStringUTF("{}");
     return env->NewStringUTF(spk_device_profile(engine));
 }
 
@@ -180,16 +285,38 @@ JNI(jlong, nativeCreateEngine)(JNIEnv* env, jclass, jstring resourcesDir) {
     g_resources_dir = dir;
     env->ReleaseStringUTFChars(resourcesDir, dir);
     if (!engine) { throw_runtime(env, "spk_engine_create failed"); return 0; }
+    // R97-V10-P0-01: registration is what makes the handle trustworthy. A
+    // pointer the registry has never seen is refused by every entry point
+    // below, so an engine that failed to register can never be used.
+    registerEngine(reinterpret_cast<jlong>(engine));
     return reinterpret_cast<jlong>(engine);
 }
 
 JNI(void, nativeDestroyEngine)(JNIEnv*, jclass, jlong handle) {
-    if (handle) spk_engine_destroy(reinterpret_cast<spk_engine*>(handle));
+    // The raw `if (handle) spk_engine_destroy(...)` that used to live here is
+    // exactly the double-free: close() ran it twice, and a second destroy on a
+    // freed engine aborted the process with
+    //   'FORTIFY: pthread_mutex_lock called on a destroyed mutex'
+    //   'Scudo ERROR: invalid chunk state when deallocating address 0x...'
+    // Now the registry decides, and only the one caller that flips the state
+    // releases anything.
+    switch (engineBeginClose(handle)) {
+        case EngineCloseAction::DESTROY_NOW:
+            spk_engine_destroy(reinterpret_cast<spk_engine*>(handle));
+            break;
+        case EngineCloseAction::DEFERRED:
+            // Sessions are still open. engineReleaseSession destroys the
+            // engine when the last one closes.
+            break;
+        case EngineCloseAction::NOT_REGISTERED:
+        default:
+            break;
+    }
 }
 
 // Forward declarations of session lifecycle helpers (used by nativeOpenSession /
 // nativeCloseSession which appear earlier in this translation unit).
-static void registerSession(jlong sessionHandle);
+static void registerSession(jlong sessionHandle, jlong engineHandle);
 static void waitUntilIdle(jlong sessionHandle);
 static void g_result_release();
 static bool g_result_owned_by(jlong sessionHandle);
@@ -198,14 +325,23 @@ JNI(jlong, nativeOpenSession)(JNIEnv* env, jclass, jlong engineHandle,
     jobject pixels, jint width, jint height, jint channels) {
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
     if (!engine) { throw_runtime(env, "engine is null"); return 0; }
-    if (!pixels) { throw_runtime(env, "pixels buffer is null"); return 0; }
+    // R97-V10-P0-01: the registry, not the pointer, decides whether this
+    // engine may still be used. Reserving the slot before spk_open is what
+    // stops a concurrent close() from destroying the engine between a
+    // successful open and the session being counted.
+    if (!engineReserveSession(engineHandle)) {
+        throw_runtime(env, "engine is closed");
+        return 0;
+    }
+    if (!pixels) { engineUnreserveSession(engineHandle); throw_runtime(env, "pixels buffer is null"); return 0; }
     void* data = env->GetDirectBufferAddress(pixels);
-    if (!data) { throw_runtime(env, "pixels must be a direct ByteBuffer"); return 0; }
+    if (!data) { engineUnreserveSession(engineHandle); throw_runtime(env, "pixels must be a direct ByteBuffer"); return 0; }
     jlong capacity = env->GetDirectBufferCapacity(pixels);
     jlong needed = jlong(width) * height * channels * sizeof(float);
     if (capacity < needed) {
         char msg[128]; snprintf(msg, sizeof(msg), "buffer too small: %lld < %lld",
             (long long)capacity, (long long)needed);
+        engineUnreserveSession(engineHandle);
         throw_runtime(env, msg); return 0;
     }
     spk_image img;
@@ -221,6 +357,7 @@ JNI(jlong, nativeOpenSession)(JNIEnv* env, jclass, jlong engineHandle,
         // is what turned every open failure into [E-9000] 未归类: the app has a
         // code table keyed on the message, and the one string it was given
         // matched nothing. The engine always has a reason here.
+        engineUnreserveSession(engineHandle);
         char msg[512];
         std::snprintf(msg, sizeof msg, "spk_open failed: %s", spk_last_error(engine));
         throw_runtime(env, msg);
@@ -228,25 +365,10 @@ JNI(jlong, nativeOpenSession)(JNIEnv* env, jclass, jlong engineHandle,
     }
     // R97-03: register session under lifecycle guard so close() cannot race
     // with concurrent renderBegin/copy/renderEnd/reprint/exportJpeg.
-    registerSession(reinterpret_cast<jlong>(session));
+    // R97-V10-P0-01: the session also records which engine it belongs to, so
+    // closing it can hand the engine back to the deferred-destroy path.
+    registerSession(reinterpret_cast<jlong>(session), engineHandle);
     return reinterpret_cast<jlong>(session);
-}
-
-/**
- * The last render's progress JSON. Carries `auto_exposure_ev`, which is the only
- * place the number the meter actually applied can be read: `spk_get_params`
- * returns what was *asked for*, not what the frame got. Without this, "the
- * picture looks darker on that phone" has no measurable answer.
- */
-JNI(jstring, nativeProgressJson)(JNIEnv* env, jclass, jlong sessionHandle) {
-    spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
-    if (!session) return nullptr;
-    char* json = nullptr;
-    spk_status st = spk_progress(session, nullptr, &json);
-    if (st != SPK_OK || !json) return nullptr;
-    jstring out = env->NewStringUTF(json);
-    spk_string_free(json);
-    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,6 +397,9 @@ enum class SessionState { OPEN, CLOSING, CLOSED };
 struct SessionInfo {
     SessionState state = SessionState::OPEN;
     int busyCalls = 0;
+    // R97-V10-P0-01: which engine this session holds open. Closing the session
+    // releases the engine slot, and the engine's deferred destroy runs there.
+    jlong engineHandle = 0;
 };
 
 static std::map<jlong, SessionInfo> g_sessions;
@@ -329,9 +454,11 @@ private:
 
 std::condition_variable SessionBusyGuard::g_close_cv;
 
-static void registerSession(jlong sessionHandle) {
+static void registerSession(jlong sessionHandle, jlong engineHandle) {
     std::lock_guard<std::mutex> lk(g_result_mutex);
-    g_sessions[sessionHandle] = SessionInfo{};
+    SessionInfo info{};
+    info.engineHandle = engineHandle;
+    g_sessions[sessionHandle] = info;
 }
 
 static void waitUntilIdle(jlong sessionHandle) {
@@ -345,6 +472,28 @@ static void waitUntilIdle(jlong sessionHandle) {
 
 static void g_result_release();
 static bool g_result_owned_by(jlong sessionHandle);
+
+/**
+ * The last render's progress JSON. Carries `auto_exposure_ev`, which is the only
+ * place the number the meter actually applied can be read: `spk_get_params`
+ * returns what was *asked for*, not what the frame got. Without this, "the
+ * picture looks darker on that phone" has no measurable answer.
+ */
+JNI(jstring, nativeProgressJson)(JNIEnv* env, jclass, jlong sessionHandle) {
+    // R97-V10-P0-02: every entry point that takes a session handle must go
+    // through the same lifecycle guard. These seven did not, so a handle
+    // whose spk_session had already been freed still passed the `if (!session)`
+    // null check — the pointer is non-zero long after release.
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
+    spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
+    char* json = nullptr;
+    spk_status st = spk_progress(session, nullptr, &json);
+    if (st != SPK_OK || !json) return nullptr;
+    jstring out = env->NewStringUTF(json);
+    spk_string_free(json);
+    return out;
+}
 
 JNI(void, nativeCloseSession)(JNIEnv*, jclass, jlong sessionHandle) {
     if (!sessionHandle) return;
@@ -360,9 +509,12 @@ JNI(void, nativeCloseSession)(JNIEnv*, jclass, jlong sessionHandle) {
     // The registration map is the single source of truth: whoever erases the
     // entry owns the release. Anyone else is a no-op.
     bool ownedRegistration;
+    jlong owningEngine = 0;
     {
         std::lock_guard<std::mutex> lk(g_result_mutex);
-        ownedRegistration = g_sessions.find(sessionHandle) != g_sessions.end();
+        auto it = g_sessions.find(sessionHandle);
+        ownedRegistration = it != g_sessions.end();
+        if (ownedRegistration) owningEngine = it->second.engineHandle;
     }
     if (!ownedRegistration) return;
 
@@ -383,11 +535,17 @@ JNI(void, nativeCloseSession)(JNIEnv*, jclass, jlong sessionHandle) {
     // touching the pointer.
     if (!guard.markClosed()) return;
     spk_session_release(reinterpret_cast<spk_session*>(sessionHandle));
+    // R97-V10-P0-01: hand the engine slot back. If close() was called on the
+    // engine while this session was still alive, this is where the deferred
+    // spk_engine_destroy finally runs — after the session that needed it is
+    // gone, never before.
+    engineReleaseSession(owningEngine);
 }
 
 JNI(void, nativeSetParams)(JNIEnv* env, jclass, jlong sessionHandle, jstring paramsJson) {
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return;
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
-    if (!session) { throw_runtime(env, "session is null"); return; }
     const char* json = env->GetStringUTFChars(paramsJson, nullptr);
     if (!json) { throw_runtime(env, "paramsJson is null"); return; }
     spk_status st = spk_set_params(session, json, nullptr);
@@ -409,8 +567,9 @@ JNI(void, nativeSetParams)(JNIEnv* env, jclass, jlong sessionHandle, jstring par
  * entry point still exists for callers that do not care.
  */
 JNI(jstring, nativeSetParamsWithInvalidation)(JNIEnv* env, jclass, jlong sessionHandle, jstring paramsJson) {
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
-    if (!session) { throw_runtime(env, "session is null"); return nullptr; }
     const char* json = env->GetStringUTFChars(paramsJson, nullptr);
     if (!json) { throw_runtime(env, "paramsJson is null"); return nullptr; }
     char* outJson = nullptr;
@@ -427,8 +586,9 @@ JNI(jstring, nativeSetParamsWithInvalidation)(JNIEnv* env, jclass, jlong session
 }
 
 JNI(jstring, nativeGetParams)(JNIEnv* env, jclass, jlong sessionHandle) {
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
-    if (!session) { throw_runtime(env, "session is null"); return nullptr; }
     char* json = nullptr;
     spk_status st = spk_get_params(session, &json);
     if (st != SPK_OK || !json) { throw_status(env, st); return nullptr; }
@@ -452,8 +612,10 @@ JNI(jintArray, nativeGetLastRenderInfo)(JNIEnv* env, jclass) {
 }
 JNI(jdouble, nativeRenderToBuffer)(JNIEnv* env, jclass, jlong sessionHandle,
     jstring tier, jobject outBuffer, jint outWidth, jint outHeight) {
+    // R97-V10-P0-02: same lifecycle guard as every other session entry point.
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return -1;
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
-    if (!session) { throw_runtime(env, "session is null"); return -1; }
     const char* tierStr = env->GetStringUTFChars(tier, nullptr);
     if (!tierStr) { throw_runtime(env, "tier is null"); return -1; }
     void* outData = env->GetDirectBufferAddress(outBuffer);
@@ -462,12 +624,39 @@ JNI(jdouble, nativeRenderToBuffer)(JNIEnv* env, jclass, jlong sessionHandle,
         throw_runtime(env, "outBuffer must be direct"); return -1;
     }
     jlong capacity = env->GetDirectBufferCapacity(outBuffer);
-    // Engine returns row_stride_px which may be > width; we copy row by row.
-    // Our output buffer uses tightly packed width*4 channels.
-    jlong needed = jlong(outWidth) * outHeight * 4 * sizeof(uint16_t);
-    if (capacity < needed) {
-        char msg[128]; snprintf(msg, sizeof(msg), "output buffer too small: %lld < %lld",
-            (long long)capacity, (long long)needed);
+
+    // R97-V10-P1-01: the old check validated the buffer against the dimensions
+    // the CALLER asked for, then memcpy'd using the dimensions the ENGINE
+    // produced. Any tier that renders larger than requested walked straight
+    // off the end of the buffer — a heap overflow with no diagnostic.
+    //
+    // The caller's numbers are therefore only an admission filter: they must
+    // be positive and must not overflow. The authoritative bound is computed
+    // from the result, after the render, and the copy is refused if it does
+    // not fit.
+    auto checkedMul = [](uint64_t a, uint64_t b, uint64_t* out) -> bool {
+        if (a != 0 && b > UINT64_MAX / a) return false;
+        *out = a * b;
+        return true;
+    };
+    if (outWidth <= 0 || outHeight <= 0) {
+        env->ReleaseStringUTFChars(tier, tierStr);
+        throw_runtime(env, "output dimensions must be positive"); return -1;
+    }
+    uint64_t requestedPixels = 0;
+    if (!checkedMul(uint64_t(outWidth), uint64_t(outHeight), &requestedPixels)) {
+        env->ReleaseStringUTFChars(tier, tierStr);
+        throw_runtime(env, "output dimensions overflow"); return -1;
+    }
+    uint64_t requestedBytes = 0;
+    if (!checkedMul(requestedPixels, uint64_t(4 * sizeof(uint16_t)), &requestedBytes)
+        || requestedBytes > uint64_t(INT64_MAX)) {
+        env->ReleaseStringUTFChars(tier, tierStr);
+        throw_runtime(env, "output byte count overflow"); return -1;
+    }
+    if (capacity < jlong(requestedBytes)) {
+        char msg[160]; snprintf(msg, sizeof(msg), "output buffer too small: %lld < %lld",
+            (long long)capacity, (long long)requestedBytes);
         env->ReleaseStringUTFChars(tier, tierStr);
         throw_runtime(env, msg); return -1;
     }
@@ -493,9 +682,34 @@ JNI(jdouble, nativeRenderToBuffer)(JNIEnv* env, jclass, jlong sessionHandle,
 
     const uint16_t* src = result.rgba16;
     uint16_t* dst = static_cast<uint16_t*>(outData);
-    // Copy actual engine dimensions, not requested dimensions
+    // Copy actual engine dimensions, not requested dimensions.
+    //
+    // R97-V10-P1-01: this is the copy that could overrun. The capacity check
+    // above only knew the CALLER's numbers; these are the engine's, and they
+    // are what the memcpy writes. So they are validated here, and a mismatch
+    // is refused rather than written. The result is freed on every path.
     uint32_t w = result.width;
     uint32_t h = result.height;
+    const bool strideOk = result.row_stride_px >= w;
+    uint64_t producedBytes = 0;
+    const bool sizeOk =
+        w > 0 && h > 0 &&
+        checkedMul(uint64_t(w), uint64_t(h), &producedBytes) &&
+        checkedMul(producedBytes, uint64_t(4 * sizeof(uint16_t)), &producedBytes) &&
+        producedBytes <= uint64_t(INT64_MAX) &&
+        uint64_t(capacity) >= producedBytes;
+    if (!strideOk || !sizeOk) {
+        char msg[192];
+        snprintf(msg, sizeof(msg),
+            "engine produced %ux%u stride=%u (%llu bytes) but the buffer holds %lld",
+            (unsigned)w, (unsigned)h, (unsigned)result.row_stride_px,
+            (unsigned long long)producedBytes, (long long)capacity);
+        spk_result_free(&result);
+        g_last_trace.last_status = SPK_ERR_INVALID_ARG;
+        g_last_trace.last_error = "render output did not fit the output buffer";
+        throw_runtime(env, msg);
+        return -1;
+    }
     for (uint32_t y = 0; y < h; ++y) {
         std::memcpy(dst + size_t(y) * w * 4,
                     src + size_t(y) * result.row_stride_px * 4,
@@ -514,15 +728,15 @@ JNI(jdouble, nativeRenderToBuffer)(JNIEnv* env, jclass, jlong sessionHandle,
 
 
 JNI(jstring, nativeMemoryReport)(JNIEnv* env, jclass, jlong engineHandle) {
+    if (!engineIsUsable(engineHandle)) return nullptr;
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
-    if (!engine) return nullptr;
     const char* json = spk_memory_report(engine);
     return json ? env->NewStringUTF(json) : nullptr;
 }
 
 JNI(jstring, nativeCapabilities)(JNIEnv* env, jclass, jlong engineHandle) {
+    if (!engineIsUsable(engineHandle)) return nullptr;
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
-    if (!engine) return nullptr;
     const char* json = spk_capabilities(engine);
     return json ? env->NewStringUTF(json) : nullptr;
 }
@@ -536,8 +750,9 @@ JNI(jstring, nativeCapabilities)(JNIEnv* env, jclass, jlong engineHandle) {
 // answers it with the layout's own numbers, so a report can carry them.
 // ---------------------------------------------------------------------------
 JNI(jstring, nativeOverscanGeometry)(JNIEnv* env, jclass, jlong sessionHandle) {
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return env->NewStringUTF("{\"valid\":false}");
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
-    if (!session) return env->NewStringUTF("{\"valid\":false}");
     char* json = nullptr;
     if (spk_overscan_geometry(session, &json) != SPK_OK || !json) {
         return env->NewStringUTF("{\"valid\":false}");
@@ -1103,8 +1318,9 @@ JNI(jintArray, nativeReprint)(JNIEnv* env, jclass, jlong sessionHandle, jstring 
 }
 
 JNI(jstring, nativeSolve)(JNIEnv* env, jclass, jlong sessionHandle, jstring target) {
+    SessionBusyGuard guard(env, sessionHandle);
+    if (!guard.acquire()) return nullptr;
     spk_session* session = reinterpret_cast<spk_session*>(sessionHandle);
-    if (!session) { throw_runtime(env, "session is null"); return nullptr; }
     const char* t = target ? env->GetStringUTFChars(target, nullptr) : nullptr;
     char* reply = nullptr;
     spk_status st = spk_solve(session, t ? t : "both", &reply);

@@ -549,3 +549,141 @@ issues, both fixed in `2f0042c`. **This is not independent approval.**
 - Did not claim CI green — CI has never run.
 - Did not promote SPK-P0-001 to verified, even though the emulator tests are
   green, because the original failure was on a device.
+
+---
+
+## 13. V10 round — Native Closure & Integration Acceptance (2026-11-15)
+
+Reviewed HEAD at the start of this round was `a792ee8588b322b0ff608a8b46bbfa60b94156b4`
+(independent verdict `MERGE_HOLD`). Two commits landed on top of it:
+`3e4548e` (the slice) and `bf1c3fb` (state only). Remote HEAD == local HEAD == `bf1c3fb`.
+
+### 13.1 What each slice changed, and what proves it
+
+| Slice | What changed | Proof |
+|---|---|---|
+| V10-P0-01 engine double close | `EngineInfo` registry (`openSessions` / `closing` / `destroyed`) under `g_engine_mutex`; only the caller that flips `closing` false→true may destroy; with sessions open the destroy is deferred to `engineReleaseSession()`. Java gains `AtomicBoolean closed` + `requireOpen()`. | RED: `Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x6ffe227d74a0)'`, `Fatal signal 6 (SIGABRT)`, `Process crashed.` after 1 of 9 tests started. GREEN: OK (9). |
+| V10-P0-02 seven unguarded JNI methods | `SessionBusyGuard` now on `nativeProgressJson`, `nativeSetParams`, `nativeSetParamsWithInvalidation`, `nativeGetParams`, `nativeRenderToBuffer`, `nativeOverscanGeometry`, `nativeSolve` — 14 guard sites total. `SessionInfo` gained `engineHandle`. | RED: `AssertionError: progressJson() on a closed session must fail closed, not read a freed spk_session`, then `Process crashed.` GREEN: OK (11). |
+| V10-P1-01 buffer bounds | `nativeRenderToBuffer` validated capacity against the **caller's** dimensions while memcpy used the **engine's** `result.width/height`. Bound now recomputed from the result; checked multiplication; `spk_result_free` on every path. | No RED possible — see 13.3. |
+
+### 13.2 The defect that mattered, stated plainly
+
+`if (handle != 0)` was being used as a liveness test. It is not one. A `jlong`
+holding a freed `spk_engine*` or `spk_session*` is still non-zero, so every
+"already closed?" check of that shape answers *alive* about memory that the
+allocator has already reclaimed. Both P0 defects are the same mistake in two
+places: the engine handle in `SpektraLabEngine.close()`, and the session handle
+in the seven JNI methods that R97-03 missed. The fix in both cases is the same —
+a registry that knows what is alive, consulted under a lock, instead of
+interpreting a pointer value.
+
+`renderEnd()` is a deliberate exception: it is a quiet no-op when closed rather
+than a throw, because `SpectralSession.copyCurrentResultToBitmap` calls it from a
+`finally` block and an exception there would replace the real failure with a
+"session closed" message. That is documented in the method's KDoc so the next
+reader does not "fix" it.
+
+### 13.3 V10-P1-01 is `FIXED_BUT_DEAD_API`, and the ledger says so
+
+`nativeRenderToBuffer` has **no caller**. It is declared `private static native`
+at `SpektraLabEngine.java:360`, and `grep -rn "RenderToBuffer"` across the whole
+worktree (excluding `build/`, `.cxx/`, `.git/`) returns only that declaration,
+the JNI definition, and two APK binaries. `git log -S"renderToBuffer" --all`
+returns nothing.
+
+So the hardening is real but unexercised, and no test can be written that fails
+before it and passes after. Recording it as `FIXED_AND_VERIFIED` would be a lie
+of exactly the kind this project has been trying to stop telling. It is recorded
+as `FIXED_BUT_DEAD_API` with removal as the follow-up; deleting a JNI entry
+point is a wider change than this slice's mandate, so it was not done here.
+
+### 13.4 Verification at `3e4548e`
+
+| Gate | Result | Evidence |
+|---|---|---|
+| JVM | **736 / 736**, 0 failures, 0 errors, 0 skipped, 75 classes | `app/build/test-results/testDebugUnitTest/*.xml`, counted with a script — not from memory |
+| Lint | PASS | `/d/666/.spektrashot/logs/R97-V10-gate.log` |
+| Native | PASS (`libspektrafilm_engine.so`, 4 arm64-v8a `.so` in the APK) | same log |
+| assembleDebug | PASS — full gate BUILD SUCCESSFUL 8m 16s, exit 0 | same log |
+| Android instrumentation | **OK (99 tests)** on emulator-5554 API 34 | `/d/666/.spektrashot/logs/R97-V10-instrument-full.log` |
+
+The V9 suites all still pass unchanged: F05-A interruption, F05-B pixel
+substitution, double close, crop pixel acceptance, memory pressure. The
+process-death classes are opt-in and are exercised by
+`scripts/process-death-acceptance.sh`, not by the plain suite.
+
+### 13.5 APK identity
+
+| Field | Value |
+|---|---|
+| Source SHA | `3e4548ec96c062a7427871c5ef90a98f75d9509d` |
+| SHA-256 | `9afea5a32a5932ec37ee77c4a05764cb9f8d9e7b91163ee161c464c52e256dff` |
+| Size | 89,740,345 bytes |
+| Package | `com.spektrashoot.app.debug` |
+| Version | `R9.4.0-alpha` / versionCode 14 |
+| Signing | debug cert, SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487` |
+| Status | **INTERNAL_TEST_ONLY** |
+
+The size fell from 90,294,905 to 89,740,345 because native code changed. The APK
+is not byte-reproducible; the hash identifies a build, not a source tree.
+
+### 13.6 Review
+
+`ocr` v1.13.9 has no LLM provider configured and this repository is private, so
+review ran in Delegation Mode (`ocr delegate`) — no code left the machine.
+`ocr delegate preview --from a792ee85 --to 3e4548ec` reported 4 reviewable files,
+992 insertions, 47 deletions. The resolved rule groups were "project /
+`**/cpp/**/*.cpp`" (Typos, Dead Code, Smart Pointer Usage, RAII) and "system /
+`**/*.java`" (Typos, Dead Code, Logic Error Detection, Severe Performance).
+Hand-review against those rules found **no Critical or High** findings and one
+Low: the dead `nativeRenderToBuffer`, recorded above.
+
+**Self-review is not independent approval.** `PR_VERDICT` remains
+`CODE_APPROVED=NO / MERGE_HOLD`.
+
+### 13.7 Delivery block
+
+| Field | Value |
+|---|---|
+| **HEAD** | `bf1c3fb4e946b4587ba659b53150460839002865` (local == remote, verified) |
+| **NEW_COMMITS** | `3e4548e` (slice, 4 files, +992/−47), `bf1c3fb` (state) |
+| **JVM** | 736/736, 0 failures, 0 errors, 0 skipped, 75 classes |
+| **JNI** | Native PASS; 14 `SessionBusyGuard` sites; engine + session registries; `libspektrafilm_engine.so` 4 arm64-v8a libs |
+| **ANDROID_TEST** | OK (99 tests) on emulator-5554 API 34; process-death 2-phase script passes separately |
+| **APK_SHA256** | `9afea5a32a5932ec37ee77c4a05764cb9f8d9e7b91163ee161c464c52e256dff`, 89,740,345 bytes, debug cert, INTERNAL_TEST_ONLY |
+| **OCR** | Delegation Mode, 4 files / +992/−47, 0 Critical, 0 High, 1 Low (dead API) |
+| **D666** | 11 worktrees untouched at original paths (canonical dirty 12, dsh-harness 2, h2-dsh 1, oom 1, rest 0); 10/10 backups re-verified, 0 mismatches; `PENDING_RELOCATION` |
+| **OPEN_RISKS** | See 13.8 |
+| **PR_VERDICT** | `CODE_APPROVED=NO / MERGE_HOLD` — PR #31 OPEN, draft, MERGEABLE, `reviewDecision=""` |
+| **NEXT_ACTION** | Independent review of PR #31 at `bf1c3fb`. Merging is the owner's act, not mine. Nothing else is locally actionable. |
+
+### 13.8 Open risks, stated rather than buried
+
+1. **The CLOSING window is guarded but not directly tested.** `duringClose_operationsAreRejected`
+   closes the session and *then* checks the methods; it does not catch a call
+   landing inside the window between `beginClosing()` and `markClosed()`. The
+   guard is exercised by the after-close tests. This is a coverage gap, not a
+   known defect.
+2. **Vulkan teardown is unproven on real hardware.** The engine no longer
+   double-frees, but whether the Vulkan device is fully released is untested —
+   no device attached.
+3. **`nativeRenderToBuffer` is dead code carrying a security-shaped fix.**
+   Either it gets a caller and a test, or it gets deleted.
+4. **SPK-P0-001 (ART OOM) is still `IMPLEMENTED_UNVERIFIED`.** The emulator
+   tests are green and that does not promote it; the original failure was on a
+   real device.
+5. **CI has never run.** Every `build` check run completes in ~2 s with zero
+   steps and carries the annotation *"The job was not started because recent
+   account payments have failed or your spending limit needs to be increased."*
+   That is billing, not code. The token's missing `workflow` scope is a separate
+   limitation that only blocks editing `ci.yml`.
+
+### 13.9 What this round did not do
+
+- Did not merge, force push, self-approve or release.
+- Did not delete, move or clean any worktree or user photograph.
+- Did not alter billing, permissions, `main`, or production signing.
+- Did not claim CI green — CI has never run.
+- Did not claim a Vulkan performance number — none was measured.
+- Did not promote SPK-P0-001 or SPK-V10-P1-01 to verified.
+

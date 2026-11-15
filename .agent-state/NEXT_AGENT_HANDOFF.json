@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
-  "contextVersion": "R97-V7",
+  "contextVersion": "V10",
   "taskId": "R97-REC-03-INT-01",
   "projectId": null,
   "acpJobId": null,
   "acpStatus": "ACP_MCP_NOT_CONNECTED — no list_projects / dispatch_task / get_progress tools are exposed in this session. No job was dispatched and no project was created. Work ran through the local DSH harness instead.",
   "repo": "juhjuhx/spektrashot-android",
   "branch": "feat/r9-7-integration-recovery",
-  "headSha": "20028ae1b840570df4f4560338aff4891bb68424",
+  "headSha": "bf1c3fb4e946b4587ba659b53150460839002865",
   "baseSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "pullRequest": {
@@ -26,16 +26,17 @@
     "observedTransitions": 0,
     "capabilityLayerUsed": "L4 — data ownership, concurrent publication, native session lifecycle"
   },
-  "completedSlice": "V8 T1 metadata TOCTOU (d739e42), T2 real-JNI two-session acceptance (efd003c), T3 crop authority unification (da05c7e), T5 OCR rule review -> single epsilon constant (20028ae)",
+  "completedSlice": "V10: engine double close (EngineInfo registry + deferred destroy), seven previously unguarded JNI methods now take SessionBusyGuard (14 sites total), nativeRenderToBuffer bounds recomputed from the render result. JVM 736/736, instrumentation OK (99 tests), APK 9afea5a3 / 89,740,345 bytes.",
   "changedPaths": [
-    "app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt",
-    "app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt",
-    "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt",
-    "app/src/test/java/com/spektrashoot/app/PublishOwnershipPolicyTest.kt",
-    "app/src/test/java/com/spektrashoot/app/finish/CropAuthorityBoundaryTest.kt",
-    "app/src/androidTest/java/com/spektrashoot/app/PendingMetadataAndroidInstrumentedTest.kt",
-    "app/src/androidTest/java/com/spektrashoot/app/NativeSessionOwnershipInstrumentedTest.kt",
-    "app/src/androidTest/java/com/spektrashoot/app/NativeDeterminismProbeInstrumentedTest.kt"
+    "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+    "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java",
+    "app/src/androidTest/java/com/spektrashoot/app/EngineDoubleCloseInstrumentedTest.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/SessionLifecycleInstrumentedTest.kt",
+    ".agent-state/CHECKPOINT.json",
+    ".agent-state/REGRESSION_LEDGER.json",
+    ".agent-state/NEXT_AGENT_HANDOFF.json",
+    "docs/agent-harness/R97_AUTONOMOUS_TODO.md",
+    "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md"
   ],
   "commandsExecuted": [
     "./gradlew :app:testDebugUnitTest --no-daemon -> exit 0, 717 tests",
@@ -127,10 +128,10 @@
   ],
   "lastFailure": "CI run 43620381796 on 862dc16: conclusion failure in 2 s, zero steps, no log. Cause is the account billing refusal quoted above, not a test failure.",
   "artifactHashes": {
-    "apkSha256": "43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026",
-    "apkSizeBytes": 85547033,
-    "apkStatus": "INTERNAL_TEST_ONLY",
-    "apkSourceSha": "20028ae1b840570df4f4560338aff4891bb68424"
+    "apkSha256": "9afea5a32a5932ec37ee77c4a05764cb9f8d9e7b91163ee161c464c52e256dff",
+    "apkSizeBytes": 89740345,
+    "apkSourceSha": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
+    "certSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487"
   },
   "evidenceUrls": {
     "pr": "https://github.com/juhjuhx/spektrashot-android/pull/31",
@@ -142,14 +143,18 @@
     "checkpoint": ".agent-state/CHECKPOINT.json"
   },
   "levelStatus": {
-    "jvm": "736/736 PASS",
-    "androidTest": "OK (47 tests) emulator-5554 API 34",
-    "native": "PASS; native backend actually runs on the emulator (initialize=true, status=PASS)",
+    "jvm": "PASS 736/736 (75 classes)",
     "lint": "PASS",
-    "ci": "EXTERNAL — Actions billing exhausted; no test has ever run on GitHub",
-    "device": "DEVICE_PENDING — no X200 Pro / MIAD01",
-    "vulkanPerf": "PERF_UNMEASURED"
+    "native": "PASS",
+    "assembleDebug": "PASS",
+    "androidInstrumentation": "OK (99 tests) emulator-5554 API 34",
+    "processDeathAcceptance": "OK (6 tests) via scripts/process-death-acceptance.sh, opt-in",
+    "ci": "EXTERNAL / BLOCKED_BILLING — job refused before it starts, zero steps, ~2s",
+    "workflowOauthScope": "PENDING — blocks editing ci.yml only",
+    "deviceAcceptance": "PENDING — no X200 Pro / MIAD01",
+    "vulkanPerf": "UNMEASURED",
+    "prMerge": "NOT_AUTHORIZED / MERGE_HOLD"
   },
-  "nextExactAction": "Refresh /d/666/SektraShot/INDEX.md (PR head 20028ae, APK 43c5d901..., 23-defect ledger, external gates), then write the V8 final report with measured numbers only.",
+  "nextExactAction": "Independent review of PR #31 at bf1c3fb. Merging is the owner's act. Locally actionable V10 work is complete. Open follow-ups that need new authority or hardware: delete or give a caller to the dead nativeRenderToBuffer; exercise the CLOSING-window interleaving; run ART_OOM_DEVICE_PROTOCOL.md on a real device to move SPK-P0-001; measure Vulkan perf on hardware.",
   "expectedResult": "PR #31 head 20028ae with V8 T1/T2/T3/T5 landed and verified on API 34; remaining work EXTERNAL or DEVICE_PENDING; no merge, no force push, no self-approval."
 }

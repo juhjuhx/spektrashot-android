@@ -56,6 +56,9 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
 | R97-V9-T4 ART OOM protocol + ART heap measurement | P0 | **IMPLEMENTED_UNVERIFIED** | `ART_OOM_DEVICE_PROTOCOL.md` + `MemoryPressureInstrumentedTest` 6 tests; commit `66c8aca` | SPK-P0-001 stays unverified: original failure was on a real device, none attached |
 | R97-V9-T5 Gate + review of the V9 diff | P0 | **DONE** | JVM 736/736, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK (79); 2 low-severity findings fixed; commit `2f0042c` | — |
 | R97-V9-T6 Ledger/checkpoint/crop doc rebuild | P1 | **DONE** | 25 defects (21 FIXED_AND_VERIFIED); stale 0.01f text corrected; commit `13093f5` | — |
+| R97-V10-P0-01 Engine double close | P0 | **DONE** | `EngineDoubleCloseInstrumentedTest` 9 tests; `EngineInfo` registry with deferred destroy; RED: `FORTIFY: pthread_mutex_lock called on a destroyed mutex`; commit `3e4548e` | Full Vulkan device teardown unproven — no device |
+| R97-V10-P0-02 Seven unguarded JNI methods | P0 | **DONE** | `SessionLifecycleInstrumentedTest` 11 tests; `SessionBusyGuard` now on all 14 mutating entry points; RED: `progressJson() on a closed session must fail closed`; commit `3e4548e` | The CLOSING-window interleaving is not directly exercised |
+| R97-V10-P1-01 `nativeRenderToBuffer` bounds | P1 | **FIXED_BUT_DEAD_API** | Bound now recomputed from the render result; commit `3e4548e` | **No caller exists** — `grep` and `git log -S` both find none, so no RED test can fail. Removal is the recorded follow-up |
 | Final progress report | P0 | **DONE** | `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md` | — |
 
 ## What this file will not claim
@@ -64,6 +67,11 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
   `reviewDecision` empty.
 - No performance number is claimed. `VULKAN_PERF_UNMEASURED` stands until
   real hardware is attached.
-- CI is not green. It has not run: the token lacks `workflow` scope and the
-  account's Actions quota is exhausted. Local gates are the evidence here,
-  and they are labelled as local gates.
+- CI is not green and it has never run. The cause is measured, not guessed:
+  every `build` check run completes in ~2 s with zero steps and carries the
+  annotation *"The job was not started because recent account payments have
+  failed or your spending limit needs to be increased."* That is an Actions
+  billing/quota block. The token's missing `workflow` OAuth scope is a
+  **separate** limitation — it blocks editing `ci.yml`, it does not block
+  running it. Local gates are the evidence here, and they are labelled as
+  local gates.

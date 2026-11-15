@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T02:48:00+08:00",
+  "updatedAt": "2026-11-15T14:40:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
   "baseSha": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "localHead": "20028ae1b840570df4f4560338aff4891bb68424",
-  "remoteHead": "20028ae1b840570df4f4560338aff4891bb68424",
-  "gatesMeasuredAt": "2026-11-15T02:45:00+08:00",
-  "gatesNote": "Measured at 20028ae after the V8 T1/T2/T3/T5 product changes. The previous checkpoint recorded 717/717 and 34 instrumentation tests at efe2bff; both were re-executed, not carried forward, because product code changed in between.",
+  "localHead": "13093f53f5d06ecd3931d7962deebf3efbf26b98",
+  "remoteHead": "13093f53f5d06ecd3931d7962deebf3efbf26b98",
+  "gatesMeasuredAt": "13093f53f5d06ecd3931d7962deebf3efbf26b98",
+  "gatesNote": "R97-V9 round. 736 JVM tests / 75 classes measured from the JUnit XML (not carried forward). Instrumentation OK (79 tests) on emulator-5554. Process-death acceptance is a separate two-phase script and is NOT part of the 79.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
     "number": 31,
@@ -24,25 +24,64 @@
     "jvmFailures": 0,
     "jvmErrors": 0,
     "jvmSkipped": 0,
+    "jvmClasses": 75,
     "lint": "PASS",
     "native": "PASS",
     "assembleDebug": "PASS",
-    "instrumentation": "OK (47 tests)",
+    "instrumentation": "OK (79 tests)",
     "instrumentationDevice": "emulator-5554 API 34 sdk_gphone64_x86_64",
-    "nativeBackendOnEmulator": "AVAILABLE — SpectralEngine.initialize() returned true, spectralSessionReadyStatus=PASS"
+    "instrumentationNote": "process-death classes skip by default; run scripts/process-death-acceptance.sh for the two-phase proof",
+    "nativeBackendOnEmulator": "AVAILABLE - SpectralEngine.initialize() returned true, spectralSessionReadyStatus=PASS"
   },
   "apk": {
-    "sourceSha": "20028ae1b840570df4f4560338aff4891bb68424",
-    "sha256": "43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026",
-    "sizeBytes": 85547033,
+    "sourceSha": "13093f53f5d06ecd3931d7962deebf3efbf26b98",
+    "sha256": "e0f416dbc510fa74fd595223433ea895a89ac0ecaceb9b967715993b50d8db66",
+    "sizeBytes": 90294905,
     "package": "com.spektrashoot.app.debug",
     "versionName": "R9.4.0-alpha",
     "versionCode": 14,
     "signing": "debug",
     "certSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
-    "status": "INTERNAL_TEST_ONLY"
+    "status": "INTERNAL_TEST_ONLY",
+    "note": "The APK is not byte-reproducible across rebuilds of identical sources; the hash identifies a build, not a source tree."
   },
   "openObjectives": [
+    {
+      "id": "V9-T1",
+      "state": "DONE",
+      "title": "F05-B native pixel substitution acceptance",
+      "next": "NativePixelSubstitutionInstrumentedTest 6 tests; RED proved A receives B's pixels; also found and fixed double-close SIGABRT (SPK-V9-T1)"
+    },
+    {
+      "id": "V9-T2",
+      "state": "DONE",
+      "title": "Crop pixel-level acceptance",
+      "next": "CropPixelAcceptanceInstrumentedTest 10 tests, coordinate-coded pixels; RED proved the 30px band at 0.01f"
+    },
+    {
+      "id": "V9-T3",
+      "state": "DONE",
+      "title": "Process-death lock release acceptance",
+      "next": "Two-phase script; writer dies in lock, fresh process proves OS reclaimed it. RED proved the tombstone regression"
+    },
+    {
+      "id": "V9-T4",
+      "state": "DONE",
+      "title": "ART OOM device protocol + in-process measurement",
+      "next": "ART_OOM_DEVICE_PROTOCOL.md + MemoryPressureInstrumentedTest 6 tests. SPK-P0-001 STAYS IMPLEMENTED_UNVERIFIED - no device"
+    },
+    {
+      "id": "V9-T5",
+      "state": "DONE",
+      "title": "Gate + review of the V9 diff",
+      "next": "JVM 736/736, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK (79 tests); two low-severity review findings fixed"
+    },
+    {
+      "id": "V9-T6",
+      "state": "DONE",
+      "title": "Ledger / checkpoint / crop doc rebuild",
+      "next": "REGRESSION_LEDGER 25 defects (21 FIXED_AND_VERIFIED), stale 0.01f text corrected"
+    },
     {
       "id": "REC-03",
       "state": "DONE",
@@ -101,5 +140,5 @@
     "Never claim an unmeasured performance number",
     "Never claim CI green when CI has not run"
   ],
-  "nextExactAction": "V8 T6: refresh /d/666/SektraShot/INDEX.md with PR #31 head 20028ae, APK 43c5d901b7d4444abc74f812517b51d3ec56de1d88031eaa427eeecdcf82d026, this checkpoint, the 23-defect ledger and the external gates. Then write the V8 final report. Do not merge, do not force push, do not request independent approval on my own behalf."
+  "nextExactAction": "V9 slices T1-T6 are pushed and verified. Remaining: refresh /d/666/SektraShot/INDEX.md (V9-T7), then the final V9 report (V9-T8) reporting F05-A and F05-B separately. External and untouched: CI=BLOCKED_BILLING, WORKFLOW_OAUTH_SCOPE=PENDING, DEVICE_ACCEPTANCE=PENDING (X200 Pro/MIAD01), VULKAN_PERF=UNMEASURED, PR_MERGE=NOT_AUTHORIZED."
 }

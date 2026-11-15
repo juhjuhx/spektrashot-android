@@ -43,13 +43,19 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
 | R97-QA-02 On-device product regression | P0 | **DONE** | `ProductRegressionInstrumentedTest` 8 tests; instrumentation OK (34); commit `20028ae` | — |
 | R97-V8-T1 Metadata publication TOCTOU | P0 | **DONE** | `withPublishLock` (ReentrantLock + FileLock); `PublishOwnershipPolicyTest` 15 tests, +5 API 34 instrumented; commit `d739e42` | — |
 | R97-V8-T2 Real-JNI two-session acceptance | P0 | **DONE** | `NativeSessionOwnershipInstrumentedTest` 6 tests against real Vulkan sessions; commit `efd003c` | — |
-| R97-V8-T3 Crop authority unification | P1 | **DONE** | `CropAuthorityBoundaryTest` 16 tests; `OutputComposition` delegates to `centerCropForAspect`; commits `da05c7e`, `20028ae` | — |
+| R97-V8-T3 Crop authority unification | P1 | **DONE** | `CropAuthorityBoundaryTest` 16 tests; `OutputComposition` delegates to `centerCropForAspect`; commits `da05c7e`, `20028ae` | Geometry only; pixel-level proof arrived in R97-V9-T2 |
 | R97-V8-T5 OCR rule review + single epsilon | P1 | **DONE** | `ocr delegate` local mode; found duplicate `0.0001f`; commit `20028ae` | — |
 | REC-03 Checkpoint / auto-resume | P1 | **DONE** | `.agent-state/CHECKPOINT.json` + `scripts/resume_from_checkpoint.sh`, drift detection exercised | — |
 | INT-01 Final provenance | P0 | **DONE** | `SOURCE_PROVENANCE_MATRIX.md` rebuilt: 61 commits, blob SHAs, ADDED vs PRE-BASE origin | — |
 | INT-02 Independent PR verdict | P0 | **EXTERNAL** | ChatGPT review has not been granted | Owner must obtain ChatGPT CODE APPROVED; this agent must not self-approve or merge |
 | TASK 08 Vulkan perf | P1 | **DEVICE_PENDING** | No X200 Pro / MIAD01 | Owner must attach hardware; no percentage will be claimed without measurement |
 | Level B device acceptance | P0 | **DEVICE_PENDING** | Same | Same |
+| R97-V9-T1 F05-B pixel substitution + double close | P0 | **DONE** | `NativePixelSubstitutionInstrumentedTest` 6 tests (RED: "A received B's pixels"); found and fixed double-close SIGABRT; commit `3a3fc76` | Vulkan backend still DEVICE_PENDING |
+| R97-V9-T2 Crop pixel-level acceptance | P1 | **DONE** | `CropPixelAcceptanceInstrumentedTest` 10 tests, coordinate-coded pixels (RED: 4030x4000 off by 30px at 0.01f); commit `e583014` | Real-camera viewfinder vs export framing DEVICE_PENDING |
+| R97-V9-T3 Process-death lock release | P0 | **DONE** | `ProcessDeathWriter/RecoveryInstrumentedTest` + `scripts/process-death-acceptance.sh`; RED: 3 of 6 fail on tombstone behaviour; commit `d4f72dc` | Killed between rename and sidecar not covered |
+| R97-V9-T4 ART OOM protocol + ART heap measurement | P0 | **IMPLEMENTED_UNVERIFIED** | `ART_OOM_DEVICE_PROTOCOL.md` + `MemoryPressureInstrumentedTest` 6 tests; commit `66c8aca` | SPK-P0-001 stays unverified: original failure was on a real device, none attached |
+| R97-V9-T5 Gate + review of the V9 diff | P0 | **DONE** | JVM 736/736, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK (79); 2 low-severity findings fixed; commit `2f0042c` | — |
+| R97-V9-T6 Ledger/checkpoint/crop doc rebuild | P1 | **DONE** | 25 defects (21 FIXED_AND_VERIFIED); stale 0.01f text corrected; commit `13093f5` | — |
 | Final progress report | P0 | **DONE** | `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md` | — |
 
 ## What this file will not claim

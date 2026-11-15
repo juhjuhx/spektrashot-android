@@ -1,9 +1,9 @@
 {
   "version": 2,
-  "updatedAt": "2026-11-15T01:30:00+08:00",
+  "updatedAt": "2026-11-15T14:35:00+08:00",
   "scope": "feat/r9-7-integration-recovery @ 02e2a14",
   "masterIssue": "https://github.com/juhjuhx/spektrashot-android/issues/24",
-  "note": "Rebuilt for the integration branch. The canonical worktree has its own ledger last updated 2026-11-12; that file predates this branch and its states are not copied here. Every state below was re-derived from the commit, the test class, and the gate log named in its evidence block.",
+  "note": "Rebuilt for the integration branch. The canonical worktree has its own ledger last updated 2026-11-12; that file predates this branch and its states are not copied here. Every state below was re-derived from the commit, the test class, and the gate log named in its evidence block. R97-V9: F05 split into F05-A (interrupted) and F05-B (pixel substitution), each with its own RED proof; new SPK-V9-T1 (double close SIGABRT, found this round) and SPK-V9-T3 (process-death coverage); SPK-R97-08 gained pixel-level evidence; SPK-P0-001 gained ART_OOM_DEVICE_PROTOCOL.md but stays IMPLEMENTED_UNVERIFIED.",
   "stateVocabulary": {
     "FIXED_AND_VERIFIED": "The defect's reproduction test exists, was observed failing with the defect present, and now passes in the gate run recorded here.",
     "IMPLEMENTED_UNVERIFIED": "Code changed and unit-level tests pass, but the acceptance criterion needs hardware, real pixels, or a measurement this environment cannot perform.",
@@ -100,11 +100,11 @@
     {
       "id": "SPK-F05",
       "severity": "P0",
-      "title": "Process-global JNI result slot shared across sessions",
+      "title": "F-05 跨會話 JNI 全域結果槽（F05-A 中斷 / F05-B 像素替換）",
       "state": "FIXED_AND_VERIFIED",
       "symptom": "Two concurrent renders — a darkroom preview and a background roll development — wrote into the same static spk_result slot. One session could read the other's pixels, and a copy could read a buffer already released.",
       "rootCause": "`static spk_result g_result` and `static bool g_result_valid` in spektralab_jni.cpp were process-global with no ownership, while the Kotlin side locked individual calls rather than the whole render/copy/end transaction.",
-      "fix": "Native: g_owner_session ownership, g_result_assign / g_result_owned_by under a mutex, nativeCloseSession releases the slot only if it owns it, nativeCopyArgbRange deep-copies its row range under the lock. Kotlin: JniTransactionLock spans the transaction; SessionBusyGuard (RAII) on all eight mutating JNI entry points; nativeCloseSession now does beginClosing -> waitUntilIdle -> release-if-owned -> markClosed.",
+      "fix": "static spk_result g_result 加上 g_owner_session 所有權；nativeCopyArgbRange 在 g_result_mutex 下深拷貝列區間；SessionBusyGuard 覆蓋全部 8 個會話變更入口；nativeRenderBegin 改為先渲染到本地 spk_result，成功後才取得所有權。",
       "files": [
         "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
         "app/src/main/java/com/spektrashoot/app/render/JniTransactionLock.kt",
@@ -118,12 +118,51 @@
         "3252054"
       ],
       "tests": [
-        "JniTransactionLockTest (7)",
-        "SessionClosePolicyTest (8)"
+        "NativeSessionOwnershipInstrumentedTest (F05-A interrupted copy)",
+        "NativePixelSubstitutionInstrumentedTest (F05-B pixel substitution, 6 tests)",
+        "NativeSessionDoubleCloseInstrumentedTest (3 tests, double close)"
       ],
-      "evidence": "R97-V8-T2 commit efd003c. NativeSessionOwnershipInstrumentedTest drives real SpektraLabEngine -> JNI -> Vulkan sessions on emulator-5554 API 34, where SpectralEngine.initialize returned true (status=PASS). Six tests pass, including sessionA_renderCopyEnd_isNotPollutedByCompetingSessionB, which compares A's first render with B absent against A's first render with B competing (the pipeline carries seeded grain noise, so consecutive renders legitimately differ and only first renders are comparable). RED proof: removing JniTransactionLock from renderTierToBitmap makes that test fail. Logs R97-V8-T2-instrument2.log, R97-V8-T2-red.log.",
+      "evidence": {
+        "F05-A": {
+          "status": "FIXED_AND_VERIFIED",
+          "mechanism": "interrupted copy - A returns null or is refused under contention, never receives partial data",
+          "test": "NativeSessionOwnershipInstrumentedTest",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-instrument2.log"
+        },
+        "F05-B": {
+          "status": "FIXED_AND_VERIFIED",
+          "mechanism": "pixel substitution - A receives B pixels",
+          "oracle": "The pipeline is deliberately stochastic (overscan.camera_seed / frame_seed are seeded noise), so consecutive renders can never be bit-identical. Each session first takes its own first render as a baseline fingerprint; under contention A copy must be either refused or equal hashA, never hashB. distinctInputs_produceDistinctFingerprints proves the oracle discriminates.",
+          "test": "NativePixelSubstitutionInstrumentedTest",
+          "redProof": {
+            "how": "removed the g_result_owned_by guard in nativeCopyArgbRange and rebuilt",
+            "failure": "round 0: A received B's pixels (hash=-8347619539296583707) - global slot not owned",
+            "testsRun": 6,
+            "failures": 2,
+            "log": "/d/666/.spektrashot/logs/R97-V9-T1-red.log"
+          },
+          "green": "OK (6 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-instrument2.log"
+        },
+        "doubleClose": {
+          "status": "FIXED_AND_VERIFIED",
+          "note": "Newly found this round; the ledger had no entry for it. A repeated close() aborted the whole process with SIGABRT.",
+          "abortMessages": [
+            "Scudo ERROR: invalid chunk state when deallocating address 0x6ffe4280f150",
+            "FORTIFY: pthread_mutex_destroy called on a destroyed mutex (0x6ffe227d74a0)"
+          ],
+          "fix": "Java layer: AtomicBoolean guarantees only the first call enters JNI. Native layer: g_sessions is the single source of truth - whoever erases the entry performs spk_session_release, everyone else is a no-op.",
+          "test": "NativeSessionDoubleCloseInstrumentedTest",
+          "redProof": {
+            "failure": "Process crashed.",
+            "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-red.log"
+          },
+          "green": "OK (3 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-green.log"
+        }
+      },
       "nextExactAction": "Write an instrumented two-session interleaved test that asserts per-session output hashes differ correctly and neither session's copy returns the other's pixels.",
-      "residualGap": "The RED failure mode is A returning null under contention (interrupted copy), not the \"A receives B's pixels\" variant. Both are F-05 but they are different mechanisms; the pixel-substitution path has no direct test."
+      "residualGap": "F05-A and F05-B both have direct tests and RED proofs now. Still missing: sustained heavy interleaving of two real sessions (>8 rounds) and behaviour on the real-device Vulkan backend (DEVICE_PENDING)."
     },
     {
       "id": "SPK-P0-02",
@@ -433,7 +472,7 @@
       "state": "FIXED_AND_VERIFIED",
       "symptom": "AspectRatioPolicy.centerCrop used a 0.0001f epsilon and CropSpec.calculate reimplemented the same geometry with 0.001f. On a 4001x4000 source at 1:1 one returned (0,0,4000,4000) and the other (0,0,4001,4000).",
       "rootCause": "The same geometry written twice with different constants.",
-      "fix": "CropSpec.calculate delegates to AspectRatioPolicy.centerCrop, so there is one authority.",
+      "fix": "OutputComposition.centerCropForAspect now reads AspectRatioPolicy.CROP_EPSILON (0.0001f); CropSpec.calculate delegates to AspectRatioPolicy.centerCrop. Three copies collapsed into one authority.",
       "files": [
         "app/src/main/java/com/spektrashoot/app/library/CropSpec.kt"
       ],
@@ -442,13 +481,37 @@
         "5d48477"
       ],
       "tests": [
-        "CropSpecAuthorityTest (10)",
-        "AspectRatioPolicyTest (12)"
+        "CropAuthorityBoundaryTest (pure geometry, JVM)",
+        "CropPixelAcceptanceInstrumentedTest (10 tests, coordinate-coded pixel-level acceptance)"
       ],
-      "evidence": "R97-08 commit 5d48477 unified CropSpec onto AspectRatioPolicy; R97-V8-T3 commit da05c7e unified the third copy (OutputComposition.cropToAspect, epsilon 0.01f) and R97-V8-T5 commit 20028ae collapsed the two remaining 0.0001f literals into one AspectRatioPolicy.CROP_EPSILON. CropAuthorityBoundaryTest 16 tests: 4001x4000, 4030x4000, 4041x4000, portrait equivalents, bounds/idempotence/degenerate inputs, film-format ratios that Option cannot express. RED: CROP_EPSILON back to 0.01f fails 3 tests, 2 of them behavioural. Logs R97-V8-T3-red2.log, R97-V8-T5-ocr-gate.log.",
+      "evidence": {
+        "geometry": {
+          "status": "FIXED_AND_VERIFIED",
+          "test": "CropAuthorityBoundaryTest",
+          "note": "All three implementations produce the same CropRect at 4001x4000 / 4030x4000 / 4041x4000 and portrait counterparts"
+        },
+        "pixelLevel": {
+          "status": "FIXED_AND_VERIFIED",
+          "test": "CropPixelAcceptanceInstrumentedTest",
+          "oracle": "Every source pixel encodes its own coordinate: 0xFF000000 | ((x & 0xFFF) << 12) | (y & 0xFFF). After cropping, the four corners and centre of the output must equal the source pixel at CropRect position plus offset, and the decoded X/Y must match. Any offset, flip or scale makes the coordinates disagree.",
+          "covers": "4001x4000, 4030x4000, 4041x4000, 4000x4001, 4000x4030 at 1:1; FRAME_35MM 1:1.5; HALF_FRAME 1:1.414; 4:3/3:2/16:9/1:1 at 4000x3000; portrait 3:2 and 16:9; STOCK returns the same instance",
+          "redProof": {
+            "how": "restored the 0.01f epsilon in centerCropForAspect",
+            "failures": [
+              "4000 x 4001: output height must match the authority rect expected:<4000> but was:<4001>",
+              "4000 x 4030: output height must match the authority rect expected:<4000> but was:<4030>",
+              "4030 x 4000: output width must match the authority rect expected:<4000> but was:<4030>",
+              "4001 x 4000: output width must match the authority rect expected:<4000> but was:<4001>"
+            ],
+            "log": "/d/666/.spektrashot/logs/R97-V9-T2-red.log"
+          },
+          "green": "OK (10 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T2-instrument2.log"
+        }
+      },
       "gap": "OutputComposition.cropToAspect holds a THIRD copy at 0.01f, deliberately untouched: changing the composition path without a device to compare output framing would be an unverified visual change.",
       "nextExactAction": "Compare preview framing against the exported JPEG on a device, then either delegate cropToAspect to the same authority or document why composition needs different rounding.",
-      "residualGap": "The divergence band is 1%, not one pixel: 4030x4000 at 1:1 differed by 30 pixels before the fix. I initially asserted 4030x4000 was beyond both epsilons (it is not: 0.0075 < 0.01) and the failing assertion is what produced the right number."
+      "residualGap": "Real-camera viewfinder-guide vs exported-frame consistency still needs a device (X200 Pro / MIAD01), DEVICE_PENDING. The third OutputComposition copy is collapsed, but the whole compose() flow (dimensions after the tone curve) has no pixel-level test."
     },
     {
       "id": "SPK-P0-001",
@@ -457,7 +520,7 @@
       "state": "IMPLEMENTED_UNVERIFIED",
       "symptom": "Real-device failure: 'Failed to allocate a 150994963 byte allocation with 50331648 free bytes ... target footprint 185151000, growth limit 268435456'.",
       "rootCause": "Unbounded simultaneous full-resolution ARGB decoding, a 12B/px native buffer, and two preview bitmaps retained at once, with no admission control.",
-      "fix": "MemoryBudgetController gains initialiseFromContext(context) (it previously had no call sites at all), a LOW_RAM 32 MiB / flagship 128 MiB single-allocation cap, consecutiveOomCount with OOM_TIGHTEN_THRESHOLD now actually used, and computeSafeInSampleSize that evaluates the budget at the chosen sample rather than at sample 1.",
+      "fix": "MemoryBudgetController: initialiseFromContext wired up (the old initialise() had zero call sites); low-RAM 32MB / flagship 128MB ceiling; consecutiveOomCount makes OOM_TIGHTEN_THRESHOLD=2 real; noteAllocationSucceeded stops \"consecutive\" degrading into \"cumulative\"; computeSafeInSampleSize fixed (old code scaled by maxLongEdge then evaluated the budget at sample=1, so 8000x6000 returned sample=1, about 192MB).",
       "files": [
         "app/src/main/java/com/spektrashoot/app/render/MemoryBudgetController.kt"
       ],
@@ -466,14 +529,36 @@
         "bdb5108"
       ],
       "tests": [
-        "MemoryBudgetControllerTest (8)",
-        "MemoryBudgetPolicyTest (12)"
+        "MemoryBudgetControllerTest / MemoryBudgetPolicyTest (JVM policy)",
+        "MemoryPressureInstrumentedTest (6 tests, real ART heap)"
       ],
       "evidence": {
-        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+        "policyLogic": {
+          "status": "FIXED_AND_VERIFIED",
+          "test": "MemoryBudgetControllerTest"
+        },
+        "artHeapOnEmulator": {
+          "status": "MEASURED_ON_EMULATOR_ONLY",
+          "test": "MemoryPressureInstrumentedTest",
+          "baseline": "device=sdk_gphone64_x86_64 sdk=34 memoryClass=192MB largeMemoryClass=576MB isLowRam=false maxHeap=192MB ceiling=128MB",
+          "redProof": {
+            "how": "restored the old \"pre-scale by maxLongEdge then evaluate the budget at sample=1\" logic",
+            "failure": "12MP: decoded long edge 4000 must be <= 2560 after sampling",
+            "note": "It failed on a different assertion: on this device 128MB ceiling the old logic violated the long-edge cap first. The two assertions guard the same defect from different sides.",
+            "log": "/d/666/.spektrashot/logs/R97-V9-T4-red.log"
+          },
+          "green": "OK (6 tests)",
+          "caveat": "Emulator green is insufficient (memoryClass and ART heap limit differ from a real device); emulator red is sufficient.",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T4-memory.log"
+        },
+        "realDevice": {
+          "status": "NOT_MEASURED",
+          "protocol": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/ART_OOM_DEVICE_PROTOCOL.md",
+          "matrix": "12MP / 24MP / 50MP x single / 5 consecutive / background-foreground / cancel-retry"
+        }
       },
       "gap": "The original failure was measured on real hardware at 12/24/50 MP under memory pressure. No device is attached, so the fix is unit-verified only. largeHeap was not used as the remedy.",
-      "nextExactAction": "On the X200 Pro, run the 12/24/50 MP single and consecutive-capture cases in the darkroom while recording ART heap, native heap and peak, and confirm no allocation exceeds the budget.",
+      "nextExactAction": "Once an X200 Pro or MIAD01 is attached, run the 3x4 matrix in ART_OOM_DEVICE_PROTOCOL.md and record ART heap peak and actual inSampleSize. Only \"no OOM and no silent downscale\" promotes it to FIXED_AND_VERIFIED.",
       "realDeviceEvidence": "PENDING"
     },
     {
@@ -557,16 +642,97 @@
       "fix": "cropToAspect delegates to new pure centerCropForAspect(), which reads AspectRatioPolicy.CROP_EPSILON. FilmFormatPreset is retained: it is a distinct product concept (which film format the roll is, with ratios like 1:1.414 that Option cannot express), so only the geometry was unified, not the preset model.",
       "evidence": "commits da05c7e and 20028ae. CropAuthorityBoundaryTest 16 tests. RED: CROP_EPSILON back to 0.01f fails 3 tests including outputCompositionActuallyCropsTheThirtyPixelDivergenceCase (R97-V8-T3-red2.log). JVM 736/736, instrumentation OK (47 tests).",
       "residualGap": "No pixel-level comparison of a rendered bitmap was made - the test asserts the crop rectangle, which is the input to Bitmap.createBitmap, not the resulting pixels. A device would be needed to compare exported pixels against the overlay."
+    },
+    {
+      "id": "SPK-V9-T3",
+      "severity": "P0",
+      "title": "Release of the publish lock on process death, and wreckage reclamation, were unverified",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Every existing lock test ran inside one process (publishLock_androidFS_*). That proves \"I released the lock\", not \"the OS reclaimed it after the process died\". The real situation - Android killing a background process under memory pressure - was never tested.",
+      "rootCause": "There was no harness to terminate a lock-holding process. AndroidManifest.xml has no android:process and app/src has no debug sourceset, so there was not even an isolated process to hang a helper off. This is a coverage gap, not a product defect - the product behaviour is correct, it was simply never proven.",
+      "fix": "Two-phase instrumentation: ProcessDeathWriterInstrumentedTest, inside withPublishLock, leaves a 0-byte placeholder, a marker and an unrelated bystander file, then calls Process.killProcess(myPid()); ProcessDeathRecoveryInstrumentedTest then runs in a FRESH process and verifies the OS released the lock, the placeholder is reclaimable, publication succeeds with readable bytes, the bystander is untouched, and a leftover .lock file alone does not block publication.",
+      "files": [
+        "app/src/androidTest/java/com/spektrashoot/app/ProcessDeathWriterInstrumentedTest.kt",
+        "app/src/androidTest/java/com/spektrashoot/app/ProcessDeathRecoveryInstrumentedTest.kt",
+        "scripts/process-death-acceptance.sh"
+      ],
+      "baselineSha": "58042beec55fde979c09a7cfdda72b910fe28f0e",
+      "fixShas": [
+        "d4f72dcfe2e3bfec087c723cbbe2dea117888ff0"
+      ],
+      "tests": [
+        "ProcessDeathWriterInstrumentedTest.acquirePublishLockThenDieOwningIt",
+        "ProcessDeathRecoveryInstrumentedTest (6 tests)"
+      ],
+      "evidence": {
+        "phase1": {
+          "expected": "Process crashed.",
+          "why": "This is the evidence, not a failure: the writer really did die inside the lock. The script fails if this line is absent, because that would mean the run proved nothing.",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T3-phase1.log"
+        },
+        "phase2": {
+          "result": "OK (6 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T3-phase2.log"
+        },
+        "redProof": {
+          "how": "restored placeDisposition to always return OCCUPIED (the old permanent-tombstone behaviour)",
+          "failures": [
+            "a 0-byte placeholder older than the stale threshold must be reclaimable expected:<STALE_PLACEHOLDER> but was:<OCCUPIED>",
+            "writeMetadataSafely must publish over the dead writer's stale placeholder",
+            "a leftover .lock file must not by itself block publication - the lock is an OS FileLock, not the file's existence"
+          ],
+          "count": "3 of 6",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T3-red-phase2.log"
+        },
+        "orchestration": "scripts/process-death-acceptance.sh (a non-zero exit means the run was invalid or recovery failed)"
+      },
+      "residualGap": "Only reclamation AFTER SIGKILL is verified. Not verified: (a) a process killed between rename and sidecar write, (b) a process killed while the OS is fsyncing, (c) several processes holding locks on DIFFERENT targets at once. Those need richer injection points.",
+      "nextExactAction": "To cover (a)(b) an injectable fsync/rename hook is needed; none exists, so it stays a recorded gap."
+    },
+    {
+      "id": "SPK-V9-T1",
+      "severity": "P0",
+      "title": "Closing the same native session twice aborted the whole process (SIGABRT)",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "SpektraLabEngine.Session.close() called twice aborted the whole Android process. Two distinct abort messages in logcat -b crash (see evidence).",
+      "rootCause": "Session.handle is final and never cleared, and close() only checked handle != 0, so every call hit nativeCloseSession again; the native side never checked the g_sessions registry, so the same spk_session was freed twice. SessionClosePolicy only protects the Kotlin SpectralSession, not this public Java API.",
+      "fix": "Java layer: Session gains an AtomicBoolean closed; close() uses compareAndSet so only the first call enters JNI. Native layer: nativeCloseSession checks g_sessions first and returns when absent; SessionBusyGuard::markClosed() now returns bool (whether erase actually removed anything) and only the caller that removed the registration runs spk_session_release.",
+      "files": [
+        "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+        "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java"
+      ],
+      "baselineSha": "58042beec55fde979c09a7cfdda72b910fe28f0e",
+      "fixShas": [
+        "3a3fc767b66c9204b744d679e57e590517672519"
+      ],
+      "tests": [
+        "NativeSessionDoubleCloseInstrumentedTest (3 tests)"
+      ],
+      "evidence": {
+        "abortMessages": [
+          "Abort message: 'Scudo ERROR: invalid chunk state when deallocating address 0x6ffe4280f150'",
+          "Abort message: 'FORTIFY: pthread_mutex_destroy called on a destroyed mutex (0x6ffe227d74a0)'"
+        ],
+        "signal": "Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)",
+        "redProof": {
+          "result": "Process crashed.",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-red.log"
+        },
+        "green": "OK (3 tests)",
+        "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-green.log"
+      },
+      "residualGap": "Only same-thread repeated close and two-thread racing close are verified. close() racing renderBegin on different threads is covered by SessionBusyGuard but has no targeted test.",
+      "nextExactAction": "A targeted test would need an injectable delay point in native; SessionBusyGuard RAII covers it for now."
     }
   ],
   "summary": {
-    "FIXED_AND_VERIFIED": 19,
+    "FIXED_AND_VERIFIED": 21,
     "IMPLEMENTED_UNVERIFIED": 1,
     "DEVICE_PENDING": 1,
     "NOT_STARTED": 1,
     "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
-    "total": 23
+    "total": 25
   },
-  "lastUpdated": "2026-11-15T02:47:00+08:00",
-  "lastVerifiedHead": "20028ae1b840570df4f4560338aff4891bb68424"
+  "lastUpdated": "2026-11-15T14:35:00+08:00",
+  "lastVerifiedHead": "13093f53f5d06ecd3931d7962deebf3efbf26b98"
 }

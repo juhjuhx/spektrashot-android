@@ -327,5 +327,14 @@ object MemoryBudgetController {
     /**
      * For JVM unit tests: get current OOM tightening state.
      */
+    /**
+     * R9.8-C4-01：預算是否正處於「因連續 OOM 而收緊」的狀態。
+     *
+     * 這不是測試專用 —— 原生緩衝池的回收政策需要知道系統是不是已經在
+     * 喊記憶體不夠，才知道該留多少。生產路徑呼叫 `...ForTesting()` 會
+     * 讓「測試用」這個名字失去意義，也讓未來想刪測試鉤子的人踩到地雷。
+     */
+    fun isOomTighteningActive(): Boolean = oomTightening
+
     fun isOomTighteningActiveForTesting(): Boolean = oomTightening
 }

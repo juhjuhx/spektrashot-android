@@ -810,7 +810,7 @@ class RenderCoordinator(private val context: Context) {
             // NORMAL 壓力下就是 IDLE_AFTER_USE。若系統已經在報壓力，
             // 政策會給 0（全清）或 32MB（留一份）。
             val trimDecision = NativePoolTrimPolicy.decide(
-                pressure = if (MemoryBudgetController.isOomTighteningActiveForTesting()) {
+                pressure = if (MemoryBudgetController.isOomTighteningActive()) {
                     NativePoolTrimPolicy.Pressure.WARN
                 } else {
                     NativePoolTrimPolicy.Pressure.NORMAL

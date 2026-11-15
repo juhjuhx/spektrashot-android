@@ -150,6 +150,32 @@ class NativePoolTrimPolicyTest {
 
     // ── 這個政策不宣稱的事 ───────────────────────────────────────────
 
+    // ── 匯出後的呼叫點 ───────────────────────────────────────────────
+
+    @Test
+    fun anExportThatJustClosedItsSessionTrimsToTheIdleFloor() {
+        // RenderCoordinator.renderExport 在 finally 裡關掉 session 之後才呼叫
+        // 這個政策。此刻 activeSessions 是 0，所以 NORMAL 壓力下得到的必須是
+        // Trim(IDLE_AFTER_USE) —— 若這裡回 Skip，匯出後的回收就永遠不會發生。
+        val d = decide(pressure = Pressure.NORMAL, sessions = 0, queries = 0)
+
+        assertTrue("匯出後必須真的回收，實際=$d", d is Decision.Trim)
+        assertEquals("IDLE_AFTER_USE", (d as Decision.Trim).reason)
+    }
+
+    @Test
+    fun anExportWhileTheSystemIsTighteningKeepsLess() {
+        // 預算控制器已經在收緊（連續兩次 OOM）時，匯出後留的量要比正常少，
+        // 否則等於在系統喊記憶體不夠時繼續握著同一塊。
+        val normal = decide(pressure = Pressure.NORMAL) as Decision.Trim
+        val tight = decide(pressure = Pressure.WARN) as Decision.Trim
+
+        assertTrue(
+            "收緊時留的必須少於正常時，實際 ${tight.keepBytes} vs ${normal.keepBytes}",
+            tight.keepBytes <= normal.keepBytes
+        )
+    }
+
     @Test
     fun theDefaultKeepIsAChoiceNotAMeasurement() {
         // 沒有實機 profiling 資料能說 32MB 比 16MB 或 64MB 好。

@@ -799,13 +799,42 @@ class RenderCoordinator(private val context: Context) {
                 }
             }
 
+            // R9.8-C4-01: 匯出結束後把用不到的裝置記憶體還回去。
+            //
+            // 匯出是這個 App 唯一會把整個 arena 撐到最大的地方（Full tier，
+            // 12MP 就要 96MB），而使用者匯出完通常就離開畫面了。等到
+            // spk_engine_destroy 才清等於整段使用期間都握著它。
+            //
+            // 決策交給 NativePoolTrimPolicy：此刻這個協調器自己沒有開著的
+            // session（session 在上面的 try/finally 裡已經關掉），所以
+            // NORMAL 壓力下就是 IDLE_AFTER_USE。若系統已經在報壓力，
+            // 政策會給 0（全清）或 32MB（留一份）。
+            val trimDecision = NativePoolTrimPolicy.decide(
+                pressure = if (MemoryBudgetController.isOomTighteningActiveForTesting()) {
+                    NativePoolTrimPolicy.Pressure.WARN
+                } else {
+                    NativePoolTrimPolicy.Pressure.NORMAL
+                },
+                activeSessions = 0,
+                activeQueries = 0
+            )
+            val trimmedBytes = when (trimDecision) {
+                is NativePoolTrimPolicy.Decision.Trim ->
+                    SpectralEngine.trimIdleMemory(trimDecision.keepBytes)
+                is NativePoolTrimPolicy.Decision.Skip -> {
+                    Log.d(TAG, "跳過池回收: ${trimDecision.reason}")
+                    0L
+                }
+            }
+
             val elapsed = System.currentTimeMillis() - t0
             if (PerfLog.enabled) {
                 PerfLog.mark("bench_encode", "${elapsed}ms total")
                 PerfLog.mark(
                     "bench_total",
                     "${elapsed}ms tier=${usedTier.name} success=$success" +
-                        (exportAdmissionReason?.let { " admission=$it" } ?: "")
+                        (exportAdmissionReason?.let { " admission=$it" } ?: "") +
+                        (if (trimmedBytes > 0L) " trimmed=${trimmedBytes}B" else "")
                 )
             }
             mainHandler.post {

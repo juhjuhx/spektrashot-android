@@ -5,25 +5,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * R97-V8-T3 — 三份裁切實作的一致性邊界。
+ * R97-V8-T3 / R97-V9-T2 — 中心裁切幾何的單一權威。
  *
- * ## 背景
+ * ## 現況（R97-V8-T3 起）
  *
- * 專案裡有三份中心裁切幾何：
- *  1. `AspectRatioPolicy.centerCrop()` — epsilon 0.0001f
- *  2. `CropSpec.calculate()` — R97-08 起委派給 (1)，不再有自己的一份
- *  3. `OutputComposition.cropToAspect()` — epsilon 0.01f，第三份
+ * 專案裡原本有三份中心裁切幾何，現在只剩一份權威：
+ *  1. `AspectRatioPolicy.centerCrop()` — epsilon `CROP_EPSILON = 0.0001f`，**權威**
+ *  2. `CropSpec.calculate()` — R97-08 起委派給 (1)
+ *  3. `OutputComposition.centerCropForAspect()` — R97-V8-T3 起也讀 `CROP_EPSILON`
  *
- * (2) 已經統一，(3) 沒有。這組測試把 (3) 的實際行為釘住，
- * 並且明確標示哪些尺寸上它與 (1) 分歧 —— 分歧不是 bug 就是契約，
- * 兩者都必須被寫下來，不能靠「看起來差不多」。
+ * 三份現在算出同一個 `CropRect`。本檔的 `outputCompositionUsesTheSameEpsilonAsTheAuthority`
+ * 與 `outputCompositionActuallyCropsTheThirtyPixelDivergenceCase` 是防它退回去的鎖。
  *
- * ## 為什麼 0.01f 與 0.0001f 差很多
+ * ## 歷史分歧（保留記錄，不是現行行為）
  *
- * 4001×4000 的來源比例是 1.00025，目標 1:1 的差是 0.00025。
- *   - epsilon 0.0001f：0.00025 > 0.0001 → **判定需要裁切** → 4000×4000
- *   - epsilon 0.01f  ：0.00025 < 0.01   → **判定不需裁切** → 4001×4000
- * 同一張照片在取景器導引與成片之間差一個像素寬。
+ * 修復前 (3) 自己用 0.01f。4001×4000 的來源比例是 1.00025，與 1:1 差 0.00025：
+ *   - epsilon 0.0001f：0.00025 > 0.0001 → **需要裁切** → 4000×4000
+ *   - epsilon 0.01f  ：0.00025 < 0.01   → **不需裁切** → 4001×4000
+ * 同一張照片在取景器導引與成片之間差一個像素寬；4030×4000 更差到 30 像素。
+ *
+ * 下面標著「歷史」的測試記錄的是**當時**的分歧寬度，用來說明
+ * 為什麼 0.0001f 與 0.01f 不是「差不多」。它們驗的是比例數學，
+ * 不是現行的裁切行為 —— 現行行為由本檔下半部與
+ * `CropPixelAcceptanceInstrumentedTest` 的像素級斷言負責。
+ *
+ * 幾何正確 ≠ 真的裁在對的位置：`Bitmap.createBitmap` 的參數順序寫反
+ * 也能讓純幾何測試全綠。像素級驗收見 androidTest。
  */
 class CropAuthorityBoundaryTest {
 
@@ -31,8 +38,14 @@ class CropAuthorityBoundaryTest {
 
     // ------------------------------------------------ 已知分歧的尺寸
 
+    /**
+     * 歷史：4001×4000 的比例差 0.00025 落在 0.0001f 與 0.01f 之間。
+     *
+     * 這條驗的是**比例數學**與權威幾何的裁切結果；(3) 現在已改用
+     * 0.0001f，所以「OutputComposition 原樣返回」不再是事實。
+     */
     @Test
-    fun nearSquare4001x4000_divergesBetweenTheTwoEpsilons() {
+    fun nearSquare4001x4000_sitsBetweenTheOldAndNewTolerance() {
         val srcW = 4001
         val srcH = 4000
         val diff = kotlin.math.abs(aspectOf(srcW, srcH) - 1f)
@@ -47,25 +60,31 @@ class CropAuthorityBoundaryTest {
         val spec = CropSpec.calculate(srcW, srcH, AspectRatioPolicy.Option.SQUARE)
         assertEquals(authority, spec.cropRect)
 
-        // (3) OutputComposition 用 0.01f：判定不需裁切，原樣返回。
-        // 這一行記錄的是**現行事實**，不是期望。若之後統一，此斷言必須改成相等。
+        // (3) OutputComposition 已於 R97-V8-T3 統一，現在也判定需要裁切。
+        // 下面這一行驗的是「比例差確實小於舊的 0.01f 門檻」這個數學事實，
+        // 用來說明舊門檻為什麼會漏掉它 —— 不是宣稱 (3) 現在還這樣。
         assertTrue(
-            "OutputComposition's 0.01f epsilon treats this as already-square; " +
-                "this divergence is recorded, not endorsed",
+            "the gap is below the old 0.01f tolerance, which is why the old epsilon " +
+                "passed this source through unchanged",
             diff < 0.01f
+        )
+        assertEquals(
+            "OutputComposition must now agree with the authority on this source",
+            4000,
+            OutputComposition.centerCropForAspect(srcW, srcH, 1f, 1f).width
         )
     }
 
     /**
-     * 4030×4000 也落在分歧區間內 —— 這是我第一版寫錯的地方。
+     * 歷史：4030×4000 也曾落在分歧區間內 —— 這是我第一版寫錯的地方。
      *
      * 4030/4000 = 1.0075，與 1:1 的差是 0.0075：
-     *   0.0075 > 0.0001f（權威判定要裁）  且  0.0075 < 0.01f（OutputComposition 判定不裁）
+     *   0.0075 > 0.0001f（權威判定要裁）  且  0.0075 < 0.01f（舊 (3) 判定不裁）
      * 所以分歧區間不是「只有差一個像素」那麼窄，而是寬達 1%。
-     * 這才是真正該記下的事實。
+     * R97-V8-T3 之後 (3) 也裁了；這條保留為歷史記錄。
      */
     @Test
-    fun nearSquare4030x4000_alsoFallsInsideTheDivergenceBand() {
+    fun nearSquare4030x4000_usedToFallInsideTheDivergenceBand() {
         val srcW = 4030
         val srcH = 4000
         val diff = kotlin.math.abs(aspectOf(srcW, srcH) - 1f)
@@ -77,10 +96,10 @@ class CropAuthorityBoundaryTest {
     }
 
     /**
-     * 4041×4000 才真正超過 0.01f —— 兩份實作從這裡開始一致。
+     * 4041×4000 超過 0.01f —— 舊門檻也會裁，所以這裡修復前後都一致。
      */
     @Test
-    fun beyondTheWiderEpsilon4041x4000_bothImplementationsAgree() {
+    fun beyondTheOldWiderEpsilon4041x4000_bothImplementationsAgree() {
         val srcW = 4041
         val srcH = 4000
         val diff = kotlin.math.abs(aspectOf(srcW, srcH) - 1f)

@@ -36,7 +36,6 @@ PHASE1_LOG="$LOGDIR/R97-V9-T3-phase1.log"
   -e class com.spektrashoot.app.ProcessDeathWriterInstrumentedTest \
   -e processDeathWriter true \
   "$RUNNER" > "$PHASE1_LOG" 2>&1
-PHASE1_EXIT=$?
 
 if grep -q "Process crashed" "$PHASE1_LOG"; then
   echo "PASS: the writer died inside the publish lock (expected — that is the evidence)"
@@ -57,7 +56,6 @@ PHASE2_LOG="$LOGDIR/R97-V9-T3-phase2.log"
   -e class com.spektrashoot.app.ProcessDeathRecoveryInstrumentedTest \
   -e processDeathWriter true \
   "$RUNNER" > "$PHASE2_LOG" 2>&1
-PHASE2_EXIT=$?
 
 if grep -q "OK (6 tests)" "$PHASE2_LOG"; then
   echo "PASS: OK (6 tests) — OS released the lock, the placeholder was reclaimable,"

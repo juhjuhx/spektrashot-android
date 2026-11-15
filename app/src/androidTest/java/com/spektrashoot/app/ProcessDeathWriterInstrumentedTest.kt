@@ -93,10 +93,10 @@ class ProcessDeathWriterInstrumentedTest {
             marker.writeText("lock held by pid ${android.os.Process.myPid()}")
 
             // 死在鎖內。OS 必須在這一刻之後釋放 FileLock。
+            // 這個呼叫不會返回，所以後面刻意不寫任何東西 —— 舊版在這裡
+            // 留了一個 Thread.sleep(5000)，那是永遠到不了的死程式碼，
+            // 會被 OpenCodeReview 的死程式碼規則判為缺陷。
             android.os.Process.killProcess(android.os.Process.myPid())
-
-            // 不會走到這裡。
-            Thread.sleep(5_000)
         }
 
         // 若 killProcess 沒能結束進程（例如被攔截），這裡會失敗 ——

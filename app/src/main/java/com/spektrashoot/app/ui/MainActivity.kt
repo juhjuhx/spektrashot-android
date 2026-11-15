@@ -114,6 +114,9 @@ import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CameraControlPolicy
+import com.spektrashoot.app.camera.ManualCaptureRequest
+import com.spektrashoot.app.ui.state.ManualControlTransitions
+import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.camera.OemCamera
@@ -566,6 +569,10 @@ fun CameraScreen(
     // R9.2-C：擷取回饋（觸覺 + 視覺）與 SPECTRAL 顯影狀態分離，立即回應快門。
     var captureFeedback by remember { mutableStateOf(CaptureQueuePolicy.Feedback.IDLE) }
 
+    // R9.8-C3-04：手動曝光／對焦狀態。generation 由狀態機自己維護，
+    // 這裡只持有它；鏡頭切換與 session 重綁會讓舊結果自動失效。
+    var manualState by remember { mutableStateOf(ManualControlTransitions.initial()) }
+
     // M3：CameraManager 的 catalog / activeLens 是 plain var（非 Compose observable）。
     // logState() 一律會觸發 onStateChanged，而 scanCapabilities()/selectLens()/綁定完成
     // 都會呼叫 logState → 用一個 revision 計數器掛上 callback，讓真實鏡頭目錄與
@@ -584,6 +591,24 @@ fun CameraScreen(
     // 讀取 revision 以建立訂閱關係（值本身不用；關鍵是它變化時重跑整個 composable）。
     @Suppress("UNUSED_VARIABLE")
     val observedRevision = cameraRevision
+
+    // R9.8-C3-04：鏡頭變了就重新探測手動能力，並讓舊的確認值失效。
+    // 用 cameraRevision 當 key 是因為 catalog/activeLens 不是 Compose observable。
+    LaunchedEffect(cameraRevision) {
+        cameraManager.probeManualCapabilities { caps ->
+            // 探測失敗（caps == null）不是「沒有能力」，而是「不知道」。
+            // 用 invalidate() 讓舊確認值失效但保留要求，而不是假裝不支援。
+            manualState = if (caps == null) {
+                ManualControlTransitions.invalidate(manualState)
+            } else {
+                ManualControlTransitions.bindCapabilities(manualState, caps)
+            }
+            if (caps != null && !caps.canControlExposure) {
+                // 確定沒有能力時才清掉要求，避免帶著不可能實現的值去按快門。
+                cameraManager.setManualCaptureRequest(ManualCaptureRequest.NONE)
+            }
+        }
+    }
     val catalog = cameraManager.catalog
     val activeLens = cameraManager.activeLens
     val isBackFacing = cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK
@@ -935,6 +960,44 @@ fun CameraScreen(
 
             // R9.1 / P1：對焦結果 + 連續變焦 + EV 控制（皆來自真實 CameraX 能力）。
             CameraControlStrip(cameraManager = cameraManager, skin = skin)
+
+            // R9.8-C3-04：手動曝光／對焦。選項全部由硬體能力產生；
+            // 沒有能力時顯示原因，不顯示灰掉的假滑桿。
+            com.spektrashoot.app.ui.components.ManualControlPanel(
+                state = manualState,
+                onModeChange = { mode ->
+                    manualState = ManualControlTransitions.setMode(manualState, mode)
+                    if (mode == ManualMode.AUTO) {
+                        cameraManager.setManualCaptureRequest(ManualCaptureRequest.NONE)
+                    }
+                },
+                onIsoChange = { iso ->
+                    manualState = ManualControlTransitions.requestExposure(
+                        manualState,
+                        iso = iso,
+                        exposureTimeNs = manualState.exposure.requestedExposureTimeNs
+                    )
+                    cameraManager.setManualCaptureRequest(
+                        cameraManager.currentManualCaptureRequest().copy(iso = iso)
+                    )
+                },
+                onExposureChange = { ns ->
+                    manualState = ManualControlTransitions.requestExposure(
+                        manualState,
+                        iso = manualState.exposure.requestedIso,
+                        exposureTimeNs = ns
+                    )
+                    cameraManager.setManualCaptureRequest(
+                        cameraManager.currentManualCaptureRequest().copy(exposureTimeNs = ns)
+                    )
+                },
+                onFocusChange = { diopters ->
+                    manualState = ManualControlTransitions.requestFocus(manualState, diopters)
+                    cameraManager.setManualCaptureRequest(
+                        cameraManager.currentManualCaptureRequest().copy(focusDiopters = diopters)
+                    )
+                }
+            )
 
             // 快門操作列
             Row(

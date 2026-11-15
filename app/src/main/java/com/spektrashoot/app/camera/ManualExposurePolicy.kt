@@ -170,6 +170,23 @@ object ManualExposurePolicy {
         else -> Availability.UNSUPPORTED
     }
 
+    /**
+     * 把奈秒顯示成攝影師看得懂的字串。
+     *
+     * `16666667` 對應 1/60s，但直接印出來沒有人能換算。放在 camera 套件
+     * 而不是 UI 套件，是因為「快門怎麼表示」是攝影領域知識，而且這樣
+     * 就能在純 JVM 測試裡釘住格式，不必把 Compose 拉進單元測試。
+     */
+    fun formatShutter(nanos: Long): String {
+        if (nanos <= 0L) return "—"
+        val seconds = nanos / 1_000_000_000.0
+        return if (seconds >= 1.0) {
+            "%.1fs".format(seconds)
+        } else {
+            "1/%.0fs".format(1.0 / seconds)
+        }
+    }
+
     private fun unsupportedExposureReason(caps: ManualCameraCapabilities): String = when {
         !caps.supportsManualSensor ->
             "MANUAL_SENSOR_UNSUPPORTED: ${caps.cameraId} 沒有 REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR"

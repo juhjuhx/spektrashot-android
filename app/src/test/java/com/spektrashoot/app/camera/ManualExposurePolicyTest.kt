@@ -222,3 +222,34 @@ class ManualExposurePolicyTest {
         )
     }
 }
+
+// R9.8-C3-04：快門顯示格式。放在這裡而不是 UI 測試，是因為格式本身
+// 是攝影領域知識，而且純 JVM 就能釘住，不必把 Compose 拉進單元測試。
+class ManualShutterFormatTest {
+
+    @Test
+    fun commonShutterSpeedsReadAsPhotographicFractions() {
+        assertEquals("1/60s", ManualExposurePolicy.formatShutter(16_666_667L))
+        assertEquals("1/125s", ManualExposurePolicy.formatShutter(8_000_000L))
+        assertEquals("1/1000s", ManualExposurePolicy.formatShutter(1_000_000L))
+    }
+
+    @Test
+    fun oneSecondAndLongerUseSecondNotation() {
+        assertEquals("1.0s", ManualExposurePolicy.formatShutter(1_000_000_000L))
+        assertEquals("2.0s", ManualExposurePolicy.formatShutter(2_000_000_000L))
+    }
+
+    @Test
+    fun nonPositiveReadsAsDashNotZero() {
+        // 0 或負數不是合法的曝光時間；顯示 "1/0s" 會讓使用者以為相機壞了。
+        assertEquals("—", ManualExposurePolicy.formatShutter(0L))
+        assertEquals("—", ManualExposurePolicy.formatShutter(-1L))
+    }
+
+    @Test
+    fun subMillisecondSpeedsStillProduceAFraction() {
+        val label = ManualExposurePolicy.formatShutter(100_000L)
+        assertTrue("應為分數格式，得到 $label", label.startsWith("1/"))
+    }
+}

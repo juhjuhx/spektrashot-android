@@ -723,16 +723,76 @@
       },
       "residualGap": "Only same-thread repeated close and two-thread racing close are verified. close() racing renderBegin on different threads is covered by SessionBusyGuard but has no targeted test.",
       "nextExactAction": "A targeted test would need an injectable delay point in native; SessionBusyGuard RAII covers it for now."
+    },
+    {
+      "id": "SPK-V10-P0-01",
+      "title": "Engine close() was not idempotent — second close double-freed the engine",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "surface": "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java, app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "rootCause": "SpektraLabEngine.close() was `if (handle != 0) nativeDestroyEngine(handle)` with a final handle that never clears, and nativeDestroyEngine was a bare `if (handle) spk_engine_destroy(...)` with no registry. Calling close() twice therefore destroyed the same engine twice. `handle != 0` is not a liveness test: the pointer value survives the free.",
+      "symptom": [
+        "Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x6ffe227d74a0)'",
+        "Abort message: 'Scudo ERROR: invalid chunk state when deallocating address 0x...'",
+        "Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)"
+      ],
+      "fix": "EngineInfo registry (openSessions / closing / destroyed) under g_engine_mutex. Only the caller that flips closing false->true may destroy, so a second close() is a no-op. With open sessions the destroy is deferred to engineReleaseSession() when the last one closes. Java side adds AtomicBoolean closed + requireOpen() on capabilities/memoryReport/deviceProfile/maxPlaneBytes/openSession.",
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-V10-P0-01-red.log",
+        "redObservation": "INSTRUMENTATION_RESULT: shortMsg=Process crashed. after 1 of 9 tests started",
+        "green": "/d/666/.spektrashot/logs/R97-V10-P0-01-green.log",
+        "greenObservation": "OK (9 tests)",
+        "test": "app/src/androidTest/java/com/spektrashoot/app/EngineDoubleCloseInstrumentedTest.kt",
+        "commit": "3e4548ec96c062a7427871c5ef90a98f75d9509d"
+      },
+      "residualGap": "The tests prove the process no longer aborts and that a closed engine refuses every method. They do not prove the engine's Vulkan device is fully torn down on a real GPU — no device attached."
+    },
+    {
+      "id": "SPK-V10-P0-02",
+      "title": "Seven JNI methods accepted a freed spk_session handle",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "surface": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp, app/src/main/java/app/spektralab/engine/SpektraLabEngine.java",
+      "rootCause": "R97-03 added SessionBusyGuard to seven methods but not to nativeProgressJson, nativeSetParams, nativeSetParamsWithInvalidation, nativeGetParams, nativeRenderToBuffer, nativeOverscanGeometry or nativeSolve. Each did `reinterpret_cast<spk_session*>(sessionHandle)` then `if (!session)` — which cannot detect a freed pointer, because the jlong stays non-zero after spk_session_release.",
+      "symptom": [
+        "A closed session's progressJson() returned normally instead of throwing",
+        "The process then crashed (freed spk_session dereferenced by spk_progress)"
+      ],
+      "fix": "All seven now take SessionBusyGuard and refuse with 'session already closed'. SessionInfo gained engineHandle so closing a session hands the engine slot back for the deferred destroy. Java Session gained requireOpen() on setParams/setParamsWithInvalidation/getParams/overscanGeometry/progressJson/renderBegin/copyArgbRange/exportSource/reprint/solve/exportJpeg. renderEnd() is a deliberate quiet no-op when closed: it runs in a finally block and throwing there would mask the real failure.",
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-V10-P0-02-red.log",
+        "redObservation": "AssertionError: progressJson() on a closed session must fail closed, not read a freed spk_session; then shortMsg=Process crashed.",
+        "green": "/d/666/.spektrashot/logs/R97-V10-P0-02-green.log",
+        "greenObservation": "OK (11 tests)",
+        "test": "app/src/androidTest/java/com/spektrashoot/app/SessionLifecycleInstrumentedTest.kt",
+        "commit": "3e4548ec96c062a7427871c5ef90a98f75d9509d"
+      },
+      "residualGap": "The 'duringClose' test closes the session first and then checks the methods, rather than catching a call inside the CLOSING window. The window is real but narrow (close() waits for busyCalls==0); the guard is exercised by the afterClose tests, not by a genuine interleaving."
+    },
+    {
+      "id": "SPK-V10-P1-01",
+      "title": "nativeRenderToBuffer validated capacity against caller dimensions but memcpy'd engine dimensions",
+      "severity": "P1",
+      "state": "FIXED_BUT_DEAD_API",
+      "surface": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "rootCause": "`jlong needed = jlong(outWidth) * outHeight * 4 * sizeof(uint16_t)` used the dimensions the caller asked for, but the copy loop used result.width/result.height from the engine. Any tier that renders larger than requested would write past the end of the buffer. The multiplication was also unchecked.",
+      "fix": "Checked multiplication on the admission filter, positive-dimension check, and the authoritative bound recomputed from the render result; the copy is refused if it does not fit and spk_result_free runs on every path.",
+      "evidence": {
+        "commit": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
+        "callSiteSearch": "grep -rn 'renderToBuffer' over the whole worktree excluding build/.cxx/.git returns only the JNI definition and the private static native declaration; `git log -S renderToBuffer --all` returns nothing."
+      },
+      "residualGap": "The method has no caller, so there is no RED test that can fail: nothing in the app can reach it. The hardening is defensive and unexercised. Removal is the cleaner outcome and is recorded here as the follow-up rather than done, because deleting a JNI entry point is a wider change than this slice's mandate."
     }
   ],
   "summary": {
-    "FIXED_AND_VERIFIED": 21,
+    "FIXED_AND_VERIFIED": 23,
     "IMPLEMENTED_UNVERIFIED": 1,
     "DEVICE_PENDING": 1,
     "NOT_STARTED": 1,
     "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
-    "total": 25
+    "FIXED_BUT_DEAD_API": 1,
+    "total": 28
   },
-  "lastUpdated": "2026-11-15T14:35:00+08:00",
-  "lastVerifiedHead": "13093f53f5d06ecd3931d7962deebf3efbf26b98"
+  "lastUpdated": "2026-11-15T16:05:00+08:00",
+  "lastVerifiedHead": "3e4548ec96c062a7427871c5ef90a98f75d9509d"
 }

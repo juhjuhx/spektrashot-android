@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-11-15T14:35:00+08:00",
+  "updatedAt": "2026-11-15T17:54:00+08:00",
   "scope": "feat/r9-7-integration-recovery @ 02e2a14",
   "masterIssue": "https://github.com/juhjuhx/spektrashot-android/issues/24",
   "note": "Rebuilt for the integration branch. The canonical worktree has its own ledger last updated 2026-11-12; that file predates this branch and its states are not copied here. Every state below was re-derived from the commit, the test class, and the gate log named in its evidence block. R97-V9: F05 split into F05-A (interrupted) and F05-B (pixel substitution), each with its own RED proof; new SPK-V9-T1 (double close SIGABRT, found this round) and SPK-V9-T3 (process-death coverage); SPK-R97-08 gained pixel-level evidence; SPK-P0-001 gained ART_OOM_DEVICE_PROTOCOL.md but stays IMPLEMENTED_UNVERIFIED.",
@@ -782,17 +782,69 @@
         "callSiteSearch": "grep -rn 'renderToBuffer' over the whole worktree excluding build/.cxx/.git returns only the JNI definition and the private static native declaration; `git log -S renderToBuffer --all` returns nothing."
       },
       "residualGap": "The method has no caller, so there is no RED test that can fail: nothing in the app can reach it. The hardening is defensive and unexercised. Removal is the cleaner outcome and is recorded here as the follow-up rather than done, because deleting a JNI entry point is a wider change than this slice's mandate."
+    },
+    {
+      "id": "SPK-V11-P0-01",
+      "title": "Engine query use-after-free (check-then-deref on a freed engine)",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "symptom": "capabilities(), memoryReport(), deviceProfile() and maxPlaneBytes() could be called concurrently with close() and dereference freed native memory. The process died with SIGABRT; on a real device that is a crash in the middle of a save.",
+      "rootCause": "engineIsUsable() took g_engine_mutex, answered for one instant, released the lock, and the caller then used the pointer. Between the answer and the dereference another thread could finish nativeDestroyEngine(). A boolean answer cannot survive the lock it was produced under.",
+      "fix": "EngineUseGuard: acquire() registers the caller in EngineInfo::activeQueries under the mutex and returns false if the engine is absent/closing/destroyed, so the check and the use are one step. Destroy now consults activeQueries exactly as it consults openSessions; spk_engine_destroy still runs outside the lock.",
+      "evidence": {
+        "testClass": "EngineQueryCloseRaceInstrumentedTest",
+        "tests": 6,
+        "redLog": "/d/666/.spektrashot/logs/R97-V11-P0-01-red.log",
+        "greenLog": "/d/666/.spektrashot/logs/R97-V11-P0-01-green.log",
+        "redFailure": "Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x6ffda286f4d4)'; Fatal signal 6 (SIGABRT) in tid 9632 (Thread-4) — a query thread reading a freed engine.",
+        "redMethod": "Surgical: the lease registration was kept and ONLY the deferral condition in engineBeginClose was reverted to `openSessions > 0`. Removing the leases outright was tried first and proved nothing — the tests then failed because their own observation hook was gone, not because of the defect."
+      }
+    },
+    {
+      "id": "SPK-V11-P1-02",
+      "title": "Failed session open leaked the engine forever",
+      "severity": "P1",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "symptom": "After enough failed openSession() calls racing with close(), the engine was never released and kept its Vulkan device. Nothing failed at the point of the leak; the symptom surfaced much later and somewhere unrelated as device exhaustion.",
+      "rootCause": "engineUnreserveSession() decremented openSessions but never re-evaluated the deferred destroy, while engineReleaseSession() did. Sequence: A reserves (openSessions=1); B close() sees a non-zero count and defers; A's spk_open fails and unreserves to 0; nobody ever runs the deferred destroy, because the only path that did it is the one for a session that really existed.",
+      "fix": "engineUnreserveSession() now runs the same release check as engineReleaseSession(): when the count reaches zero with no active queries and closing set, it destroys outside the lock. Undoing a reservation releases the engine just as much as closing a session does.",
+      "evidence": {
+        "testClass": "FailedSessionOpenInstrumentedTest",
+        "tests": 4,
+        "redLog": "/d/666/.spektrashot/logs/R97-V11-P1-02-red.log",
+        "greenLog": "/d/666/.spektrashot/logs/R97-V11-P1-02-green.log",
+        "redFailure": "AssertionError: 預約歸零的那一刻就必須執行被延後的銷毀，否則引擎永遠不會被釋放。 快照：{\"registered\":true,\"closing\":true,\"destroyed\":false,\"usable\":false,\"openSessions\":0,\"activeQueries\":0} — zero sessions, closing set, and nothing will ever destroy it.",
+        "redMethod": "Surgical: only the release check inside engineUnreserveSession was reverted; the test hook that widens the reserve-to-spk_open window was kept, so the test still observes the window it is asserting about.",
+        "testHookNote": "nativeSetOpenDelayMs is inert in shipped code (delay defaults to 0). Without it this defect is only reproducible by winning a scheduler race, which makes a test that never goes red."
+      }
+    },
+    {
+      "id": "SPK-V11-P1-03",
+      "title": "Checkpoint/resume compared four different SHAs to one value",
+      "severity": "P2",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "scripts/resume_from_checkpoint.sh",
+      "symptom": "Every normal resume printed a warning, because the checkpoint SHA, the APK source SHA and the review head are legitimately different commits. A warning that fires every time is a warning that gets ignored.",
+      "rootCause": "The script had one WANT_HEAD and compared HEAD to it. It conflated four roles: where the worktree is now, the SHA the gates were measured at, the SHA the APK was built from, and the SHA an independent reviewer was asked to look at. A checkpoint also cannot record its own commit, so exact equality is unsatisfiable by construction.",
+      "fix": "The script now prints all four SHAs and judges each by its relationship to HEAD — how many commits ahead, and how many of those touched non-state paths. State/doc-only commits do not invalidate a gate or an APK; source commits do, and the script says so explicitly. A SHA that is not an ancestor still exits 3.",
+      "evidence": {
+        "positiveCase": "bash scripts/resume_from_checkpoint.sh -> exit 0",
+        "negativeCase": "reviewHead forced to 0000000... -> NEG_EXIT=3 with the FAIL line",
+        "alsoFixed": "The objective printer raised KeyError on any entry without a 'next' key, which killed the whole report. It now tolerates next/note/evidence and prints only the objectives that are not DONE."
+      }
     }
   ],
   "summary": {
-    "FIXED_AND_VERIFIED": 23,
+    "FIXED_AND_VERIFIED": 26,
     "IMPLEMENTED_UNVERIFIED": 1,
     "DEVICE_PENDING": 1,
     "NOT_STARTED": 1,
     "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
     "FIXED_BUT_DEAD_API": 1,
-    "total": 28
+    "total": 31
   },
   "lastUpdated": "2026-11-15T16:05:00+08:00",
-  "lastVerifiedHead": "3e4548ec96c062a7427871c5ef90a98f75d9509d"
+  "lastVerifiedHead": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab"
 }

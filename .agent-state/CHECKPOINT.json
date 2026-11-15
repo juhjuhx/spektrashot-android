@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T16:05:00+08:00",
+  "updatedAt": "2026-11-15T18:02:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
   "baseSha": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "localHead": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
-  "remoteHead": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
-  "gatesMeasuredAt": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
+  "localHead": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
+  "remoteHead": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
+  "gatesMeasuredAt": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
   "gatesNote": "Gates measured at 13093f5 (the last commit that changed product code): 736 JVM tests / 75 classes from the JUnit XML, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK (79 tests) on emulator-5554. The commits after 13093f5 touched only state documents and the report, verified with git diff --name-only. Process-death acceptance is a separate two-phase script and is NOT part of the 79.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
@@ -28,17 +28,17 @@
     "lint": "PASS",
     "native": "PASS",
     "assembleDebug": "PASS",
-    "instrumentation": "OK (99 tests)",
+    "instrumentation": "OK (109 tests)",
     "instrumentationDevice": "emulator-5554 API 34 sdk_gphone64_x86_64",
-    "instrumentationNote": "V9 suites (F05-A interruption, F05-B pixel substitution, double close, crop pixel, memory pressure) all still green; process-death classes are opt-in and run via scripts/process-death-acceptance.sh",
+    "instrumentationNote": "109 = 99 from V10 + 6 EngineQueryCloseRace + 4 FailedSessionOpen, re-run on the final APK fadd58a7. Separate: scripts/process-death-acceptance.sh runs a two-phase writer-dies-in-lock probe whose phase 1 is EXPECTED to report a process crash, so it is never folded into this count.",
     "gateCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon",
     "gateExitCode": 0,
-    "gateLog": "/d/666/.spektrashot/logs/R97-V10-gate.log"
+    "gateLog": "/d/666/.spektrashot/logs/R97-V11-final-gate.log"
   },
   "apk": {
-    "sourceSha": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
-    "sha256": "9afea5a32a5932ec37ee77c4a05764cb9f8d9e7b91163ee161c464c52e256dff",
-    "sizeBytes": 89740345,
+    "sourceSha": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
+    "sha256": "fadd58a799daa46d07c9ef5c0730c171d1c08d1b19e4c7fe8466902c09db3186",
+    "sizeBytes": 89752161,
     "package": "com.spektrashoot.app.debug",
     "versionName": "R9.4.0-alpha",
     "versionCode": 14,
@@ -47,66 +47,6 @@
     "status": "INTERNAL_TEST_ONLY"
   },
   "openObjectives": [
-    {
-      "id": "V9-T8",
-      "state": "DONE",
-      "title": "V9 final report",
-      "next": "R97_FINAL_PROGRESS_REPORT.md section 12: six slices with RED proofs, F05-A/F05-B separate, ART OOM still unverified, CODE_APPROVED unchanged"
-    },
-    {
-      "id": "V9-T7",
-      "state": "DONE",
-      "title": "/d/666/SektraShot/INDEX.md refresh",
-      "next": "166 lines; PR head 06262eb, APK source 13093f5, ledger 25 defects, 10/10 backups re-verified, 11 worktrees intact"
-    },
-    {
-      "id": "V9-T1",
-      "state": "DONE",
-      "title": "F05-B native pixel substitution acceptance",
-      "next": "NativePixelSubstitutionInstrumentedTest 6 tests; RED proved A receives B's pixels; also found and fixed double-close SIGABRT (SPK-V9-T1)"
-    },
-    {
-      "id": "V9-T2",
-      "state": "DONE",
-      "title": "Crop pixel-level acceptance",
-      "next": "CropPixelAcceptanceInstrumentedTest 10 tests, coordinate-coded pixels; RED proved the 30px band at 0.01f"
-    },
-    {
-      "id": "V9-T3",
-      "state": "DONE",
-      "title": "Process-death lock release acceptance",
-      "next": "Two-phase script; writer dies in lock, fresh process proves OS reclaimed it. RED proved the tombstone regression"
-    },
-    {
-      "id": "V9-T4",
-      "state": "DONE",
-      "title": "ART OOM device protocol + in-process measurement",
-      "next": "ART_OOM_DEVICE_PROTOCOL.md + MemoryPressureInstrumentedTest 6 tests. SPK-P0-001 STAYS IMPLEMENTED_UNVERIFIED - no device"
-    },
-    {
-      "id": "V9-T5",
-      "state": "DONE",
-      "title": "Gate + review of the V9 diff",
-      "next": "JVM 736/736, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK (79 tests); two low-severity review findings fixed"
-    },
-    {
-      "id": "V9-T6",
-      "state": "DONE",
-      "title": "Ledger / checkpoint / crop doc rebuild",
-      "next": "REGRESSION_LEDGER 25 defects (21 FIXED_AND_VERIFIED), stale 0.01f text corrected"
-    },
-    {
-      "id": "REC-03",
-      "state": "DONE",
-      "title": "Checkpoint / auto-resume",
-      "next": "Checkpoint + resume script committed and exercised; drift detection verified (ancestor -> OK, unrelated -> exit 3)"
-    },
-    {
-      "id": "INT-01",
-      "state": "DONE",
-      "title": "Final provenance matrix for PR #31",
-      "next": "SOURCE_PROVENANCE_MATRIX.md rebuilt: 61 commits, per-file blob SHAs, ADDED vs PRE-BASE origin, 717/717 gates"
-    },
     {
       "id": "INT-02",
       "state": "EXTERNAL",
@@ -144,7 +84,8 @@
       "evidence": "EngineInfo registry (openSessions/closing/destroyed) under g_engine_mutex; only the caller flipping closing false->true may destroy; deferred destroy via engineReleaseSession when the last session closes. Java AtomicBoolean closed + requireOpen().",
       "red": "/d/666/.spektrashot/logs/R97-V10-P0-01-red.log — Process crashed; Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x6ffe227d74a0)'",
       "green": "/d/666/.spektrashot/logs/R97-V10-P0-01-green.log — OK (9 tests)",
-      "tests": "app/src/androidTest/java/com/spektrashoot/app/EngineDoubleCloseInstrumentedTest.kt"
+      "tests": "app/src/androidTest/java/com/spektrashoot/app/EngineDoubleCloseInstrumentedTest.kt",
+      "next": "EngineInfo registry (openSessions/closing/destroyed) under g_engine_mutex; only the caller flipping closing false->true may destroy; deferred destroy via engineReleaseSession when the last session closes. Java AtomicBoolean closed + requireOpen()."
     },
     {
       "id": "V10-P0-02",
@@ -153,14 +94,37 @@
       "evidence": "nativeProgressJson, nativeSetParams, nativeSetParamsWithInvalidation, nativeGetParams, nativeRenderToBuffer, nativeOverscanGeometry, nativeSolve all now take SessionBusyGuard. SessionInfo gained engineHandle so close hands the engine slot back. Java Session gained requireOpen(); renderEnd() is a quiet no-op when closed because it runs in a finally block.",
       "red": "/d/666/.spektrashot/logs/R97-V10-P0-02-red.log — progressJson on a closed session did not throw, then the process crashed",
       "green": "/d/666/.spektrashot/logs/R97-V10-P0-02-green.log — OK (11 tests)",
-      "tests": "app/src/androidTest/java/com/spektrashoot/app/SessionLifecycleInstrumentedTest.kt"
+      "tests": "app/src/androidTest/java/com/spektrashoot/app/SessionLifecycleInstrumentedTest.kt",
+      "next": "nativeProgressJson, nativeSetParams, nativeSetParamsWithInvalidation, nativeGetParams, nativeRenderToBuffer, nativeOverscanGeometry, nativeSolve all now take SessionBusyGuard. SessionInfo gained engineHandle so close hands the engine slot back. Java Session gained requireOpen(); renderEnd() is a quiet no-op when closed because it runs in a finally block."
     },
     {
       "id": "V10-P1-01",
       "title": "nativeRenderToBuffer bounds",
       "state": "DONE_WITH_DEAD_API_NOTE",
       "evidence": "Capacity was validated against the caller's outWidth/outHeight but the memcpy used the engine's result.width/height. Now checked multiplication on admission, positive-dimension check, and the authoritative bound recomputed from the result with the copy refused if it does not fit; spk_result_free on every path.",
-      "note": "The API has no caller: it is `private static native` and no Java call site exists in any commit (git log -S renderToBuffer returns nothing). Hardened implementation kept per the work order; removal recorded as SPK-V10-P1-01 in the ledger."
+      "note": "The API has no caller: it is `private static native` and no Java call site exists in any commit (git log -S renderToBuffer returns nothing). Hardened implementation kept per the work order; removal recorded as SPK-V10-P1-01 in the ledger.",
+      "next": "The API has no caller: it is `private static native` and no Java call site exists in any commit (git log -S renderToBuffer returns nothing). Hardened implementation kept per the work order; removal recorded as SPK-V10-P1-01 in the ledger."
+    },
+    {
+      "id": "V11-P0-01",
+      "title": "Engine query use-after-free",
+      "state": "DONE",
+      "next": "EngineUseGuard makes the check and the dereference one step; a query in flight now defers the destroy exactly as a live session does. RED proved it: FORTIFY pthread_mutex_lock on a destroyed mutex, SIGABRT in Thread-4.",
+      "evidence": "EngineQueryCloseRaceInstrumentedTest 6 tests; log R97-V11-P0-01-red.log / -green.log"
+    },
+    {
+      "id": "V11-P1-02",
+      "title": "Failed session open leaked the engine",
+      "state": "DONE",
+      "next": "engineUnreserveSession now runs the same release check as engineReleaseSession. RED snapshot was openSessions:0 closing:true destroyed:false — nothing would ever have released it.",
+      "evidence": "FailedSessionOpenInstrumentedTest 4 tests; log R97-V11-P1-02-red.log / -green.log"
+    },
+    {
+      "id": "V11-P1-03",
+      "title": "Checkpoint and handoff drift",
+      "state": "DONE",
+      "next": "Resume script now names four separate SHAs (current head, checkpoint gates, apk source, review head) and judges each by its relationship to HEAD instead of by exact equality.",
+      "evidence": "scripts/resume_from_checkpoint.sh; four-SHA relationship report"
     }
   ],
   "externalBlockers": [
@@ -178,5 +142,14 @@
     "Never claim an unmeasured performance number",
     "Never claim CI green when CI has not run"
   ],
-  "nextExactAction": "Independent review of PR #31 at 3e4548e. If the owner approves, merging is the owner's act. Locally actionable work for V10 is complete: V10-P0-01, V10-P0-02 and V10-P1-01 are implemented, RED-proved and green. Remaining ledger entries are DEVICE_PENDING, IMPLEMENTED_UNVERIFIED-awaiting-device, NOT_STARTED-by-design, or EXTERNAL. External and untouched: CI=BLOCKED_BILLING, WORKFLOW_OAUTH_SCOPE=PENDING, DEVICE_ACCEPTANCE=PENDING (X200 Pro/MIAD01), VULKAN_PERF=UNMEASURED, PR_MERGE=NOT_AUTHORIZED."
+  "nextExactAction": "V11 slices are committed and pushed at 7bd14dc. Next: V11 Final Integration (full gate + API 34 instrumentation + the named regression list, then freeze R9.7 and do NOT add C3/C4 to this PR), then V12-C3 manual camera control in a NEW worktree and branch with a stacked PR declaring its dependency on #31, then V12-C4 upstream research. Independent review of PR #31 remains the owner's action; this agent must not approve or merge it. External and untouched: CI=BLOCKED_BILLING, WORKFLOW_OAUTH_SCOPE=PENDING, DEVICE_ACCEPTANCE=PENDING (X200 Pro/MIAD01), VULKAN_PERF=UNMEASURED, PR_MERGE=NOT_AUTHORIZED.",
+  "reviewHead": "eb90d520eaceff41a4c0ef71b2881f71c8dada46",
+  "reviewHeadNote": "The V11 work order names eb90d52 as the independently reviewed tree. This is a different SHA from localHead on purpose: commits after it only respond to the review, and a review cannot point at a commit that did not exist when it was requested.",
+  "objectiveCounts": {
+    "EXTERNAL": 2,
+    "DEVICE_PENDING": 2,
+    "PENDING_RELOCATION": 1,
+    "DONE": 5,
+    "DONE_WITH_DEAD_API_NOTE": 1
+  }
 }

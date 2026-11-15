@@ -181,24 +181,17 @@ static void registerEngine(jlong engineHandle) {
     g_engines[engineHandle] = EngineInfo{};
 }
 
-// True while the engine may still be used. A closing engine is NOT usable:
-// close() means "stop taking new work", not "still fine until you feel like it".
-//
-// R97-V11-P0-01: this answers a question about ONE INSTANT. It is not a
-// promise that the engine stays alive until the caller is done — that is what
-// EngineUseGuard below is for. Asking this and then dereferencing is the
-// use-after-free this round removes.
-static bool engineIsUsable(jlong engineHandle) {
-    if (!engineHandle) return false;
-    std::lock_guard<std::mutex> lk(g_engine_mutex);
-    auto it = g_engines.find(engineHandle);
-    return it != g_engines.end() && !it->second.closing && !it->second.destroyed;
-}
+// R97-V11-P0-01 removed engineIsUsable(). It answered "is this engine usable"
+// for ONE INSTANT, and every one of its four call sites then dereferenced the
+// pointer with the mutex released — the use-after-free this round fixes. It is
+// deliberately not kept "for safety": a predicate that cannot survive the lock
+// it was produced under invites the same bug back. Ask EngineUseGuard instead;
+// it holds the answer for as long as the caller needs it.
 
 // ---------------------------------------------------------------------------
 // R97-V11-P0-01 — an in-flight lease on the engine.
 //
-// The bug: `if (!engineIsUsable(h)) return; ...deref h...` checks under the
+// The bug: `if (!usable(h)) return; ...deref h...` checked under the
 // mutex and then uses the pointer with the mutex released. Another thread
 // could complete nativeDestroyEngine() in that gap, and the dereference read
 // freed memory. Four query methods had that shape.

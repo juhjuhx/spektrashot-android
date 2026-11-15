@@ -33,6 +33,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -899,6 +902,11 @@ fun CameraScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                // R9.8-C3-05 (V13)：取景畫面不得被控制區壓成一條線。
+                // 手動面板展開後底部變高，weight(1f) 只剩幾十 dp，預覽
+                // 就成了細帶 —— 使用者根本看不到自己在拍什麼。
+                // 這裡設下限，讓控制區先擠（它可以滾動），而不是先犧牲取景。
+                .heightIn(min = 200.dp)
                 .clipToBounds()
                 .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center
@@ -996,12 +1004,28 @@ fun CameraScreen(
         }
 
         // 底部控制區域（滑動底片列 + 快門控制列）
+        // R9.8-C3-05 (V13)：控制區可滾動。
+        //
+        // 手動面板比自動模式高很多（三個滑桿 + 提示 + 診斷訊息）。原本
+        // 它是固定的 Column，展開後把 weight(1f) 的預覽壓成一條細帶。
+        // 改成可滾動後，多出來的高度由使用者自己滑，預覽維持可看。
+        //
+        // 高度上限用 42% 螢幕：超過就滾動，而不是繼續吃掉取景畫面。
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(max = 420.dp)
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(bottom = 12.dp)
         ) {
+            // 可滾動的上半部：底片列 / 畫幅 / 變焦 / 控制列 / 手動面板。
+            // 快門不在這裡 —— 它必須永遠可見（見下方）。
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
             // 橫向底片選擇列
             LazyRow(
                 modifier = Modifier
@@ -1138,7 +1162,9 @@ fun CameraScreen(
                 }
             )
 
-            // 快門操作列
+            }  // end of scrollable section
+
+            // 快門操作列 —— 固定在控制區底部，永不隨內容滾走。
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

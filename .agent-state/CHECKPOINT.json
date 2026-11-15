@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T18:14:00+08:00",
+  "updatedAt": "2026-11-15T18:26:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
   "baseSha": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "localHead": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
-  "remoteHead": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
-  "gatesMeasuredAt": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
-  "gatesNote": "Gates and APK were measured at 89f60fa. The only commits after it (dc38e0a) touched documentation and state only, verified with git diff --name-only 89f60fa..HEAD, so these gates still describe the current tree. localHead records the gated SHA on purpose: a checkpoint cannot record the commit that carries it.",
+  "localHead": "04b40a92a73c1cab6bf796485200a00cc7840d89",
+  "remoteHead": "04b40a92a73c1cab6bf796485200a00cc7840d89",
+  "gatesMeasuredAt": "04b40a92a73c1cab6bf796485200a00cc7840d89",
+  "gatesNote": "Measured at 04b40a92a73c1cab6bf796485200a00cc7840d89. A checkpoint cannot record the commit that carries it, so resume_from_checkpoint.sh judges this SHA by relationship to HEAD rather than by equality.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
     "number": 31,
@@ -33,11 +33,11 @@
     "instrumentationNote": "109 = 99 from V10 + 6 EngineQueryCloseRace + 4 FailedSessionOpen, re-run on the final APK fadd58a7. Separate: scripts/process-death-acceptance.sh runs a two-phase writer-dies-in-lock probe whose phase 1 is EXPECTED to report a process crash, so it is never folded into this count.",
     "gateCommand": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon",
     "gateExitCode": 0,
-    "gateLog": "/d/666/.spektrashot/logs/R97-V11-final-gate.log"
+    "gateLog": "/d/666/.spektrashot/logs/R97-V11-gate3.log"
   },
   "apk": {
-    "sourceSha": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
-    "sha256": "fadd58a799daa46d07c9ef5c0730c171d1c08d1b19e4c7fe8466902c09db3186",
+    "sourceSha": "04b40a92a73c1cab6bf796485200a00cc7840d89",
+    "sha256": "f0a63b9cff2b5a782f9e3f7bf87acf1d6be264c72b75ead48ec2f0a758cd9a35",
     "sizeBytes": 89752161,
     "package": "com.spektrashoot.app.debug",
     "versionName": "R9.4.0-alpha",
@@ -125,6 +125,13 @@
       "state": "DONE",
       "next": "Resume script now names four separate SHAs (current head, checkpoint gates, apk source, review head) and judges each by its relationship to HEAD instead of by exact equality.",
       "evidence": "scripts/resume_from_checkpoint.sh; four-SHA relationship report"
+    },
+    {
+      "id": "V11-P1-04",
+      "title": "Test-only delay hooks were instance methods with a process-global effect",
+      "state": "DONE",
+      "next": "Both hooks are static now, because the delay they set is one atomic in the JNI layer. An @After zeroes both regardless of outcome, so an early failure cannot slow down every later test in the run.",
+      "evidence": "R97-V11-gate3.log; R97-V11-instrument-final3.log OK (109 tests)"
     }
   ],
   "externalBlockers": [
@@ -142,14 +149,14 @@
     "Never claim an unmeasured performance number",
     "Never claim CI green when CI has not run"
   ],
-  "nextExactAction": "V11 slices are committed and pushed at 7bd14dc. Next: V11 Final Integration (full gate + API 34 instrumentation + the named regression list, then freeze R9.7 and do NOT add C3/C4 to this PR), then V12-C3 manual camera control in a NEW worktree and branch with a stacked PR declaring its dependency on #31, then V12-C4 upstream research. Independent review of PR #31 remains the owner's action; this agent must not approve or merge it. External and untouched: CI=BLOCKED_BILLING, WORKFLOW_OAUTH_SCOPE=PENDING, DEVICE_ACCEPTANCE=PENDING (X200 Pro/MIAD01), VULKAN_PERF=UNMEASURED, PR_MERGE=NOT_AUTHORIZED.",
+  "nextExactAction": "R9.7 is frozen at 04b40a92a73c1cab6bf796485200a00cc7840d89: full gate green, 109 instrumentation tests green, APK re-measured. PR #31 is not to receive C3/C4 work. Next: V12-C3 manual camera control in a NEW worktree and branch, with a stacked PR that declares its dependency on #31; then V12-C4 upstream research. Independent review and any merge remain the owner's actions. External and untouched: CI=BLOCKED_BILLING, WORKFLOW_OAUTH_SCOPE=PENDING, DEVICE_ACCEPTANCE=PENDING, VULKAN_PERF=UNMEASURED, PR_MERGE=NOT_AUTHORIZED.",
   "reviewHead": "eb90d520eaceff41a4c0ef71b2881f71c8dada46",
   "reviewHeadNote": "The V11 work order names eb90d52 as the independently reviewed tree. This is a different SHA from localHead on purpose: commits after it only respond to the review, and a review cannot point at a commit that did not exist when it was requested.",
   "objectiveCounts": {
     "EXTERNAL": 2,
     "DEVICE_PENDING": 2,
     "PENDING_RELOCATION": 1,
-    "DONE": 5,
+    "DONE": 6,
     "DONE_WITH_DEAD_API_NOTE": 1
   }
 }

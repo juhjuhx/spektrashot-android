@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-11-15T17:54:00+08:00",
+  "updatedAt": "2026-11-15T18:26:00+08:00",
   "scope": "feat/r9-7-integration-recovery @ 02e2a14",
   "masterIssue": "https://github.com/juhjuhx/spektrashot-android/issues/24",
   "note": "Rebuilt for the integration branch. The canonical worktree has its own ledger last updated 2026-11-12; that file predates this branch and its states are not copied here. Every state below was re-derived from the commit, the test class, and the gate log named in its evidence block. R97-V9: F05 split into F05-A (interrupted) and F05-B (pixel substitution), each with its own RED proof; new SPK-V9-T1 (double close SIGABRT, found this round) and SPK-V9-T3 (process-death coverage); SPK-R97-08 gained pixel-level evidence; SPK-P0-001 gained ART_OOM_DEVICE_PROTOCOL.md but stays IMPLEMENTED_UNVERIFIED.",
@@ -834,17 +834,34 @@
         "negativeCase": "reviewHead forced to 0000000... -> NEG_EXIT=3 with the FAIL line",
         "alsoFixed": "The objective printer raised KeyError on any entry without a 'next' key, which killed the whole report. It now tolerates next/note/evidence and prints only the objectives that are not DONE."
       }
+    },
+    {
+      "id": "SPK-V11-P1-04",
+      "title": "Test hooks were instance methods over process-global state",
+      "severity": "P2",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java",
+      "symptom": "The @After cleanup did not compile, and the failure was easy to miss: the APK install still printed Success, because it installed the previous build. A green instrumentation run against a stale artifact is not evidence of anything.",
+      "rootCause": "setQueryDelayMsForTesting and setOpenDelayMsForTesting were instance methods, but the value they write is a single process-global atomic in the JNI layer. An instance signature promises per-engine scope that does not exist, and it made the static cleanup call sites invalid.",
+      "fix": "Both hooks are static, matching what they actually control. Each test class gained an @After that zeroes both delays in a try/catch, so a failing test cannot leave a delay behind that distorts every later test in the same process.",
+      "evidence": {
+        "buildError": "e: EngineQueryCloseRaceInstrumentedTest.kt:71:30 Unresolved reference 'setQueryDelayMsForTesting' (and three more call sites)",
+        "gateLog": "/d/666/.spektrashot/logs/R97-V11-gate3.log",
+        "instrumentLog": "/d/666/.spektrashot/logs/R97-V11-instrument-final3.log",
+        "apkSha256": "f0a63b9cff2b5a782f9e3f7bf87acf1d6be264c72b75ead48ec2f0a758cd9a35",
+        "lesson": "Always read the Gradle exit code, not the install line. `adb install` succeeds against whatever APK is on disk, including one built before the change under test."
+      }
     }
   ],
   "summary": {
-    "FIXED_AND_VERIFIED": 26,
+    "FIXED_AND_VERIFIED": 27,
     "IMPLEMENTED_UNVERIFIED": 1,
     "DEVICE_PENDING": 1,
     "NOT_STARTED": 1,
     "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
     "FIXED_BUT_DEAD_API": 1,
-    "total": 31
+    "total": 32
   },
   "lastUpdated": "2026-11-15T16:05:00+08:00",
-  "lastVerifiedHead": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab"
+  "lastVerifiedHead": "04b40a92a73c1cab6bf796485200a00cc7840d89"
 }

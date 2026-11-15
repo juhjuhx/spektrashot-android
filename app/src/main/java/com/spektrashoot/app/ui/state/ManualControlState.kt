@@ -1,0 +1,331 @@
+package com.spektrashoot.app.ui.state
+
+import com.spektrashoot.app.camera.ManualCameraCapabilities
+import com.spektrashoot.app.camera.ManualExposurePolicy
+
+/**
+ * R9.8-C3-02 — 手動曝光/對焦的狀態機。
+ *
+ * 形狀刻意沿用既有的 [ZoomState] / [EvState]：`requested` 是使用者要的，
+ * `confirmed` 是硬體回報的。UI 只能相信 `confirmed`。這個專案已經因為
+ * 「把 requested 當成 confirmed 顯示」出過一次事（R97-07），
+ * 手動控制沒有理由再犯。
+ *
+ * ## 為什麼需要 generation
+ *
+ * 手動控制是非同步的：送出 request → Camera2 排隊 → CaptureResult 回來。
+ * 這段時間裡使用者可以切鏡頭、App 可以進背景、preview 可以重綁。
+ * 沒有 generation 的話，**上一個相機的 CaptureResult 會被當成現在這台
+ * 相機的確認值**，UI 顯示「已確認 ISO 3200」，而實際上前鏡根本沒有手動
+ * 能力。使用者看到的是一個從沒發生過的狀態。
+ *
+ * 所以：每次鏡頭切換 / session 重綁 / 前景切換都 `invalidate()`，
+ * generation +1，confirmed 全部清空；任何帶著舊 generation 的結果一律丟棄。
+ * 丟棄而不是套用，是因為它描述的是已經不存在的鏡頭。
+ */
+enum class ManualMode {
+    /** 由相機自動決定曝光與對焦；手動值不送出。 */
+    AUTO,
+
+    /** 使用者的手動值優先；無法套用時回到 AUTO 並顯示原因。 */
+    MANUAL
+}
+
+/** 手動曝光的 UI 狀態。 */
+data class ManualExposureUi(
+    val requestedIso: Int? = null,
+    val confirmedIso: Int? = null,
+    val requestedExposureTimeNs: Long? = null,
+    val confirmedExposureTimeNs: Long? = null,
+    val status: ControlStatus = ControlStatus.IDLE,
+    /** 夾限或拒絕的原因；顯示給使用者，不要吞掉。 */
+    val message: String? = null
+) {
+    /** 是否真的被硬體確認過。UI 只能拿這個值顯示「已套用」。 */
+    val isConfirmed: Boolean
+        get() = status == ControlStatus.CONFIRMED && confirmedIso != null && confirmedExposureTimeNs != null
+}
+
+/** 手動對焦的 UI 狀態。 */
+data class ManualFocusUi(
+    val requestedDiopters: Float? = null,
+    val confirmedDiopters: Float? = null,
+    val status: ControlStatus = ControlStatus.IDLE,
+    val message: String? = null
+) {
+    val isConfirmed: Boolean
+        get() = status == ControlStatus.CONFIRMED && confirmedDiopters != null
+
+    /** 最近的對焦距離（公尺）；屈光度 0 = 無限遠，回 null。 */
+    val confirmedFocusDistanceM: Float?
+        get() = confirmedDiopters?.takeIf { it > 0f }?.let { 1f / it }
+}
+
+/**
+ * 手動控制整體狀態。
+ *
+ * @property generation 目前的控制世代。任何非同步結果都必須帶著它回來，
+ *   世代不符的結果一律丟棄。
+ */
+data class ManualControlState(
+    val generation: Long = 0L,
+    val mode: ManualMode = ManualMode.AUTO,
+    val capabilities: ManualCameraCapabilities? = null,
+    val exposure: ManualExposureUi = ManualExposureUi(),
+    val focus: ManualFocusUi = ManualFocusUi()
+) {
+    val exposureAvailability: ManualExposurePolicy.Availability
+        get() = capabilities?.let { ManualExposurePolicy.exposureAvailability(it) }
+            ?: ManualExposurePolicy.Availability.UNSUPPORTED
+
+    val focusAvailability: ManualExposurePolicy.Availability
+        get() = capabilities?.let { ManualExposurePolicy.focusAvailability(it) }
+            ?: ManualExposurePolicy.Availability.UNSUPPORTED
+
+    /** 兩個控制都完全不可用時，UI 連 Manual 切換都不該顯示。 */
+    val hasAnyManualControl: Boolean
+        get() = exposureAvailability == ManualExposurePolicy.Availability.AVAILABLE ||
+            focusAvailability == ManualExposurePolicy.Availability.AVAILABLE
+}
+
+/**
+ * 狀態轉移。全部是純函式，不碰 Android、不碰時間、不碰執行緒，
+ * 所以每一次轉移都能在 JVM 測試裡釘住。
+ */
+object ManualControlTransitions {
+
+    /** 剛開始、還沒有任何能力資訊。 */
+    fun initial(): ManualControlState = ManualControlState()
+
+    /**
+     * 綁定一個相機的能力。世代 +1，所有 confirmed 清空。
+     *
+     * 這裡一定要 bump generation，即使 cameraId 看起來一樣 ——
+     * 重新綁定就是新的 session，舊的 CaptureResult 不能拿來當新的確認。
+     */
+    fun bindCapabilities(
+        state: ManualControlState,
+        capabilities: ManualCameraCapabilities
+    ): ManualControlState = state.copy(
+        generation = state.generation + 1,
+        capabilities = capabilities,
+        exposure = ManualExposureUi(
+            requestedIso = state.exposure.requestedIso,
+            requestedExposureTimeNs = state.exposure.requestedExposureTimeNs,
+            status = if (state.mode == ManualMode.MANUAL) ControlStatus.PENDING else ControlStatus.IDLE
+        ),
+        focus = ManualFocusUi(
+            requestedDiopters = state.focus.requestedDiopters,
+            status = if (state.mode == ManualMode.MANUAL) ControlStatus.PENDING else ControlStatus.IDLE
+        )
+    )
+
+    /**
+     * 切換 AUTO / MANUAL。
+     *
+     * 切回 AUTO 時清掉 requested 與 confirmed：留著會讓下一次切回 MANUAL
+     * 時突然套用一個使用者早就忘記的值。
+     */
+    fun setMode(state: ManualControlState, mode: ManualMode): ManualControlState = when (mode) {
+        ManualMode.AUTO -> state.copy(
+            generation = state.generation + 1,
+            mode = ManualMode.AUTO,
+            exposure = ManualExposureUi(),
+            focus = ManualFocusUi()
+        )
+        ManualMode.MANUAL -> state.copy(
+            generation = state.generation + 1,
+            mode = ManualMode.MANUAL,
+            exposure = ManualExposureUi(status = ControlStatus.PENDING),
+            focus = ManualFocusUi(status = ControlStatus.PENDING)
+        )
+    }
+
+    /**
+     * 使用者要求一組 ISO / 曝光時間。
+     *
+     * 判定交給 [ManualExposurePolicy]，這裡只負責把判定結果翻成狀態：
+     *  - Exact / Clamped → PENDING（等 CaptureResult 回來才算數）
+     *  - Rejected → REJECTED 原因寫進 message，requested 保留讓使用者看到自己填了什麼
+     */
+    fun requestExposure(
+        state: ManualControlState,
+        iso: Int?,
+        exposureTimeNs: Long?
+    ): ManualControlState {
+        val caps = state.capabilities ?: return state.copy(
+            exposure = ManualExposureUi(
+                requestedIso = iso,
+                requestedExposureTimeNs = exposureTimeNs,
+                status = ControlStatus.UNSUPPORTED,
+                message = "NO_CAPABILITIES: 尚未取得相機能力"
+            )
+        )
+        return when (val verdict = ManualExposurePolicy.evaluateExposure(caps, iso, exposureTimeNs)) {
+            is ManualExposurePolicy.Verdict.Exact -> state.copy(
+                exposure = ManualExposureUi(
+                    requestedIso = verdict.iso,
+                    requestedExposureTimeNs = verdict.exposureTimeNs,
+                    status = ControlStatus.PENDING
+                )
+            )
+            is ManualExposurePolicy.Verdict.Clamped -> state.copy(
+                exposure = ManualExposureUi(
+                    requestedIso = verdict.iso,
+                    requestedExposureTimeNs = verdict.exposureTimeNs,
+                    status = ControlStatus.PENDING,
+                    message = clampedMessage(verdict)
+                )
+            )
+            is ManualExposurePolicy.Verdict.Rejected -> state.copy(
+                exposure = ManualExposureUi(
+                    requestedIso = iso,
+                    requestedExposureTimeNs = exposureTimeNs,
+                    status = if (verdict.reason.startsWith("MANUAL_SENSOR_UNSUPPORTED") ||
+                        verdict.reason.startsWith("AE_MODE_OFF_UNSUPPORTED") ||
+                        verdict.reason.startsWith("ISO_RANGE_MISSING") ||
+                        verdict.reason.startsWith("EXPOSURE_RANGE_MISSING")
+                    ) ControlStatus.UNSUPPORTED else ControlStatus.FAILED,
+                    message = verdict.reason
+                )
+            )
+        }
+    }
+
+    /** 使用者要求一個對焦屈光度。 */
+    fun requestFocus(state: ManualControlState, diopters: Float): ManualControlState {
+        val caps = state.capabilities ?: return state.copy(
+            focus = ManualFocusUi(
+                requestedDiopters = diopters,
+                status = ControlStatus.UNSUPPORTED,
+                message = "NO_CAPABILITIES: 尚未取得相機能力"
+            )
+        )
+        return when (val verdict = ManualExposurePolicy.evaluateFocus(caps, diopters)) {
+            is ManualExposurePolicy.FocusVerdict.Exact -> state.copy(
+                focus = ManualFocusUi(
+                    requestedDiopters = verdict.diopters,
+                    status = ControlStatus.PENDING
+                )
+            )
+            is ManualExposurePolicy.FocusVerdict.Clamped -> state.copy(
+                focus = ManualFocusUi(
+                    requestedDiopters = verdict.diopters,
+                    status = ControlStatus.PENDING,
+                    message = "FOCUS_CLAMPED: 已夾限到最近對焦距離"
+                )
+            )
+            is ManualExposurePolicy.FocusVerdict.Rejected -> state.copy(
+                focus = ManualFocusUi(
+                    requestedDiopters = diopters,
+                    status = if (verdict.reason.startsWith("AF_MODE_OFF_UNSUPPORTED") ||
+                        verdict.reason.startsWith("FOCUS_DISTANCE_MISSING") ||
+                        verdict.reason.startsWith("FIXED_FOCUS_LENS")
+                    ) ControlStatus.UNSUPPORTED else ControlStatus.FAILED,
+                    message = verdict.reason
+                )
+            )
+        }
+    }
+
+    /**
+     * CaptureResult 回來。
+     *
+     * @param generation 這個結果是在哪個世代送出的
+     * @return 世代相符才套用；不符則原樣回傳（結果被丟棄）
+     */
+    fun onExposureConfirmed(
+        state: ManualControlState,
+        generation: Long,
+        iso: Int,
+        exposureTimeNs: Long
+    ): ManualControlState {
+        if (generation != state.generation) return state
+        return state.copy(
+            exposure = state.exposure.copy(
+                confirmedIso = iso,
+                confirmedExposureTimeNs = exposureTimeNs,
+                status = ControlStatus.CONFIRMED,
+                message = null
+            )
+        )
+    }
+
+    /** 對焦的 CaptureResult。世代不符同樣丟棄。 */
+    fun onFocusConfirmed(
+        state: ManualControlState,
+        generation: Long,
+        diopters: Float
+    ): ManualControlState {
+        if (generation != state.generation) return state
+        return state.copy(
+            focus = state.focus.copy(
+                confirmedDiopters = diopters,
+                status = ControlStatus.CONFIRMED,
+                message = null
+            )
+        )
+    }
+
+    /** Camera2 送 request 失敗。 */
+    fun onExposureFailed(
+        state: ManualControlState,
+        generation: Long,
+        reason: String
+    ): ManualControlState {
+        if (generation != state.generation) return state
+        return state.copy(
+            exposure = state.exposure.copy(
+                confirmedIso = null,
+                confirmedExposureTimeNs = null,
+                status = ControlStatus.FAILED,
+                message = reason
+            )
+        )
+    }
+
+    fun onFocusFailed(
+        state: ManualControlState,
+        generation: Long,
+        reason: String
+    ): ManualControlState {
+        if (generation != state.generation) return state
+        return state.copy(
+            focus = state.focus.copy(
+                confirmedDiopters = null,
+                status = ControlStatus.FAILED,
+                message = reason
+            )
+        )
+    }
+
+    /**
+     * 讓目前的控制世代失效。
+     *
+     * 呼叫時機：鏡頭切換、preview 重綁、進入背景、session 重建。
+     * 保留 requested（使用者填的值不該因為進個背景就消失），
+     * 但清空 confirmed 並把狀態退回 PENDING。
+     */
+    fun invalidate(state: ManualControlState): ManualControlState = state.copy(
+        generation = state.generation + 1,
+        exposure = state.exposure.copy(
+            confirmedIso = null,
+            confirmedExposureTimeNs = null,
+            status = if (state.mode == ManualMode.MANUAL) ControlStatus.PENDING else ControlStatus.IDLE,
+            message = null
+        ),
+        focus = state.focus.copy(
+            confirmedDiopters = null,
+            status = if (state.mode == ManualMode.MANUAL) ControlStatus.PENDING else ControlStatus.IDLE,
+            message = null
+        )
+    )
+
+    private fun clampedMessage(verdict: ManualExposurePolicy.Verdict.Clamped): String {
+        val what = buildList {
+            if (verdict.isoClamped) add("ISO")
+            if (verdict.exposureClamped) add("曝光時間")
+        }.joinToString("、")
+        return "CLAMPED: $what 已夾限到硬體範圍"
+    }
+}

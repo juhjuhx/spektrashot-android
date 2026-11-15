@@ -33,13 +33,7 @@ import android.hardware.camera2.TotalCaptureResult
 class AeObservationRecorder {
 
   @Volatile
-  private var latest: ManualStartValuePolicy.AeObservation? = null
-
-  @Volatile
   private var latestConverged: ManualStartValuePolicy.AeObservation? = null
-
-  /** 最近一次收到的觀測值（不論是否收斂），供診斷用。 */
-  fun lastSeen(): ManualStartValuePolicy.AeObservation? = latest
 
   /**
    * 最近一次**收斂後**的觀測值。
@@ -51,7 +45,6 @@ class AeObservationRecorder {
 
   /** 清掉記錄。換鏡頭、重新綁定時呼叫 —— 舊鏡頭的曝光不代表新鏡頭。 */
   fun reset() {
-    latest = null
     latestConverged = null
   }
 
@@ -69,7 +62,6 @@ class AeObservationRecorder {
     if (iso == null || exposureNs == null || iso <= 0 || exposureNs <= 0L) return
 
     val observation = ManualStartValuePolicy.AeObservation(iso = iso, exposureTimeNs = exposureNs)
-    latest = observation
 
     val aeState = result.get(CaptureResult.CONTROL_AE_STATE)
     if (aeState == CaptureResult.CONTROL_AE_STATE_CONVERGED) {

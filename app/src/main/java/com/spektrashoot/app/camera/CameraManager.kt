@@ -1296,28 +1296,12 @@ class CameraManager(private val context: Context) {
     }
 
     /**
-     * R9.8-C3-03 (V13)：這次快門能不能用目前的 ImageCapture 拍。
-     *
-     * 回傳 `Proceed` 時，[BoundManualRequestPolicy.Admission.Proceed.options]
-     * 就是實際會送出的鍵；`Queue` 時呼叫端要等重綁落地；`ProceedWithStaleBind`
-     * 時要照實回報「實際套用的是舊值」。
-     */
-    fun admitManualShutter(shutterCameraId: String): BoundManualRequestPolicy.Admission =
-        BoundManualRequestPolicy.admit(boundManualState, shutterCameraId)
-
-    /** 目前綁定狀態（診斷用）。 */
-    fun currentBoundManualState(): BoundManualRequestPolicy.State = boundManualState
-
-    /**
      * R9.8-C3-04 (V13)：最近一次收斂後的自動曝光值，用來當手動模式起點。
      *
      * 回 null 表示還沒有可信的觀測 —— 呼叫端必須用
      * [ManualStartValuePolicy] 的 DEFAULT，不能自己猜一個數字。
      */
     fun lastTrustedAutoExposure(): ManualStartValuePolicy.AeObservation? = aeRecorder.trusted()
-
-    /** 診斷用：最近一次看到的曝光值（可能尚未收斂）。 */
-    fun lastSeenAutoExposure(): ManualStartValuePolicy.AeObservation? = aeRecorder.lastSeen()
 
     /**
      * R9.8-C3-05 (V13)：目前預覽實際套用了哪些手動鍵。

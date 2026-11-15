@@ -269,6 +269,15 @@ class CameraManager(private val context: Context) {
     val stateHistory = mutableListOf<CameraStateRecord>()
     var onStateChanged: ((CameraState) -> Unit)? = null
 
+    /**
+     * R9.8-C3-04: 手動控制結果回報。
+     *
+     * 只有在這次快門帶了手動要求時才會呼叫。`confirmed` 為 null 表示
+     * HAL 沒有回報必要欄位（Inconclusive），不是「套用失敗」—— 兩者
+     * 在 UI 上必須分開顯示，否則使用者會重試一個其實已經生效的設定。
+     */
+    var onManualCaptureResult: ((ManualCaptureOutcome) -> Unit)? = null
+
     private var frameReceivedEmitted = false
 
     // R9.2-C：以「待處理擷取數」做 backpressure，取代會默默丟掉連續點擊的 600ms debounce。
@@ -1063,6 +1072,9 @@ class CameraManager(private val context: Context) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")
             }
 
+            val manualNote = (outcome as? DngCaptureOutcome.Success)?.manualControlNote
+                ?: "manual=unknown"
+
             // ── 5. 誠實驗證 + pipeline stage 診斷 ──
             var deliverFile: File? = null
             var errorMessage: String? = null
@@ -1097,6 +1109,17 @@ class CameraManager(private val context: Context) {
                     } catch (e: Exception) {
                         Log.w(TAG, "RAW: preview rebind failed: ${e.message}")
                     }
+                }
+                // R9.8-C3-04：把 CaptureResult 的實測結論回報給 UI。
+                // 沒有手動要求時不呼叫，避免把自動模式的結果誤報成手動確認。
+                if (plan != null) {
+                    onManualCaptureResult?.invoke(
+                        ManualCaptureOutcome(
+                            applied = deliverFile != null,
+                            note = manualNote,
+                            failureReason = errorMessage
+                        )
+                    )
                 }
                 if (deliverFile != null) {
                     logState(

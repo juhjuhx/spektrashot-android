@@ -83,6 +83,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
@@ -581,11 +582,42 @@ fun CameraScreen(
     DisposableEffect(cameraManager) {
         val previous = cameraManager.onStateChanged
         val previousFeedback = cameraManager.onCaptureFeedbackChanged
+        val previousManual = cameraManager.onManualCaptureResult
         cameraManager.onStateChanged = { cameraRevision++ }
         cameraManager.onCaptureFeedbackChanged = { captureFeedback = it }
+        // R9.8-C3-04：手動快門的實測結論。CONFIRMED 才寫入 confirmed 欄位；
+        // Inconclusive 保持 PENDING 並附上原因 —— 「無法證實」不是「已套用」。
+        cameraManager.onManualCaptureResult = { outcome ->
+            val requestedIso = manualState.exposure.requestedIso
+            val requestedNs = manualState.exposure.requestedExposureTimeNs
+            manualState = when {
+                outcome.isConfirmed && requestedIso != null && requestedNs != null ->
+                    ManualControlTransitions.onExposureConfirmed(
+                        manualState,
+                        manualState.generation,
+                        iso = requestedIso,
+                        exposureTimeNs = requestedNs
+                    )
+                // 拍成了但無法證實：保持 PENDING 並說明原因，不假裝 CONFIRMED。
+                outcome.isInconclusive ->
+                    ManualControlTransitions.onExposureFailed(
+                        manualState,
+                        manualState.generation,
+                        reason = "無法證實手動值已套用（${outcome.note}）"
+                    )
+                !outcome.applied ->
+                    ManualControlTransitions.onExposureFailed(
+                        manualState,
+                        manualState.generation,
+                        reason = outcome.failureReason ?: "手動曝光失敗"
+                    )
+                else -> manualState
+            }
+        }
         onDispose {
             cameraManager.onStateChanged = previous
             cameraManager.onCaptureFeedbackChanged = previousFeedback
+            cameraManager.onManualCaptureResult = previousManual
         }
     }
     // 讀取 revision 以建立訂閱關係（值本身不用；關鍵是它變化時重跑整個 composable）。
@@ -796,11 +828,16 @@ fun CameraScreen(
             }
         }
 
-        // 中間取景畫面：維持 4:3 比例，不拉伸
+        // 中間取景畫面：維持 4:3 比例，不拉伸。
+        // clipToBounds 是必要的，不是裝飾：內層 Box 用 aspectRatio 撐開，
+        // 當底部控制區變高、weight(1f) 分到的高度不足以容納該比例時，
+        // 內層會超出外層邊界並畫到底部控制列上面（R9.8-C3-04 手動面板
+        // 加入後實際發生過：底片 chips 與畫幅 chips 被預覽影格蓋住）。
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
+                .clipToBounds()
                 .padding(horizontal = 8.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -969,6 +1006,21 @@ fun CameraScreen(
                     manualState = ManualControlTransitions.setMode(manualState, mode)
                     if (mode == ManualMode.AUTO) {
                         cameraManager.setManualCaptureRequest(ManualCaptureRequest.NONE)
+                    } else {
+                        // 切到手動時把要求值種在能力區間上，否則滑桿停在
+                        // 起點、讀數卻是「—」，兩者互相矛盾。種的是使用者
+                        // 真的會看到的起始值，不是憑空捏造。
+                        val caps = manualState.capabilities
+                        val isoSeed = caps?.isoRange?.first
+                        val expSeed = caps?.exposureTimeRangeNs?.first
+                        if (isoSeed != null && expSeed != null) {
+                            manualState = ManualControlTransitions.requestExposure(
+                                manualState, iso = isoSeed, exposureTimeNs = expSeed
+                            )
+                            cameraManager.setManualCaptureRequest(
+                                ManualCaptureRequest(iso = isoSeed, exposureTimeNs = expSeed)
+                            )
+                        }
                     }
                 },
                 onIsoChange = { iso ->

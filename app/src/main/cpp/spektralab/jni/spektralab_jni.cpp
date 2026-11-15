@@ -12,6 +12,8 @@
 #include <cstring>
 #include <chrono>
 #include <mutex>
+#include <atomic>
+#include <thread>
 #include <condition_variable>
 #include <map>
 #include <jpeglib.h>
@@ -149,12 +151,27 @@ static void throw_status(JNIEnv* env, spk_status st) {
 // ---------------------------------------------------------------------------
 struct EngineInfo {
     int openSessions = 0;
+    // R97-V11-P0-01: a query is in flight. Same weight as a session for the
+    // purpose of "may I destroy yet" — a thread inside spk_capabilities() is
+    // holding the engine pointer just as surely as a thread inside a render.
+    int activeQueries = 0;
     bool closing = false;
     bool destroyed = false;
 };
 
 static std::mutex g_engine_mutex;
 static std::map<jlong, EngineInfo> g_engines;
+
+// Test-only synchronization point. Zero in every shipped path; the race tests
+// raise it so the window between "registry said yes" and "dereference" is wide
+// enough to observe deterministically instead of hoping the scheduler helps.
+static std::atomic<jlong> g_query_delay_ms{0};
+
+// R97-V11-P1-02: same idea, but for the window between a session slot being
+// reserved and spk_open actually running. Without it the only way to land
+// close() inside that window is to win a scheduler race, which makes the
+// failed-open leak untestable rather than merely rare.
+static std::atomic<jlong> g_open_delay_ms{0};
 
 enum class EngineCloseAction { NOT_REGISTERED, DEFERRED, DESTROY_NOW };
 
@@ -166,12 +183,88 @@ static void registerEngine(jlong engineHandle) {
 
 // True while the engine may still be used. A closing engine is NOT usable:
 // close() means "stop taking new work", not "still fine until you feel like it".
+//
+// R97-V11-P0-01: this answers a question about ONE INSTANT. It is not a
+// promise that the engine stays alive until the caller is done — that is what
+// EngineUseGuard below is for. Asking this and then dereferencing is the
+// use-after-free this round removes.
 static bool engineIsUsable(jlong engineHandle) {
     if (!engineHandle) return false;
     std::lock_guard<std::mutex> lk(g_engine_mutex);
     auto it = g_engines.find(engineHandle);
     return it != g_engines.end() && !it->second.closing && !it->second.destroyed;
 }
+
+// ---------------------------------------------------------------------------
+// R97-V11-P0-01 — an in-flight lease on the engine.
+//
+// The bug: `if (!engineIsUsable(h)) return; ...deref h...` checks under the
+// mutex and then uses the pointer with the mutex released. Another thread
+// could complete nativeDestroyEngine() in that gap, and the dereference read
+// freed memory. Four query methods had that shape.
+//
+// A lease makes the two steps one: acquire() either registers the caller as
+// active (and then the engine cannot be destroyed until release()), or refuses
+// because the engine is closing/destroyed/unknown. Destroy consults
+// activeQueries exactly as it consults openSessions, so a query in flight
+// defers the release the same way a live session does.
+//
+// Destruction always happens outside g_engine_mutex — spk_engine_destroy must
+// never run while another thread is reading the registry, and it must never run
+// with the lock held, or a slow teardown would stall every unrelated engine.
+// ---------------------------------------------------------------------------
+class EngineUseGuard {
+public:
+    explicit EngineUseGuard(jlong engineHandle) : handle_(engineHandle) {}
+    ~EngineUseGuard() { release(); }
+
+    EngineUseGuard(const EngineUseGuard&) = delete;
+    EngineUseGuard& operator=(const EngineUseGuard&) = delete;
+
+    // True means: registered as in-flight, safe to dereference. False means:
+    // do not touch the pointer, the engine is gone or going.
+    bool acquire() {
+        if (!handle_) return false;
+        {
+            std::lock_guard<std::mutex> lk(g_engine_mutex);
+            auto it = g_engines.find(handle_);
+            if (it == g_engines.end() || it->second.closing || it->second.destroyed) {
+                return false;
+            }
+            ++it->second.activeQueries;
+        }
+        held_ = true;
+        // Test-only: widen the window after the lease is taken so a concurrent
+        // close() can be observed deterministically. Zero outside tests.
+        const jlong delay = g_query_delay_ms.load(std::memory_order_relaxed);
+        if (delay > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(delay));
+        }
+        return true;
+    }
+
+    void release() {
+        if (!held_) return;
+        held_ = false;
+        bool destroyNow = false;
+        {
+            std::lock_guard<std::mutex> lk(g_engine_mutex);
+            auto it = g_engines.find(handle_);
+            if (it == g_engines.end()) return;
+            if (it->second.activeQueries > 0) --it->second.activeQueries;
+            if (it->second.activeQueries == 0 && it->second.openSessions == 0 &&
+                it->second.closing && !it->second.destroyed) {
+                it->second.destroyed = true;
+                destroyNow = true;
+            }
+        }
+        if (destroyNow) spk_engine_destroy(reinterpret_cast<spk_engine*>(handle_));
+    }
+
+private:
+    jlong handle_;
+    bool held_ = false;
+};
 
 // Reserve a session slot. Reserving BEFORE spk_open closes the window where a
 // concurrent close() could destroy the engine between the open succeeding and
@@ -186,17 +279,44 @@ static bool engineReserveSession(jlong engineHandle) {
 }
 
 // Undo a reservation that never became a live session (spk_open failed).
+//
+// R97-V11-P1-02: this used to only decrement. That left a closing engine
+// stranded forever:
+//
+//   1. A: openSession() -> engineReserveSession() -> openSessions = 1
+//   2. B: close()        -> closing = true, openSessions > 0 -> DEFERRED
+//   3. A: spk_open fails -> engineUnreserveSession() -> openSessions = 0
+//   4. nobody re-runs the deferred destroy, because the only path that did was
+//      engineReleaseSession(), which never runs for a session that never
+//      existed
+//
+// The engine leaked its Vulkan device. Nothing visible happens at step 4; the
+// failure surfaces hundreds of failed opens later as device exhaustion in an
+// unrelated screen. Undoing a reservation is releasing the engine just as much
+// as closing a session is, so it must run the same release check.
 static void engineUnreserveSession(jlong engineHandle) {
     if (!engineHandle) return;
-    std::lock_guard<std::mutex> lk(g_engine_mutex);
-    auto it = g_engines.find(engineHandle);
-    if (it == g_engines.end()) return;
-    if (it->second.openSessions > 0) --it->second.openSessions;
+    bool destroyNow = false;
+    {
+        std::lock_guard<std::mutex> lk(g_engine_mutex);
+        auto it = g_engines.find(engineHandle);
+        if (it == g_engines.end()) return;
+        if (it->second.openSessions > 0) --it->second.openSessions;
+        if (it->second.openSessions == 0 && it->second.activeQueries == 0 &&
+            it->second.closing && !it->second.destroyed) {
+            it->second.destroyed = true;
+            destroyNow = true;
+        }
+    }
+    if (destroyNow) spk_engine_destroy(reinterpret_cast<spk_engine*>(engineHandle));
 }
 
 // A session has really gone away. If close() was already waiting for this,
 // the deferred destroy happens now — outside the lock, so spk_engine_destroy
 // never runs while another thread is reading the registry.
+//
+// R97-V11-P0-01: an in-flight query holds the engine just as a live session
+// does, so the release condition is "no sessions AND no queries".
 static void engineReleaseSession(jlong engineHandle) {
     if (!engineHandle) return;
     bool destroyNow = false;
@@ -205,7 +325,8 @@ static void engineReleaseSession(jlong engineHandle) {
         auto it = g_engines.find(engineHandle);
         if (it == g_engines.end()) return;
         if (it->second.openSessions > 0) --it->second.openSessions;
-        if (it->second.openSessions == 0 && it->second.closing && !it->second.destroyed) {
+        if (it->second.openSessions == 0 && it->second.activeQueries == 0 &&
+            it->second.closing && !it->second.destroyed) {
             it->second.destroyed = true;
             destroyNow = true;
         }
@@ -216,6 +337,9 @@ static void engineReleaseSession(jlong engineHandle) {
 // Decide what close() should do. Only the call that flips `closing` from false
 // to true may ever destroy, so a second close() is a no-op rather than a
 // double free.
+//
+// R97-V11-P0-01: a query in flight also defers, for the same reason a session
+// does — the caller is holding the pointer and reading through it.
 static EngineCloseAction engineBeginClose(jlong engineHandle) {
     if (!engineHandle) return EngineCloseAction::NOT_REGISTERED;
     std::lock_guard<std::mutex> lk(g_engine_mutex);
@@ -223,7 +347,9 @@ static EngineCloseAction engineBeginClose(jlong engineHandle) {
     if (it == g_engines.end()) return EngineCloseAction::NOT_REGISTERED;
     if (it->second.closing) return EngineCloseAction::DEFERRED;  // already closing
     it->second.closing = true;
-    if (it->second.openSessions > 0) return EngineCloseAction::DEFERRED;
+    if (it->second.openSessions > 0 || it->second.activeQueries > 0) {
+        return EngineCloseAction::DEFERRED;
+    }
     it->second.destroyed = true;
     return EngineCloseAction::DESTROY_NOW;
 }
@@ -241,9 +367,11 @@ JNI(void, nativeSetEnv)(JNIEnv* env, jclass, jstring name, jstring value) {
 // asks before importing so it can cap the frame itself and say what it did,
 // instead of failing at render time inside a kernel.
 JNI(jlong, nativeMaxPlaneBytes)(JNIEnv*, jclass, jlong engineHandle) {
-    // R97-V10-P0-01: a closed engine answers nothing. The pointer stays
-    // non-zero after destroy, so the registry is the only honest check.
-    if (!engineIsUsable(engineHandle)) return 0;
+    // R97-V11-P0-01: the lease is what makes "checked" and "used" the same
+    // instant. The old shape checked under the mutex and then dereferenced
+    // after it, so a concurrent destroy could free the engine in between.
+    EngineUseGuard guard(engineHandle);
+    if (!guard.acquire()) return 0;
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
     return jlong(spk_max_plane_bytes(engine));
 }
@@ -251,7 +379,8 @@ JNI(jlong, nativeMaxPlaneBytes)(JNIEnv*, jclass, jlong engineHandle) {
 // The device as JSON (binding range, heaps, workgroup limits). The app's probe
 // reads this once per engine and derives the export tiers from it.
 JNI(jstring, nativeDeviceProfile)(JNIEnv* env, jclass, jlong engineHandle) {
-    if (!engineIsUsable(engineHandle)) return env->NewStringUTF("{}");
+    EngineUseGuard guard(engineHandle);
+    if (!guard.acquire()) return env->NewStringUTF("{}");
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
     return env->NewStringUTF(spk_device_profile(engine));
 }
@@ -272,6 +401,58 @@ JNI(jint, nativeErrorCode)(JNIEnv* env, jclass, jstring message) {
     const int code = spk_error_code(text);
     env->ReleaseStringUTFChars(message, text);
     return code;
+}
+
+// ---------------------------------------------------------------------------
+// R97-V11-P0-01 — test-only observation points.
+//
+// These exist so the query/close race can be observed deterministically
+// instead of "sometimes the process aborts". A test that only asserts the
+// process survived is not evidence: it passes when the window happens not to
+// be hit. Reading the registry state is evidence.
+//
+// Both are inert in shipped code: the delay is zero unless a test sets it, and
+// the snapshot allocates a short string per call.
+// ---------------------------------------------------------------------------
+JNI(void, nativeSetQueryDelayMs)(JNIEnv*, jclass, jlong delayMs) {
+    g_query_delay_ms.store(delayMs < 0 ? 0 : delayMs, std::memory_order_relaxed);
+}
+
+// R97-V11-P1-02: widen the reserve-to-spk_open window so a concurrent close()
+// can be placed inside it deterministically.
+JNI(void, nativeSetOpenDelayMs)(JNIEnv*, jclass, jlong delayMs) {
+    g_open_delay_ms.store(delayMs < 0 ? 0 : delayMs, std::memory_order_relaxed);
+}
+
+JNI(jstring, nativeEngineRegistrySnapshot)(JNIEnv* env, jclass, jlong engineHandle) {
+    bool registered = false;
+    bool closing = false;
+    bool destroyed = false;
+    bool usable = false;
+    int openSessions = 0;
+    int activeQueries = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_engine_mutex);
+        auto it = g_engines.find(engineHandle);
+        if (it != g_engines.end()) {
+            registered = true;
+            closing = it->second.closing;
+            destroyed = it->second.destroyed;
+            usable = !it->second.closing && !it->second.destroyed;
+            openSessions = it->second.openSessions;
+            activeQueries = it->second.activeQueries;
+        }
+    }
+    char buf[256];
+    std::snprintf(buf, sizeof buf,
+        "{\"registered\":%s,\"closing\":%s,\"destroyed\":%s,\"usable\":%s,"
+        "\"openSessions\":%d,\"activeQueries\":%d}",
+        registered ? "true" : "false",
+        closing ? "true" : "false",
+        destroyed ? "true" : "false",
+        usable ? "true" : "false",
+        openSessions, activeQueries);
+    return env->NewStringUTF(buf);
 }
 
 JNI(jlong, nativeCreateEngine)(JNIEnv* env, jclass, jstring resourcesDir) {
@@ -305,8 +486,9 @@ JNI(void, nativeDestroyEngine)(JNIEnv*, jclass, jlong handle) {
             spk_engine_destroy(reinterpret_cast<spk_engine*>(handle));
             break;
         case EngineCloseAction::DEFERRED:
-            // Sessions are still open. engineReleaseSession destroys the
-            // engine when the last one closes.
+            // Sessions or queries are still in flight. engineReleaseSession
+            // and EngineUseGuard::release both destroy the engine when the
+            // last holder goes away.
             break;
         case EngineCloseAction::NOT_REGISTERED:
         default:
@@ -332,6 +514,13 @@ JNI(jlong, nativeOpenSession)(JNIEnv* env, jclass, jlong engineHandle,
     if (!engineReserveSession(engineHandle)) {
         throw_runtime(env, "engine is closed");
         return 0;
+    }
+    // R97-V11-P1-02 test hook: hold the reservation open long enough for a
+    // concurrent close() to mark the engine closing while this call is still
+    // between reserve and spk_open. Zero outside tests.
+    const jlong openDelay = g_open_delay_ms.load(std::memory_order_relaxed);
+    if (openDelay > 0) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(openDelay));
     }
     if (!pixels) { engineUnreserveSession(engineHandle); throw_runtime(env, "pixels buffer is null"); return 0; }
     void* data = env->GetDirectBufferAddress(pixels);
@@ -728,14 +917,16 @@ JNI(jdouble, nativeRenderToBuffer)(JNIEnv* env, jclass, jlong sessionHandle,
 
 
 JNI(jstring, nativeMemoryReport)(JNIEnv* env, jclass, jlong engineHandle) {
-    if (!engineIsUsable(engineHandle)) return nullptr;
+    EngineUseGuard guard(engineHandle);
+    if (!guard.acquire()) return nullptr;
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
     const char* json = spk_memory_report(engine);
     return json ? env->NewStringUTF(json) : nullptr;
 }
 
 JNI(jstring, nativeCapabilities)(JNIEnv* env, jclass, jlong engineHandle) {
-    if (!engineIsUsable(engineHandle)) return nullptr;
+    EngineUseGuard guard(engineHandle);
+    if (!guard.acquire()) return nullptr;
     spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
     const char* json = spk_capabilities(engine);
     return json ? env->NewStringUTF(json) : nullptr;

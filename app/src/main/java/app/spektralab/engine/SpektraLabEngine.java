@@ -79,6 +79,34 @@ public class SpektraLabEngine implements AutoCloseable {
         return closed.get();
     }
 
+    // ------------------------------------------------------------------
+    // R97-V11-P0-01 — observation points for the query/close race tests.
+    //
+    // Public only because the instrumentation tests live in a different
+    // package. They exist to let a test watch the engine registry and widen the
+    // check-to-dereference window, not to be part of the app's API. Nothing in
+    // com.spektrashoot.app calls them; the `ForTesting` suffix is the contract.
+    // ------------------------------------------------------------------
+
+    public long handleForTesting() {
+        return handle;
+    }
+
+    public void setQueryDelayMsForTesting(long delayMs) {
+        ensureLoaded();
+        nativeSetQueryDelayMs(delayMs);
+    }
+
+    public void setOpenDelayMsForTesting(long delayMs) {
+        ensureLoaded();
+        nativeSetOpenDelayMs(delayMs);
+    }
+
+    public static String engineRegistrySnapshotForTesting(long engineHandle) {
+        ensureLoaded();
+        return nativeEngineRegistrySnapshot(engineHandle);
+    }
+
     private void requireOpen() {
         if (closed.get()) {
             throw new IllegalStateException("engine is closed");
@@ -344,6 +372,10 @@ public class SpektraLabEngine implements AutoCloseable {
 
     // Native JNI functions implemented in spektralab_jni.cpp
     private static native void nativeSetEnv(String name, String value);
+    // R97-V11-P0-01 test observation points.
+    private static native void nativeSetQueryDelayMs(long delayMs);
+    private static native void nativeSetOpenDelayMs(long delayMs);
+    private static native String nativeEngineRegistrySnapshot(long engineHandle);
     private static native long nativeMaxPlaneBytes(long engineHandle);
     private static native String nativeDeviceProfile(long engineHandle);
     private static native String nativeProbeCanary(long engineHandle, long needBytes);

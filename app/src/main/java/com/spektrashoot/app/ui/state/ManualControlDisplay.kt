@@ -68,3 +68,87 @@ object ManualControlDisplay {
         ControlStatus.CONFIRMED, ControlStatus.IDLE -> ""
     }
 }
+
+/**
+ * R9.8-C3-02 (V13) — 把一次快門的逐項結論套進 UI 狀態。
+ *
+ * ## 為什麼要抽成純函式
+ *
+ * 舊版這段邏輯住在 `MainActivity` 的 `onManualCaptureResult` 裡，只有
+ * 「更新曝光」一條路徑。要斷言「對焦確認時曝光不被誤標」就必須開相機，
+ * 而那正是最難重現的情境。
+ *
+ * 抽出來之後，七種組合都能在 JVM 裡斷言：
+ * 曝光 only、對焦 only、兩者都有、對焦成功但曝光無法證實、曝光成功但
+ * 對焦分歧、兩者都失敗、兩者都沒要求。
+ *
+ * ## 三條規則
+ *
+ * 1. **一項失敗不抹掉另一項的成功。** 對焦分歧時曝光仍寫入 confirmed。
+ * 2. **MF-only 不得被報成曝光失敗。** 沒要求曝光時，曝光欄位不動。
+ * 3. **寫入的值來自快門時的 context。** 呼叫端傳進來的 planned 值，
+ *    不是它自己手上的「當下」值。
+ */
+internal fun applyManualOutcome(
+    state: ManualControlState,
+    outcome: com.spektrashoot.app.camera.ManualCaptureOutcome,
+    generation: Long,
+    wantsExposure: Boolean,
+    wantsFocus: Boolean,
+    plannedIso: Int?,
+    plannedExposureTimeNs: Long?,
+    plannedFocusDiopters: Float?
+): ManualControlState {
+    // 整體失敗（一項都沒拍成）才兩項一起標失敗。
+    if (!outcome.applied) {
+        val reason = outcome.failureReason ?: "手動拍攝失敗"
+        var next = state
+        if (wantsExposure) next = ManualControlTransitions.onExposureFailed(next, generation, reason)
+        if (wantsFocus) next = ManualControlTransitions.onFocusFailed(next, generation, reason)
+        return next
+    }
+
+    var next = state
+
+    // ── 曝光 ──
+    if (wantsExposure) {
+        next = when {
+            outcome.isExposureConfirmed && plannedIso != null && plannedExposureTimeNs != null ->
+                ManualControlTransitions.onExposureConfirmed(
+                    next, generation, iso = plannedIso, exposureTimeNs = plannedExposureTimeNs
+                )
+            // 對焦失敗不代表曝光失敗；只有「曝光自己」沒被證實才算。
+            outcome.isExposureFailure ->
+                ManualControlTransitions.onExposureFailed(
+                    next, generation,
+                    reason = outcome.exposureVerdict?.problemMessage ?: "手動曝光未套用"
+                )
+            outcome.isInconclusive || outcome.exposureVerdict
+                is com.spektrashoot.app.camera.ManualControlVerdicts.ControlVerdict.Inconclusive ->
+                ManualControlTransitions.onExposureFailed(
+                    next, generation,
+                    reason = outcome.exposureVerdict?.problemMessage
+                        ?: "無法證實手動值已套用（${outcome.note}）"
+                )
+            else -> next
+        }
+    }
+
+    // ── 對焦 ──
+    if (wantsFocus) {
+        next = when {
+            outcome.isFocusConfirmed && plannedFocusDiopters != null ->
+                ManualControlTransitions.onFocusConfirmed(
+                    next, generation, diopters = plannedFocusDiopters
+                )
+            outcome.isFocusFailure ->
+                ManualControlTransitions.onFocusFailed(
+                    next, generation,
+                    reason = outcome.focusVerdict?.problemMessage ?: "手動對焦未套用"
+                )
+            else -> next
+        }
+    }
+
+    return next
+}

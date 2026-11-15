@@ -1274,8 +1274,9 @@ class CameraManager(private val context: Context) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")
             }
 
-            val manualNote = (outcome as? DngCaptureOutcome.Success)?.manualControlNote
-                ?: "manual=unknown"
+            val successOutcome = outcome as? DngCaptureOutcome.Success
+            val manualNote = successOutcome?.manualControlNote ?: "manual=unknown"
+            val perControl = successOutcome?.perControl
 
             // ── 5. 誠實驗證 + pipeline stage 診斷 ──
             //
@@ -1315,7 +1316,8 @@ class CameraManager(private val context: Context) {
                     fileLengthBytes = if (outFile.exists()) outFile.length() else 0L,
                     manualControlNote = manualNote,
                     engineFailureReason = (outcome as? DngCaptureOutcome.Failure)?.reason,
-                    rawProbeVerdict = probeVerdict
+                    rawProbeVerdict = probeVerdict,
+                    perControl = perControl
                 )
             )
 

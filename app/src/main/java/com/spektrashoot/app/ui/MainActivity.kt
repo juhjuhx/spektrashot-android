@@ -119,7 +119,9 @@ import com.spektrashoot.app.camera.CameraControlPolicy
 import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.ManualCaptureRequest
+import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
+import com.spektrashoot.app.ui.state.applyManualOutcome
 import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
@@ -617,31 +619,21 @@ fun CameraScreen(
                 )
             } else {
                 val outcome = report.outcome
-                manualState = when {
-                    outcome.isConfirmed && ctx.wantsManualExposure ->
-                        ManualControlTransitions.onExposureConfirmed(
-                            manualState,
-                            // 用 context 的世代與值：這是「發出這次快門時」的事實。
-                            ctx.requestGeneration,
-                            iso = ctx.plannedIso ?: ctx.requestedIso!!,
-                            exposureTimeNs = ctx.plannedExposureTimeNs
-                                ?: ctx.requestedExposureTimeNs!!
-                        )
-                    // 拍成了但無法證實：保持 PENDING 並說明原因，不假裝 CONFIRMED。
-                    outcome.isInconclusive && ctx.wantsManualExposure ->
-                        ManualControlTransitions.onExposureFailed(
-                            manualState,
-                            ctx.requestGeneration,
-                            reason = "無法證實手動值已套用（${outcome.note}）"
-                        )
-                    !outcome.applied ->
-                        ManualControlTransitions.onExposureFailed(
-                            manualState,
-                            ctx.requestGeneration,
-                            reason = outcome.failureReason ?: "手動曝光失敗"
-                        )
-                    else -> manualState
-                }
+                // R9.8-C3-02 (V13)：曝光與對焦各自更新，不再共用一個結論。
+                //
+                // 舊版只有一條路徑：outcome.isConfirmed → 更新曝光。於是
+                // 「曝光成功、對焦失敗」會被報成「手動曝光失敗」，使用者
+                // 去調 ISO，真正壞掉的對焦永遠沒被修。
+                manualState = applyManualOutcome(
+                    state = manualState,
+                    outcome = outcome,
+                    generation = ctx.requestGeneration,
+                    wantsExposure = ctx.wantsManualExposure,
+                    wantsFocus = ctx.wantsManualFocus,
+                    plannedIso = ctx.plannedIso,
+                    plannedExposureTimeNs = ctx.plannedExposureTimeNs,
+                    plannedFocusDiopters = ctx.plannedFocusDiopters
+                )
             }
             // 這次快門結束，之後不再有等待中的結果。
             if (latestManualCapture?.captureId == ctx.captureId) {

@@ -40,7 +40,9 @@ object ManualCaptureResultPolicy {
         /** 引擎回報的失敗原因；成功時為 null。 */
         val engineFailureReason: String? = null,
         /** `RawInputModule.probe` 的結論；未執行時為 null。 */
-        val rawProbeVerdict: RawProbeVerdict? = null
+        val rawProbeVerdict: RawProbeVerdict? = null,
+        /** R9.8-C3-02：逐項結論；沒有手動要求時為 null。 */
+        val perControl: ManualControlVerdicts.PerControl? = null
     )
 
     /** `RawInputModule.ProbeResult` 的純 Kotlin 投影。 */
@@ -99,7 +101,8 @@ object ManualCaptureResultPolicy {
                 manualOutcome = ManualCaptureOutcome(
                     applied = false,
                     note = facts.manualControlNote,
-                    failureReason = "RAW_CAPTURE_FAILED: $reason / $DEVICE_PENDING_SUFFIX"
+                    failureReason = "RAW_CAPTURE_FAILED: $reason / $DEVICE_PENDING_SUFFIX",
+                    perControl = facts.perControl
                 ),
                 errorMessage = "RAW_CAPTURE_FAILED: $reason / $DEVICE_PENDING_SUFFIX"
             )
@@ -119,7 +122,8 @@ object ManualCaptureResultPolicy {
             manualOutcome = ManualCaptureOutcome(
                 applied = true,
                 note = facts.manualControlNote,
-                failureReason = null
+                failureReason = null,
+                perControl = facts.perControl
             ),
             userMessage = "RAW_SENSOR → DNG 成功 ($probeNote)"
         )

@@ -341,18 +341,44 @@ class DngCaptureSession(private val context: Context) {
                 ManualCaptureResultVerifier.verify(manualPlan, observed)
             } else null
 
+            // R9.8-C3-02 (V13)：逐項結論。單一 Verdict 會把「曝光成功、對焦
+            // 失敗」壓成一個 Diverged，UI 於是報「手動曝光失敗」—— 使用
+            // 者去調 ISO，真正壞掉的對焦永遠沒被修。
+            val perControl = if (manualPlan != null &&
+                (manualPlan.useManualExposure || manualPlan.useManualFocus)
+            ) {
+                ManualControlVerdicts.evaluate(
+                    manualPlan,
+                    ManualCaptureResultVerifier.Observed(
+                        aeMode = safeResultGet(result, CaptureResult.CONTROL_AE_MODE),
+                        iso = safeResultGet(result, CaptureResult.SENSOR_SENSITIVITY),
+                        exposureTimeNs = safeResultGet(result, CaptureResult.SENSOR_EXPOSURE_TIME),
+                        afMode = safeResultGet(result, CaptureResult.CONTROL_AF_MODE),
+                        focusDiopters = safeResultGet(result, CaptureResult.LENS_FOCUS_DISTANCE)
+                    )
+                )
+            } else null
+
             // 明確分歧 → 失敗。使用者要手動 ISO 800 而硬體給了自動值，
             // 交出一張「看起來成功」的照片等於騙他。Inconclusive 則只記錄，
             // 因為部分 HAL 不回報 SENSOR_SENSITIVITY 但確實套用了值。
-            if (manualVerification is ManualCaptureResultVerifier.Verdict.Diverged) {
-                return DngCaptureOutcome.Failure("MANUAL_NOT_APPLIED: ${manualVerification.details}")
+            // 只有「每一項被要求的控制都失敗」才是整張失敗。一項成功一項
+            // 失敗時照片必須留下 —— 丟掉一張曝光正確的照片去換一個整齊的
+            // 錯誤訊息，是把工程的方便當成使用者的損失。
+            if (perControl?.isTotalFailure == true) {
+                val detail = listOfNotNull(
+                    perControl.exposure.takeIf { it.isFailure }?.problemMessage,
+                    perControl.focus.takeIf { it.isFailure }?.problemMessage
+                ).joinToString("; ")
+                return DngCaptureOutcome.Failure("MANUAL_NOT_APPLIED: $detail")
             }
-            val manualNote = when (manualVerification) {
-                is ManualCaptureResultVerifier.Verdict.Confirmed -> "manual=confirmed"
-                is ManualCaptureResultVerifier.Verdict.Inconclusive ->
+            val manualNote = when {
+                perControl != null -> ManualControlVerdicts.summarize(perControl)
+                manualVerification is ManualCaptureResultVerifier.Verdict.Confirmed -> "manual=confirmed"
+                manualVerification is ManualCaptureResultVerifier.Verdict.Inconclusive ->
                     "manual=inconclusive(${manualVerification.reason})"
-                is ManualCaptureResultVerifier.Verdict.Diverged -> "manual=diverged"
-                null -> "manual=auto"
+                manualVerification is ManualCaptureResultVerifier.Verdict.Diverged -> "manual=diverged"
+                else -> "manual=auto"
             }
             Log.i(TAG, "手動控制驗證: $manualNote")
 
@@ -376,7 +402,8 @@ class DngCaptureSession(private val context: Context) {
                 height = size.height,
                 bytes = outputFile.length(),
                 pixelModeVerified = requestMaximumResolution,
-                manualControlNote = manualNote
+                manualControlNote = manualNote,
+                perControl = perControl
             )
         } catch (e: Throwable) {
             Log.w(TAG, "RAW 擷取失敗", e)
@@ -404,7 +431,12 @@ sealed class DngCaptureOutcome {
          * `manual=inconclusive(...)` 表示 HAL 沒回報必要欄位，值可能套用了
          * 但無法證實 —— 這種情況不得對使用者宣稱「已套用」。
          */
-        val manualControlNote: String = "manual=auto"
+        val manualControlNote: String = "manual=auto",
+        /**
+         * R9.8-C3-02 (V13)：逐項結論，供 UI 分別更新曝光與對焦。
+         * null 代表這次擷取沒有手動要求。
+         */
+        val perControl: ManualControlVerdicts.PerControl? = null
     ) : DngCaptureOutcome()
 
     data class Failure(val reason: String) : DngCaptureOutcome()

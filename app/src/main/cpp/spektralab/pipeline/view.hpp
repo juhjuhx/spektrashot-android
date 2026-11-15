@@ -56,11 +56,6 @@ struct SourceSample {
     uint32_t samples = 0;
 };
 bool sample_source(spk_session* session, double x, double y, SourceSample& result, std::string& error);
-// Host-worker safe point: release unused device scratch and transfer staging,
-// without invalidating any source, negative or finished print. Returns only
-// device-pool bytes (staging has its own Vulkan diagnostic accounting).
-size_t trim_idle_memory(spk_engine* engine);
-
 // Desktop batch residency only: preserve exact source/negative/print bytes on
 // temporary disk storage while a different image uses the GPU. The session,
 // parameters and pipeline RNG remain alive. No public C ABI entry is added.

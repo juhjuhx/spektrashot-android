@@ -3115,12 +3115,14 @@ void spk_session_release(spk_session* session) {
 #endif
 }
 
-/* R9.8-C4-01: the C ABI form of `spk::view::trim_idle_memory`.
+/* R9.8-C4-01: reclaim device memory without closing the engine.
  *
- * The internal helper always trims to zero, which is right for the two callers
- * it was written for (a frame switch and a critical-pressure event) and wrong
- * for the third one this adds: an idle app that wants to give some back and
- * keep enough to start the next job without re-growing the arena from nothing.
+ * This replaces `spk::view::trim_idle_memory`, which was declared and defined
+ * but never called from anywhere -- the two trims that actually ran (the
+ * frame-switch path and the critical-pressure path) called `gpu->trim_pool`
+ * directly, both with `keep_bytes == 0`. A helper nobody calls, sitting beside
+ * a public entry that does the same thing with a parameter, is a question the
+ * next reader has to answer for themselves; deleting it answers it.
  *
  * `engine->lock` is taken here for the same reason `spk_session_destroy` takes
  * it -- `pool_frame_valid` describes which frame the pool was built for, and a
@@ -3148,9 +3150,3 @@ size_t spk_trim_pool(spk_engine* engine, size_t keep_bytes) {
 
 }  // extern "C"
 
-#if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
-size_t spk::view::trim_idle_memory(spk_engine* engine) {
-    if (!engine || !engine->gpu) return 0;
-    return engine->gpu->trim_pool(0);
-}
-#endif

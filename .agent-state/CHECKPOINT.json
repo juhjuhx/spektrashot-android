@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T14:40:00+08:00",
+  "updatedAt": "2026-11-15T14:50:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
   "baseSha": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "localHead": "13093f53f5d06ecd3931d7962deebf3efbf26b98",
-  "remoteHead": "13093f53f5d06ecd3931d7962deebf3efbf26b98",
+  "localHead": "4ac928f5e0fbc0f4f9b0a34de6ec4dcd844cf737",
+  "remoteHead": "4ac928f5e0fbc0f4f9b0a34de6ec4dcd844cf737",
   "gatesMeasuredAt": "13093f53f5d06ecd3931d7962deebf3efbf26b98",
-  "gatesNote": "R97-V9 round. 736 JVM tests / 75 classes measured from the JUnit XML (not carried forward). Instrumentation OK (79 tests) on emulator-5554. Process-death acceptance is a separate two-phase script and is NOT part of the 79.",
+  "gatesNote": "Gates measured at 13093f5 (the last commit that changed product code): 736 JVM tests / 75 classes from the JUnit XML, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK (79 tests) on emulator-5554. The commits after 13093f5 touched only state documents and the report, verified with git diff --name-only. Process-death acceptance is a separate two-phase script and is NOT part of the 79.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
     "number": 31,
@@ -46,6 +46,18 @@
     "note": "The APK is not byte-reproducible across rebuilds of identical sources; the hash identifies a build, not a source tree."
   },
   "openObjectives": [
+    {
+      "id": "V9-T8",
+      "state": "DONE",
+      "title": "V9 final report",
+      "next": "R97_FINAL_PROGRESS_REPORT.md section 12: six slices with RED proofs, F05-A/F05-B separate, ART OOM still unverified, CODE_APPROVED unchanged"
+    },
+    {
+      "id": "V9-T7",
+      "state": "DONE",
+      "title": "/d/666/SektraShot/INDEX.md refresh",
+      "next": "166 lines; PR head 06262eb, APK source 13093f5, ledger 25 defects, 10/10 backups re-verified, 11 worktrees intact"
+    },
     {
       "id": "V9-T1",
       "state": "DONE",
@@ -140,5 +152,5 @@
     "Never claim an unmeasured performance number",
     "Never claim CI green when CI has not run"
   ],
-  "nextExactAction": "V9 slices T1-T6 are pushed and verified. Remaining: refresh /d/666/SektraShot/INDEX.md (V9-T7), then the final V9 report (V9-T8) reporting F05-A and F05-B separately. External and untouched: CI=BLOCKED_BILLING, WORKFLOW_OAUTH_SCOPE=PENDING, DEVICE_ACCEPTANCE=PENDING (X200 Pro/MIAD01), VULKAN_PERF=UNMEASURED, PR_MERGE=NOT_AUTHORIZED."
+  "nextExactAction": "Independent review of PR #31 at 4ac928f. If the owner approves, merging is the owner's act. Nothing else is locally actionable: remaining ledger entries are DEVICE_PENDING, IMPLEMENTED_UNVERIFIED-awaiting-device, NOT_STARTED-by-design, or EXTERNAL. External and untouched: CI=BLOCKED_BILLING, WORKFLOW_OAUTH_SCOPE=PENDING, DEVICE_ACCEPTANCE=PENDING (X200 Pro/MIAD01), VULKAN_PERF=UNMEASURED, PR_MERGE=NOT_AUTHORIZED."
 }

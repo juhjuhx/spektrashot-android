@@ -917,6 +917,27 @@ JNI(jstring, nativeMemoryReport)(JNIEnv* env, jclass, jlong engineHandle) {
     return json ? env->NewStringUTF(json) : nullptr;
 }
 
+/* R9.8-C4-01: give device memory back without closing the engine.
+ *
+ * EngineUseGuard rather than engineIsUsable, for the reason V11-P0-01 removed
+ * that predicate: a check-then-use answers for an instant and then the pointer
+ * is dereferenced after the lock is gone. The guard holds the engine counted
+ * for the whole call, so a concurrent close() defers instead of destroying
+ * under a trim that is reading the pool.
+ *
+ * Returns the bytes actually freed. 0 is a legitimate answer -- an empty pool,
+ * or a backend with no pool -- and must not be read as a failure. */
+JNI(jlong, nativeTrimPool)(JNIEnv* env, jclass, jlong engineHandle, jlong keepBytes) {
+    EngineUseGuard guard(engineHandle);
+    if (!guard.acquire()) return 0;
+    spk_engine* engine = reinterpret_cast<spk_engine*>(engineHandle);
+    const size_t keep = keepBytes > 0 ? static_cast<size_t>(keepBytes) : size_t(0);
+    // No trace entry: this is a reclaim, not a render. Writing a status into
+    // g_last_trace would make the next render's trace describe a trim.
+    const size_t freed = spk_trim_pool(engine, keep);
+    return static_cast<jlong>(freed);
+}
+
 JNI(jstring, nativeCapabilities)(JNIEnv* env, jclass, jlong engineHandle) {
     EngineUseGuard guard(engineHandle);
     if (!guard.acquire()) return nullptr;

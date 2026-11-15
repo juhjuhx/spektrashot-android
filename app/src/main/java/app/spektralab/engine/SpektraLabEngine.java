@@ -150,6 +150,29 @@ public class SpektraLabEngine implements AutoCloseable {
         return nativeMemoryReport(handle);
     }
 
+    /**
+     * R9.8-C4-01: give device memory back without closing the engine.
+     *
+     * <p>Frees every pooled device buffer with no live reference, largest
+     * first, until the pool holds at or below {@code keepBytes} (0 means all
+     * of them). Never a buffer that is mid-render or held by a just-encoded
+     * dispatch, so this is safe to call while a session is open.
+     *
+     * <p>Returns the bytes actually freed. <b>0 is a legitimate answer</b> --
+     * an empty pool, or a backend with no pool -- and callers must not read it
+     * as a failure. It is deliberately not an error code.
+     *
+     * <p>This is a reclaim, not an admission check. Deciding whether to spend
+     * the pool walk is the caller's job; see
+     * {@code com.spektrashoot.app.render.NativePoolTrimPolicy}.
+     *
+     * @param keepBytes how much to leave resident, 0 to release everything
+     */
+    public long trimPool(long keepBytes) {
+        requireOpen();
+        return nativeTrimPool(handle, keepBytes);
+    }
+
     public String deviceProfile() {
         requireOpen();
         return nativeDeviceProfile(handle);
@@ -391,6 +414,8 @@ public class SpektraLabEngine implements AutoCloseable {
     private static native int[] nativeGetLastRenderInfo();
     private static native double nativeRenderToBuffer(long sessionHandle, String tier, ByteBuffer outBuffer, int outWidth, int outHeight);
     private static native String nativeMemoryReport(long engineHandle);
+
+    private static native long nativeTrimPool(long engineHandle, long keepBytes);
     private static native String nativeCapabilities(long engineHandle);
     private static native String nativeOverscanGeometry(long sessionHandle);
     private static native String nativeGetBuildInfo();

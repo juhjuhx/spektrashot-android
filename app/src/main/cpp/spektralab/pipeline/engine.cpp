@@ -3115,6 +3115,37 @@ void spk_session_release(spk_session* session) {
 #endif
 }
 
+/* R9.8-C4-01: the C ABI form of `spk::view::trim_idle_memory`.
+ *
+ * The internal helper always trims to zero, which is right for the two callers
+ * it was written for (a frame switch and a critical-pressure event) and wrong
+ * for the third one this adds: an idle app that wants to give some back and
+ * keep enough to start the next job without re-growing the arena from nothing.
+ *
+ * `engine->lock` is taken here for the same reason `spk_session_destroy` takes
+ * it -- `pool_frame_valid` describes which frame the pool was built for, and a
+ * trim can invalidate that. Trimming while a session is open is safe: the GPU
+ * side refuses to free anything with `refs > 0`, so a buffer mid-render or held
+ * by a just-encoded dispatch is untouched. */
+size_t spk_trim_pool(spk_engine* engine, size_t keep_bytes) {
+    if (!engine) return 0;
+#if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)
+    std::lock_guard<std::mutex> guard(engine->lock);
+    if (!engine->gpu) return 0;
+    const size_t freed = engine->gpu->trim_pool(keep_bytes);
+    // Whatever the pool now holds is not a frame anyone asked for. Clearing the
+    // flag makes the next render rebuild it rather than assume the scratch it
+    // wants is still resident.
+    if (keep_bytes == 0) engine->pool_frame_valid = false;
+    return freed;
+#else
+    // The CPU backend has no device pool to trim. Returning 0 rather than
+    // failing keeps the caller free of backend knowledge.
+    (void)keep_bytes;
+    return 0;
+#endif
+}
+
 }  // extern "C"
 
 #if !defined(__APPLE__) || defined(SPK_VULKAN_BACKEND)

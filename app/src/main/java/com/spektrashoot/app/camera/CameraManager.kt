@@ -85,6 +85,16 @@ class CameraManager(private val context: Context) {
     @Volatile
     private var manualCaptureRequest: ManualCaptureRequest = ManualCaptureRequest.NONE
 
+    /**
+     * R9.8-C3-05：目前實際掛在 ImageCapture.Builder 上的手動鍵。
+     *
+     * 用來判斷「要求變了但套用結果沒變」—— 拖滑杆時值一直在動，夾限之後
+     * 卻可能完全相同，那種情況重綁只是讓預覽閃一下。
+     */
+    @Volatile
+    private var appliedManualOptions: ManualJpegRequestPolicy.RequestOptions =
+        ManualJpegRequestPolicy.RequestOptions()
+
     /** 最近一次讀到的手動能力；null 表示尚未探測。 */
     @Volatile
     var manualCapabilities: ManualCameraCapabilities? = null
@@ -516,6 +526,20 @@ class CameraManager(private val context: Context) {
             if (nativeAspect != null) {
                 captureBuilder.setTargetAspectRatio(nativeAspect)
             }
+            // R9.8-C3-05：把目前的手動要求掛到 ImageCapture.Builder 上。
+            // 這是 CameraX 唯一支援的途徑 —— ImageCapture 沒有 per-shot 的
+            // CaptureRequestOptions 重載。因此手動值變更時必須重新綁定。
+            val boundManualPlan = ManualCapturePlanner.plan(
+                manualCapabilities,
+                manualCaptureRequest,
+                requestedFrameDurationNs = null
+            )
+            val boundManualOptions = ManualJpegRequestPolicy.options(boundManualPlan)
+            appliedManualOptions = boundManualOptions
+            if (ManualJpegRequestPolicy.requiresCamera2Interop(boundManualOptions)) {
+                applyManualOptionsToCaptureBuilder(captureBuilder, boundManualOptions)
+                Log.i(TAG, "手動鍵已掛上 ImageCapture.Builder: ${boundManualOptions.note}")
+            }
             imageCapture = captureBuilder.build()
 
             camera = provider.bindToLifecycle(
@@ -874,6 +898,28 @@ class CameraManager(private val context: Context) {
         )
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
 
+        // R9.8-C3-05：把 planner 的結論轉成實際的 Camera2 請求鍵。
+        //
+        // 在此之前，手動值只進得了 RAW 路徑；預設的快門路徑是 CameraX JPEG，
+        // 那裡一個手動鍵都沒套，UI 卻顯示手動 —— 那是在對使用者說謊。
+        val manualPlan = ManualCapturePlanner.plan(
+            manualCapabilities,
+            manualCaptureRequest,
+            requestedFrameDurationNs = null
+        )
+        val jpegManualOptions = ManualJpegRequestPolicy.options(manualPlan)
+        if (jpegManualOptions.note != "manual=none") {
+            Log.i(TAG, "JPEG 手動套用: ${jpegManualOptions.note} " +
+                "iso=${jpegManualOptions.sensitivity} " +
+                "exp=${jpegManualOptions.exposureTimeNs}ns " +
+                "focus=${jpegManualOptions.focusDistanceDiopters}")
+        }
+        if (ManualJpegRequestPolicy.shouldReportDowngrade(manualPlan)) {
+            Log.w(TAG, "手動要求被降級: ${manualPlan.downgradeReason}")
+        }
+        // CameraX 1.6.2 的 takePicture 沒有 CaptureRequestOptions 重載（四參數
+        // 版本是兩個 OutputFileOptions）。手動鍵在 bind 時就已掛在
+        // ImageCapture.Builder 上，這裡只負責記錄實際生效的是哪一組。
         capture.takePicture(
             outputOptions,
             executor,
@@ -884,8 +930,19 @@ class CameraManager(private val context: Context) {
                         releaseCaptureSlot()
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
-                            message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)"
+                            message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)" +
+                                if (jpegManualOptions.isEmpty) "" else " [${jpegManualOptions.note}]"
                         )
+                        // JPEG 路徑沒有 TotalCaptureResult 可讀（CameraX 不吐），
+                        // 所以誠實的結論是 requested 而不是 confirmed。
+                        if (!jpegManualOptions.isEmpty) {
+                            onManualCaptureResult?.invoke(
+                                ManualCaptureOutcome(
+                                    applied = true,
+                                    note = "manual=inconclusive(CameraX 不提供 CaptureResult)"
+                                )
+                            )
+                        }
                         onSuccess(outputFile)
                     }
                 }
@@ -933,10 +990,83 @@ class CameraManager(private val context: Context) {
      * 傳 [ManualCaptureRequest.NONE] 即回到全自動。這裡不驗證值 ——
      * 驗證發生在 [ManualCapturePlanner.plan]，那裡才有能力資訊。
      */
+    /**
+     * R9.8-C3-05：把純 Kotlin 的手動決策轉成 Camera2 請求鍵並掛到 Builder。
+     *
+     * 這裡是「決策」與「套用」的分界。決策在 [ManualJpegRequestPolicy]，
+     * 可以在 JVM 測試裡斷言；套用只能在有 Android 執行期的地方做，所以留在
+     * 這裡。這樣「手動值到底有沒有送進硬體」就只有一個地方會答錯。
+     *
+     * 為什麼是 Builder 而不是 per-shot：CameraX 1.6.2 的 takePicture 沒有
+     * CaptureRequestOptions 重載（四參數版本是兩個 OutputFileOptions）。
+     * Camera2Interop.Extender 掛上的鍵屬於 use case 設定，因此手動值變更
+     * 必須重新綁定 —— 見 setManualCaptureRequest。
+     */
+    // androidx lint 的 UnsafeOptInUsageError 不認 Kotlin 的 @OptIn（同一專案在
+    // buildCameraSelector 已記錄過同樣現象），所以這裡需要針對性 suppression。
+    // 呼叫端以能力探測結果為閘門，不支援的鏡頭根本不會走到這個方法。
+    @OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    @SuppressLint("UnsafeOptInUsageError")
+    private fun applyManualOptionsToCaptureBuilder(
+        builder: ImageCapture.Builder,
+        options: ManualJpegRequestPolicy.RequestOptions
+    ) {
+        val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(builder)
+        options.aeMode?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE, it
+            )
+        }
+        options.sensitivity?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY, it
+            )
+        }
+        options.exposureTimeNs?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME, it
+            )
+        }
+        options.frameDurationNs?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.SENSOR_FRAME_DURATION, it
+            )
+        }
+        options.afMode?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE, it
+            )
+        }
+        options.focusDistanceDiopters?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE, it
+            )
+        }
+    }
+
     fun setManualCaptureRequest(request: ManualCaptureRequest) {
         manualCaptureRequest = request
         Log.i(TAG, "手動擷取要求已設定: iso=${request.iso} exp=${request.exposureTimeNs}ns " +
             "focus=${request.focusDiopters}")
+
+        // 手動鍵只能掛在 ImageCapture.Builder 上（CameraX 1.6.2 的 takePicture
+        // 沒有 CaptureRequestOptions 重載），所以要求真的變了就得重綁。
+        val nextPlan = ManualCapturePlanner.plan(
+            manualCapabilities, request, requestedFrameDurationNs = null
+        )
+        val nextOptions = ManualJpegRequestPolicy.options(nextPlan)
+        if (nextOptions == appliedManualOptions) return
+        if (qualityDecision?.requiresDngPath == true) return  // RAW 路徑自行處理
+
+        val owner = lastLifecycleOwner ?: return
+        mainHandler.post {
+            try {
+                bindPreviewAndCapture(owner)
+                Log.i(TAG, "手動鍵變更 → 已重綁 ImageCapture: ${nextOptions.note}")
+            } catch (e: Exception) {
+                Log.w(TAG, "手動鍵重綁失敗: ${e.message}")
+            }
+        }
     }
 
     /** 目前生效的手動要求（給 UI 顯示「下次快門會用什麼」）。 */

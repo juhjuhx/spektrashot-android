@@ -156,6 +156,21 @@ class RenderCoordinator(private val context: Context) {
      * 裝置後端策略。第一次使用時探測（在 renderExecutor 上呼叫，
      * 此時 SpectralEngine.initialize 已完成 probe）。
      */
+    /**
+     * R9.8-C4-02：目前的單次原生配置上限，供匯出准入判斷與診斷使用。
+     *
+     * 這個值只在 log 與診斷字串裡出現 —— 真正的判斷由
+     * [MemoryBudgetController.canAllocateNativeBuffer] 做。
+     */
+    private fun exportByteCeiling(): Long {
+        // 128MB 是 MemoryBudgetController 的 ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES；
+        // 這裡不重複定義常數，改由診斷字串解析，避免兩處各自漂移。
+        val snapshot = MemoryBudgetController.diagnosticsSnapshot()
+        val match = Regex("""maxAlloc=(\d+)MB""").find(snapshot)
+        val mb = match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 128L
+        return mb * 1024L * 1024L
+    }
+
     fun policy(): RenderBackendPolicy {
         cachedPolicy?.let { return it }
         val p = RenderBackendPolicy(DeviceCapabilityProfile.collect(context))
@@ -684,6 +699,10 @@ class RenderCoordinator(private val context: Context) {
             } else {
                 RenderTier.FAST
             }
+            // R9.8-C4-02：記憶體准入若拒絕，記下原因供 trace 使用。
+            // 降級本身已由 usedTier/usedEngine 傳給呼叫端；這裡補「為什麼」，
+            // 否則事後只看到 FAST，不知緣由。
+            var exportAdmissionReason: String? = null
 
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
@@ -693,7 +712,41 @@ class RenderCoordinator(private val context: Context) {
                         timedPhase("decode") { decodedExport = decodeForExport(sourceFile) }
                         val bitmap = decodedExport
                         if (bitmap != null) {
-                            val fullSession = SpectralEngine.openSession(bitmap)
+                            // R9.8-C4-02 (V13)：開原生會話前先問記憶體。
+                            //
+                            // 這裡原本直接 openSession。配置失敗時它只回
+                            // null，程式碼掉進 FAST，errorMsg 寫「openSession
+                            // 失敗」—— 沒有人知道是記憶體不夠，因為從來沒有
+                            // 人問過記憶體。
+                            //
+                            // 現在先過 ExportSessionPolicy：預算不足就主動
+                            // 走 FAST，並把原因寫進結果，讓「這張是降級的」
+                            // 這件事可被看見而不是被猜。
+                            val exportAdmission = ExportSessionPolicy.decide(
+                                width = bitmap.width,
+                                height = bitmap.height,
+                                budgetAllows = { bytes ->
+                                    MemoryBudgetController.canAllocateNativeBuffer(bytes)
+                                },
+                                ceilingBytes = MemoryBudgetController.diagnosticsSnapshot()
+                                    .let { _ -> exportByteCeiling() },
+                                engineAvailable = SpectralEngine.isVulkanAvailable,
+                                existingSessionActive = false
+                            )
+                            val fullSession = when (exportAdmission) {
+                                is ExportSessionPolicy.Verdict.ProceedFull ->
+                                    SpectralEngine.openSession(bitmap)
+                                is ExportSessionPolicy.Verdict.UseFast -> {
+                                    val note = ExportSessionPolicy.degradationNote(exportAdmission)
+                                    Log.w(
+                                        TAG,
+                                        "匯出記憶體准入拒絕，改走 FAST: $note " +
+                                            "(${bitmap.width}x${bitmap.height})"
+                                    )
+                                    exportAdmissionReason = note
+                                    null
+                                }
+                            }
                             if (fullSession != null) {
                                 fullSession.use { s ->
                                     s.applyRecipe(recipe)
@@ -765,7 +818,11 @@ class RenderCoordinator(private val context: Context) {
             val elapsed = System.currentTimeMillis() - t0
             if (PerfLog.enabled) {
                 PerfLog.mark("bench_encode", "${elapsed}ms total")
-                PerfLog.mark("bench_total", "${elapsed}ms tier=${usedTier.name} success=$success")
+                PerfLog.mark(
+                    "bench_total",
+                    "${elapsed}ms tier=${usedTier.name} success=$success" +
+                        (exportAdmissionReason?.let { " admission=$it" } ?: "")
+                )
             }
             mainHandler.post {
                 onComplete(success, usedEngine, elapsed, errorMsg, usedTier)

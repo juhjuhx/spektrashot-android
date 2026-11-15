@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "taskId": "R97-REC-03",
-  "updatedAt": "2026-11-15T18:02:00+08:00",
+  "updatedAt": "2026-11-15T18:14:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "branch": "feat/r9-7-integration-recovery",
   "baseSha": "90033c3e72d0fb6256232e76abdef637c22e47dd",
-  "localHead": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
-  "remoteHead": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
-  "gatesMeasuredAt": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
-  "gatesNote": "Gates measured at 13093f5 (the last commit that changed product code): 736 JVM tests / 75 classes from the JUnit XML, Lint PASS, native PASS, assembleDebug PASS, instrumentation OK (79 tests) on emulator-5554. The commits after 13093f5 touched only state documents and the report, verified with git diff --name-only. Process-death acceptance is a separate two-phase script and is NOT part of the 79.",
+  "localHead": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
+  "remoteHead": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
+  "gatesMeasuredAt": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
+  "gatesNote": "Gates and APK were measured at 89f60fa. The only commits after it (dc38e0a) touched documentation and state only, verified with git diff --name-only 89f60fa..HEAD, so these gates still describe the current tree. localHead records the gated SHA on purpose: a checkpoint cannot record the commit that carries it.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "pr": {
     "number": 31,
@@ -36,7 +36,7 @@
     "gateLog": "/d/666/.spektrashot/logs/R97-V11-final-gate.log"
   },
   "apk": {
-    "sourceSha": "7bd14dc7e52eb4bad84ff45de528b4d2de9790ab",
+    "sourceSha": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
     "sha256": "fadd58a799daa46d07c9ef5c0730c171d1c08d1b19e4c7fe8466902c09db3186",
     "sizeBytes": 89752161,
     "package": "com.spektrashoot.app.debug",

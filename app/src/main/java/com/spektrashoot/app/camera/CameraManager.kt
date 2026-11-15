@@ -531,15 +531,63 @@ class CameraManager(private val context: Context) {
             // 掛在 Preview 而不是 ImageCapture：預覽是持續的，AE 會一直在
             // 收斂；ImageCapture 只在按快門時才有一幀，那時才記就來不及了。
             val previewBuilder = Preview.Builder()
+            // R9.8-C3-05 (V13)：預覽要不要跟著手動值走。
+            //
+            // 到 C3-04 為止手動只影響下一次拍照 —— 使用者看的是自動曝光
+            // 的預覽，按快門卻得到手動曝光的成片。這裡把可套用的鍵掛上
+            // 預覽，並記下「哪一項沒套、為什麼」，讓 UI 能誠實說明。
+            val previewPlan = PreviewManualPolicy.plan(
+                ManualCapturePlanner.plan(
+                    manualCapabilities,
+                    manualCaptureRequest,
+                    requestedFrameDurationNs = null
+                )
+            )
+            previewManualPlan = previewPlan
             try {
                 @Suppress("UNCHECKED_CAST")
-                (androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
-                    as androidx.camera.camera2.interop.Camera2Interop.Extender<Preview>)
-                    .setSessionCaptureCallback(aeRecorder.previewCallback())
+                val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
+                    as androidx.camera.camera2.interop.Camera2Interop.Extender<Preview>
+                extender.setSessionCaptureCallback(aeRecorder.previewCallback())
+                if (previewPlan.applyExposure) {
+                    previewPlan.iso?.let {
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY, it
+                        )
+                    }
+                    previewPlan.exposureTimeNs?.let {
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME, it
+                        )
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.SENSOR_FRAME_DURATION, it
+                        )
+                    }
+                    extender.setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE,
+                        ManualCapturePlanner.AE_MODE_OFF
+                    )
+                }
+                if (previewPlan.applyFocus) {
+                    previewPlan.focusDiopters?.let {
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE, it
+                        )
+                    }
+                    extender.setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE,
+                        ManualCapturePlanner.AF_MODE_OFF
+                    )
+                }
+                Log.i(
+                    TAG,
+                    "預覽手動: exposure=${previewPlan.applyExposure} focus=${previewPlan.applyFocus} " +
+                        "reason=${previewPlan.reason ?: "none"}"
+                )
             } catch (e: Exception) {
-                // 拿不到 capture result 只會讓手動起始值退回 DEFAULT，
-                // 不該讓整個相機綁定失敗。
-                Log.w(TAG, "無法掛上 AE 觀測回呼: ${e.message}")
+                // 預覽掛不上只會讓畫面維持自動 —— 相機本身仍要能用。
+                previewManualPlan = PreviewManualPolicy.plan(null)
+                Log.w(TAG, "無法掛上預覽手動鍵: ${e.message}")
             }
             preview = previewBuilder.build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -1213,6 +1261,10 @@ class CameraManager(private val context: Context) {
         }
         if (qualityDecision?.requiresDngPath == true) return  // RAW 路徑自行處理
 
+        // R9.8-C3-05 (V13)：預覽也要跟著改。若只有拍照的鍵變了但預覽
+        // 沒變，使用者看到的畫面就與成片不一致。
+        val nextPreviewPlan = PreviewManualPolicy.plan(nextPlan)
+
         val owner = lastLifecycleOwner ?: return
 
         // R9.8-C3-03 (V13)：先登記新 revision，再排重綁。順序不能顛倒 ——
@@ -1230,7 +1282,12 @@ class CameraManager(private val context: Context) {
             boundManualState = BoundManualRequestPolicy.markBindScheduled(boundManualState)
             try {
                 bindPreviewAndCapture(owner)
-                Log.i(TAG, "手動鍵變更 → 已重綁 ImageCapture: ${nextOptions.note} (revision=$targetRevision)")
+                Log.i(
+                    TAG,
+                    "手動鍵變更 → 已重綁: ${nextOptions.note} (revision=$targetRevision) " +
+                        "previewExposure=${nextPreviewPlan.applyExposure} " +
+                        "previewFocus=${nextPreviewPlan.applyFocus}"
+                )
             } catch (e: Exception) {
                 boundManualState = BoundManualRequestPolicy.markBindFailed(boundManualState)
                 Log.w(TAG, "手動鍵重綁失敗: ${e.message} (revision=$targetRevision)")
@@ -1261,6 +1318,17 @@ class CameraManager(private val context: Context) {
 
     /** 診斷用：最近一次看到的曝光值（可能尚未收斂）。 */
     fun lastSeenAutoExposure(): ManualStartValuePolicy.AeObservation? = aeRecorder.lastSeen()
+
+    /**
+     * R9.8-C3-05 (V13)：目前預覽實際套用了哪些手動鍵。
+     *
+     * 與「拍照會套用什麼」是兩件事：預覽吃不下長曝光時這裡的
+     * applyExposure 是 false，而快門那邊仍然是手動。UI 必須分別呈現，
+     * 否則使用者會以為看到的畫面就是成片。
+     */
+    @Volatile
+    var previewManualPlan: PreviewManualPolicy.Plan = PreviewManualPolicy.plan(null)
+        private set
 
     /** 目前生效的手動要求（給 UI 顯示「下次快門會用什麼」）。 */
     fun currentManualCaptureRequest(): ManualCaptureRequest = manualCaptureRequest

@@ -44,10 +44,21 @@ fun ManualControlPanel(
     onIsoChange: (Int) -> Unit,
     onExposureChange: (Long) -> Unit,
     onFocusChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /**
+     * R9.8-C3-05 (V13)：預覽實際套用了什麼。
+     *
+     * 與 [state] 是兩件事 —— state 描述「拍照會用什麼」，這裡描述
+     * 「畫面現在是什麼」。兩者不一致時必須明說，否則使用者以為
+     * 看到的畫面就是成片。
+     */
+    previewPlan: com.spektrashoot.app.camera.PreviewManualPolicy.Plan =
+        com.spektrashoot.app.camera.PreviewManualPolicy.plan(null)
 ) {
     val skin = LocalCameraSkin.current
     val caps = state.capabilities
+
+    val previewNotice = ManualControlDisplay.previewNotice(previewPlan)
 
     Column(
         modifier = modifier
@@ -55,6 +66,18 @@ fun ManualControlPanel(
             .padding(horizontal = 16.dp, vertical = 2.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        // R9.8-C3-05 (V13)：預覽與成片不一致時必須明說。
+        // 放在最上面，因為它改變的是「你現在看到的畫面是什麼意思」，
+        // 而不是某一個滑桿的細節。
+        if (previewNotice != null) {
+            Text(
+                text = previewNotice,
+                color = skin.secondaryTextColor,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
         // 模式切換：只有在硬體真的有手動能力時才顯示 MANUAL 選項。
         // 沒能力時連切換都不給，避免使用者切過去只看到一片失敗。
         if (state.hasAnyManualControl) {

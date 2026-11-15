@@ -1064,6 +1064,7 @@ fun CameraScreen(
             // 沒有能力時顯示原因，不顯示灰掉的假滑桿。
             com.spektrashoot.app.ui.components.ManualControlPanel(
                 state = manualState,
+                previewPlan = cameraManager.previewManualPlan,
                 onModeChange = { mode ->
                     manualState = ManualControlTransitions.setMode(manualState, mode)
                     if (mode == ManualMode.AUTO) {

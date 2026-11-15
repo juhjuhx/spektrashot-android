@@ -1,7 +1,10 @@
 package com.spektrashoot.app.ui.state
 
+import com.spektrashoot.app.camera.PreviewManualPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -122,5 +125,59 @@ class ManualControlDisplayTest {
         assertTrue(ManualControlDisplay.statusSuffix(ControlStatus.PENDING).isNotEmpty())
         assertTrue(ManualControlDisplay.statusSuffix(ControlStatus.FAILED).isNotEmpty())
         assertTrue(ManualControlDisplay.statusSuffix(ControlStatus.UNSUPPORTED).isNotEmpty())
+    }
+
+    // ── R9.8-C3-05：預覽與成片的一致性 ─────────────────────────────
+
+    @Test
+    fun noNoticeWhenThePreviewMatchesTheCapture() {
+        val matching = PreviewManualPolicy.Plan(
+            applyExposure = true, iso = 400, exposureTimeNs = 8_000_000L,
+            applyFocus = false, focusDiopters = null, reason = null
+        )
+        assertNull(
+            "預覽等於成片時不該出現任何提示",
+            ManualControlDisplay.previewNotice(matching)
+        )
+    }
+
+    @Test
+    fun noNoticeWhenNothingManualIsApplied() {
+        assertNull(
+            "沒有手動要求時不該提示",
+            ManualControlDisplay.previewNotice(PreviewManualPolicy.plan(null))
+        )
+    }
+
+    @Test
+    fun aLongExposureIsCalledOutAsAPreviewLimitation() {
+        val limited = PreviewManualPolicy.Plan(
+            applyExposure = false, iso = null, exposureTimeNs = null,
+            applyFocus = true, focusDiopters = 2.0f,
+            reason = "EXPOSURE_TOO_LONG_FOR_PREVIEW: 333333333ns 超過預覽上限 33333333ns；對焦已套用，曝光維持自動"
+        )
+        val notice = ManualControlDisplay.previewNotice(limited)
+
+        assertNotNull("必須提示預覽不等於成片", notice)
+        assertTrue(
+            "要說明是曝光沒套，實際=$notice",
+            notice!!.contains("曝光")
+        )
+        assertTrue(
+            "要說明成片會不一樣，實際=$notice",
+            notice.contains("成片")
+        )
+    }
+
+    @Test
+    fun anUnknownReasonStillProducesANotice() {
+        val odd = PreviewManualPolicy.Plan(
+            applyExposure = false, iso = null, exposureTimeNs = null,
+            applyFocus = false, focusDiopters = null, reason = "SOMETHING_NEW"
+        )
+        val notice = ManualControlDisplay.previewNotice(odd)
+
+        assertNotNull("不認得的原因也不能靜默", notice)
+        assertTrue("要把原因帶出來", notice!!.contains("SOMETHING_NEW"))
     }
 }

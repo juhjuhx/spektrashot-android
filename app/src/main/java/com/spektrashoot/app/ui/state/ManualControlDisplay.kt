@@ -1,6 +1,7 @@
 package com.spektrashoot.app.ui.state
 
 import com.spektrashoot.app.camera.ManualExposurePolicy
+import com.spektrashoot.app.camera.PreviewManualPolicy
 
 /**
  * R9.8-C3-04 — 手動控制面板要顯示什麼。
@@ -61,6 +62,27 @@ object ManualControlDisplay {
     }
 
     /** 狀態後綴；CONFIRMED 與 IDLE 不加後綴，其餘明確標示。 */
+    /**
+     * R9.8-C3-05 (V13)：預覽有沒有跟著手動值走。
+     *
+     * 回 null 表示沒有需要提醒的事 —— 預覽等於成片。
+     *
+     * 為什麼要顯示這個：預覽吃不下長曝光時只套了對焦，使用者看到的
+     * 畫面仍然是自動曝光的亮度。若不說明，他會以為按下快門得到的就是
+     * 眼前這一幕，實際上是完全不同亮度的照片。
+     */
+    fun previewNotice(plan: PreviewManualPolicy.Plan): String? {
+        if (plan.matchesCapture) return null
+        val reason = plan.reason ?: return null
+        return when {
+            reason.startsWith("EXPOSURE_TOO_LONG_FOR_PREVIEW") ->
+                "預覽未套用曝光（快門超過 1/30 秒），成片會比畫面暗"
+            reason.startsWith("PREVIEW_UNSUPPORTED") ->
+                "預覽不支援手動控制，成片仍會套用手動值"
+            else -> "預覽與成片不一致：$reason"
+        }
+    }
+
     fun statusSuffix(status: ControlStatus): String = when (status) {
         ControlStatus.PENDING -> " (套用中…)"
         ControlStatus.FAILED -> " (失敗)"

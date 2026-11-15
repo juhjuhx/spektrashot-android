@@ -134,6 +134,11 @@ public class SpektraLabEngine implements AutoCloseable {
         private final long handle;
         public final int width;
         public final int height;
+        // R97-V9-T1: close() must be idempotent at the Java layer too. The
+        // native side now refuses a second release, but calling into JNI on a
+        // freed pointer is not something a caller should be able to do at all.
+        private final java.util.concurrent.atomic.AtomicBoolean closed =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
 
         Session(long handle, int width, int height) {
             this.handle = handle;
@@ -238,8 +243,23 @@ public class SpektraLabEngine implements AutoCloseable {
             }
         }
 
+        /**
+         * R97-V9-T1 — 重複關閉是安全且無作用的。
+         *
+         * `handle` 是 final 且永遠不會歸零，所以舊版每次呼叫都會再打一次
+         * `nativeCloseSession`；native 那邊也沒擋，於是同一個 spk_session
+         * 被釋放兩次，Android 直接 abort 整個程序：
+         *   'Scudo ERROR: invalid chunk state when deallocating address 0x...'
+         *   'FORTIFY: pthread_mutex_destroy called on a destroyed mutex'
+         *
+         * 現在兩層都擋：這裡用 AtomicBoolean 保證只有第一次進入 JNI，
+         * native 端再用註冊表保證只有真正移除註冊的那個人釋放指標。
+         * 兩層都保留是刻意的 —— Java 層擋住大部分情況，native 層擋住
+         * 繞過這個 API 的呼叫者。
+         */
         @Override
         public void close() {
+            if (!closed.compareAndSet(false, true)) return;
             if (handle != 0) {
                 nativeCloseSession(handle);
             }

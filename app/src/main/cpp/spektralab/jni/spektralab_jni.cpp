@@ -311,9 +311,12 @@ public:
         auto it = g_sessions.find(sessionHandle_);
         if (it != g_sessions.end()) it->second.state = SessionState::CLOSING;
     }
-    void markClosed() {
+    // R97-V9-T1: returns true only for the caller that actually removed the
+    // registration. A second close() on the same handle erases nothing and
+    // must NOT proceed to spk_session_release.
+    bool markClosed() {
         std::lock_guard<std::mutex> lk(g_result_mutex);
-        g_sessions.erase(sessionHandle_);
+        return g_sessions.erase(sessionHandle_) > 0;
     }
     static std::condition_variable& closeCV() { return g_close_cv; }
 
@@ -345,6 +348,24 @@ static bool g_result_owned_by(jlong sessionHandle);
 
 JNI(void, nativeCloseSession)(JNIEnv*, jclass, jlong sessionHandle) {
     if (!sessionHandle) return;
+    // R97-V9-T1: repeated close() is normal caller behaviour — `use { }`,
+    // exception unwinding, @After cleanup and Activity recreation all can run
+    // it twice. Before this guard the second call reached spk_session_release
+    // on an already-freed pointer, and Android aborted the whole process:
+    //   'Scudo ERROR: invalid chunk state when deallocating address 0x...'
+    //   'FORTIFY: pthread_mutex_destroy called on a destroyed mutex'
+    // A memory-safety defect must fail closed at the native boundary rather
+    // than depend on every caller keeping the discipline.
+    //
+    // The registration map is the single source of truth: whoever erases the
+    // entry owns the release. Anyone else is a no-op.
+    bool ownedRegistration;
+    {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        ownedRegistration = g_sessions.find(sessionHandle) != g_sessions.end();
+    }
+    if (!ownedRegistration) return;
+
     // R97-03: session lifecycle guard. Set CLOSING, wait for any in-flight
     // render/copy/reprint/export to drain (busyCalls == 0), release g_result if
     // owned, mark closed, then release the native spk_session. This prevents
@@ -357,7 +378,10 @@ JNI(void, nativeCloseSession)(JNIEnv*, jclass, jlong sessionHandle) {
         std::lock_guard<std::mutex> lk(g_result_mutex);
         if (g_result_owned_by(sessionHandle)) g_result_release();
     }
-    guard.markClosed();
+    // Two concurrent close() calls can both pass the check above; only the one
+    // that erases the registration may release. The loser returns without
+    // touching the pointer.
+    if (!guard.markClosed()) return;
     spk_session_release(reinterpret_cast<spk_session*>(sessionHandle));
 }
 

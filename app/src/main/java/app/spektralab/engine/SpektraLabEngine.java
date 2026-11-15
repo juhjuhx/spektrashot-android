@@ -92,12 +92,12 @@ public class SpektraLabEngine implements AutoCloseable {
         return handle;
     }
 
-    public void setQueryDelayMsForTesting(long delayMs) {
+    public static void setQueryDelayMsForTesting(long delayMs) {
         ensureLoaded();
         nativeSetQueryDelayMs(delayMs);
     }
 
-    public void setOpenDelayMsForTesting(long delayMs) {
+    public static void setOpenDelayMsForTesting(long delayMs) {
         ensureLoaded();
         nativeSetOpenDelayMs(delayMs);
     }

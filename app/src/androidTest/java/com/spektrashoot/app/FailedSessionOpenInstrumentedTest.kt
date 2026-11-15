@@ -8,6 +8,7 @@ import com.spektrashoot.app.render.SpectralEngine
 import org.json.JSONObject
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.nio.ByteBuffer
@@ -48,6 +49,25 @@ import java.util.concurrent.TimeUnit
 class FailedSessionOpenInstrumentedTest {
 
     private var unavailableReason: String? = null
+
+    /**
+     * 測試專用延遲點是行程全域狀態，不是每個 engine 一份。任何一條測試提早
+     * 失敗，殘留的延遲就會拖慢後面所有測試 —— 而且會讓它們在一個「不是它們
+     * 造成的」時間窗裡執行。所以無論成敗都歸零。
+     */
+    @After
+    fun resetTestHooks() {
+        try {
+            SpektraLabEngine.setQueryDelayMsForTesting(0L)
+        } catch (ignored: Throwable) {
+            // 原生庫沒載入時這條路本來就走不到，歸零失敗不該讓測試變紅。
+        }
+        try {
+            SpektraLabEngine.setOpenDelayMsForTesting(0L)
+        } catch (ignored: Throwable) {
+            // 同上。
+        }
+    }
 
     private fun newEngine(): SpektraLabEngine? {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -130,7 +150,7 @@ class FailedSessionOpenInstrumentedTest {
         val entered = CountDownLatch(1)
 
         try {
-            engine.setOpenDelayMsForTesting(600L)
+            SpektraLabEngine.setOpenDelayMsForTesting(600L)
 
             val opener = Thread {
                 entered.countDown()
@@ -169,7 +189,7 @@ class FailedSessionOpenInstrumentedTest {
                 awaitDestroyed(engine)
             )
         } finally {
-            engine.setOpenDelayMsForTesting(0L)
+            SpektraLabEngine.setOpenDelayMsForTesting(0L)
         }
     }
 
@@ -183,7 +203,7 @@ class FailedSessionOpenInstrumentedTest {
         repeat(10) { round ->
             val engine = newEngine() ?: return
             try {
-                engine.setOpenDelayMsForTesting(80L)
+                SpektraLabEngine.setOpenDelayMsForTesting(80L)
                 val opener = Thread {
                     repeat(10) {
                         try {
@@ -204,7 +224,7 @@ class FailedSessionOpenInstrumentedTest {
                     awaitDestroyed(engine)
                 )
             } finally {
-                engine.setOpenDelayMsForTesting(0L)
+                SpektraLabEngine.setOpenDelayMsForTesting(0L)
             }
         }
     }

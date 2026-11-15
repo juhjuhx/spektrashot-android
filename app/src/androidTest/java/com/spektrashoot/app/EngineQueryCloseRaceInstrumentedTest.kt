@@ -12,6 +12,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
@@ -58,6 +59,25 @@ import java.util.concurrent.atomic.AtomicReference
 class EngineQueryCloseRaceInstrumentedTest {
 
     private var unavailableReason: String? = null
+
+    /**
+     * 測試專用延遲點是行程全域狀態，不是每個 engine 一份。任何一條測試提早
+     * 失敗，殘留的延遲就會拖慢後面所有測試 —— 而且會讓它們在一個「不是它們
+     * 造成的」時間窗裡執行。所以無論成敗都歸零。
+     */
+    @After
+    fun resetTestHooks() {
+        try {
+            SpektraLabEngine.setQueryDelayMsForTesting(0L)
+        } catch (ignored: Throwable) {
+            // 原生庫沒載入時這條路本來就走不到，歸零失敗不該讓測試變紅。
+        }
+        try {
+            SpektraLabEngine.setOpenDelayMsForTesting(0L)
+        } catch (ignored: Throwable) {
+            // 同上。
+        }
+    }
 
     private fun newEngine(): SpektraLabEngine? {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -117,7 +137,7 @@ class EngineQueryCloseRaceInstrumentedTest {
             return
         }
         try {
-            engine.setQueryDelayMsForTesting(600L)
+            SpektraLabEngine.setQueryDelayMsForTesting(600L)
 
             val result = AtomicReference<String?>(null)
             val failure = AtomicReference<Throwable?>(null)
@@ -170,7 +190,7 @@ class EngineQueryCloseRaceInstrumentedTest {
             assertNull("查詢不該拋出例外，它應該拿到一份合法結果：${failure.get()}", failure.get())
             assertNotNull("查詢在租約保護下必須拿到結果，不是 null", result.get())
         } finally {
-            engine.setQueryDelayMsForTesting(0L)
+            SpektraLabEngine.setQueryDelayMsForTesting(0L)
         }
     }
 
@@ -186,7 +206,7 @@ class EngineQueryCloseRaceInstrumentedTest {
             assertNotNull("引擎在模擬器上不可用：$unavailableReason", null)
             return
         }
-        engine.setQueryDelayMsForTesting(400L)
+        SpektraLabEngine.setQueryDelayMsForTesting(400L)
 
         val query = Thread { engine.capabilities() }
         query.start()
@@ -228,7 +248,7 @@ class EngineQueryCloseRaceInstrumentedTest {
         repeat(8) { round ->
             val engine = newEngine() ?: return
             val error = AtomicReference<Throwable?>(null)
-            engine.setQueryDelayMsForTesting(3L)
+            SpektraLabEngine.setQueryDelayMsForTesting(3L)
 
             val workers = (0 until 4).map { i ->
                 Thread {
@@ -252,7 +272,7 @@ class EngineQueryCloseRaceInstrumentedTest {
             workers.forEach { it.join(10_000) }
             workers.forEach { assertFalse("round $round: worker 不得卡住", it.isAlive) }
             assertNull("round $round: 交錯中不得拋出非預期例外：${error.get()}", error.get())
-            engine.setQueryDelayMsForTesting(0L)
+            SpektraLabEngine.setQueryDelayMsForTesting(0L)
         }
     }
 

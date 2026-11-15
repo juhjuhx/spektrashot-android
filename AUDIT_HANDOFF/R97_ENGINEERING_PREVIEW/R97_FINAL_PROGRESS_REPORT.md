@@ -388,3 +388,164 @@ Independent approval remains EXTERNAL.
 - Did not alter billing, permissions, `main`, or production signing.
 - Did not claim a Vulkan performance number — none was measured.
 - Did not claim CI green — CI has never run.
+
+---
+
+## 12. V9 round — Final Acceptance Continuation (2026-11-15)
+
+Reviewed HEAD at the start of this round was `58042beec55fde979c09a7cfdda72b910fe28f0e`.
+Six slices landed on top of it, ending at `06262eb76e3ce6d37971202ef8712d7356883838`.
+
+### 12.1 What each slice changed, and what proves it
+
+| Slice | Commit | What changed | Proof |
+|---|---|---|---|
+| T1 F05-B pixel substitution | `3a3fc76` | `NativePixelSubstitutionInstrumentedTest` drives `SpektraLabEngine.Session` **directly**, bypassing the Kotlin `JniTransactionLock` that was hiding the native defect. Also found and fixed a double-close SIGABRT. | RED: removing the `g_result_owned_by` guard produces `round 0: A received B's pixels (hash=-8347619539296583707) — global slot not owned`, 2 of 6 fail. GREEN: OK (6). Double-close RED was `Process crashed.` |
+| T2 crop pixel acceptance | `e583014` | `CropPixelAcceptanceInstrumentedTest` — coordinate-coded pixels through the real `OutputComposition` path | RED: restoring `0.01f` fails 4 at pixel level (`4030 x 4000: output width ... expected:<4000> but was:<4030>`). GREEN: OK (10) |
+| T3 process death | `d4f72dc` | Two-phase: a writer dies inside `withPublishLock`, a **fresh process** verifies the OS reclaimed the lock | RED: restoring the tombstone behaviour fails 3 of 6. GREEN: phase 1 crashes as designed, phase 2 OK (6) |
+| T4 ART OOM | `66c8aca` | `MemoryPressureInstrumentedTest` measures the real ART heap; `ART_OOM_DEVICE_PROTOCOL.md` written | RED: old pre-scale logic fails the long-edge assertion. GREEN: OK (6) |
+| T5 review fixes | `2f0042c` | Unreachable `Thread.sleep` after `killProcess`; two unused shell variables | Two-phase script still passes; full suite still OK (79) |
+| T6 state rebuild | `13093f5`, `06262eb` | Ledger to 25 defects, checkpoint re-measured, stale `0.01f` docs corrected | `scripts/resume_from_checkpoint.sh` → "OK: HEAD matches checkpoint exactly." |
+
+### 12.2 F05-A and F05-B are reported separately, because they are different defects
+
+This is the distinction the previous round recorded as a gap and this round closed.
+
+| | F05-A | F05-B |
+|---|---|---|
+| Mechanism | **Interrupted copy** — A's copy is cut short or refused under contention | **Pixel substitution** — A receives B's pixels |
+| Was it tested before V9? | Yes (`NativeSessionOwnershipInstrumentedTest`) | **No.** The ledger said so verbatim: "the pixel-substitution path has no direct test" |
+| V9 test | `NativeSessionOwnershipInstrumentedTest` (unchanged, still passes) | `NativePixelSubstitutionInstrumentedTest`, 6 tests |
+| RED proof | A returns `null` under contention | `A received B's pixels (hash=-8347619539296583707)` |
+| State | `FIXED_AND_VERIFIED` | `FIXED_AND_VERIFIED` |
+
+**Why the oracle is shaped the way it is.** The render pipeline is deliberately
+stochastic: `film_render.overscan.camera_seed` / `frame_seed` inject seeded
+grain, so two renders of the *same* session are never bit-identical. A naive
+"hash must match" test would fail for a correct implementation. The oracle
+therefore compares each session against **its own first render** and asserts
+that under contention A's result is *either refused or equal to hashA, never
+hashB*. `distinctInputs_produceDistinctFingerprints` proves the oracle can tell
+the two inputs apart at all — without that, the main assertion would be vacuous.
+
+**What is still not covered:** sustained heavy interleaving beyond 8 rounds, and
+behaviour on the real-device Vulkan backend (`DEVICE_PENDING`).
+
+### 12.3 Crop acceptance — geometry and pixels are both checked now
+
+The previous round asserted the `CropRect`, which is the *input* to
+`Bitmap.createBitmap`. That passes even if the arguments are swapped. V9 adds a
+pixel-level oracle: every source pixel encodes its own coordinates as
+`0xFF000000 | ((x & 0xFFF) << 12) | (y & 0xFFF)`, and after cropping the output's
+four corners and centre must equal the source pixel at that position, with the
+decoded X/Y matching. Any offset, flip or scale breaks the coordinates.
+
+Covered: 4001×4000, 4030×4000, 4041×4000, 4000×4001, 4000×4030 at 1:1;
+`FRAME_35MM` 1:1.5; `HALF_FRAME` 1:1.414; 4:3, 3:2, 16:9, 1:1 at 4000×3000;
+portrait 3:2 and 16:9; `STOCK` returns the same instance.
+
+Still `DEVICE_PENDING`: real-camera viewfinder guide versus exported frame.
+
+### 12.4 ART OOM — explicitly still unverified
+
+**SPK-P0-001 remains `IMPLEMENTED_UNVERIFIED`.** The original failure was an ART
+OOM on a real device. Nothing this round changes that, and this report will not
+claim otherwise.
+
+What was measured is the emulator's ART heap:
+`device=sdk_gphone64_x86_64 sdk=34 memoryClass=192MB largeMemoryClass=576MB
+isLowRam=false maxHeap=192MB ceiling=128MB`. Six tests assert that every
+resolution (12MP / 24MP / 50MP) gets a sample whose decoded size fits the budget,
+that the sample can actually be allocated, that five consecutive allocations do
+not leak, and that OOM tightening requires **two consecutive** OOMs with a
+success in between breaking the chain.
+
+The evidence rule is one-way and is written into the protocol document:
+**emulator green is insufficient; emulator red is sufficient.** Promotion
+requires the 3×4 matrix on an X200 Pro or MIAD01.
+
+### 12.5 Process death — the failure mode that would have hung instead of failed
+
+`withPublishLock` uses `channel.lock()`, which blocks forever. If the OS had not
+released the lock after the writer died, a naive test would **hang**, which is
+the worst possible failure mode for an unattended run. The test therefore first
+probes with `tryLock()` and only then walks the real path.
+
+Phase 1's `Process crashed.` is the evidence, not a failure. The orchestration
+script exits non-zero if that line is absent, because a run that did not crash
+proves nothing.
+
+Still not covered: a process killed between rename and sidecar write, a process
+killed during `fsync`, and multiple processes holding locks on different targets.
+
+### 12.6 Measured at `13093f5` (the last commit that changed product code)
+
+| Gate | Result | Log |
+|---|---|---|
+| JVM | **736 / 736 PASS**, 75 classes, 0 failures, 0 errors, 0 skipped | `/d/666/.spektrashot/logs/R97-V9-T6-gate.log` |
+| Lint | PASS | same |
+| Native build | PASS | same |
+| assembleDebug | PASS | same |
+| Android instrumentation | **OK (79 tests)** on emulator-5554 API 34 | `R97-V9-T4-instrument-full.log` |
+| Process-death acceptance | phase 1 crash as designed → phase 2 **OK (6 tests)** | `R97-V9-T3-phase1.log`, `-phase2.log` |
+| APK SHA-256 | `e0f416dbc510fa74fd595223433ea895a89ac0ecaceb9b967715993b50d8db66` | — |
+| APK size | 90,294,905 bytes | — |
+| Signing | debug, cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487` | — |
+| Status | `INTERNAL_TEST_ONLY` | — |
+
+The previous checkpoint recorded 736/736 and 47 instrumentation tests. The JVM
+number happens to be unchanged because the V9 slices added only instrumentation
+tests and documentation; it was still **re-executed**, not carried forward.
+
+**The APK is not byte-reproducible.** The same sources rebuilt at a different
+time produced a different hash of the same size. The hash identifies a build,
+not a source tree — do not use it to prove "same code".
+
+### 12.7 Things I got wrong this round
+
+1. **A 1:1.5 target crops the width, not the height.** I asserted the opposite
+   in the crop test and it failed. 1:1.5 is portrait (1 wide × 1.5 tall), so a
+   square source loses width. The product was right; the assertion was mine to
+   fix.
+2. **A single OOM must not tighten.** I asserted it should, and it failed —
+   `OOM_TIGHTEN_THRESHOLD = 2` was declared but unused until R97-M01 made it
+   real. My assertion encoded the old behaviour.
+3. **The OOM RED proof reddened on a different assertion than I expected** —
+   the long-edge cap rather than the byte budget. Both guard the same defect
+   from different sides, and the commit message says so rather than implying the
+   test failed where it was designed to.
+
+### 12.8 Review status — unchanged and not mine to change
+
+`CODE_APPROVED=NO / MERGE_HOLD` still stands. The review this round was a
+**local self-review** of the V9 diff against `.opencodereview/rule.json` using
+`ocr delegate` (the repo is private and no external LLM provider is configured
+or approved, so `ocr review` was not used). It found two low-severity real
+issues, both fixed in `2f0042c`. **This is not independent approval.**
+
+### 12.9 V9 delivery block
+
+| Field | Value |
+|---|---|
+| **HEAD** | `06262eb76e3ce6d37971202ef8712d7356883838` (local == remote, verified with `git ls-remote`) |
+| **COMPLETED** | V9 T1 F05-B + double close (`3a3fc76`), T2 crop pixels (`e583014`), T3 process death (`d4f72dc`), T4 ART OOM protocol (`66c8aca`), T5 review fixes (`2f0042c`), T6 state + doc rebuild (`13093f5`, `06262eb`) |
+| **JVM** | 736 / 736 PASS, 75 classes, 0 failures, 0 errors, 0 skipped — measured at `13093f5` |
+| **ANDROID_TEST** | OK (79 tests) on emulator-5554, API 34, `sdk_gphone64_x86_64`; plus process-death acceptance OK (6) as a separate two-phase run |
+| **NATIVE** | PASS; native backend genuinely runs on the emulator (`SpectralEngine.initialize()` returned `true`, `spectralSessionReadyStatus=PASS`). F05-A and F05-B both verified against real JNI sessions. |
+| **APK_SHA256** | `e0f416dbc510fa74fd595223433ea895a89ac0ecaceb9b967715993b50d8db66`, 90,294,905 bytes, debug cert, INTERNAL_TEST_ONLY. Not byte-reproducible — the hash identifies a build, not a source tree. |
+| **OCR** | Local Delegation Mode self-review of the V9 diff against `.opencodereview/rule.json`. Two low-severity findings fixed (`2f0042c`). **Not independent approval.** |
+| **PR_VERDICT** | `CODE_APPROVED=NO / MERGE_HOLD` — unchanged. PR #31 OPEN, draft, MERGEABLE, `reviewDecision=""` |
+| **DEVICE** | `DEVICE_PENDING` — no X200 Pro / MIAD01 attached. SPK-P0-001 stays `IMPLEMENTED_UNVERIFIED`; Vulkan perf `UNMEASURED`. |
+| **CI** | `EXTERNAL / BLOCKED_BILLING` — the job is refused before it starts, so no test has ever run on GitHub. The missing `workflow` OAuth scope is a separate limitation that only blocks editing `ci.yml`. |
+| **D666** | 11 worktrees untouched at original paths; dirty preserved (canonical 12, dsh-harness 2, h2-dsh 1, oom 1); backups 10/10 SHA-256 re-verified this round, 0 mismatches; index refreshed at `/d/666/SektraShot/INDEX.md`; relocation `PENDING_RELOCATION` |
+| **NEXT_ACTION** | Independent review of PR #31 at `06262eb`. If the owner approves, merging is the owner's act — not mine. Nothing else is locally actionable: the remaining ledger entries are `DEVICE_PENDING`, `IMPLEMENTED_UNVERIFIED`-awaiting-device, `NOT_STARTED`-by-design, or `EXTERNAL`. |
+
+### 12.10 What this round did not do
+
+- Did not merge, force push, self-approve or release.
+- Did not delete, move or clean any worktree or user photograph.
+- Did not alter billing, permissions, `main`, or production signing.
+- Did not claim a Vulkan performance number — none was measured.
+- Did not claim CI green — CI has never run.
+- Did not promote SPK-P0-001 to verified, even though the emulator tests are
+  green, because the original failure was on a device.

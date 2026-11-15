@@ -534,7 +534,7 @@ class CameraManager(private val context: Context) {
                 manualCaptureRequest,
                 requestedFrameDurationNs = null
             )
-            val boundManualOptions = ManualJpegRequestPolicy.options(boundManualPlan)
+            val boundManualOptions = ManualJpegRequestPolicy.options(boundManualPlan, manualCaptureRequest)
             appliedManualOptions = boundManualOptions
             if (ManualJpegRequestPolicy.requiresCamera2Interop(boundManualOptions)) {
                 applyManualOptionsToCaptureBuilder(captureBuilder, boundManualOptions)
@@ -907,7 +907,7 @@ class CameraManager(private val context: Context) {
             manualCaptureRequest,
             requestedFrameDurationNs = null
         )
-        val jpegManualOptions = ManualJpegRequestPolicy.options(manualPlan)
+        val jpegManualOptions = ManualJpegRequestPolicy.options(manualPlan, manualCaptureRequest)
         if (jpegManualOptions.note != "manual=none") {
             Log.i(TAG, "JPEG 手動套用: ${jpegManualOptions.note} " +
                 "iso=${jpegManualOptions.sensitivity} " +
@@ -1054,7 +1054,7 @@ class CameraManager(private val context: Context) {
         val nextPlan = ManualCapturePlanner.plan(
             manualCapabilities, request, requestedFrameDurationNs = null
         )
-        val nextOptions = ManualJpegRequestPolicy.options(nextPlan)
+        val nextOptions = ManualJpegRequestPolicy.options(nextPlan, request)
         if (nextOptions == appliedManualOptions) return
         if (qualityDecision?.requiresDngPath == true) return  // RAW 路徑自行處理
 

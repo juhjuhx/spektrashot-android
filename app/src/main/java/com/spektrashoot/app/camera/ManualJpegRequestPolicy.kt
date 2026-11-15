@@ -53,7 +53,10 @@ object ManualJpegRequestPolicy {
      * @param plan `ManualCapturePlanner.plan(...)` 的結果；null 代表這次快門
      *             沒有手動要求，回傳空的 [RequestOptions]。
      */
-    fun options(plan: ManualCapturePlanner.Plan?): RequestOptions {
+    fun options(
+        plan: ManualCapturePlanner.Plan?,
+        request: ManualCaptureRequest = ManualCaptureRequest.NONE
+    ): RequestOptions {
         if (plan == null) return RequestOptions()
 
         val aeMode = if (plan.useManualExposure) ManualCapturePlanner.AE_MODE_OFF else null
@@ -63,11 +66,27 @@ object ManualJpegRequestPolicy {
         val afMode = if (plan.useManualFocus) ManualCapturePlanner.AF_MODE_OFF else null
         val focus = if (plan.useManualFocus) plan.focusDiopters else null
 
+        // note 描述的是「要求 vs 做到」，不是「曝光與對焦是否都手動」。
+        //
+        // 我原本用 plan.isFullyManual 判斷，結果使用者只要求曝光、而曝光
+        // 完全套用時，會回報 manual=partial —— 那是說謊，只是方向相反：
+        // 把全部達成講成部分達成。正確的問題是「有沒有任何一項要求落空」。
+        val requestedExposure = request.iso != null || request.exposureTimeNs != null
+        val requestedFocus = request.focusDiopters != null
+        val exposureHonoured = !requestedExposure || plan.useManualExposure
+        val focusHonoured = !requestedFocus || plan.useManualFocus
+        val everythingHonoured = exposureHonoured && focusHonoured
+
+        val applied = buildList {
+            if (plan.useManualExposure) add("exposure")
+            if (plan.useManualFocus) add("focus")
+        }.joinToString("+").ifEmpty { "none" }
+
+        val anyManualApplied = plan.useManualExposure || plan.useManualFocus
         val note = when {
-            plan.isFullyManual -> "manual=requested"
-            plan.useManualExposure || plan.useManualFocus ->
-                "manual=partial(${plan.downgradeReason ?: "PARTIAL"})"
-            else -> "manual=auto(${plan.downgradeReason ?: "UNSPECIFIED"})"
+            !everythingHonoured -> "manual=partial(${plan.downgradeReason ?: "PARTIAL"})"
+            anyManualApplied -> "manual=applied($applied)"
+            else -> "manual=none"
         }
 
         return RequestOptions(

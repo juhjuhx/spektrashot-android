@@ -32,14 +32,36 @@ class ManualJpegRequestPolicyTest {
         diagnostic = "test"
     )
 
+    private fun request(
+        iso: Int? = 400,
+        exposureNs: Long? = 8_000_000L,
+        focus: Float? = null
+    ) = ManualCaptureRequest(iso = iso, exposureTimeNs = exposureNs, focusDiopters = focus)
+
     private fun planFor(
         iso: Int? = 400,
         exposureNs: Long? = 8_000_000L,
         focus: Float? = null,
         caps: ManualCameraCapabilities = caps()
     ) = ManualCapturePlanner.plan(
-        caps,
-        ManualCaptureRequest(iso = iso, exposureTimeNs = exposureNs, focusDiopters = focus)
+        caps, request(iso = iso, exposureNs = exposureNs, focus = focus)
+    )
+
+    /**
+     * 把 plan 與「原本要求什麼」一起轉成 options。
+     *
+     * note 描述的是「要求 vs 做到」，所以必須同時拿到兩者；只給 plan 的話
+     * 呼叫端預設 request = NONE，會得到 manual=none —— 那對「沒有要求」是
+     * 正確答案，但對「要求了卻降級」是錯的答案。
+     */
+    private fun optionsFor(
+        iso: Int? = 400,
+        exposureNs: Long? = 8_000_000L,
+        focus: Float? = null,
+        caps: ManualCameraCapabilities = caps()
+    ) = ManualJpegRequestPolicy.options(
+        planFor(iso = iso, exposureNs = exposureNs, focus = focus, caps = caps),
+        request(iso = iso, exposureNs = exposureNs, focus = focus)
     )
 
     // ── 沒有要求時不得多付 interop ────────────────────────────────────
@@ -65,7 +87,7 @@ class ManualJpegRequestPolicyTest {
 
     @Test
     fun fullManualPlanCarriesEveryExposureKey() {
-        val options = ManualJpegRequestPolicy.options(planFor())
+        val options = optionsFor()
 
         assertEquals(ManualCapturePlanner.AE_MODE_OFF, options.aeMode)
         assertEquals(400, options.sensitivity)
@@ -82,7 +104,7 @@ class ManualJpegRequestPolicyTest {
 
     @Test
     fun fullManualPlanWithFocusCarriesFocusKeys() {
-        val options = ManualJpegRequestPolicy.options(planFor(focus = 5f))
+        val options = optionsFor(focus = 5f)
 
         assertEquals(ManualCapturePlanner.AF_MODE_OFF, options.afMode)
         assertEquals(5f, options.focusDistanceDiopters!!, 0.0001f)
@@ -90,7 +112,7 @@ class ManualJpegRequestPolicyTest {
 
     @Test
     fun manualExposureWithoutFocusDoesNotDisableAf() {
-        val options = ManualJpegRequestPolicy.options(planFor(focus = null))
+        val options = optionsFor(focus = null)
 
         assertNull(
             "沒要求對焦就不該把 AF 關掉 —— 關掉會讓畫面停在對焦前的模糊狀態",
@@ -101,7 +123,7 @@ class ManualJpegRequestPolicyTest {
 
     @Test
     fun manualFocusWithoutExposureDoesNotDisableAe() {
-        val options = ManualJpegRequestPolicy.options(planFor(iso = null, exposureNs = null, focus = 5f))
+        val options = optionsFor(iso = null, exposureNs = null, focus = 5f)
 
         assertNull("沒要求曝光就不該把 AE 關掉", options.aeMode)
         assertNull(options.sensitivity)
@@ -113,7 +135,7 @@ class ManualJpegRequestPolicyTest {
     @Test
     fun halfExposureRequestFallsBackToAutoAndSaysSo() {
         val plan = planFor(exposureNs = null)
-        val options = ManualJpegRequestPolicy.options(plan)
+        val options = ManualJpegRequestPolicy.options(plan, request(exposureNs = null))
 
         assertNull("只給 ISO 沒有快門時，AE 必須維持自動", options.aeMode)
         assertNull(options.sensitivity)
@@ -160,7 +182,7 @@ class ManualJpegRequestPolicyTest {
 
     @Test
     fun zeroDioptreInfinityFocusIsCarriedNotDropped() {
-        val options = ManualJpegRequestPolicy.options(planFor(iso = null, exposureNs = null, focus = 0f))
+        val options = optionsFor(iso = null, exposureNs = null, focus = 0f)
 
         assertEquals(
             "0 屈光度是無限遠，是合法要求，不能被當成「沒設對焦」",
@@ -169,10 +191,46 @@ class ManualJpegRequestPolicyTest {
         assertEquals(ManualCapturePlanner.AF_MODE_OFF, options.afMode)
     }
 
+    // ── note 必須描述「要求 vs 做到」，不是「曝光與對焦是否都手動」 ──
+
+    @Test
+    fun exposureOnlyRequestThatFullyAppliesIsNotCalledPartial() {
+        // 這是實機上抓到的反向謊言：只要求曝光、曝光完全套用時，
+        // 舊邏輯因為 isFullyManual=false 而回報 manual=partial。
+        val options = optionsFor(focus = null)
+        assertTrue(
+            "要求了曝光且曝光套用了，就不是 partial。得到 ${options.note}",
+            options.note.startsWith("manual=applied")
+        )
+        assertFalse(
+            "沒有任何一項落空時不得說 partial",
+            options.note.contains("partial")
+        )
+    }
+
+    @Test
+    fun focusOnlyRequestThatFullyAppliesIsNotCalledPartial() {
+        val options = optionsFor(iso = null, exposureNs = null, focus = 5f)
+        assertTrue(
+            "只要求對焦且對焦套用了，得到 ${options.note}",
+            options.note.startsWith("manual=applied")
+        )
+    }
+
+    @Test
+    fun noRequestAtAllIsNoneNotApplied() {
+        val options = ManualJpegRequestPolicy.options(
+            ManualCapturePlanner.plan(caps(), ManualCaptureRequest.NONE),
+            ManualCaptureRequest.NONE
+        )
+        assertEquals("沒有要求就該是 none", "manual=none", options.note)
+        assertTrue(options.isEmpty)
+    }
+
     @Test
     fun frameDurationNeverShorterThanExposure() {
         val plan = planFor(exposureNs = 50_000_000L)
-        val options = ManualJpegRequestPolicy.options(plan)
+        val options = ManualJpegRequestPolicy.options(plan, request(exposureNs = 50_000_000L))
 
         assertTrue(
             "frameDuration ${options.frameDurationNs} 不得短於 exposure ${options.exposureTimeNs}",

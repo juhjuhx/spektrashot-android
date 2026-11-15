@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -115,6 +116,8 @@ import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CameraControlPolicy
+import com.spektrashoot.app.camera.CaptureContext
+import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ManualMode
@@ -573,6 +576,9 @@ fun CameraScreen(
     // R9.8-C3-04：手動曝光／對焦狀態。generation 由狀態機自己維護，
     // 這裡只持有它；鏡頭切換與 session 重綁會讓舊結果自動失效。
     var manualState by remember { mutableStateOf(ManualControlTransitions.initial()) }
+    // R9.8-C3-01 (V13)：目前還在等結果的那一次快門。只保留最新一次；
+    // 舊的結果回來時會被 CaptureResultIdentity 判成 STALE 丟棄。
+    var latestManualCapture by remember { mutableStateOf<CaptureContext?>(null) }
 
     // M3：CameraManager 的 catalog / activeLens 是 plain var（非 Compose observable）。
     // logState() 一律會觸發 onStateChanged，而 scanCapabilities()/selectLens()/綁定完成
@@ -582,41 +588,70 @@ fun CameraScreen(
     DisposableEffect(cameraManager) {
         val previous = cameraManager.onStateChanged
         val previousFeedback = cameraManager.onCaptureFeedbackChanged
+        val previousManualReport = cameraManager.onManualCaptureReport
         val previousManual = cameraManager.onManualCaptureResult
         cameraManager.onStateChanged = { cameraRevision++ }
         cameraManager.onCaptureFeedbackChanged = { captureFeedback = it }
         // R9.8-C3-04：手動快門的實測結論。CONFIRMED 才寫入 confirmed 欄位；
         // Inconclusive 保持 PENDING 並附上原因 —— 「無法證實」不是「已套用」。
-        cameraManager.onManualCaptureResult = { outcome ->
-            val requestedIso = manualState.exposure.requestedIso
-            val requestedNs = manualState.exposure.requestedExposureTimeNs
-            manualState = when {
-                outcome.isConfirmed && requestedIso != null && requestedNs != null ->
-                    ManualControlTransitions.onExposureConfirmed(
-                        manualState,
-                        manualState.generation,
-                        iso = requestedIso,
-                        exposureTimeNs = requestedNs
-                    )
-                // 拍成了但無法證實：保持 PENDING 並說明原因，不假裝 CONFIRMED。
-                outcome.isInconclusive ->
-                    ManualControlTransitions.onExposureFailed(
-                        manualState,
-                        manualState.generation,
-                        reason = "無法證實手動值已套用（${outcome.note}）"
-                    )
-                !outcome.applied ->
-                    ManualControlTransitions.onExposureFailed(
-                        manualState,
-                        manualState.generation,
-                        reason = outcome.failureReason ?: "手動曝光失敗"
-                    )
-                else -> manualState
+        // R9.8-C3-01 (V13)：用回呼帶回的快門 context，不是「當下」的狀態。
+        //
+        // 舊版讀 manualState.generation 與 manualState.exposure.requestedIso，
+        // 於是「拍 A（ISO 400）→ 改成 ISO 1600 → A 完成」會把 1600 標成已確認。
+        // 現在改成：先比對身分，相符才用 context 裡凍結的值寫入。
+        cameraManager.onManualCaptureReport = { report ->
+            val ctx = report.context
+            val currentCamera = cameraManager.boundCameraFacts.boundCameraId
+                ?: cameraManager.boundCameraFacts.requestedCameraId
+                ?: ""
+            val verdict = CaptureResultIdentity.match(
+                resultContext = ctx,
+                latestContext = latestManualCapture,
+                currentCameraId = currentCamera
+            )
+            if (!CaptureResultIdentity.isApplicable(verdict)) {
+                Log.i(
+                    "MainActivity",
+                    "手動結果丟棄: capture#${ctx.captureId} verdict=$verdict " +
+                        "（result camera=${ctx.cameraId} current=$currentCamera）"
+                )
+            } else {
+                val outcome = report.outcome
+                manualState = when {
+                    outcome.isConfirmed && ctx.wantsManualExposure ->
+                        ManualControlTransitions.onExposureConfirmed(
+                            manualState,
+                            // 用 context 的世代與值：這是「發出這次快門時」的事實。
+                            ctx.requestGeneration,
+                            iso = ctx.plannedIso ?: ctx.requestedIso!!,
+                            exposureTimeNs = ctx.plannedExposureTimeNs
+                                ?: ctx.requestedExposureTimeNs!!
+                        )
+                    // 拍成了但無法證實：保持 PENDING 並說明原因，不假裝 CONFIRMED。
+                    outcome.isInconclusive && ctx.wantsManualExposure ->
+                        ManualControlTransitions.onExposureFailed(
+                            manualState,
+                            ctx.requestGeneration,
+                            reason = "無法證實手動值已套用（${outcome.note}）"
+                        )
+                    !outcome.applied ->
+                        ManualControlTransitions.onExposureFailed(
+                            manualState,
+                            ctx.requestGeneration,
+                            reason = outcome.failureReason ?: "手動曝光失敗"
+                        )
+                    else -> manualState
+                }
+            }
+            // 這次快門結束，之後不再有等待中的結果。
+            if (latestManualCapture?.captureId == ctx.captureId) {
+                latestManualCapture = null
             }
         }
         onDispose {
             cameraManager.onStateChanged = previous
             cameraManager.onCaptureFeedbackChanged = previousFeedback
+            cameraManager.onManualCaptureReport = previousManualReport
             cameraManager.onManualCaptureResult = previousManual
         }
     }
@@ -1143,7 +1178,9 @@ fun CameraScreen(
                             // 同一份 context 傳入 onSuccess 回呼；onSuccess 之後
                             // 不得再讀 activeRollId / captureMode 決定曝光歸屬。
                             val frozen = viewModel.beginShutterCapture(cameraManager)
-                            cameraManager.takePhoto(
+                            // 先記下這次快門，再讓結果回呼比對 —— 順序顛倒會讓
+                            // 極快的失敗回呼找不到對應的 context。
+                            latestManualCapture = cameraManager.takePhoto(
                                 onSuccess = { file ->
                                     viewModel.processCapturedFile(file, context, cameraManager, frozen)
                                 },

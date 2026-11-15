@@ -286,7 +286,29 @@ class CameraManager(private val context: Context) {
      * HAL 沒有回報必要欄位（Inconclusive），不是「套用失敗」—— 兩者
      * 在 UI 上必須分開顯示，否則使用者會重試一個其實已經生效的設定。
      */
+    /**
+     * R9.8-C3-01 (V13)：回報時同時帶回快門時凍結的 context。
+     *
+     * 舊的 `onManualCaptureResult` 只帶結論，於是 MainActivity 只能拿「當下」
+     * 的 generation 與 requestedIso 去比對 —— 中間只要改過一次 ISO，
+     * 舊結果就會被確認到新值上。帶上 context 之後，呼叫端不需要（也不該）
+     * 去讀自己的當下狀態。
+     */
+    var onManualCaptureReport: ((ManualCaptureReport) -> Unit)? = null
+
+    @Deprecated("Use onManualCaptureReport; this one cannot prove which capture a result belongs to")
     var onManualCaptureResult: ((ManualCaptureOutcome) -> Unit)? = null
+
+    /** 目前最新一次快門的 context；沒有等待中的快門時為 null。 */
+    @Volatile
+    private var latestCaptureContext: CaptureContext? = null
+
+    /**
+     * 手動狀態世代。由 UI 在 bindCapabilities / invalidate 時同步過來，
+     * 讓每次快門的 context 記得住「這是哪一代的設定」。
+     */
+    @Volatile
+    var manualGeneration: Long = 0L
 
     private var frameReceivedEmitted = false
 
@@ -840,17 +862,23 @@ class CameraManager(private val context: Context) {
         } catch (_: Exception) { null }
     }
 
+    /**
+     * 觸發一次快門。
+     *
+     * @return 這次快門凍結的 [CaptureContext]；被佇列拒絕或相機未就緒時回 null。
+     *   呼叫端要用它來追蹤「哪一次快門還在等結果」，不要自己重建。
+     */
     fun takePhoto(
         onSuccess: (File) -> Unit,
         onError: (String) -> Unit
-    ) {
+    ): CaptureContext? {
         // R9.2-C：明確的佇列 backpressure，不再以時間 debounce 默默丟事件。
         val pendingBefore = synchronized(captureLock) { pendingCaptures }
         val admission = CaptureQueuePolicy.admit(pendingBefore)
         if (!admission.accepted) {
             OperationTrace.mark("camera", "shutter_press", "rejected", "CAPTURE_QUEUE_FULL")
             onError("快門過於頻繁：同時最多 ${CaptureQueuePolicy.MAX_PENDING} 張正在存檔，請稍候再按")
-            return
+            return null
         }
         synchronized(captureLock) { pendingCaptures = admission.pendingAfter }
         OperationTrace.mark("camera", "shutter_press", "admitted", "pending=${admission.pendingAfter}")
@@ -863,10 +891,45 @@ class CameraManager(private val context: Context) {
             val msg = "相機尚未就緒"
             logState(CameraState.ERROR, errorCode = "CAPTURE_NOT_READY", message = msg)
             onError(msg)
-            return
+            return null
         }
 
         logState(CameraState.CAPTURE_STARTED, message = "快門觸發")
+
+        // ── R9.8-C3-01 (V13)：快門被接受時凍結本次的輸入 ──
+        //
+        // 凍結必須發生在「這裡」，也就是所有前置檢查都通過之後、真正分派
+        // 到 JPEG／DNG 之前。早一步會在相機未就緒時留下假的等待；晚一步
+        // 則可能凍結到使用者已經改過的值。
+        val capturePlanForContext = ManualCapturePlanner.plan(
+            manualCapabilities,
+            manualCaptureRequest,
+            requestedFrameDurationNs = null
+        )
+        val frozenContext = CaptureContext(
+            captureId = CaptureContext.nextId(),
+            requestGeneration = manualGeneration,
+            // 用「實際綁定後讀回的 ID」，不是使用者要求的 ID。要求與實際
+            // 在 R9.4-B 就已分開；拿要求當身分會讓換鏡頭後舊結果誤判成相符。
+            cameraId = boundCameraFacts.boundCameraId
+                ?: boundCameraFacts.requestedCameraId
+                ?: (if (currentLensFacing == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"),
+            requestedIso = manualCaptureRequest.iso,
+            requestedExposureTimeNs = manualCaptureRequest.exposureTimeNs,
+            requestedFocusDiopters = manualCaptureRequest.focusDiopters,
+            plannedIso = capturePlanForContext.iso,
+            plannedExposureTimeNs = capturePlanForContext.exposureTimeNs,
+            plannedFocusDiopters = capturePlanForContext.focusDiopters,
+            route = if (qualityDecision?.requiresDngPath == true) CaptureRoute.DNG else CaptureRoute.JPEG
+        )
+        latestCaptureContext = frozenContext
+        Log.i(
+            TAG,
+            "快門 #${frozenContext.captureId} 凍結: camera=${frozenContext.cameraId} " +
+                "route=${frozenContext.route} gen=${frozenContext.requestGeneration} " +
+                "reqIso=${frozenContext.requestedIso} planIso=${frozenContext.plannedIso} " +
+                "reqNs=${frozenContext.requestedExposureTimeNs} planNs=${frozenContext.plannedExposureTimeNs}"
+        )
 
         // M4-C：品質決策要求真 DNG 時，絕不呼叫 CameraX takePicture（那只會
         // 產 JPEG）。改走 Camera2 + DngCreator 的 RAW_SENSOR 路徑。
@@ -881,9 +944,10 @@ class CameraManager(private val context: Context) {
                     setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
                     releaseCaptureSlot()
                     onError(e)
-                }
+                },
+                captureContext = frozenContext
             )
-            return
+            return frozenContext
         }
 
         val targetDir = File(context.cacheDir, "camera_captures")
@@ -936,12 +1000,15 @@ class CameraManager(private val context: Context) {
                         // JPEG 路徑沒有 TotalCaptureResult 可讀（CameraX 不吐），
                         // 所以誠實的結論是 requested 而不是 confirmed。
                         if (!jpegManualOptions.isEmpty) {
-                            onManualCaptureResult?.invoke(
-                                ManualCaptureOutcome(
-                                    applied = true,
-                                    note = "manual=inconclusive(CameraX 不提供 CaptureResult)"
-                                )
+                            val outcome = ManualCaptureOutcome(
+                                applied = true,
+                                note = "manual=inconclusive(CameraX 不提供 CaptureResult)"
                             )
+                            onManualCaptureReport?.invoke(
+                                ManualCaptureReport(frozenContext, outcome)
+                            )
+                            @Suppress("DEPRECATION")
+                            onManualCaptureResult?.invoke(outcome)
                         }
                         onSuccess(outputFile)
                     }
@@ -962,6 +1029,7 @@ class CameraManager(private val context: Context) {
                 }
             }
         )
+        return frozenContext
     }
 
     /**
@@ -1110,7 +1178,11 @@ class CameraManager(private val context: Context) {
         }
     }
 
-    fun captureRawDng(onSuccess: (File) -> Unit, onError: (String) -> Unit) {
+    fun captureRawDng(
+        onSuccess: (File) -> Unit,
+        onError: (String) -> Unit,
+        captureContext: CaptureContext? = null
+    ) {
         val owner = lastLifecycleOwner
         val facing = currentLensFacing
         val preferredId = activeLens?.cameraId
@@ -1268,9 +1340,14 @@ class CameraManager(private val context: Context) {
                 // R9.8-C3-04：把 CaptureResult 的實測結論回報給 UI。
                 // 沒有手動要求時不呼叫，避免把自動模式的結果誤報成手動確認。
                 if (plan != null) {
-                    onManualCaptureResult?.invoke(
-                        verdict.manualOutcome
-                    )
+                    val ctx = captureContext ?: latestCaptureContext
+                    if (ctx != null) {
+                        onManualCaptureReport?.invoke(
+                            ManualCaptureReport(ctx, verdict.manualOutcome)
+                        )
+                    }
+                    @Suppress("DEPRECATION")
+                    onManualCaptureResult?.invoke(verdict.manualOutcome)
                 }
                 if (deliverFile != null) {
                     val maxResNote =

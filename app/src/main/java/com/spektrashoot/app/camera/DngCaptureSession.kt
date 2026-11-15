@@ -44,6 +44,21 @@ class DngCaptureSession(private val context: Context) {
     companion object {
         private const val TAG = "SpektraDng"
         private const val TIMEOUT_SECONDS = 15L
+
+        /**
+         * R9.8-C3-03: 讀 CaptureResult 的單一欄位，失敗回 null。
+         *
+         * 部分 HAL 對 SENSOR_SENSITIVITY / LENS_FOCUS_DISTANCE 會拋
+         * `IllegalArgumentException`（該 key 不在 availableKeys）。這是
+         * 「這台相機不回報」而不是「讀取程式有 bug」，所以回 null 讓上層
+         * 判定 Inconclusive，而不是讓整張照片失敗。
+         */
+        private fun <T> safeResultGet(result: TotalCaptureResult, key: CaptureResult.Key<T>): T? =
+            try {
+                result.get(key)
+            } catch (_: Throwable) {
+                null
+            }
     }
 
     /**
@@ -60,7 +75,15 @@ class DngCaptureSession(private val context: Context) {
         preferredCameraId: String? = null,
         /** R9.3: request SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION (capability-gated by caller). */
         requestMaximumResolution: Boolean = false,
-        maxResRawSize: String? = null
+        maxResRawSize: String? = null,
+        /**
+         * R9.8-C3-03: 手動曝光/對焦計畫。null 或全自動時行為與 R9.3 完全相同。
+         *
+         * 計畫本身已經由 [ManualCapturePlanner] 依能力夾限/降級過，
+         * 這裡只負責把值放進 request，不再做第二次判斷 ——
+         * 兩處都判斷會讓「為什麼這個值被改了」無法追蹤。
+         */
+        manualPlan: ManualCapturePlanner.Plan? = null
     ): DngCaptureOutcome {
         // Camera2 openCamera() 需要 CAMERA 權限。此 public API 是阻塞式背景呼叫，
         // 無法在此要求執行期授權；明確回報失敗，避免 SecurityException 崩潰（lint MissingPermission）。
@@ -218,9 +241,34 @@ class DngCaptureSession(private val context: Context) {
             val request = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                 addTarget(reader.surface)
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
                 set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
                 set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE)
+
+                // R9.8-C3-03：手動值。只有計畫說要手動時才關掉 AE/AF，
+                // 否則維持 R9.3 的自動行為。三個值必須成組出現 ——
+                // AE_MODE_OFF 之下少任何一個都會讓 request 被判不合法。
+                val plan = manualPlan
+                if (plan != null && plan.useManualExposure &&
+                    plan.iso != null && plan.exposureTimeNs != null
+                ) {
+                    set(CaptureRequest.CONTROL_AE_MODE, ManualCapturePlanner.AE_MODE_OFF)
+                    set(CaptureRequest.SENSOR_SENSITIVITY, plan.iso)
+                    set(CaptureRequest.SENSOR_EXPOSURE_TIME, plan.exposureTimeNs)
+                    // 幀長必須 >= 曝光時間，否則 request 不合法。
+                    plan.frameDurationNs?.let { frameNs ->
+                        set(CaptureRequest.SENSOR_FRAME_DURATION, maxOf(frameNs, plan.exposureTimeNs))
+                    }
+                } else {
+                    set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                }
+
+                if (plan != null && plan.useManualFocus && plan.focusDiopters != null) {
+                    set(CaptureRequest.CONTROL_AF_MODE, ManualCapturePlanner.AF_MODE_OFF)
+                    set(CaptureRequest.LENS_FOCUS_DISTANCE, plan.focusDiopters)
+                } else {
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                }
+
                 // R9.3: request the pixel mode ONLY when capability + sizes were
                 // verified above AND the platform is API 31+. The constant comes
                 // from the real SDK, not a vendor guess.
@@ -278,6 +326,36 @@ class DngCaptureSession(private val context: Context) {
                 return DngCaptureOutcome.Failure("NOT_RAW_FORMAT_${image.format}")
             }
 
+            // R9.8-C3-03：手動值是否真的被硬體接受。這裡讀的是 CaptureResult
+            // 的實測值，不是我們送出的請求值 —— 拿請求驗證請求等於沒驗證。
+            val manualVerification = if (manualPlan != null &&
+                (manualPlan.useManualExposure || manualPlan.useManualFocus)
+            ) {
+                val observed = ManualCaptureResultVerifier.Observed(
+                    aeMode = safeResultGet(result, CaptureResult.CONTROL_AE_MODE),
+                    iso = safeResultGet(result, CaptureResult.SENSOR_SENSITIVITY),
+                    exposureTimeNs = safeResultGet(result, CaptureResult.SENSOR_EXPOSURE_TIME),
+                    afMode = safeResultGet(result, CaptureResult.CONTROL_AF_MODE),
+                    focusDiopters = safeResultGet(result, CaptureResult.LENS_FOCUS_DISTANCE)
+                )
+                ManualCaptureResultVerifier.verify(manualPlan, observed)
+            } else null
+
+            // 明確分歧 → 失敗。使用者要手動 ISO 800 而硬體給了自動值，
+            // 交出一張「看起來成功」的照片等於騙他。Inconclusive 則只記錄，
+            // 因為部分 HAL 不回報 SENSOR_SENSITIVITY 但確實套用了值。
+            if (manualVerification is ManualCaptureResultVerifier.Verdict.Diverged) {
+                return DngCaptureOutcome.Failure("MANUAL_NOT_APPLIED: ${manualVerification.details}")
+            }
+            val manualNote = when (manualVerification) {
+                is ManualCaptureResultVerifier.Verdict.Confirmed -> "manual=confirmed"
+                is ManualCaptureResultVerifier.Verdict.Inconclusive ->
+                    "manual=inconclusive(${manualVerification.reason})"
+                is ManualCaptureResultVerifier.Verdict.Diverged -> "manual=diverged"
+                null -> "manual=auto"
+            }
+            Log.i(TAG, "手動控制驗證: $manualNote")
+
             outputFile.parentFile?.mkdirs()
             // DngCreator 只吃 (CameraCharacteristics, CaptureResult)。少了
             // CaptureResult，黑位、白平衡增益、色彩矩阵全部退回默认值，
@@ -297,7 +375,8 @@ class DngCaptureSession(private val context: Context) {
                 width = size.width,
                 height = size.height,
                 bytes = outputFile.length(),
-                pixelModeVerified = requestMaximumResolution
+                pixelModeVerified = requestMaximumResolution,
+                manualControlNote = manualNote
             )
         } catch (e: Throwable) {
             Log.w(TAG, "RAW 擷取失敗", e)
@@ -318,7 +397,14 @@ sealed class DngCaptureOutcome {
         val height: Int,
         val bytes: Long,
         /** true only when CaptureResult confirmed SENSOR_PIXEL_MODE_MAXIMUM_RESOLUTION. */
-        val pixelModeVerified: Boolean = false
+        val pixelModeVerified: Boolean = false,
+        /**
+         * R9.8-C3-03: 手動控制的驗證結論。`manual=auto` 表示這次沒有手動要求；
+         * `manual=confirmed` 表示 CaptureResult 的實測值與請求一致；
+         * `manual=inconclusive(...)` 表示 HAL 沒回報必要欄位，值可能套用了
+         * 但無法證實 —— 這種情況不得對使用者宣稱「已套用」。
+         */
+        val manualControlNote: String = "manual=auto"
     ) : DngCaptureOutcome()
 
     data class Failure(val reason: String) : DngCaptureOutcome()

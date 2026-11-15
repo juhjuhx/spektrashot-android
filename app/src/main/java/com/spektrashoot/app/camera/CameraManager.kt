@@ -74,6 +74,20 @@ class CameraManager(private val context: Context) {
 
     /** 目前綁定的鏡頭（來自查目錄或退階結果）。 */
     var activeLens: LensDescriptor? = null
+
+    /**
+     * R9.8-C3-03: 目前生效的手動擷取要求。
+     *
+     * 由 UI 經 [setManualCaptureRequest] 寫入，由 [captureRawDng] 讀取。
+     * 只影響下一次快門，不會持續改變預覽 —— 預覽的手動值需要一個
+     * 常駐的 Camera2 session，那是另一個切片，不是這裡能假裝做到的。
+     */
+    @Volatile
+    private var manualCaptureRequest: ManualCaptureRequest = ManualCaptureRequest.NONE
+
+    /** 最近一次讀到的手動能力；null 表示尚未探測。 */
+    @Volatile
+    var manualCapabilities: ManualCameraCapabilities? = null
         private set
 
     /** 使用者要求的品質模式。 */
@@ -904,6 +918,59 @@ class CameraManager(private val context: Context) {
      *    解析器的裝置端邊界不應讓快門失效。真正的「消費端邊界」在
      *    BatchDevelopmentCoordinator（避免把 DNG 當線性 RAW 送進 SpektraLab）。
      */
+    /**
+     * R9.8-C3-03: 設定下一次快門要用的手動值。
+     *
+     * 傳 [ManualCaptureRequest.NONE] 即回到全自動。這裡不驗證值 ——
+     * 驗證發生在 [ManualCapturePlanner.plan]，那裡才有能力資訊。
+     */
+    fun setManualCaptureRequest(request: ManualCaptureRequest) {
+        manualCaptureRequest = request
+        Log.i(TAG, "手動擷取要求已設定: iso=${request.iso} exp=${request.exposureTimeNs}ns " +
+            "focus=${request.focusDiopters}")
+    }
+
+    /** 目前生效的手動要求（給 UI 顯示「下次快門會用什麼」）。 */
+    fun currentManualCaptureRequest(): ManualCaptureRequest = manualCaptureRequest
+
+    /**
+     * R9.8-C3-03: 探測目前鏡頭的手動能力。
+     *
+     * 走 Camera2 `getCameraCharacteristics`，不經過 CameraX —— CameraX
+     * 沒有公開手動感測器範圍的 API。結果快取在 [manualCapabilities]。
+     */
+    fun probeManualCapabilities(onResult: (ManualCameraCapabilities?) -> Unit) {
+        val preferredId = activeLens?.cameraId
+        val facing = currentLensFacing
+        executor.execute {
+            val caps = try {
+                val manager = context.getSystemService(Context.CAMERA_SERVICE)
+                    as? android.hardware.camera2.CameraManager
+                val id = preferredId ?: manager?.cameraIdList?.firstOrNull { candidate ->
+                    try {
+                        manager.getCameraCharacteristics(candidate)
+                            .get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) == facing
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                if (manager == null || id == null) {
+                    null
+                } else {
+                    ManualCameraCapabilityReader.read(
+                        id, manager.getCameraCharacteristics(id)
+                    )
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "手動能力探測失敗: ${e.message}")
+                null
+            }
+            manualCapabilities = caps
+            Log.i(TAG, "手動能力: ${caps?.diagnostic ?: "UNAVAILABLE"}")
+            mainHandler.post { onResult(caps) }
+        }
+    }
+
     fun captureRawDng(onSuccess: (File) -> Unit, onError: (String) -> Unit) {
         val owner = lastLifecycleOwner
         val facing = currentLensFacing
@@ -956,11 +1023,41 @@ class CameraManager(private val context: Context) {
             )
 
             // ── 4. 背景執行真正的 Camera2 + DngCreator 擷取（阻塞，最長 15s）──
+            // R9.8-C3-03: 手動計畫。能力可能在探測後才變（換鏡頭），
+            // 所以這裡重新讀一次而不是信任快取的 manualCapabilities。
+            val request = manualCaptureRequest
+            val plan = if (request.isEmpty) {
+                null
+            } else {
+                val liveCaps = manualCapabilities ?: try {
+                    val manager = context.getSystemService(Context.CAMERA_SERVICE)
+                        as? android.hardware.camera2.CameraManager
+                    val id = preferredId ?: manager?.cameraIdList?.firstOrNull { candidate ->
+                        try {
+                            manager.getCameraCharacteristics(candidate).get(
+                                android.hardware.camera2.CameraCharacteristics.LENS_FACING
+                            ) == facing
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    }
+                    if (manager != null && id != null) {
+                        ManualCameraCapabilityReader.read(id, manager.getCameraCharacteristics(id))
+                    } else null
+                } catch (_: Throwable) {
+                    null
+                }
+                ManualCapturePlanner.plan(liveCaps, request).also { p ->
+                    p.downgradeReason?.let { Log.w(TAG, "手動要求降級: $it") }
+                }
+            }
+
             val outcome = try {
                 DngCaptureSession(context).capture(
                     outFile, facing, preferredId,
                     requestMaximumResolution = qualityDecision?.requiresMaxResolution == true,
-                    maxResRawSize = qualityDecision?.maxResRawSize
+                    maxResRawSize = qualityDecision?.maxResRawSize,
+                    manualPlan = plan
                 )
             } catch (e: Throwable) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")

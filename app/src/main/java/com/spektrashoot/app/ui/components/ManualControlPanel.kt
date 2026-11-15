@@ -60,6 +60,11 @@ fun ManualControlPanel(
 
     val previewNotice = ManualControlDisplay.previewNotice(previewPlan)
 
+    // R9.8-C3-04b：起點是量出來的還是我們挑的，使用者有權知道。
+    // 放在預覽說明下面、模式切換上面 —— 它解釋的是「這些數字哪來的」，
+    // 屬於整體語境而不是某個滑桿的細節。
+    val startProvenance = ManualControlDisplay.startProvenance(state.exposure)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -72,6 +77,15 @@ fun ManualControlPanel(
         if (previewNotice != null) {
             Text(
                 text = previewNotice,
+                color = skin.secondaryTextColor,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
+        if (startProvenance != null) {
+            Text(
+                text = startProvenance,
                 color = skin.secondaryTextColor,
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace

@@ -1,6 +1,7 @@
 package com.spektrashoot.app.ui.state
 
 import com.spektrashoot.app.camera.ManualExposurePolicy
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 import com.spektrashoot.app.camera.PreviewManualPolicy
 
 /**
@@ -44,6 +45,27 @@ object ManualControlDisplay {
                 "要求 ${ManualExposurePolicy.formatShutter(requested)}$suffix"
             else -> "—"
         }
+    }
+
+    /**
+     * 起點的來源說明。只有在使用者還沒動過滑桿、且確實有 provenance 時
+     * 才有內容。
+     *
+     * 這條規則是 V13-C3-04 明寫的：不得把預設值呈現成硬體量測。ISO 400
+     * 這個數字本身沒有說謊，但一個只顯示「要求 400」的面板會讓使用者以為
+     * 那是相機量出來的。差別在於他下一步會不會去調整它。
+     *
+     * 回傳 null 代表不需要說明（例如使用者已經自己調過）。
+     */
+    fun startProvenance(exposure: ManualExposureUi): String? {
+        val source = exposure.startSource ?: return null
+        val detail = exposure.startExplanation?.takeIf { it.isNotBlank() }
+        val label = when (source) {
+            ManualStartValuePolicy.Source.MEASURED -> "起點：相機實測"
+            ManualStartValuePolicy.Source.DEFAULT -> "起點：預設值（非實測）"
+            ManualStartValuePolicy.Source.CAPABILITY_FLOOR -> "起點：能力下限（可能過暗）"
+        }
+        return if (detail != null) "$label — $detail" else label
     }
 
     /** 對焦顯示字串，以公尺表示（屈光度對使用者沒有意義）。 */

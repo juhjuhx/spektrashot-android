@@ -1108,9 +1108,10 @@ fun CameraScreen(
                             observation = cameraManager.lastTrustedAutoExposure()
                         )
                         if (start != null) {
-                            manualState = ManualControlTransitions.requestExposure(
-                                manualState, iso = start.iso, exposureTimeNs = start.exposureTimeNs
-                            )
+                            // R9.8-C3-04b：用 seedExposure 而不是 requestExposure，
+                            // 讓「這個起點是量出來的還是我們挑的」一路帶到 UI。
+                            // 只寫進 log 不算交代。
+                            manualState = ManualControlTransitions.seedExposure(manualState, start)
                             cameraManager.setManualCaptureRequest(
                                 ManualCaptureRequest(
                                     iso = start.iso,

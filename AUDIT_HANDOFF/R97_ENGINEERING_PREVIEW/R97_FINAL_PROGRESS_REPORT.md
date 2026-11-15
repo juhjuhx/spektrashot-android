@@ -687,3 +687,166 @@ Low: the dead `nativeRenderToBuffer`, recorded above.
 - Did not claim a Vulkan performance number — none was measured.
 - Did not promote SPK-P0-001 or SPK-V10-P1-01 to verified.
 
+
+---
+
+## 14. V11 — Native Closure, Second Pass (2026-11-15)
+
+Work order: *DSH Autonomous Engineering V11–V12*. Reviewed HEAD for this round
+was `eb90d520eaceff41a4c0ef71b2881f71c8dada46`; the tree below is three commits
+later and that is expected — see 14.5.
+
+### 14.1 Slices delivered
+
+| Slice | Defect | State |
+|---|---|---|
+| V11-P0-01 | Engine query use-after-free (check-then-deref) | FIXED_AND_VERIFIED |
+| V11-P1-02 | Failed session open leaked the engine forever | FIXED_AND_VERIFIED |
+| V11-P1-03 | Checkpoint/resume compared four SHAs to one value | FIXED_AND_VERIFIED |
+| Review | Dead predicate left behind by the fix | FIXED_AND_VERIFIED |
+
+### 14.2 V11-P0-01 — the check and the use were two steps
+
+`engineIsUsable()` took the engine mutex, answered for one instant, released
+the lock, and the caller then dereferenced the pointer. Four query methods had
+that shape: `nativeMaxPlaneBytes`, `nativeDeviceProfile`, `nativeMemoryReport`,
+`nativeCapabilities`. A concurrent `close()` could complete the destroy inside
+that gap.
+
+A boolean answer cannot survive the lock it was produced under. `EngineUseGuard`
+makes the two steps one: `acquire()` registers the caller in
+`EngineInfo::activeQueries` under the mutex and refuses if the engine is absent,
+closing or destroyed. Destroy now consults `activeQueries` exactly as it
+consults `openSessions`, so a query in flight defers the release the same way a
+live session does. `spk_engine_destroy` still runs outside the mutex.
+
+**RED evidence** (`/d/666/.spektrashot/logs/R97-V11-P0-01-red.log`): with the
+lease kept and only the deferral condition reverted to `openSessions > 0`, the
+process aborted with
+
+```
+Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x6ffda286f4d4)'
+Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 9632 (Thread-4)
+```
+
+a query thread reading a freed engine. **My first RED attempt proved nothing**:
+I removed the leases outright, so the tests failed with "查詢必須進入 native" —
+they failed because their own observation hook was gone, not because of the
+defect. The lesson is in the commit: revert the defect-causing line, keep the
+observation.
+
+### 14.3 V11-P1-02 — undoing a reservation is releasing the engine
+
+`engineUnreserveSession()` decremented `openSessions` but never re-evaluated the
+deferred destroy; only `engineReleaseSession()` did. The stranding sequence:
+
+1. A: `openSession()` → reserve → `openSessions = 1`
+2. B: `close()` → `closing = true`, count non-zero → **DEFERRED**
+3. A: `spk_open` fails → unreserve → `openSessions = 0`
+4. nobody re-runs the deferred destroy
+
+The engine keeps its Vulkan device. Nothing fails at step 4; the symptom appears
+hundreds of failed opens later as device exhaustion in an unrelated screen.
+
+**RED evidence** (`R97-V11-P1-02-red.log`) with only the release check reverted:
+
+```
+{"registered":true,"closing":true,"destroyed":false,
+ "usable":false,"openSessions":0,"activeQueries":0}
+```
+
+Zero sessions, closing set, and nothing will ever destroy it.
+
+Reproducing this deterministically needed a second test hook,
+`nativeSetOpenDelayMs`, which widens the reserve-to-`spk_open` window. Without
+it the defect is only reachable by winning a scheduler race — which produces a
+test that never goes red and therefore proves nothing. Both hooks default to 0
+in shipped code.
+
+### 14.4 V11-P1-03 — four SHAs that are supposed to differ
+
+The resume script compared one recorded SHA to `HEAD` and warned on every
+normal resume. It was conflating four roles:
+
+| Role | Why it legitimately differs |
+|---|---|
+| Current head | where the worktree is now |
+| Checkpoint gates | the SHA the gates were measured at |
+| APK source | the SHA the APK was built from |
+| Review head | the SHA the reviewer was asked to look at |
+
+A checkpoint also cannot record its own commit, so exact equality is
+unsatisfiable by construction. The script now prints all four and judges each by
+its **relationship** to HEAD — commits ahead, and how many of those touched
+non-state paths. State/doc-only commits do not invalidate a gate or an APK;
+source commits do. A SHA that is not an ancestor still exits 3, verified by
+forcing `reviewHead` to `0000000…` (`NEG_EXIT=3`) and restoring it (`exit 0`).
+
+Also fixed: the objective printer raised `KeyError` on any entry lacking a
+`next` key, which killed the whole report instead of printing the objectives.
+
+### 14.5 Review finding — a dead predicate that was also a trap
+
+Removing the four `engineIsUsable()` call sites left the function defined and
+never called. That is dead code by the project rule, and by intent a trap: it is
+a predicate that cannot survive the lock it was produced under, so keeping it
+"for safety" invites the same use-after-free back. Deleted, with a comment
+recording why it is gone rather than merely absent.
+
+### 14.6 Measured gates at `89f60fa`
+
+| Gate | Result |
+|---|---|
+| JVM | **736 / 736** (75 classes, 0 failures, 0 errors, 0 skipped) |
+| Lint | PASS |
+| Native (`externalNativeBuildDebug`) | PASS |
+| assembleDebug | PASS |
+| Full gate | BUILD SUCCESSFUL 34 s, exit 0 |
+| Android instrumentation | **OK (109 tests)** on emulator-5554, API 34, `sdk_gphone64_x86_64` |
+
+JVM counts were read from `app/build/test-results/testDebugUnitTest/*.xml`, not
+recalled. 109 instrumentation tests = 99 from V10 + 6
+`EngineQueryCloseRaceInstrumentedTest` + 4 `FailedSessionOpenInstrumentedTest`,
+re-run on the final APK. `scripts/process-death-acceptance.sh` is deliberately
+**not** folded into that number: its phase 1 is expected to report a process
+crash.
+
+### 14.7 APK
+
+- Source SHA: `89f60fa4fbbac9ff92df8a2a71714bd5e683c725`
+- SHA-256: `fadd58a799daa46d07c9ef5c0730c171d1c08d1b19e4c7fe8466902c09db3186`
+- Size: 89,752,161 bytes
+- Package `com.spektrashoot.app.debug`, R9.4.0-alpha, versionCode 14
+- Signer: `C=US, O=Android, CN=Android Debug`, cert SHA-256 `9adcbaa9…a487`
+- Status: **INTERNAL_TEST_ONLY**
+
+The APK is not byte-reproducible across rebuilds of the same source; the hash
+identifies a build, not a tree.
+
+### 14.8 Ledger
+
+31 defects: FIXED_AND_VERIFIED 26, IMPLEMENTED_UNVERIFIED 1 (SPK-P0-001 ART
+OOM), DEVICE_PENDING 1 (SPK-P1-008 Vulkan), NOT_STARTED 1 (SPK-P2-010 Rust FFI),
+ROOT_CAUSE_CONFIRMED_EXTERNAL 1 (SPK-BLOCK-011 CI billing), FIXED_BUT_DEAD_API 1
+(SPK-V10-P1-01). Counts are machine-checked with `collections.Counter` and
+asserted equal to a fresh recount, because hand-written summary counts have been
+wrong before.
+
+### 14.9 What this round did not do
+
+- Did not merge, force push, self-approve or release.
+- Did not add C3/C4 to this PR — R9.7 is frozen at `89f60fa`. V12-C3 needs a
+  separate worktree, branch and stacked PR declaring its dependency on #31.
+- Did not promote SPK-P0-001 or SPK-V10-P1-01.
+- Did not claim CI green — CI has never run (billing, not code).
+- Did not claim a Vulkan performance number — none was measured.
+
+### 14.10 External gates (recorded, not retried)
+
+| Gate | State |
+|---|---|
+| CI | `BLOCKED_BILLING` |
+| `workflow` OAuth scope | `PERMISSION_PENDING` |
+| Device acceptance (X200 Pro / MIAD01) | `DEVICE_PENDING` |
+| Vulkan performance | `PERF_UNMEASURED` |
+| PR #31 merge | `MERGE_HOLD` / `NOT_AUTHORIZED` |

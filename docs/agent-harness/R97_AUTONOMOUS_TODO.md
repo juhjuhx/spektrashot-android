@@ -60,6 +60,13 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
 | R97-V10-P0-02 Seven unguarded JNI methods | P0 | **DONE** | `SessionLifecycleInstrumentedTest` 11 tests; `SessionBusyGuard` now on all 14 mutating entry points; RED: `progressJson() on a closed session must fail closed`; commit `3e4548e` | The CLOSING-window interleaving is not directly exercised |
 | R97-V10-P1-01 `nativeRenderToBuffer` bounds | P1 | **FIXED_BUT_DEAD_API** | Bound now recomputed from the render result; commit `3e4548e` | **No caller exists** — `grep` and `git log -S` both find none, so no RED test can fail. Removal is the recorded follow-up |
 | Final progress report | P0 | **DONE** | `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md` | — |
+| R97-V11-P0-01 Engine query use-after-free | P0 | **DONE** | `EngineQueryCloseRaceInstrumentedTest` 6 tests; `EngineUseGuard` makes check+use one step; RED: `FORTIFY: pthread_mutex_lock called on a destroyed mutex`, SIGABRT in `Thread-4`; commit `7bd14dc` | Destroy ordering vs Vulkan teardown unproven — no device |
+| R97-V11-P1-02 Failed open leaked the engine | P0 | **DONE** | `FailedSessionOpenInstrumentedTest` 4 tests; `engineUnreserveSession` now runs the release check; RED snapshot `openSessions:0 closing:true destroyed:false`; commit `7bd14dc` | Needs `nativeSetOpenDelayMs` to reproduce deterministically (inert in shipped code) |
+| R97-V11-P1-03 Checkpoint/handoff drift | P1 | **DONE** | `resume_from_checkpoint.sh` names four SHAs and judges each by relationship to HEAD; negative case exit 3; commit `89f60fa` | — |
+| R97-V11 review: dead predicate removed | P1 | **DONE** | `engineIsUsable()` had zero call sites after the fix and is a predicate that cannot outlive its lock — deleted; commit `89f60fa` | — |
+| V12-C3 Manual ISO / shutter / focus | P1 | **NOT_STARTED** | Nothing in `app/src/main` writes `SENSOR_SENSITIVITY` or `CONTROL_AE_MODE_OFF`; `FilmRecipe.shutterSpeed` is a label, not a camera control | Needs its own worktree + stacked PR declaring dependency on #31; real-camera verification is DEVICE_PENDING |
+| V12-C4 Upstream comparison | P2 | **NOT_STARTED** | No file mentions SAINTTaiYi/Spektrafilm-android/jetpack-camera-app/GrapheneOS | Research doc only; no percentage claims without measurement |
+
 
 ## What this file will not claim
 

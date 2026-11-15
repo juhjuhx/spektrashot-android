@@ -242,3 +242,27 @@ instrumented tests were added on this branch.
 git rev-parse HEAD:<path> | cut -c1-12      # blob SHA
 git rev-list --count 8e019467..HEAD          # commit count
 ```
+
+## R97-V11 (2026-11-15)
+
+| Commit | Owns |
+|---|---|
+| `7bd14dc` | V11-P0-01 `EngineUseGuard` (engine query lease) + V11-P1-02 `engineUnreserveSession` release check; two inert test hooks `nativeSetQueryDelayMs`, `nativeSetOpenDelayMs`; `EngineQueryCloseRaceInstrumentedTest`, `FailedSessionOpenInstrumentedTest` |
+| `89f60fa` | V11-P1-03 four-SHA resume script; dead `engineIsUsable()` removed; ledger 31 defects |
+
+Blob SHAs at `89f60fa`:
+
+| File | Blob |
+|---|---|
+| `app/src/main/cpp/spektralab/jni/spektralab_jni.cpp` | `2d44d164c03d` |
+| `app/src/main/java/app/spektralab/engine/SpektraLabEngine.java` | `81069a6150e9` |
+| `scripts/resume_from_checkpoint.sh` | `407256f25cdb` |
+
+Reproduce this section with:
+
+```bash
+git log --oneline eb90d520..89f60fa
+git rev-parse 89f60fa:app/src/main/cpp/spektralab/jni/spektralab_jni.cpp
+```
+
+If these numbers stop matching, regenerate rather than trust the text.

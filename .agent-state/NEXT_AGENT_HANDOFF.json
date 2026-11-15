@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
-  "contextVersion": "V10",
+  "contextVersion": "V11",
   "taskId": "R97-REC-03-INT-01",
   "projectId": null,
   "acpJobId": null,
   "acpStatus": "ACP_MCP_NOT_CONNECTED — no list_projects / dispatch_task / get_progress tools are exposed in this session. No job was dispatched and no project was created. Work ran through the local DSH harness instead.",
   "repo": "juhjuhx/spektrashot-android",
   "branch": "feat/r9-7-integration-recovery",
-  "headSha": "bf1c3fb4e946b4587ba659b53150460839002865",
+  "headSha": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
   "baseSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "worktree": "D:/666/spektrashot-canonical/integration-new",
   "pullRequest": {
@@ -26,7 +26,7 @@
     "observedTransitions": 0,
     "capabilityLayerUsed": "L4 — data ownership, concurrent publication, native session lifecycle"
   },
-  "completedSlice": "V10: engine double close (EngineInfo registry + deferred destroy), seven previously unguarded JNI methods now take SessionBusyGuard (14 sites total), nativeRenderToBuffer bounds recomputed from the render result. JVM 736/736, instrumentation OK (99 tests), APK 9afea5a3 / 89,740,345 bytes.",
+  "completedSlice": "V11-P0-01 engine query use-after-free, V11-P1-02 failed-open engine leak, V11-P1-03 checkpoint/handoff drift, plus the dead-predicate finding the review surfaced.",
   "changedPaths": [
     "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
     "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java",
@@ -45,11 +45,11 @@
     "git push origin feat/r9-7-integration-recovery -> ca3c4a2..02e2a14, no force"
   ],
   "decisions": [
-    "The checkpoint records an ancestor relationship rather than requiring exact HEAD equality. Requiring equality would make every resume after a normal commit fail, so the script distinguishes: exact match, ancestor (gates describe the older SHA, re-run before relying on them), and unrelated (exit 3, wrong worktree or rewritten history).",
-    "The provenance matrix records blob SHAs at HEAD, not just filenames. A filename cannot tell a reviewer whether the file still holds the fix it is credited with.",
-    "The provenance matrix distinguishes ADDED from PRE-BASE using git merge-base --is-ancestor, because saying a file was 'introduced by' a branch commit when it already existed in main is simply wrong.",
-    "A regression ledger was created for this branch instead of copying the canonical worktree's. That file was last updated 2026-11-12, before this branch existed, and its states would have been stale claims presented as current.",
-    "CI root cause is recorded as billing, confirmed from the check-run annotation, and explicitly separated from the missing workflow OAuth scope. The two had been conflated; only one of them causes the failure."
+    "A boolean answer cannot survive the lock it was produced under: replaced the check-then-deref predicate with a lease (EngineUseGuard) that holds the answer for as long as the caller needs it.",
+    "Undoing a reservation releases the engine just as much as closing a session does, so engineUnreserveSession now runs the same release check as engineReleaseSession.",
+    "Deleted engineIsUsable() rather than keeping it \"for safety\": a predicate that cannot outlive its lock invites the same use-after-free back.",
+    "Reproducing the failed-open leak needed a second inert test hook (nativeSetOpenDelayMs). A race that can only be won by luck produces a test that never goes red.",
+    "The resume script now treats the four SHAs as four roles judged by relationship to HEAD, not as four values that should be equal — exact equality is unsatisfiable by construction for a checkpoint."
   ],
   "invariants": [
     "Never merge PR #31 — self-merge and self-approval are forbidden.",
@@ -62,76 +62,24 @@
     "Never promote IMPLEMENTED_UNVERIFIED to FIXED_AND_VERIFIED without the acceptance evidence."
   ],
   "openDefects": [
-    {
-      "id": "SPK-F05",
-      "state": "IMPLEMENTED_UNVERIFIED",
-      "reason": "Locking and ownership are JVM-verified; no instrumented two-session interleaved render/copy/end test with output hash comparison exists.",
-      "nextExactAction": "Write that instrumented test."
-    },
-    {
-      "id": "SPK-P0-001",
-      "state": "IMPLEMENTED_UNVERIFIED",
-      "reason": "The original failure was real-device ART OOM; no device is attached.",
-      "nextExactAction": "Measure 12/24/50 MP on the X200 Pro."
-    },
-    {
-      "id": "SPK-R97-07",
-      "state": "FIXED_AND_VERIFIED at policy level",
-      "reason": "HAL read-back on real hardware not verified.",
-      "nextExactAction": "Confirm a clamped zoom shows PENDING then CONFIRMED with the hardware value."
-    },
-    {
-      "id": "SPK-R97-08",
-      "state": "FIXED_AND_VERIFIED for CropSpec",
-      "reason": "OutputComposition.cropToAspect retains a third crop copy at 0.01f, deliberately untouched without a device to compare framing.",
-      "nextExactAction": "Compare preview framing against the exported JPEG on hardware."
-    },
-    {
-      "id": "SPK-P1-008",
-      "state": "DEVICE_PENDING",
-      "reason": "Vulkan timing requires a real GPU driver; the emulator uses swiftshader_indirect.",
-      "nextExactAction": "Add the timers, then measure p50/p95 on hardware."
-    },
-    {
-      "id": "SPK-P2-010",
-      "state": "NOT_STARTED",
-      "reason": "Rust migration has no FFI contract yet.",
-      "nextExactAction": "Extract pure functions and the FFI boundary first."
-    }
+    "SPK-P0-001 ART OOM — IMPLEMENTED_UNVERIFIED; the original failure was on a real device and none is attached. Emulator green does not promote it.",
+    "SPK-P1-008 Vulkan — DEVICE_PENDING.",
+    "SPK-P2-010 Rust FFI — NOT_STARTED by design.",
+    "SPK-V10-P1-01 nativeRenderToBuffer — FIXED_BUT_DEAD_API: hardened but has no caller, so no RED test can fail. Removal is the recorded follow-up."
   ],
   "blockers": [
-    {
-      "id": "INT-02",
-      "state": "EXTERNAL",
-      "detail": "ChatGPT CODE APPROVED not granted; self-approval and self-merge forbidden"
-    },
-    {
-      "id": "CI-01",
-      "state": "EXTERNAL",
-      "detail": "Actions quota/billing exhausted; job refused before it starts"
-    },
-    {
-      "id": "CI-02",
-      "state": "EXTERNAL",
-      "detail": "gh token lacks workflow OAuth scope (has gist, read:org, repo)"
-    },
-    {
-      "id": "DEVICE",
-      "state": "DEVICE_PENDING",
-      "detail": "no X200 Pro / MIAD01 attached"
-    },
-    {
-      "id": "VULKAN",
-      "state": "PERF_UNMEASURED",
-      "detail": "no perf numbers measured; none claimed"
-    }
+    "CI=BLOCKED_BILLING (owner action)",
+    "WORKFLOW_OAUTH_SCOPE=PERMISSION_PENDING (owner action)",
+    "DEVICE_ACCEPTANCE=DEVICE_PENDING (X200 Pro / MIAD01)",
+    "PR_MERGE=MERGE_HOLD / NOT_AUTHORIZED (owner action; self-approval forbidden)"
   ],
   "lastFailure": "CI run 43620381796 on 862dc16: conclusion failure in 2 s, zero steps, no log. Cause is the account billing refusal quoted above, not a test failure.",
   "artifactHashes": {
-    "apkSha256": "9afea5a32a5932ec37ee77c4a05764cb9f8d9e7b91163ee161c464c52e256dff",
-    "apkSizeBytes": 89740345,
-    "apkSourceSha": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
-    "certSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487"
+    "apkSha256": "fadd58a799daa46d07c9ef5c0730c171d1c08d1b19e4c7fe8466902c09db3186",
+    "apkSizeBytes": 89752161,
+    "apkSourceSha": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
+    "certSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
+    "apkStatus": "INTERNAL_TEST_ONLY"
   },
   "evidenceUrls": {
     "pr": "https://github.com/juhjuhx/spektrashot-android/pull/31",
@@ -143,18 +91,35 @@
     "checkpoint": ".agent-state/CHECKPOINT.json"
   },
   "levelStatus": {
-    "jvm": "PASS 736/736 (75 classes)",
-    "lint": "PASS",
-    "native": "PASS",
-    "assembleDebug": "PASS",
-    "androidInstrumentation": "OK (99 tests) emulator-5554 API 34",
-    "processDeathAcceptance": "OK (6 tests) via scripts/process-death-acceptance.sh, opt-in",
-    "ci": "EXTERNAL / BLOCKED_BILLING — job refused before it starts, zero steps, ~2s",
-    "workflowOauthScope": "PENDING — blocks editing ci.yml only",
-    "deviceAcceptance": "PENDING — no X200 Pro / MIAD01",
-    "vulkanPerf": "UNMEASURED",
-    "prMerge": "NOT_AUTHORIZED / MERGE_HOLD"
+    "jvm": {
+      "result": "PASS",
+      "tests": 736,
+      "classes": 75,
+      "failures": 0,
+      "errors": 0,
+      "log": "/d/666/.spektrashot/logs/R97-V11-final-gate.log"
+    },
+    "lint": {
+      "result": "PASS"
+    },
+    "native": {
+      "result": "PASS",
+      "gate": ":app:externalNativeBuildDebug"
+    },
+    "assembleDebug": {
+      "result": "PASS"
+    },
+    "androidInstrumentation": {
+      "result": "OK (109 tests)",
+      "device": "emulator-5554 API 34 sdk_gphone64_x86_64",
+      "log": "/d/666/.spektrashot/logs/R97-V11-final-instrument.log",
+      "note": "99 from V10 + 6 EngineQueryCloseRace + 4 FailedSessionOpen. scripts/process-death-acceptance.sh is separate: its phase 1 is expected to report a process crash."
+    },
+    "ci": "BLOCKED_BILLING — CI has never run; the ~2 s zero-step check run carries a billing annotation. The missing workflow OAuth scope is a separate limitation that only blocks editing ci.yml.",
+    "vulkanPerformance": "PERF_UNMEASURED"
   },
-  "nextExactAction": "Independent review of PR #31 at bf1c3fb. Merging is the owner's act. Locally actionable V10 work is complete. Open follow-ups that need new authority or hardware: delete or give a caller to the dead nativeRenderToBuffer; exercise the CLOSING-window interleaving; run ART_OOM_DEVICE_PROTOCOL.md on a real device to move SPK-P0-001; measure Vulkan perf on hardware.",
-  "expectedResult": "PR #31 head 20028ae with V8 T1/T2/T3/T5 landed and verified on API 34; remaining work EXTERNAL or DEVICE_PENDING; no merge, no force push, no self-approval."
+  "nextExactAction": "R9.7 is frozen at 89f60fa — do not add C3/C4 to PR #31. Next local work is V12-C3 manual ISO/shutter/focus in a NEW worktree and branch with a stacked PR that declares its dependency on #31, then V12-C4 upstream comparison as a research document. Independent review of PR #31 remains the owner's action.",
+  "expectedResult": "PR #31 head 20028ae with V8 T1/T2/T3/T5 landed and verified on API 34; remaining work EXTERNAL or DEVICE_PENDING; no merge, no force push, no self-approval.",
+  "reviewHead": "eb90d520eaceff41a4c0ef71b2881f71c8dada46",
+  "updatedAt": "2026-11-15T18:10:00+08:00"
 }

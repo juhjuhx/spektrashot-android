@@ -624,6 +624,40 @@ fun CameraScreen(
     @Suppress("UNUSED_VARIABLE")
     val observedRevision = cameraRevision
 
+    // R9.8-C3-05：進入背景就讓手動控制世代失效。
+    //
+    // 為什麼是 ON_STOP 而不是 ON_PAUSE：CameraX 在 STOP 才真正拆 session，
+    // 而 ON_PAUSE 之後回來的畫面常常還是同一個 session，提前作廢只會讓
+    // 使用者每次下拉通知欄就丟掉確認值。回來時（ON_START）重新探測能力，
+    // 因為背景期間鏡頭可能被別的 App 佔走。
+    // 用 LocalContext 取得 LifecycleOwner，而不是 import
+    // androidx.lifecycle.compose.LocalLifecycleOwner —— 後者目前只是
+    // 傳遞依賴（compose BOM 帶進來），直接 import 一個沒在 build.gradle.kts
+    // 宣告的座標，上游一升版就會編譯失敗。ComponentActivity 本身就是
+    // LifecycleOwner，這條路徑不依賴任何額外座標。
+    val lifecycleOwner = androidx.compose.ui.platform.LocalContext.current
+        as? androidx.lifecycle.LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner == null) return@DisposableEffect onDispose { }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_STOP ->
+                    manualState = ManualControlTransitions.invalidate(manualState)
+                androidx.lifecycle.Lifecycle.Event.ON_START ->
+                    cameraManager.probeManualCapabilities { caps ->
+                        manualState = if (caps == null) {
+                            ManualControlTransitions.invalidate(manualState)
+                        } else {
+                            ManualControlTransitions.bindCapabilities(manualState, caps)
+                        }
+                    }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     // R9.8-C3-04：鏡頭變了就重新探測手動能力，並讓舊的確認值失效。
     // 用 cameraRevision 當 key 是因為 catalog/activeLens 不是 Compose observable。
     LaunchedEffect(cameraRevision) {

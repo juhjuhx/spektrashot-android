@@ -64,6 +64,7 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
 | R97-V11-P1-02 Failed open leaked the engine | P0 | **DONE** | `FailedSessionOpenInstrumentedTest` 4 tests; `engineUnreserveSession` now runs the release check; RED snapshot `openSessions:0 closing:true destroyed:false`; commit `7bd14dc` | Needs `nativeSetOpenDelayMs` to reproduce deterministically (inert in shipped code) |
 | R97-V11-P1-03 Checkpoint/handoff drift | P1 | **DONE** | `resume_from_checkpoint.sh` names four SHAs and judges each by relationship to HEAD; negative case exit 3; commit `89f60fa` | — |
 | R97-V11 review: dead predicate removed | P1 | **DONE** | `engineIsUsable()` had zero call sites after the fix and is a predicate that cannot outlive its lock — deleted; commit `89f60fa` | — |
+| R97-V11-P1-04 Test hooks had the wrong scope | P2 | **DONE** | `setQueryDelayMsForTesting`/`setOpenDelayMsForTesting` were instance methods over a process-global atomic; made `static`, plus an `@After` that zeroes both regardless of outcome; commit `04b40a9` | — |
 | V12-C3 Manual ISO / shutter / focus | P1 | **NOT_STARTED** | Nothing in `app/src/main` writes `SENSOR_SENSITIVITY` or `CONTROL_AE_MODE_OFF`; `FilmRecipe.shutterSpeed` is a label, not a camera control | Needs its own worktree + stacked PR declaring dependency on #31; real-camera verification is DEVICE_PENDING |
 | V12-C4 Upstream comparison | P2 | **NOT_STARTED** | No file mentions SAINTTaiYi/Spektrafilm-android/jetpack-camera-app/GrapheneOS | Research doc only; no percentage claims without measurement |
 
@@ -74,6 +75,7 @@ Evidence sources: `git log 8e019467..HEAD`, `app/build/test-results/testDebugUni
   `reviewDecision` empty.
 - No performance number is claimed. `VULKAN_PERF_UNMEASURED` stands until
   real hardware is attached.
+
 - CI is not green and it has never run. The cause is measured, not guessed:
   every `build` check run completes in ~2 s with zero steps and carries the
   annotation *"The job was not started because recent account payments have

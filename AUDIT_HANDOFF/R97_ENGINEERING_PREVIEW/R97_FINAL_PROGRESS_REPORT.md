@@ -850,3 +850,77 @@ wrong before.
 | Device acceptance (X200 Pro / MIAD01) | `DEVICE_PENDING` |
 | Vulkan performance | `PERF_UNMEASURED` |
 | PR #31 merge | `MERGE_HOLD` / `NOT_AUTHORIZED` |
+
+---
+
+## 15. R97-V11-P1-04 — the test hooks had the wrong scope
+
+This slice was not planned. It was found by the build failing while the APK
+install printed `Success`.
+
+### 15.1 What happened
+
+The `@After` cleanup added in the previous slice called
+`SpektraLabEngine.setQueryDelayMsForTesting(0L)` as a static method. The hooks
+were instance methods, so the Kotlin did not compile:
+
+```
+e: EngineQueryCloseRaceInstrumentedTest.kt:71:30 Unresolved reference 'setQueryDelayMsForTesting'
+e: EngineQueryCloseRaceInstrumentedTest.kt:76:30 Unresolved reference 'setOpenDelayMsForTesting'
+e: FailedSessionOpenInstrumentedTest.kt:61:30 Unresolved reference 'setQueryDelayMsForTesting'
+e: FailedSessionOpenInstrumentedTest.kt:66:30 Unresolved reference 'setOpenDelayMsForTesting'
+```
+
+The dangerous part is what the shell printed next: `Success` for both
+`adb install` calls, followed by `OK (109 tests)`. Those numbers were real —
+they described the **previous** APK, which was still on disk because the build
+had failed before it could be replaced. A green instrumentation run against a
+stale artifact proves nothing about the tree under test.
+
+### 15.2 Which side was wrong
+
+The call sites, not the tests' intent. The delay they write is one
+`std::atomic<jlong>` in the JNI layer:
+
+```cpp
+static std::atomic<jlong> g_query_delay_ms{0};
+static std::atomic<jlong> g_open_delay_ms{0};
+```
+
+It is process-global. An instance method promises a per-engine scope the code
+does not have, and two engines in one process would share one delay no matter
+which instance set it. Making the methods `static` is the honest signature;
+keeping them as instance methods and calling them on a throwaway engine would
+have compiled and lied.
+
+### 15.3 The fix
+
+- `setQueryDelayMsForTesting` and `setOpenDelayMsForTesting` are `public static`.
+- Both test classes gained an `@After` that zeroes both delays inside
+  `try/catch`. An early failure must not leave a delay behind that slows down
+  every later test in the same process — the failure would then be attributed
+  to the wrong test.
+
+### 15.4 Re-measured after the change
+
+| Gate | Result |
+|---|---|
+| `./gradlew :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon` | `GRADLE_EXIT=0`, BUILD SUCCESSFUL 1m 28s |
+| JVM (from `test-results/testDebugUnitTest/*.xml`) | 75 classes, **736 tests, 0 failures, 0 errors, 0 skipped** |
+| Lint | PASS |
+| Native | PASS |
+| Android Instrumentation (emulator-5554, API 34) | **OK (109 tests)** |
+| APK SHA-256 | `f0a63b9cff2b5a782f9e3f7bf87acf1d6be264c72b75ead48ec2f0a758cd9a35` |
+| APK size | 89,752,161 bytes |
+| Signing | `C=US, O=Android, CN=Android Debug`, cert SHA-256 `9adcbaa9…a487` |
+| Status | `INTERNAL_TEST_ONLY` |
+
+Logs: `/d/666/.spektrashot/logs/R97-V11-gate3.log`,
+`/d/666/.spektrashot/logs/R97-V11-instrument-final3.log`.
+
+### 15.5 Lesson worth keeping
+
+`adb install` succeeds against whatever APK is on disk. The Gradle exit code
+is the only thing that says whether that APK is the one you just changed. Every
+step that reports "installed" and then "all tests pass" has to be read together
+with the build result, or it is a measurement of the past.

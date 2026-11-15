@@ -86,14 +86,20 @@ class CameraManager(private val context: Context) {
     private var manualCaptureRequest: ManualCaptureRequest = ManualCaptureRequest.NONE
 
     /**
-     * R9.8-C3-05：目前實際掛在 ImageCapture.Builder 上的手動鍵。
+     * R9.8-C3-03 (V13)：目前真正掛在 ImageCapture 上的手動請求。
      *
-     * 用來判斷「要求變了但套用結果沒變」—— 拖滑杆時值一直在動，夾限之後
-     * 卻可能完全相同，那種情況重綁只是讓預覽閃一下。
+     * 舊的 `appliedManualOptions` 只記「鍵」，不記「這是哪一版的要求」，
+     * 於是快門無法判斷手上這個 ImageCapture 是不是使用者最後要求的那個。
+     * 加上 requested/applied 兩個 revision 之後，快門可以誠實地回答
+     * 「現在拍會用到哪一組值」。
      */
     @Volatile
-    private var appliedManualOptions: ManualJpegRequestPolicy.RequestOptions =
-        ManualJpegRequestPolicy.RequestOptions()
+    private var boundManualState: BoundManualRequestPolicy.State =
+        BoundManualRequestPolicy.State()
+
+    /** 目前綁定的手動鍵（給 log 與診斷用）。 */
+    private val appliedManualOptions: ManualJpegRequestPolicy.RequestOptions
+        get() = boundManualState.options
 
     /** 最近一次讀到的手動能力；null 表示尚未探測。 */
     @Volatile
@@ -557,7 +563,7 @@ class CameraManager(private val context: Context) {
                 requestedFrameDurationNs = null
             )
             val boundManualOptions = ManualJpegRequestPolicy.options(boundManualPlan, manualCaptureRequest)
-            appliedManualOptions = boundManualOptions
+            val boundRevision = boundManualState.requestedRevision
             if (ManualJpegRequestPolicy.requiresCamera2Interop(boundManualOptions)) {
                 applyManualOptionsToCaptureBuilder(captureBuilder, boundManualOptions)
                 Log.i(TAG, "手動鍵已掛上 ImageCapture.Builder: ${boundManualOptions.note}")
@@ -572,6 +578,19 @@ class CameraManager(private val context: Context) {
             )
 
             activeLens = lens
+            // R9.8-C3-03：記錄「這一版要求真的掛上去了」，附上實際相機 id。
+            // 快門之後就靠這份狀態判斷能不能拍、拍的時候用哪組鍵。
+            boundManualState = BoundManualRequestPolicy.markBindCompleted(
+                boundManualState,
+                appliedRevision = boundRevision,
+                options = boundManualOptions,
+                cameraId = readBoundCameraId(camera) ?: lens?.cameraId
+            )
+            Log.i(
+                TAG,
+                "手動綁定完成: revision=$boundRevision camera=${boundManualState.boundCameraId} " +
+                    "note=${boundManualOptions.note}"
+            )
             // R9.4-B：讀回真正綁到的 Camera ID（不是使用者按的那顆）。
             // 退階時 selectionFellBack=true，UI 就不會保留錯誤鏡頭名稱。
             val pending = pendingLensSelection
@@ -971,7 +990,38 @@ class CameraManager(private val context: Context) {
             manualCaptureRequest,
             requestedFrameDurationNs = null
         )
-        val jpegManualOptions = ManualJpegRequestPolicy.options(manualPlan, manualCaptureRequest)
+        // R9.8-C3-03 (V13)：用「已綁定」的鍵，不是「剛要求」的鍵。
+        //
+        // 舊版在這裡算 ManualJpegRequestPolicy.options(plan, manualCaptureRequest)，
+        // 也就是使用者最後一次要求的值。但真正拍照的 ImageCapture 可能
+        // 還綁著上一版 —— 滑杆一動、重綁還在 mainHandler 佇列裡時按快門，
+        // 照片是舊值，log 與回報卻寫新值。
+        val bindAdmission = BoundManualRequestPolicy.admit(
+            boundManualState,
+            shutterCameraId = boundManualState.boundCameraId
+                ?: boundCameraFacts.boundCameraId
+                ?: ""
+        )
+        if (bindAdmission is BoundManualRequestPolicy.Admission.Queue) {
+            // 綁定落後：不拍。已經佔用的 capture slot 要還回去，
+            // 否則使用者看到「拍攝中」卡住卻什麼都沒發生。
+            releaseCaptureSlot()
+            setCaptureFeedback(CaptureQueuePolicy.Feedback.IDLE)
+            val msg = "手動設定正在套用，請稍候再按快門"
+            Log.i(TAG, "快門暫停: ${bindAdmission.reason}")
+            onError(msg)
+            return null
+        }
+        val boundOptions = when (bindAdmission) {
+            is BoundManualRequestPolicy.Admission.Proceed -> bindAdmission.options
+            is BoundManualRequestPolicy.Admission.ProceedWithStaleBind -> {
+                // 重綁失敗或逾時：照拍，但回報必須說實話。
+                Log.w(TAG, "手動鍵使用舊綁定: ${bindAdmission.reason}")
+                bindAdmission.options
+            }
+            is BoundManualRequestPolicy.Admission.Queue -> appliedManualOptions
+        }
+        val jpegManualOptions = boundOptions
         if (jpegManualOptions.note != "manual=none") {
             Log.i(TAG, "JPEG 手動套用: ${jpegManualOptions.note} " +
                 "iso=${jpegManualOptions.sensitivity} " +
@@ -1123,19 +1173,52 @@ class CameraManager(private val context: Context) {
             manualCapabilities, request, requestedFrameDurationNs = null
         )
         val nextOptions = ManualJpegRequestPolicy.options(nextPlan, request)
-        if (nextOptions == appliedManualOptions) return
+        // 拖滑杆時值一直在動，夾限之後卻可能完全相同 —— 那種情況重綁只是
+        // 讓預覽閃一下，不需要做。
+        if (nextOptions == appliedManualOptions &&
+            boundManualState.bindStatus == BoundManualRequestPolicy.BindStatus.IDLE
+        ) {
+            return
+        }
         if (qualityDecision?.requiresDngPath == true) return  // RAW 路徑自行處理
 
         val owner = lastLifecycleOwner ?: return
+
+        // R9.8-C3-03 (V13)：先登記新 revision，再排重綁。順序不能顛倒 ——
+        // 若先排再登記，mainHandler 可能在登記前就執行完並回寫 applied，
+        // 造成 applied 停在舊值。
+        boundManualState = BoundManualRequestPolicy.requestChange(boundManualState)
+        val targetRevision = boundManualState.requestedRevision
+
         mainHandler.post {
+            // 滑杆拖了 20 格時，這裡會被排 20 次；只有最後一次該真的綁。
+            if (!BoundManualRequestPolicy.shouldBind(boundManualState, targetRevision)) {
+                Log.i(TAG, "手動鍵重綁跳過: revision=$targetRevision 已被更新的要求取代")
+                return@post
+            }
+            boundManualState = BoundManualRequestPolicy.markBindScheduled(boundManualState)
             try {
                 bindPreviewAndCapture(owner)
-                Log.i(TAG, "手動鍵變更 → 已重綁 ImageCapture: ${nextOptions.note}")
+                Log.i(TAG, "手動鍵變更 → 已重綁 ImageCapture: ${nextOptions.note} (revision=$targetRevision)")
             } catch (e: Exception) {
-                Log.w(TAG, "手動鍵重綁失敗: ${e.message}")
+                boundManualState = BoundManualRequestPolicy.markBindFailed(boundManualState)
+                Log.w(TAG, "手動鍵重綁失敗: ${e.message} (revision=$targetRevision)")
             }
         }
     }
+
+    /**
+     * R9.8-C3-03 (V13)：這次快門能不能用目前的 ImageCapture 拍。
+     *
+     * 回傳 `Proceed` 時，[BoundManualRequestPolicy.Admission.Proceed.options]
+     * 就是實際會送出的鍵；`Queue` 時呼叫端要等重綁落地；`ProceedWithStaleBind`
+     * 時要照實回報「實際套用的是舊值」。
+     */
+    fun admitManualShutter(shutterCameraId: String): BoundManualRequestPolicy.Admission =
+        BoundManualRequestPolicy.admit(boundManualState, shutterCameraId)
+
+    /** 目前綁定狀態（診斷用）。 */
+    fun currentBoundManualState(): BoundManualRequestPolicy.State = boundManualState
 
     /** 目前生效的手動要求（給 UI 顯示「下次快門會用什麼」）。 */
     fun currentManualCaptureRequest(): ManualCaptureRequest = manualCaptureRequest

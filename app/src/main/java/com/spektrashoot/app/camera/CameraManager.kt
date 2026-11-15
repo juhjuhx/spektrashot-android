@@ -101,6 +101,14 @@ class CameraManager(private val context: Context) {
     private val appliedManualOptions: ManualJpegRequestPolicy.RequestOptions
         get() = boundManualState.options
 
+    /**
+     * R9.8-C3-04 (V13)：最近一次收斂後的自動曝光值。
+     *
+     * 切到手動模式時，起始值應該用這個 —— 相機在當前光線下自己算出來的
+     * 答案 —— 而不是硬體下限（那是最短曝光，幾乎必然全黑）。
+     */
+    private val aeRecorder = AeObservationRecorder()
+
     /** 最近一次讀到的手動能力；null 表示尚未探測。 */
     @Volatile
     var manualCapabilities: ManualCameraCapabilities? = null
@@ -496,6 +504,10 @@ class CameraManager(private val context: Context) {
         )
     }
 
+    // R9.8-C3-04 (V13)：這裡用 Camera2Interop 掛 AE 觀測回呼。
+    // androidx lint 的 UnsafeOptInUsageError 不認 Kotlin 的 @OptIn
+    // （同 buildCameraSelector 已記錄過同樣現象），必須用 @SuppressLint。
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
     private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner, retryAfterFallback: Boolean = true) {
         val provider = cameraProvider ?: return
         try {
@@ -513,7 +525,23 @@ class CameraManager(private val context: Context) {
             } catch (_: Throwable) { null }
             lastSupportedOutputFormats = advertisedFormats
 
-            preview = Preview.Builder().build().also {
+            // R9.8-C3-04 (V13)：把每一幀預覽的 TotalCaptureResult 接進
+            // AeObservationRecorder，手動模式的起始值才有真實來源。
+            //
+            // 掛在 Preview 而不是 ImageCapture：預覽是持續的，AE 會一直在
+            // 收斂；ImageCapture 只在按快門時才有一幀，那時才記就來不及了。
+            val previewBuilder = Preview.Builder()
+            try {
+                @Suppress("UNCHECKED_CAST")
+                (androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
+                    as androidx.camera.camera2.interop.Camera2Interop.Extender<Preview>)
+                    .setSessionCaptureCallback(aeRecorder.previewCallback())
+            } catch (e: Exception) {
+                // 拿不到 capture result 只會讓手動起始值退回 DEFAULT，
+                // 不該讓整個相機綁定失敗。
+                Log.w(TAG, "無法掛上 AE 觀測回呼: ${e.message}")
+            }
+            preview = previewBuilder.build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
@@ -578,6 +606,9 @@ class CameraManager(private val context: Context) {
             )
 
             activeLens = lens
+            // 換鏡頭後舊鏡頭的曝光值不代表新鏡頭；留著只會讓手動起始值
+            // 來自一顆根本沒在拍的鏡頭。
+            aeRecorder.reset()
             // R9.8-C3-03：記錄「這一版要求真的掛上去了」，附上實際相機 id。
             // 快門之後就靠這份狀態判斷能不能拍、拍的時候用哪組鍵。
             boundManualState = BoundManualRequestPolicy.markBindCompleted(
@@ -1219,6 +1250,17 @@ class CameraManager(private val context: Context) {
 
     /** 目前綁定狀態（診斷用）。 */
     fun currentBoundManualState(): BoundManualRequestPolicy.State = boundManualState
+
+    /**
+     * R9.8-C3-04 (V13)：最近一次收斂後的自動曝光值，用來當手動模式起點。
+     *
+     * 回 null 表示還沒有可信的觀測 —— 呼叫端必須用
+     * [ManualStartValuePolicy] 的 DEFAULT，不能自己猜一個數字。
+     */
+    fun lastTrustedAutoExposure(): ManualStartValuePolicy.AeObservation? = aeRecorder.trusted()
+
+    /** 診斷用：最近一次看到的曝光值（可能尚未收斂）。 */
+    fun lastSeenAutoExposure(): ManualStartValuePolicy.AeObservation? = aeRecorder.lastSeen()
 
     /** 目前生效的手動要求（給 UI 顯示「下次快門會用什麼」）。 */
     fun currentManualCaptureRequest(): ManualCaptureRequest = manualCaptureRequest

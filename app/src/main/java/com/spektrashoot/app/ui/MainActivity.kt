@@ -119,6 +119,7 @@ import com.spektrashoot.app.camera.CameraControlPolicy
 import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.ManualCaptureRequest
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.applyManualOutcome
@@ -1069,18 +1070,42 @@ fun CameraScreen(
                         cameraManager.setManualCaptureRequest(ManualCaptureRequest.NONE)
                     } else {
                         // 切到手動時把要求值種在能力區間上，否則滑桿停在
-                        // 起點、讀數卻是「—」，兩者互相矛盾。種的是使用者
-                        // 真的會看到的起始值，不是憑空捏造。
+                        // 起點、讀數卻是「—」，兩者互相矛盾。
+                        //
+                        // R9.8-C3-04 (V13)：起點不再取能力下限。舊版用
+                        // isoRange.first / exposureTimeRangeNs.first，在
+                        // 模擬器上那是 ISO 100 + 1000ns（1/1000000 秒）——
+                        // 一張全黑的照片。下限是能力邊界，不是合理的曝光。
+                        // 現在優先採用相機自己算出來的收斂曝光值。
                         val caps = manualState.capabilities
-                        val isoSeed = caps?.isoRange?.first
-                        val expSeed = caps?.exposureTimeRangeNs?.first
-                        if (isoSeed != null && expSeed != null) {
+                        val start = ManualStartValuePolicy.resolve(
+                            caps,
+                            observation = cameraManager.lastTrustedAutoExposure()
+                        )
+                        if (start != null) {
                             manualState = ManualControlTransitions.requestExposure(
-                                manualState, iso = isoSeed, exposureTimeNs = expSeed
+                                manualState, iso = start.iso, exposureTimeNs = start.exposureTimeNs
                             )
                             cameraManager.setManualCaptureRequest(
-                                ManualCaptureRequest(iso = isoSeed, exposureTimeNs = expSeed)
+                                ManualCaptureRequest(
+                                    iso = start.iso,
+                                    exposureTimeNs = start.exposureTimeNs,
+                                    // R9.8-C3-04：對焦能力獨立判斷。只有曝光不
+                                    // 可用時不得清掉整個請求，否則有 MF 但沒有
+                                    // 手動曝光的機器會連對焦一起失去。
+                                    focusDiopters = cameraManager
+                                        .currentManualCaptureRequest().focusDiopters
+                                )
                             )
+                            Log.i(
+                                "MainActivity",
+                                "手動起始值: iso=${start.iso} exp=${start.exposureTimeNs}ns " +
+                                    "source=${start.source} — ${start.explanation}"
+                            )
+                        } else {
+                            // 連曝光能力都沒有（例如只有 MF）。此時只種對焦，
+                            // 不假裝有曝光可用。
+                            Log.i("MainActivity", "手動起始值: 無曝光能力，僅保留對焦")
                         }
                     }
                 },

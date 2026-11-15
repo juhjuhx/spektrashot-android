@@ -582,6 +582,35 @@ struct SessionInfo {
     // R97-V10-P0-01: which engine this session holds open. Closing the session
     // releases the engine slot, and the engine's deferred destroy runs there.
     jlong engineHandle = 0;
+
+    // R9.8-C4-01b: scratch for nativeCopyArgbRange, kept per session.
+    //
+    // The copy path needs two host buffers: a uint16 copy of the row range
+    // (read under the result lock, so the lock can be released before the
+    // conversion) and a jint staging array for SetIntArrayRegion. Both used to
+    // be locals, which means two allocations and two frees on every call.
+    //
+    // The preview reads a frame in chunks of a few hundred rows at ~30fps, so
+    // that is roughly sixty allocate/free pairs per second of the same two
+    // sizes. `std::vector` keeps its capacity across `resize` downward, so a
+    // session-scoped buffer pays the allocation once per distinct size and
+    // nothing afterwards.
+    //
+    // `copy_in_progress` guards the reuse rather than assuming it: the Java
+    // side serialises copies behind one static lock, but this file must not
+    // depend on that. A second concurrent copy falls back to locals instead of
+    // writing through the same vector.
+    std::vector<uint16_t> copy_px;
+    std::vector<jint> copy_tmp;
+    bool copy_in_progress = false;
+
+    // R9.8-C4-01b: how many copies took each path. Without these the reuse is
+    // unobservable from a test -- a test can prove the pixels are right, but
+    // not that the right branch ran, so a change that silently disables reuse
+    // passes every correctness assertion. These counters make "did the reuse
+    // happen" a fact instead of an assumption.
+    long copy_reused = 0;
+    long copy_fallback = 0;
 };
 
 static std::map<jlong, SessionInfo> g_sessions;
@@ -641,6 +670,25 @@ static void registerSession(jlong sessionHandle, jlong engineHandle) {
     SessionInfo info{};
     info.engineHandle = engineHandle;
     g_sessions[sessionHandle] = info;
+}
+
+// R9.8-C4-01b: what the copy path actually did for this session.
+//
+// The counters exist because correctness alone cannot distinguish "reused the
+// buffer" from "allocated a fresh one" -- both produce identical pixels. A test
+// that only compares pixels passes with the reuse removed entirely, which is
+// exactly what happened the first time these tests were written.
+static std::string copyScratchJson(jlong sessionHandle) {
+    std::lock_guard<std::mutex> lk(g_result_mutex);
+    auto it = g_sessions.find(sessionHandle);
+    if (it == g_sessions.end()) return "{\"registered\":false}";
+    char buf[192];
+    std::snprintf(buf, sizeof(buf),
+                  "{\"registered\":true,\"reused\":%ld,\"fallback\":%ld,"
+                  "\"pxCapacity\":%zu,\"tmpCapacity\":%zu}",
+                  it->second.copy_reused, it->second.copy_fallback,
+                  it->second.copy_px.capacity(), it->second.copy_tmp.capacity());
+    return std::string(buf);
 }
 
 static void waitUntilIdle(jlong sessionHandle) {
@@ -1088,16 +1136,70 @@ JNI(jintArray, nativeExportSource)(JNIEnv* env, jclass, jlong sessionHandle, jst
     return out;
 }
 
+// R9.8-C4-01b: claim the session's copy scratch for this call.
+//
+// Returns true and leaves `copy_in_progress` set when the caller owns the
+// session's buffers; false when another copy already holds them, in which case
+// the caller uses its own locals. The Java side serialises copies, but that is
+// a property of one caller, not of this file.
+//
+// Clearing `copy_in_progress` is the RAII guard's job below, so no early return
+// can strand it.
+class CopyScratchGuard {
+public:
+    CopyScratchGuard(jlong sessionHandle) : sessionHandle_(sessionHandle), held_(false) {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        auto it = g_sessions.find(sessionHandle_);
+        if (it == g_sessions.end() || it->second.copy_in_progress) return;
+        it->second.copy_in_progress = true;
+        held_ = true;
+    }
+    ~CopyScratchGuard() {
+        if (!held_) return;
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        auto it = g_sessions.find(sessionHandle_);
+        if (it != g_sessions.end()) it->second.copy_in_progress = false;
+    }
+    bool held() const { return held_; }
+
+private:
+    jlong sessionHandle_;
+    bool held_;
+};
+
 JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jlong sessionHandle, jintArray dst, jint rowOffset, jint rowCount) {
     // R97-03: session lifecycle guard — prevent close() racing with copy.
     SessionBusyGuard guard(env, sessionHandle);
     if (!guard.acquire()) return -1;
+
+    // R9.8-C4-01b: reuse the session's scratch when it is free.
+    CopyScratchGuard scratch(sessionHandle);
+    std::vector<uint16_t> px_local;
+    std::vector<jint> tmp_local;
+    std::vector<uint16_t>* px_copy = nullptr;
+    std::vector<jint>* tmp = nullptr;
+    if (scratch.held()) {
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        auto it = g_sessions.find(sessionHandle);
+        if (it != g_sessions.end()) {
+            px_copy = &it->second.copy_px;
+            tmp = &it->second.copy_tmp;
+            ++it->second.copy_reused;
+        }
+    }
+    if (!px_copy || !tmp) {
+        px_copy = &px_local;
+        tmp = &tmp_local;
+        std::lock_guard<std::mutex> lk(g_result_mutex);
+        auto it = g_sessions.find(sessionHandle);
+        if (it != g_sessions.end()) ++it->second.copy_fallback;
+    }
+
     // Hold the mutex for the ENTIRE pixel read. A shallow copy of spk_result
     // shares the rgba16 pointer with g_result; releasing the lock before the
     // read loop lets another thread (renderEnd/reprint/renderBegin) free that
     // buffer, producing a use-after-free. We deep-copy the row range under the
     // lock, then release and convert from our own private buffer.
-    std::vector<uint16_t> px_copy;
     uint32_t w = 0;
     uint32_t h = 0;
     uint32_t row_stride_px = 0;
@@ -1114,11 +1216,11 @@ JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jlong sessionHandle, jintArr
         if (rowOffset < 0 || rowCount <= 0 || uint32_t(rowOffset) >= h) return 0;
         uint32_t rows = uint32_t(rowCount);
         if (uint32_t(rowOffset) + rows > h) rows = h - uint32_t(rowOffset);
-        px_copy.resize(size_t(rows) * w * 4);
+        px_copy->resize(size_t(rows) * w * 4);
         const uint16_t* src_base = g_result.rgba16;
         for (uint32_t y = 0; y < rows; ++y) {
             const uint16_t* src = src_base + size_t(rowOffset + y) * row_stride_px * 4;
-            uint16_t* dst_line = px_copy.data() + size_t(y) * w * 4;
+            uint16_t* dst_line = px_copy->data() + size_t(y) * w * 4;
             std::memcpy(dst_line, src, size_t(w) * 4 * sizeof(uint16_t));
         }
     }
@@ -1126,13 +1228,13 @@ JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jlong sessionHandle, jintArr
     if (w == 0 || h == 0) return 0;
 
     const jsize cap = env->GetArrayLength(dst);
-    const uint32_t rows = static_cast<uint32_t>(px_copy.size()) / (w * 4);
+    const uint32_t rows = static_cast<uint32_t>(px_copy->size()) / (w * 4);
     if (jsize(rows) * jsize(w) > cap) { throw_runtime(env, "argb array too small"); return -1; }
 
-    std::vector<jint> tmp(size_t(rows) * w);
+    tmp->resize(size_t(rows) * w);
     for (uint32_t y = 0; y < rows; ++y) {
-        const uint16_t* px = px_copy.data() + size_t(y) * w * 4;
-        jint* line = tmp.data() + size_t(y) * w;
+        const uint16_t* px = px_copy->data() + size_t(y) * w * 4;
+        jint* line = tmp->data() + size_t(y) * w;
         for (uint32_t x = 0; x < w; ++x) {
             const uint16_t r = px[x * 4 + 0];
             const uint16_t g = px[x * 4 + 1];
@@ -1143,8 +1245,19 @@ JNI(jint, nativeCopyArgbRange)(JNIEnv* env, jclass, jlong sessionHandle, jintArr
                     | (jint(b >> 8));
         }
     }
-    env->SetIntArrayRegion(dst, 0, jsize(tmp.size()), tmp.data());
+    env->SetIntArrayRegion(dst, 0, jsize(tmp->size()), tmp->data());
     return jint(rows * w);
+}
+
+/* R9.8-C4-01b: what the copy path actually did, as JSON.
+ *
+ * Test-facing, but it reports a real property of the session rather than a
+ * flag set by the test: if the reuse were removed, `reused` would stay 0 and
+ * the capacity would never grow. That is the difference between a hook and a
+ * lie. */
+JNI(jstring, nativeCopyScratchStats)(JNIEnv* env, jclass, jlong sessionHandle) {
+    const std::string json = copyScratchJson(sessionHandle);
+    return env->NewStringUTF(json.c_str());
 }
 
 JNI(void, nativeRenderEnd)(JNIEnv* env, jclass, jlong sessionHandle) {

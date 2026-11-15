@@ -352,6 +352,21 @@ public class SpektraLabEngine implements AutoCloseable {
          * 這裡拒絕進入 JNI，所以記憶體安全成立；而清理動作保持安靜，
          * 呼叫端才看得到原本的錯誤。
          */
+        /**
+         * R9.8-C4-01b: 這個 session 的 copy 緩衝統計，JSON。
+         *
+         * 存在的理由很具體：只比較像素的測試分不出「重用」與「每次重配」，
+         * 兩者產生完全相同的畫面。第一版的測試就因此全部通過，即使重用
+         * 被整個拿掉。`reused` 與 `capacity` 把「有沒有真的重用」變成可
+         * 觀測的事實。
+         */
+        public String copyScratchStats() {
+            synchronized (RENDER_LOCK) {
+                requireOpen();
+                return nativeCopyScratchStats(handle);
+            }
+        }
+
         public void renderEnd() {
             synchronized (RENDER_LOCK) {
                 if (closed.get()) return;
@@ -416,6 +431,8 @@ public class SpektraLabEngine implements AutoCloseable {
     private static native String nativeMemoryReport(long engineHandle);
 
     private static native long nativeTrimPool(long engineHandle, long keepBytes);
+
+    private static native String nativeCopyScratchStats(long sessionHandle);
     private static native String nativeCapabilities(long engineHandle);
     private static native String nativeOverscanGeometry(long sessionHandle);
     private static native String nativeGetBuildInfo();

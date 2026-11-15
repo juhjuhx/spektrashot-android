@@ -94,6 +94,17 @@ object MemoryBudgetController {
      * 造成重複砍半（先前 tightenedMax 與 maxSingleAllocationBytes 是兩個
      * 獨立概念，對外回報的 ceiling 不會反映收緊狀態）。
      */
+    /**
+     * R9.8-C4-02：目前生效的單次配置上限（位元組）。
+     *
+     * 對外公開是必要的：[ExportSessionPolicy] 要把「上限多少」寫進
+     * 降級原因，否則使用者只看到 FAST，不知道門檻在哪。
+     *
+     * 先前我用正則去解析 [diagnosticsSnapshot] 的 `maxAlloc=NMB` 字串 ——
+     * 那等於把診斷字串當 API 用，改個 key 就靜默失效。這裡直接給數字。
+     */
+    fun effectiveCeilingBytes(): Long = effectiveMaxSingleAllocationBytes()
+
     private fun effectiveMaxSingleAllocationBytes(): Long {
         val base = maxSingleAllocationBytes
         return if (oomTightening) (base * OOM_TIGHTEN_FACTOR).toLong() else base

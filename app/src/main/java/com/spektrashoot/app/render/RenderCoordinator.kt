@@ -156,21 +156,6 @@ class RenderCoordinator(private val context: Context) {
      * 裝置後端策略。第一次使用時探測（在 renderExecutor 上呼叫，
      * 此時 SpectralEngine.initialize 已完成 probe）。
      */
-    /**
-     * R9.8-C4-02：目前的單次原生配置上限，供匯出准入判斷與診斷使用。
-     *
-     * 這個值只在 log 與診斷字串裡出現 —— 真正的判斷由
-     * [MemoryBudgetController.canAllocateNativeBuffer] 做。
-     */
-    private fun exportByteCeiling(): Long {
-        // 128MB 是 MemoryBudgetController 的 ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES；
-        // 這裡不重複定義常數，改由診斷字串解析，避免兩處各自漂移。
-        val snapshot = MemoryBudgetController.diagnosticsSnapshot()
-        val match = Regex("""maxAlloc=(\d+)MB""").find(snapshot)
-        val mb = match?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 128L
-        return mb * 1024L * 1024L
-    }
-
     fun policy(): RenderBackendPolicy {
         cachedPolicy?.let { return it }
         val p = RenderBackendPolicy(DeviceCapabilityProfile.collect(context))
@@ -728,8 +713,7 @@ class RenderCoordinator(private val context: Context) {
                                 budgetAllows = { bytes ->
                                     MemoryBudgetController.canAllocateNativeBuffer(bytes)
                                 },
-                                ceilingBytes = MemoryBudgetController.diagnosticsSnapshot()
-                                    .let { _ -> exportByteCeiling() },
+                                ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
                                 engineAvailable = SpectralEngine.isVulkanAvailable,
                                 existingSessionActive = false
                             )

@@ -1206,30 +1206,55 @@ class CameraManager(private val context: Context) {
                 ?: "manual=unknown"
 
             // ── 5. 誠實驗證 + pipeline stage 診斷 ──
-            var deliverFile: File? = null
-            var errorMessage: String? = null
-            when (outcome) {
-                is DngCaptureOutcome.Success -> {
-                    val probe = RawInputModule.probe(outcome.file)
-                    val stage = RawInputModule.describePipelineStage(probe)
-                    if (probe is RawInputModule.ProbeResult.ValidDng) {
+            //
+            // R9.8-C3-05：判斷搬到 ManualCaptureResultPolicy，因為「0 byte 算不算
+            // 成功」「probe 說不是 DNG 要不要丟掉」這些會影響使用者拿到什麼的
+            // 規則原本混在 handler 與 log 之間，JVM 測試碰不到。
+            var probeVerdict: ManualCaptureResultPolicy.RawProbeVerdict? = null
+            if (outcome is DngCaptureOutcome.Success) {
+                val probe = RawInputModule.probe(outcome.file)
+                val stage = RawInputModule.describePipelineStage(probe)
+                probeVerdict = when (probe) {
+                    is RawInputModule.ProbeResult.ValidDng -> {
                         Log.i(
                             TAG,
                             "RAW DNG 通過邊界檢查: ${outcome.width}x${outcome.height} " +
                                 "bitDepth=${probe.bitDepth} stage=$stage bytes=${outcome.bytes}"
                         )
-                    } else {
+                        ManualCaptureResultPolicy.RawProbeVerdict.VALID_DNG
+                    }
+                    is RawInputModule.ProbeResult.NotDng -> {
                         // DngCaptureSession 已保證 RAW_SENSOR 來源；此處僅記錄差異，
                         // 不因解析器對 DNG IFD 的裝置端差異而讓快門失效。
                         Log.w(TAG, "RAW DNG 邊界檢查未達 ValidDng: $probe / stage=$stage（仍交付 RAW_SENSOR 產物）")
+                        ManualCaptureResultPolicy.RawProbeVerdict.NOT_DNG
                     }
-                    deliverFile = outcome.file
-                }
-                is DngCaptureOutcome.Failure -> {
-                    errorMessage = "RAW_CAPTURE_FAILED: ${outcome.reason} / DEVICE_PENDING"
-                    outFile.delete()
+                    is RawInputModule.ProbeResult.Unreadable -> {
+                        Log.w(TAG, "RAW DNG 邊界檢查不可讀: $probe / stage=$stage（仍交付 RAW_SENSOR 產物）")
+                        ManualCaptureResultPolicy.RawProbeVerdict.UNREADABLE
+                    }
                 }
             }
+
+            val verdict = ManualCaptureResultPolicy.decide(
+                ManualCaptureResultPolicy.Facts(
+                    engineReportedSuccess = outcome is DngCaptureOutcome.Success,
+                    fileExists = outFile.exists(),
+                    fileLengthBytes = if (outFile.exists()) outFile.length() else 0L,
+                    manualControlNote = manualNote,
+                    engineFailureReason = (outcome as? DngCaptureOutcome.Failure)?.reason,
+                    rawProbeVerdict = probeVerdict
+                )
+            )
+
+            // 只有策略說要刪才刪，且刪不掉要留下痕跡 —— 半成品留在相簿裡
+            // 比一次可見的刪除失敗更難查。
+            if (verdict.deleteOutput && !outFile.delete() && outFile.exists()) {
+                Log.w(TAG, "RAW 半成品刪除失敗，殘留 ${outFile.absolutePath} (${outFile.length()} bytes)")
+            }
+
+            val deliverFile: File? = if (verdict.deliverFile) outFile else null
+            val errorMessage: String? = verdict.errorMessage
 
             // ── 6. 一律還原預覽，然後回報結果（callback 在主執行緒）──
             mainHandler.post {
@@ -1244,21 +1269,18 @@ class CameraManager(private val context: Context) {
                 // 沒有手動要求時不呼叫，避免把自動模式的結果誤報成手動確認。
                 if (plan != null) {
                     onManualCaptureResult?.invoke(
-                        ManualCaptureOutcome(
-                            applied = deliverFile != null,
-                            note = manualNote,
-                            failureReason = errorMessage
-                        )
+                        verdict.manualOutcome
                     )
                 }
                 if (deliverFile != null) {
+                    val maxResNote =
+                        if (qualityDecision?.requiresMaxResolution == true)
+                            ", SENSOR_PIXEL_MODE=MAXIMUM_RESOLUTION(verified)" else ""
                     logState(
                         CameraState.CAPTURE_SUCCEEDED,
                         cameraId = preferredId,
                         message = "RAW_SENSOR → DNG 成功: ${deliverFile.name} (${deliverFile.length()} bytes, " +
-                            "線性 RAW ISP 為 DEVICE_PENDING" +
-                                (if (deliverFile != null && qualityDecision?.requiresMaxResolution == true)
-                                    ", SENSOR_PIXEL_MODE=MAXIMUM_RESOLUTION(verified)" else "") + ")"
+                            "線性 RAW ISP 為 DEVICE_PENDING$maxResNote)"
                     )
                     onSuccess(deliverFile)
                 } else {

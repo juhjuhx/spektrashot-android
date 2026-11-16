@@ -15,7 +15,23 @@ enum class ControlStatus {
     PENDING,
     CONFIRMED,
     UNSUPPORTED,
-    FAILED
+    FAILED,
+
+    /**
+     * R9.8-C3-04d — 快門拍成了，但我們無法證實硬體接受了這個值。
+     *
+     * 這個狀態存在的理由：JPEG 路徑走 CameraX 的 `ImageCapture`，而 CameraX
+     * 不吐 `TotalCaptureResult`，所以手動 ISO／快門到底有沒有生效，程式
+     * **根本看不到**。在那之前，唯一能說的誠實話就是「不知道」。
+     *
+     * 少了它，`applyManualOutcome` 只能把 inconclusive 塞進 [FAILED] ——
+     * 而那是反方向的謊言：照片拍成了、值也很可能生效了，UI 卻說「失敗」，
+     * 使用者於是去調一個其實已經正確的設定。這和把要求值當確認值顯示
+     * （R97-07）是同一類錯誤，只是方向相反。
+     *
+     * 顯示上必須與 [CONFIRMED] 區分：不能讓使用者以為硬體回報過了。
+     */
+    INCONCLUSIVE
 }
 
 data class ZoomState(

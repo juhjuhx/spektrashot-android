@@ -133,10 +133,10 @@ class ApplyManualOutcomeTest {
 
         assertTrue("對焦仍要確認", after.focus.isConfirmed)
         assertFalse("曝光沒被證實", after.exposure.isConfirmed)
-        assertTrue(
-            "曝光應保持 PENDING/FAILED 並帶原因，實際=${after.exposure.status}",
-            after.exposure.status == ControlStatus.PENDING ||
-                after.exposure.status == ControlStatus.FAILED
+        assertEquals(
+            "R9.8-C3-04d：無法證實是第三種狀態，不是 PENDING（還在等）也不是 FAILED（做錯了）",
+            ControlStatus.INCONCLUSIVE,
+            after.exposure.status
         )
     }
 

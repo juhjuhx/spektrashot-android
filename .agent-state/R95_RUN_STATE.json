@@ -1,11 +1,11 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-16T17:55:00+08:00",
+  "updatedAt": "2026-11-16T19:40:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-8-c4-engineering",
-    "localHead": "bed0667 (R9.8-V15-C3-05 manual camera lifecycle acceptance)",
+    "localHead": "442ac54 (V16-04 gitHeadSha linked worktree fix, pushed to origin)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -20,7 +20,7 @@
     "V15-P1-01 DONE — RenderCoordinator.renderExport() existingSessionActive now reads real persistent session state (persistentSession != null && !session.isClosed via local val snapshot for smart-cast safety). ExportSessionPolicy.decide() already supported existingSessionActive=true (doubles required bytes) but production caller never wired real state. Commit e4bf113 on feat/r9-8-c4-engineering, pushed fast-forward 165c628→e4bf113.",
     "V15-P1-02 DONE — Fixed ExportSessionPolicyTest.aHugeImageIsRefusedEvenWhenTheBudgetSaysYes: reverted budgetAllows={true} with corrected assertion (policy trusts caller's budgetAllows; ceilingBytes diagnostic only).",
     "V15-P1-03 DONE — Analyzed double-decode in renderExport: line 697 decodeForExport inside SPECTRAL block, line ~773 FAST fallback re-decodes. Sequential (not simultaneous), doesn't hold two bitmaps at once, acceptable, no code change needed.",
-    "V15-P2-04 DONE — Verified Native Pool Trim real effect vs spk_session_release's trim_pool(0): spk_session_release (engine.cpp:3107-3113) calls trim_pool(0) only when sessions.empty() (last close). spk_trim_pool (engine.cpp:3132) calls trim_pool(keep_bytes) with configurable keep_bytes anytime. Different timing, different parameters, additive not duplicate. NativePoolTrimInstrumentedTest.kt (10 tests) already covers: trim before/after render, active sessions protected, keep_bytes honoured, huge keep frees nothing, trim after close rejected, policy decision executable.",
+    "V16-04 DONE — gitHeadSha() worktree fix committed 442ac54, pushed to origin/feat/r9-8-c4-engineering. BuildIdentityPolicy.resolve() now reads real HEAD SHA in linked worktrees (via inline worktree-aware logic in build.gradle.kts). GitHeadReader.kt + 6 tests (GitHeadReaderTest.kt) cover plain repos, linked worktrees, missing/malformed HEAD. Full gate passed BUILD SUCCESSFUL 4m 5s at 442ac54."
     "V15-C3-05 DONE — ManualControlLifecycleAcceptanceTest.kt (13 JVM tests): after-shot preview rebind keeps INCONCLUSIVE/CONFIRMED status, lens switch discards old confirmation + sets UNSUPPORTED on unsupported camera, manual→auto→manual no resurrection, background/foreground keeps request clears confirmed bumps generation, CameraX inconclusive ≠ FAILED, focus-only inconclusive doesn't poison exposure, start provenance survives async rebind, RAW/DNG failure/deletion/recovers, zero-byte failure, repeated failures stable verdict, failed capture keeps request for retry, total failure still reports failure, end-to-end measured observation→screen chain. Also fixed production code: ManualControlState.kt bindCapabilitiesInternal now sets ControlStatus.UNSUPPORTED (not PENDING) when switching to a camera that cannot control exposure/focus. Commit bed0667 on feat/r9-8-c4-engineering, pushed fast-forward e4bf113→bed0667.",
     "V15-Evidence DONE — PR34-V15-P1-01-evidence.json written (/d/666/SpectraShot/artifacts/reviews/). V15_MERGE_DEPENDENCY_REPORT.md written (/d/666/SpectraShot/docs/handoff/).",
     "R97/C3/C4 baseline already complete on PR #32/#34: JVM 1032/1032 at merge 165c628; +8 V15 scenario tests → JVM 1040/1040 at e4bf113; +13 V15-C3-05 tests → JVM 1059/1059 at bed0667."
@@ -33,24 +33,24 @@
     "/d/666/SpectraShot/docs/handoff/V15_MERGE_DEPENDENCY_REPORT.md (NEW — merge dependency report, read-only)"
   ],
   "testEvidence": {
-    "jvmTests": 1059,
+    "jvmTests": 1065,
     "failures": 0,
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "fullGate": "BUILD SUCCESSFUL in 1m 55s — :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon (JVM 1059/1059 PASS)",
+    "fullGate": "BUILD SUCCESSFUL in 4m 5s — :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon (JVM 1065/1065 PASS)",
     "nativeGate": "externalNativeBuildDebug PASS",
-    "apkSha256": "bed0667 pending — assembleDebug produced APK at bed0667 (same build artifacts as 165c628 plus Kotlin changes; APK not byte-reproducible)",
+    "apkSha256": "442ac54 pending — assembleDebug produced APK at 442ac54 (same build artifacts as bed0667 plus Kotlin changes; APK not byte-reproducible)",
     "apkStatus": "INTERNAL_TEST_ONLY",
     "gateLog": "D:/666/SpectraShot/worktrees/r98-c4-engineering build output captured in session"
   },
   "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15.",
   "delivery": {
-    "commitSha": "bed0667",
+    "commitSha": "442ac54",
     "branch": "feat/r9-8-c4-engineering",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/34",
     "prNumber": 34,
-    "remoteHead": "bed0667",
+    "remoteHead": "442ac54",
     "mergeStatus": "OPEN (draft) — reviewDecision empty, no approving review; self-merge forbidden",
     "treeCheck": "clean",
     "mergeDependencyOrder": "#31 → #32 → #34 (PR #34 base is #32's head; #32 base is #31's head)"
@@ -59,8 +59,18 @@
     "ChatGPT CODE APPROVED PR #32 then #34",
     "Merge order: #31 → #32 → #34 (after CODE_APPROVED + user authorization)",
     "Verify main CI + APK after merge (blocked by CI=BLOCKED_BILLING)",
-    "V15-C3-05 manual camera lifecycle acceptance",
-    "V15-Integration final integration branch",
+    "V16-04 gitHeadSha worktree fix (committed 442ac54, pushed)",
+    "V16-05 Native/JNI/Memory Regression (start)",
+    "V16-06 Android Instrumentation",
+    "V16-07 APK Build/Packaging",
+    "V16-08 APK Install/Smoke",
+    "V16-09 OpenCodeReview",
+    "V16-10 D:/666 Physical Consolidation verification",
+    "V16-11 README/Building/Roadmap",
+    "V16-12 Final Evidence/Handoff",
+    "ChatGPT CODE APPROVED PR #32 then #34",
+    "Merge order: #31 → #32 → #34 (after CODE_APPROVED + user authorization)",
+    "Verify main CI + APK after merge (blocked by CI=BLOCKED_BILLING)",
     "TASK 08 Vulkan perf (DEVICE_PENDING — no X200 Pro/MIAD01)",
     "Level B device acceptance (DEVICE_PENDING)",
     "D:/666 consolidation verification",
@@ -71,7 +81,8 @@
     "DEVICE_PENDING — no physical device; emulator verification ≠ device acceptance.",
     "ART_OOM=IMPLEMENTED_UNVERIFIED — protocol implemented but not verified on device.",
     "VULKAN=UNMEASURED — no device to measure.",
-    "PR Merge=NOT_AUTHORIZED — all PRs remain open/draft."
+    "PR Merge=NOT_AUTHORIZED — all PRs remain open/draft.",
+    "BuildIdentityPolicy honesty — gitHeadSha() inline fix is pure Kotlin at configure time; BuildIdentityPolicyTest (15 tests) covers UNKNOWN/validation/JSON — no Android deps needed."
   ],
-  "nextExactAction": "V15-C3-05 manual camera lifecycle acceptance → V15-Integration → await ChatGPT CODE APPROVED for PR #32/#34 → merge per frozen order (#31→#32→#34) → verify main CI + APK. Do not merge, do not force push, do not self-approve, do not modify PR #31, do not edit ci.yml."
+  "nextExactAction": "V16-04 gitHeadSha worktree fix DONE (442ac54 pushed) → V16-05 Native/JNI/Memory Regression → V16-06 Android Instrumentation → V16-07 APK Build/Packaging → V16-08 APK Install/Smoke → V16-09 OpenCodeReview → V16-10 D:/666 Physical Consolidation → V16-11 README/Building/Roadmap → V16-12 Final Evidence/Handoff. ChatGPT CODE APPROVED PR #32 then #34 required before merge per frozen order (#31→#32→#34). Do not merge, do not force push, do not self-approve, do not modify PR #31, do not edit ci.yml."
 }

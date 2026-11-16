@@ -1,40 +1,53 @@
-# SpektraShot Android — R8 Full Engineering
+# SpektraShot Android — R9.8 Engineering Preview
 
-完全離線運行的 Android 底片模擬相機與暗房工作流。
+完全離線運行的 Android 底片模擬相機與暗房工作流。R9.8 是 SpektraLab 光譜顯影引擎與 Camera2/CameraX 相機層的完整整合版本。
 
 ## 專案狀態
 
-- **版本：R8.0.0（versionCode 8）** — 2026-11-04 完整工程交付，main `09ef5d92`
+- **版本：R9.4.0-alpha（versionCode 14）**，正接近 R9.7 / R9.8 Engineering Preview
+- 主線 baseline：`juhjuhx/spektrashot-android` main `8e019467145844dc226699c2748bb3a4ead34100`
 - 平台：Android (minSdk 30, targetSdk 36)
-- UI：Jetpack Compose (Material 3) + 自適應版型 + 4 組 CameraSkins
-- 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門）
-- 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備
+- UI：Jetpack Compose (Material 3) + 自適應版型
+- 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門、手動 ISO／快門／焦距）
+- 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備，JNI Session-Busy-Guard 寶絡鎖 (R97-03)
 - 建置：Gradle + AGP 8.13.2 + Kotlin 2.3.0 + Room 2.8.5 (KAPT)
-- 驗證：74 JVM tests / 0 failures、Lint 0 errors、Native CMake、CI 全綠
-- 實機驗收：`DEVICE_PENDING`（需 X200 Pro）
-- 完整交接：`docs/START_HERE.md`；最終狀態：`docs/R8_FINAL_REPORT.md`
+- 驗證：JVM 1065/1065 PASS / 0 failures / 0 errors；Lint PASS；Native CMake BUILD SUCCESSFUL；instrumentation 142 tests (emulator API 34, 7 ProcessDeath skipped due to platform limits)，0 failed
+- 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
+- 最終狀態：`.agent-state/R95_RUN_STATE.json`；交接文件：`docs/START_HERE.md`
 
-## 已完成功能 (R7)
+## R9.5–R9.8 已完成功能
 
-1. FilmRecipe 與 Native 光譜參數整合（曝光、Push/Pull、Gamma、Halation、Grain、DIR、Preflash）
-2. 底片、相紙、曝光、顯影、Grain、Halation、DIR、印相濾色與 Preflash 全部控制
-3. Persistent SpectralSession、JNI Reprint、Negative Reuse
-4. Material 3 FILM／PRINT／DETAIL 暗房，Before/After、渲染狀態與配方控制
-5. 本地 Film Recipes、DeviceCapabilityProfile、RenderBackendPolicy、SPECTRAL_FULL JPEG 與 MediaStore
-6. MediaStore 儲存可靠性修正 (P0-A)：寫入成功後才發布，失敗清理未完成項目
-7. Film Roll (R8.1)：135/120 定量底片卷（36/24/72/48、15/16/12/10/8 格）、
-   Room 持久化、狀態機（NEW→…→DEVELOPED）、整卷拍攝不逐張顯影
-8. 批次顯影：WorkManager 佇列、進度、取消、重試、process-death 恢復、
-   Room 原子提交、FAST 回退誠實標記
-9. Contact Sheet (R8.2)：縮圖網格、底片與幀號碼、匯出 JPEG/PNG，不重跑完整顯影
-10. Film Format / Film Edge / Date Imprint (R8.3)：輸出後疊加管線，不修改 Vulkan 光譜核心
-11. RAW / DNG (R8.4)：Camera2 RAW_SENSOR 能力閘門、DngCreator、unbind/rebind
-    不黑畫面、持久化 DNG；線性 RAW ISP / RAW+JPEG 同步擷取為 `DEVICE_PENDING`
-12. 多鏡頭：CameraCapabilityScanner / CameraCatalog / ZoomStopRow（相對主鏡倍率）
-13. Adaptive UI + CameraSkins (R8.5)：600dp 並排暗房、4 組原創外觀共用狀態
+### R9.5-C1：照片與膠卷可靠性 (F-01, F-02, F-04)
+- AtomicFrameCommitter + RoomFrameCommitSink：一次成功曝光只產生一筆 Photo、Frame；Frame Number 不重複；exposedCount 與實際格數一致；並發快門不覆寫已有幀；支援錯誤恢復與孤兒檔對帳；原始照片不可刪除或覆寫。
+- 錯誤選卷修復：瀏覽與設為拍攝中卷分離；匯入照片路徑不再忽略指定卷；瀏覽 B 卷不改變正在拍攝的 A 卷。
 
-> 每個功能的程式碼、測試與 CI 證據見 `docs/R8_FINAL_REPORT.md` 與
-> `docs/ROADMAP.md`。「完成」指已合併 main 且 CI 綠；實機行為仍標 `DEVICE_PENDING`。
+### R9.7-C2：Contact Sheet 與批次沖印 (F-03, F-05)
+- 135 36 格、半格 72 格、120 12 格完整輸出；支援多頁 Contact Sheet (planPages 基於 max effective frameNumber)。
+- 多卷批次開發正確排程；JNI 全域結果不得交錯 (g_result_session 所有權 + mutex)。
+- 每張成片都能保存、重開、再次調整；WorkManager 被中斷後可安全續跑 (.partial→rename 原子寫入 + sidecar JSON)。
+
+### C3：相機功能
+- AF／AE／EV 真實套用結果；連續 Zoom／鏡頭選擇；Logical／Physical Camera 辨識；Camera2 RAW／DNG；OEM Extensions 能力探測（不將 OEM 不公開功能標成已支援）。
+- ManualStartValuePolicy (MEASURED / DEFAULT / CAPABILITY_FLOOR 起點來源透明)；ControlStatus.INCONCLUSIVE（非失敗）；鏡頭切換時 status 設為 UNSUPPORTED；ShutterSliderScale 對數 1/3 止。
+- PreviewManualPolicy：長時間曝光不套用到預覽，但焦點套用；布局：preview heightIn(min=200.dp) + scrollable controls + pinned shutter。
+
+### C4：SpektraLab 與暗房
+- ExportSessionPolicy：decide() 前取得 real existingSessionActive 狀態，active session 時倍增預算需求；FAST fallback degradation note。
+- NativePoolTrimPolicy + SpectralEngine.trimIdleMemory：記憶體壓力 CRITICAL→trim(0)，WARN→trim(32MB)，NORMAL→無 session 時 trim；與 spk_session_release 的 trim_pool(0) 互補不重複。
+- CopyScratchGuard：session-scoped px_copy/copy_tmp 向量複用，counters 追蹤 reused/fallback（無效能宣稱，僅驗證正確性）。
+- MemoryBudgetController.effectiveCeilingBytes() 公開；canAllocateNativeBuffer(bytes) = canAllocateBitmap(bytes * 2)。
+
+### V15：Export Memory Admission + C3/C4 Lifecycle
+- V15-P1-01：RenderCoordinator.renderExport() 將 existingSessionActive 從 hardcoded `false` 改為讀取 persistentSession 狀態 (val session = persistentSession; session != null && !session.isClosed)。
+- V15-P1-02：ExportSessionPolicyTest.aHugeImageIsRefusedEvenWhenTheBudgetSaysYes 邏輯修正。
+- V15-P1-03：雙重解碼確認為順次（非同時持有兩個大 bitmap），無需變更。
+- V15-P2-04：Native Pool Trim 真實效果驗證 — spk_session_release 僅在 sessions.empty() 時 trim_pool(0)，spk_trim_pool 隨時可呼叫 keep_bytes，兩者互補。
+- V15-C3-05：ManualControlLifecycleAcceptanceTest 13 tests；bindCapabilitiesInternal 切換到不支援相機時 status=UNSUPPORTED。
+
+### V16：工程完成與品質
+- V16-04：build.gradle.kts gitHeadSha() worktree-aware 修正（支援 .git 檔案的 linked worktree，讀取實際 .git/worktrees 目錄下 HEAD）；GitHeadReader.kt + 6 測試。
+- V16-03：scripts/ci-local.sh 本地 CI 閘門（重現完整建置閘）。
+- V16-05〜V16-08：Native/JNI/記憶體回歸、Android Instrumentation、APK 建置/安裝/啟動驗證（emulator-5554）。
 
 ## 授權
 
@@ -60,7 +73,11 @@ SpektraShot 整合了多個上游開源元件，其授權並非全部為 Apache-
 export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 # 或 Windows: set ANDROID_SDK_ROOT=%LOCALAPPDATA%\Android\Sdk
 
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+# 本地 CI 閘門（重現 ./gradlew :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon）
+./scripts/ci-local.sh
+
+# 或直接執行
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon
 ```
 
 完整環境需求、Bootstrap 與疑難排解見 `docs/BUILDING.md`。
@@ -69,8 +86,28 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 
 ## 開發路線圖
 
-詳見 `docs/ROADMAP.md`。R8 里程碑包括 Film Roll、Contact Sheet、Film Format/Edge/Date Imprint、RAW/DNG、自適應 UI / CameraSkins、Native 效能優化。
+詳見 `docs/ROADMAP.md`。R9.5–R9.8 里程碑包括：Film Roll 交易原子性、Contact Sheet 多頁、JNI Session 所有權、Camera 手動曝光/對焦/鏡頭切換、Export 記憶體准許、Native Buffer Reuse、git SHA worktree 相容性。
+
+## PR 狀態 (GitHub)
+
+| PR | 基底 | 狀態 | 審查 |
+|----|------|------|------|
+| #31 | main | FROZEN / draft | 等待 ChatGPT CODE APPROVED |
+| #32 | feat/r9-7-integration-recovery | OPEN / draft / MERGEABLE | 等待 ChatGPT CODE APPROVED |
+| #34 | feat/r9-8-manual-camera | OPEN / draft / MERGEABLE | OCR delegate REVIEW_PARTIAL (SELF_REVIEW_ONLY) |
+
+合併順序（獲得 CODE_APPROVED 與使用者授權後）：#31 → #32 → #34。**不得自行合併、Force Push、或自審批准。**
+
+## 外部閘門 (凍結)
+
+| 閘門 | 狀態 |
+|------|------|
+| GitHub CI | BLOCKED_BILLING（Actions 權限未處理，零步驟執行） |
+| 實機驗收 (X200 Pro / MIAD01) | DEVICE_PENDING |
+| ART OOM 協議 | IMPLEMENTED_UNVERIFIED（模擬器紅證，實機綠不足） |
+| Vulkan 效能 | VULKAN=UNMEASURED |
+| PR 合併 | NOT_AUTHORIZED |
 
 ## 跨電腦交接
 
-新電腦重建開發環境請參見 `docs/BUILDING.md` 與 `docs/START_HERE.md`。最新工作狀態請參見 `.agent-state/RUN_STATE.json`。
+新電腦重建開發環境請參見 `docs/BUILDING.md` 與 `docs/START_HERE.md`。最新工作狀態請參見 `.agent-state/R95_RUN_STATE.json`。D:/666 工作區收束請參見 `/d/666/SektraShot/rollback/ROLLBACK_MAP.md`。

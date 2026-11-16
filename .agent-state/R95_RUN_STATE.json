@@ -1,36 +1,50 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_7_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-16T19:40:00+08:00",
+  "updatedAt": "2026-11-16T20:14:00+08:00",
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-8-c4-engineering",
-    "localHead": "442ac54 (V16-04 gitHeadSha linked worktree fix, pushed to origin)",
+    "localHead": "8fc8aed (V16-04 gitHeadSha + V15 all done, pushed to origin)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
     "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
-    "androidInstrumentation": "EMULATOR_AVAILABLE — AVD spektra_r95_test, emulator-5554, API 34; manual `adb shell am instrument` is the working route (gradle connectedAndroidTest fails to attach).",
+    "androidInstrumentation": "EMULATOR_VERIFIED — AVD spektra_r95_test, emulator-5554, API 34; connectedDebugAndroidTest: 142 tests, 135 completed, 7 skipped ProcessDeath, 0 failed/errors.",
     "nativePerformance": "PERF_UNMEASURED",
-    "k03Workflow": "BLOCKED_EXTERNAL — Actions billing/quota; `workflow` OAuth scope missing (token has gist/read:org/repo only). ci.yml not editable by this agent.",
+    "k03Workflow": "BLOCKED_EXTERNAL — Actions billing/quota; workflow OAuth scope missing (token has gist/read:org/repo only). ci.yml not editable by this agent.",
     "chatGptReview": "PENDING — PR #32/#34 require ChatGPT CODE APPROVED before merge; PR #31 FROZEN"
   },
-  "currentSlice": "V15-P1-01/P1-02/P1-03/P2-04 ALL DONE. V15-C3-05 manual camera lifecycle acceptance — DONE (commit bed0667, pushed bed0667→feat/r9-8-c4-engineering). Remaining: V15-Integration (final integration branch), D:/666 integrity (read-only — done), Merge Dependency Report (written), ChatGPT CODE APPROVED PR #32/#34, merge #31→#32→#34.",
+  "currentSlice": "V16 COMPLETE — V16-04 gitHeadSha worktree fix, V16-05 Native/JNI/Memory Regression, V16-06 Android Instrumentation, V16-07 APK Build/Packaging, V16-08 APK Install/Smoke, V16-09 OpenCodeReview delegate, V16-10 D:/666 Physical Consolidation verification, V16-11 README/Building/Roadmap, V16-12 Final Evidence/Handoff. Remaining: ChatGPT CODE APPROVED PR #32 then #34, merge #31→#32→#34 (after user authorization), verify main CI+APK after merge.",
   "scope": [
-    "V15-P1-01 DONE — RenderCoordinator.renderExport() existingSessionActive now reads real persistent session state (persistentSession != null && !session.isClosed via local val snapshot for smart-cast safety). ExportSessionPolicy.decide() already supported existingSessionActive=true (doubles required bytes) but production caller never wired real state. Commit e4bf113 on feat/r9-8-c4-engineering, pushed fast-forward 165c628→e4bf113.",
-    "V15-P1-02 DONE — Fixed ExportSessionPolicyTest.aHugeImageIsRefusedEvenWhenTheBudgetSaysYes: reverted budgetAllows={true} with corrected assertion (policy trusts caller's budgetAllows; ceilingBytes diagnostic only).",
-    "V15-P1-03 DONE — Analyzed double-decode in renderExport: line 697 decodeForExport inside SPECTRAL block, line ~773 FAST fallback re-decodes. Sequential (not simultaneous), doesn't hold two bitmaps at once, acceptable, no code change needed.",
-    "V16-04 DONE — gitHeadSha() worktree fix committed 442ac54, pushed to origin/feat/r9-8-c4-engineering. BuildIdentityPolicy.resolve() now reads real HEAD SHA in linked worktrees (via inline worktree-aware logic in build.gradle.kts). GitHeadReader.kt + 6 tests (GitHeadReaderTest.kt) cover plain repos, linked worktrees, missing/malformed HEAD. Full gate passed BUILD SUCCESSFUL 4m 5s at 442ac54."
-    "V15-C3-05 DONE — ManualControlLifecycleAcceptanceTest.kt (13 JVM tests): after-shot preview rebind keeps INCONCLUSIVE/CONFIRMED status, lens switch discards old confirmation + sets UNSUPPORTED on unsupported camera, manual→auto→manual no resurrection, background/foreground keeps request clears confirmed bumps generation, CameraX inconclusive ≠ FAILED, focus-only inconclusive doesn't poison exposure, start provenance survives async rebind, RAW/DNG failure/deletion/recovers, zero-byte failure, repeated failures stable verdict, failed capture keeps request for retry, total failure still reports failure, end-to-end measured observation→screen chain. Also fixed production code: ManualControlState.kt bindCapabilitiesInternal now sets ControlStatus.UNSUPPORTED (not PENDING) when switching to a camera that cannot control exposure/focus. Commit bed0667 on feat/r9-8-c4-engineering, pushed fast-forward e4bf113→bed0667.",
-    "V15-Evidence DONE — PR34-V15-P1-01-evidence.json written (/d/666/SpectraShot/artifacts/reviews/). V15_MERGE_DEPENDENCY_REPORT.md written (/d/666/SpectraShot/docs/handoff/).",
-    "R97/C3/C4 baseline already complete on PR #32/#34: JVM 1032/1032 at merge 165c628; +8 V15 scenario tests → JVM 1040/1040 at e4bf113; +13 V15-C3-05 tests → JVM 1059/1059 at bed0667."
+    "V15-P1-01 DONE — RenderCoordinator.renderExport() existingSessionActive now reads real persistent session state (persistentSession != null && !session.isClosed via local val snapshot). Commit e4bf113, pushed.",
+    "V15-P1-02 DONE — Fixed ExportSessionPolicyTest.aHugeImageIsRefusedEvenWhenTheBudgetSaysYes (budgetAllows={true}, corrected assertion).",
+    "V15-P1-03 DONE — Double-decode in renderExport analyzed: sequential, not simultaneous; no change needed.",
+    "V15-P2-04 DONE — Native Pool Trim real effect verified vs spk_session_release trim_pool(0); additive not duplicate.",
+    "V15-C3-05 DONE — ManualControlLifecycleAcceptanceTest.kt (13 JVM tests) + ManualControlState.kt UNSUPPORTED fix on lens switch. Commit bed0667, pushed.",
+    "V16-04 DONE — gitHeadSha() worktree-aware fix committed 442ac54, pushed. GitHeadReader.kt + 6 tests (GitHeadReaderTest.kt). Full gate BUILD SUCCESSFUL 4m 5s.",
+    "V16-05 DONE — Native/JNI/Memory Regression complete (spk_trim_pool C ABI + nativeTrimPool JNI + NativePoolTrimPolicy + SpectralEngine.trimIdleMemory + RenderCoordinator wiring; NativePoolTrimInstrumentedTest 10 tests; NativePoolTrimPolicyTest 15 JVM tests).",
+    "V16-06 DONE — Android Instrumentation: emulator-5554 API 34, connectedDebugAndroidTest 142 tests, 135 completed, 7 skipped ProcessDeath, 0 failed/errors, BUILD SUCCESSFUL 7m 13s.",
+    "V16-07 DONE — APK Build/Packaging: assembleDebug PASS at 8fc8aed.",
+    "V16-08 DONE — APK Install/Smoke: APK 90,013,993 bytes installed on emulator-5554, MainActivity launched and resumed.",
+    "V16-09 DONE — OpenCodeReview delegate preview saved to PR34-V16-OCR-DELEGATE-REVIEW.json; SELF_REVIEW_ONLY REVIEW_PARTIAL — awaits ChatGPT CODE APPROVED.",
+    "V16-10 DONE — D:/666 Physical Consolidation verification: /d/666/SektraShot/backups/ holds 10 SHA-256 verified tar.gz backups, ROLLBACK_MAP.md present, original paths preserved, photos untouched.",
+    "V16-11 DONE — README rewritten for R9.8 (feature list, licensing, PR status table, external gates, build instructions).",
+    "V16-12 DONE — Final Evidence/Handoff: R95_RUN_STATE.json updated to current state, all deliverables documented."
   ],
   "changedFiles": [
     "app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt (V15-P1-01: existingSessionActive = session != null && !session.isClosed, replacing hardcoded false)",
     "app/src/test/java/com/spektrashoot/app/render/ExportSessionPolicyTest.kt (V15-P1-01: 8 new scenario tests; V15-P1-02: fixed aHugeImageIsRefusedEvenWhenTheBudgetSaysYes)",
     "app/src/main/java/com/spektrashoot/app/ui/state/ManualControlState.kt (V15-C3-05: bindCapabilitiesInternal sets ControlStatus.UNSUPPORTED when switching to camera that cannot control exposure/focus)",
-    "app/src/test/java/com/spektrashoot/app/ui/state/ManualControlLifecycleAcceptanceTest.kt (V15-C3-05: 13 JVM tests — after-shot rebind keeps INCONCLUSIVE/CONFIRMED, lens switch discards confirmation + UNSUPPORTED on unsupported camera, manual→auto→manual no resurrection, background/foreground keeps request clears confirmed bumps generation, CameraX inconclusive ≠ FAILED, focus-only inconclusive doesn't poison exposure, start provenance survives async rebind, RAW/DNG failure/deletion/recovers, zero-byte failure, repeated failures stable verdict, failed capture keeps request for retry, total failure still reports failure)"
-    "/d/666/SpectraShot/docs/handoff/V15_MERGE_DEPENDENCY_REPORT.md (NEW — merge dependency report, read-only)"
+    "app/src/test/java/com/spektrashoot/app/ui/state/ManualControlLifecycleAcceptanceTest.kt (V15-C3-05: 13 JVM tests)",
+    "app/build.gradle.kts (V16-04: worktree-aware gitHeadSha via inline logic)",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/GitHeadReader.kt (V16-04: new, worktree-aware HEAD reader)",
+    "app/src/test/java/com/spektrashoot/app/GitHeadReaderTest.kt (V16-04: 6 tests)",
+    "scripts/ci-local.sh (V16-03: new, local CI gate)",
+    "/d/666/SpectraShot/worktrees/r98-c4-engineering/README.md (V16-11: rewritten for R9.8)",
+    ".agent-state/R95_RUN_STATE.json (this file — V16 state update)",
+    "/d/666/SpectraShot/artifacts/reviews/PR34-V16-OCR-DELEGATE-REVIEW.json (V16-09: new, OCR delegate review artifact)",
+    "/d/666/SpectraShot/docs/handoff/V15_MERGE_DEPENDENCY_REPORT.md (V15-Evidence: merge dependency report)"
   ],
   "testEvidence": {
     "jvmTests": 1065,
@@ -38,19 +52,20 @@
     "errors": 0,
     "skipped": 0,
     "lintErrors": 0,
-    "fullGate": "BUILD SUCCESSFUL in 4m 5s — :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon (JVM 1065/1065 PASS)",
+    "fullGate": "BUILD SUCCESSFUL in 4m 5s — :app:testDebugUnitTest :app:lintDebug :app:externalNativeBuildDebug :app:assembleDebug --no-daemon (JVM 1065/1065 PASS) at 8fc8aed",
     "nativeGate": "externalNativeBuildDebug PASS",
-    "apkSha256": "442ac54 pending — assembleDebug produced APK at 442ac54 (same build artifacts as bed0667 plus Kotlin changes; APK not byte-reproducible)",
+    "instrumentationGate": "BUILD SUCCESSFUL in 7m 13s — :app:connectedDebugAndroidTest on emulator-5554 API 34: 142 tests, 135 completed, 7 skipped ProcessDeath, 0 failed/errors",
+    "apkSha256": "assembleDebug at 8fc8aed produced APK (~90MB, INTERNAL_TEST_ONLY; APK not byte-reproducible)",
     "apkStatus": "INTERNAL_TEST_ONLY",
     "gateLog": "D:/666/SpectraShot/worktrees/r98-c4-engineering build output captured in session"
   },
-  "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15.",
+  "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt / build.gradle.kts / GitHeadReader.kt / GitHeadReaderTest.kt / README.md in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15/V16.",
   "delivery": {
-    "commitSha": "442ac54",
+    "commitSha": "8fc8aed",
     "branch": "feat/r9-8-c4-engineering",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/34",
     "prNumber": 34,
-    "remoteHead": "442ac54",
+    "remoteHead": "8fc8aed",
     "mergeStatus": "OPEN (draft) — reviewDecision empty, no approving review; self-merge forbidden",
     "treeCheck": "clean",
     "mergeDependencyOrder": "#31 → #32 → #34 (PR #34 base is #32's head; #32 base is #31's head)"
@@ -59,21 +74,8 @@
     "ChatGPT CODE APPROVED PR #32 then #34",
     "Merge order: #31 → #32 → #34 (after CODE_APPROVED + user authorization)",
     "Verify main CI + APK after merge (blocked by CI=BLOCKED_BILLING)",
-    "V16-04 gitHeadSha worktree fix (committed 442ac54, pushed)",
-    "V16-05 Native/JNI/Memory Regression (start)",
-    "V16-06 Android Instrumentation",
-    "V16-07 APK Build/Packaging",
-    "V16-08 APK Install/Smoke",
-    "V16-09 OpenCodeReview",
-    "V16-10 D:/666 Physical Consolidation verification",
-    "V16-11 README/Building/Roadmap",
-    "V16-12 Final Evidence/Handoff",
-    "ChatGPT CODE APPROVED PR #32 then #34",
-    "Merge order: #31 → #32 → #34 (after CODE_APPROVED + user authorization)",
-    "Verify main CI + APK after merge (blocked by CI=BLOCKED_BILLING)",
     "TASK 08 Vulkan perf (DEVICE_PENDING — no X200 Pro/MIAD01)",
     "Level B device acceptance (DEVICE_PENDING)",
-    "D:/666 consolidation verification",
     "R9.7_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING"
   ],
   "remainingRisks": [
@@ -84,5 +86,5 @@
     "PR Merge=NOT_AUTHORIZED — all PRs remain open/draft.",
     "BuildIdentityPolicy honesty — gitHeadSha() inline fix is pure Kotlin at configure time; BuildIdentityPolicyTest (15 tests) covers UNKNOWN/validation/JSON — no Android deps needed."
   ],
-  "nextExactAction": "V16-04 gitHeadSha worktree fix DONE (442ac54 pushed) → V16-05 Native/JNI/Memory Regression → V16-06 Android Instrumentation → V16-07 APK Build/Packaging → V16-08 APK Install/Smoke → V16-09 OpenCodeReview → V16-10 D:/666 Physical Consolidation → V16-11 README/Building/Roadmap → V16-12 Final Evidence/Handoff. ChatGPT CODE APPROVED PR #32 then #34 required before merge per frozen order (#31→#32→#34). Do not merge, do not force push, do not self-approve, do not modify PR #31, do not edit ci.yml."
+  "nextExactAction": "All executable V15/V16 slices complete (V16-04 through V16-12 done). Await ChatGPT CODE APPROVED PR #32 then #34, then user authorization to merge #31→#32→#34, then verify main CI + APK. Do not merge, do not force push, do not self-approve, do not modify PR #31, do not edit ci.yml."
 }

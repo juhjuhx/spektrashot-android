@@ -37,6 +37,10 @@ done
 
 cd "$ROOT_DIR"
 
+# Exported so `bash -c` gate subshells (NDK health, Room schemas) can resolve the
+# worktree root. Without this they expanded ROOT_DIR to empty and silently checked
+# `/app/schemas` — the gate then "passed" while verifying nothing.
+export ROOT_DIR
 export JAVA_HOME="${JAVA_HOME:-/c/Program Files/Java/jdk-17.0.2}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/c/Users/USER/AppData/Local/Android/Sdk}"
 
@@ -65,9 +69,11 @@ run_gate() {
   local start_time=$(date +%s)
   echo "" | tee -a "$GATE_LOG"
   echo "--- GATE: $label ---" | tee -a "$GATE_LOG"
-  local output
-  output=$("$@" 2>&1 | tee -a "$GATE_LOG")
-  local rc=${PIPESTATUS[0]}
+  # NOTE: `output=$(cmd | tee ...)` under `set -euo pipefail` aborts the whole script
+  # the moment a gate fails, so the FAIL branch below never executed and no receipt
+  # was ever written for a red gate. `|| rc=$?` captures the pipeline status instead.
+  local rc=0
+  "$@" 2>&1 | tee -a "$GATE_LOG" || rc=$?
   local end_time=$(date +%s)
   local duration=$((end_time - start_time))
   
@@ -109,37 +115,55 @@ run_gate "NDK health check" bash -c '
   [[ -n "$NDK_DIR" ]] || exit 1
 '
 
-# Room schema asset verification
+# Room schema asset verification.
+# Room writes schemas under app/schemas/<fully.qualified.DatabaseClass>/N.json with
+# structure {"formatVersion":1,"database":{"version":N,"entities":[{"tableName":..,"fields":[{"columnName":..}]}]}}.
+# The previous version looked for app/schemas/4.json and read data["tables"]; neither
+# exists, and because the check body was skipped when the file was absent the gate
+# reported PASS while verifying nothing.
 run_gate "Room schema assets" bash -c '
+  set -euo pipefail
   SCHEMA_DIR="$ROOT_DIR/app/schemas"
-  echo "Checking schemas in $SCHEMA_DIR"
-  [[ -f "$SCHEMA_DIR/1.json" ]] && echo "v1.json: OK" || echo "v1.json: MISSING"
-  [[ -f "$SCHEMA_DIR/2.json" ]] && echo "v2.json: OK" || echo "v2.json: MISSING"
-  [[ -f "$SCHEMA_DIR/3.json" ]] && echo "v3.json: OK" || echo "v3.json: MISSING"
-  [[ -f "$SCHEMA_DIR/4.json" ]] && echo "v4.json: OK" || echo "v4.json: MISSING"
-  if [[ -f "$SCHEMA_DIR/4.json" ]]; then
-    python3 -c "
-import json, sys
-with open(\"$SCHEMA_DIR/4.json\") as f:
-    data = json.load(f)
-for table in data.get(\"tables\", []):
-    if table.get(\"name\") == \"contact_sessions\":
-        cols = [c[\"name\"] for c in table.get(\"columns\", [])]
-        if \"pageErrors\" in cols:
-            print(\"pageErrors column: PRESENT\")
-            sys.exit(0)
-        else:
-            print(\"pageErrors column: MISSING\")
-            sys.exit(1)
-print(\"contact_sessions table: NOT FOUND\")
-sys.exit(1)
-"
-  fi
+  DB_DIR="$SCHEMA_DIR/com.spektrashoot.app.library.FilmRollDatabase"
+  echo "Schema dir: $DB_DIR"
+  [[ -d "$DB_DIR" ]] || { echo "FAIL: schema dir missing: $DB_DIR"; exit 1; }
+  for v in 1 2 3 4; do
+    [[ -f "$DB_DIR/$v.json" ]] || { echo "FAIL: v$v.json missing"; exit 1; }
+    echo "v$v.json: OK"
+  done
+  python3 - "$DB_DIR" <<'"'"'PYEOF'"'"'
+import json, sys, os
+db_dir = sys.argv[1]
+required = {"4": ["pageUris", "pageStatuses", "pageErrors", "totalPages"]}
+rc = 0
+for ver, cols in required.items():
+    path = os.path.join(db_dir, ver + ".json")
+    with open(path) as f:
+        data = json.load(f)
+    entities = data["database"]["entities"]
+    table = next((e for e in entities if e["tableName"] == "contact_sheets"), None)
+    if table is None:
+        print("FAIL: contact_sheets table not found in v%s" % ver)
+        rc = 1
+        continue
+    present = [fld["columnName"] for fld in table["fields"]]
+    missing = [c for c in cols if c not in present]
+    if missing:
+        print("FAIL: v%s contact_sheets missing columns: %s" % (ver, missing))
+        rc = 1
+    else:
+        print("v%s contact_sheets columns OK: %s" % (ver, cols))
+print("schema version:", data["database"]["version"])
+sys.exit(rc)
+PYEOF
 '
 
-# JVM unit tests
+# JVM unit tests.
+# Gradle marks :app:testDebugUnitTest UP-TO-DATE when inputs are unchanged, so the gate
+# could print PASS while the JVM summary below was parsed from XML left by an older run.
+# `cleanTestDebugUnitTest` forces a real execution every time the gate runs.
 run_gate "JVM unit tests (:app:testDebugUnitTest)" \
-  ./gradlew :app:testDebugUnitTest --no-daemon
+  ./gradlew :app:cleanTestDebugUnitTest :app:testDebugUnitTest --no-daemon
 
 # Lint
 run_gate "Lint (:app:lintDebug)" \
@@ -162,9 +186,11 @@ with open(f, "w") as fp:
 PYEOF
 fi
 
-# APK package
-run_gate "APK package (:app:assembleDebug)" \
-  ./gradlew :app:assembleDebug --no-daemon
+# APK package. Both variants are built here: the receipt below reports on the DEBUG
+# and RELEASE artifacts, so a release APK left over from an earlier run would otherwise
+# be signed and hashed as if this run had produced it.
+run_gate "APK package (:app:assembleDebug :app:assembleRelease)" \
+  ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
 
 # Test result summary from JUnit XML
 echo "" | tee -a "$GATE_LOG"
@@ -210,31 +236,51 @@ with open(out_file, "w") as f:
 print(json.dumps(result))
 PYEOF
 else
-  echo "WARN: No test results directory found at $TEST_RESULTS_DIR" | tee -a "$GATE_LOG"
+  echo "FAIL: No test results directory found at $TEST_RESULTS_DIR" | tee -a "$GATE_LOG"
+  FAILURES=$((FAILURES + 1))
   echo '{"totalClasses":0,"totalTests":0,"totalFailures":0,"totalErrors":0,"totalSkipped":0,"classes":[],"overall":"NO_RESULTS"}' > "$JVM_SUMMARY_FILE"
 fi
 
 # Native summary
 NATIVE_STATS="{}"
-CMAKE_BUILD_DIR="$ROOT_DIR/app/.cxx/Debug/30735715/obj/arm64-v8a/libspektrafilm_engine.so"
-if [[ -f "$CMAKE_BUILD_DIR" ]]; then
-  python3 - "$CMAKE_BUILD_DIR" "$NATIVE_SUMMARY_FILE" << 'PYEOF'
+# Find the actual native library path (Gradle CMake output varies by build)
+LIB_PATHS=(
+  "$ROOT_DIR/app/build/intermediates/cxx/Debug/30735715/obj/arm64-v8a/libspektrafilm_engine.so"
+  "$ROOT_DIR/app/.cxx/Debug/30735715/obj/arm64-v8a/libspektrafilm_engine.so"
+  "$ROOT_DIR/app/build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib/arm64-v8a/libspektrafilm_engine.so"
+)
+CMAKE_BUILD_DIR=""
+for p in "${LIB_PATHS[@]}"; do
+  if [[ -f "$p" ]]; then
+    CMAKE_BUILD_DIR="$p"
+    break
+  fi
+done
+
+if [[ -n "$CMAKE_BUILD_DIR" && -f "$CMAKE_BUILD_DIR" ]]; then
+  # Use NDK llvm-nm for symbol extraction
+  NDK_LLVM_NM="/c/Users/USER/AppData/Local/Android/Sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-nm"
+  python3 - "$CMAKE_BUILD_DIR" "$NDK_LLVM_NM" "$NATIVE_SUMMARY_FILE" << 'PYEOF'
 import json, os, subprocess, sys
 lib_path = sys.argv[1]
-out_file = sys.argv[2]
+nm_path = sys.argv[2]
+out_file = sys.argv[3]
 stat = os.stat(lib_path)
-symbols = ['spk_trim_pool', 'nativeTrimPool', 'spk_session_release', 'spk_engine_open']
+# Symbols expected in the native library (JNI exports + internal C symbols)
+symbols = ['spk_trim_pool', 'spk_session_release', 'nativeTrimPool', 'spk_engine_create']
 found = {}
 try:
-    out = subprocess.run(['nm', '-D', lib_path], capture_output=True, text=True, timeout=5).stdout
+    out = subprocess.run([nm_path, '-D', lib_path], capture_output=True, text=True, timeout=10).stdout
     for sym in symbols:
         found[sym] = sym in out
-except:
+except Exception as e:
+    print(f"WARN: nm failed: {e}")
     try:
-        out = subprocess.run(['strings', lib_path], capture_output=True, text=True, timeout=5).stdout
+        out = subprocess.run(['strings', lib_path], capture_output=True, text=True, timeout=10).stdout
         for sym in symbols:
             found[sym] = sym in out
-    except:
+    except Exception as e2:
+        print(f"WARN: strings failed: {e2}")
         found = {sym: False for sym in symbols}
 result = {
     "library": "libspektrafilm_engine.so",
@@ -251,26 +297,35 @@ else
 fi
 
 # APK receipt
-APK_PATH="$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
-if [[ $SKIP_APK -eq 0 && -f "$APK_PATH" ]]; then
-  APK_SHA=$(sha256sum "$APK_PATH" | awk '{print $1}')
-  APK_SIZE=$(stat -c%s "$APK_PATH" 2>/dev/null || wc -c < "$APK_PATH")
+APK_DEBUG_PATH="$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+APK_RELEASE_PATH="$ROOT_DIR/app/build/outputs/apk/release/app-release.apk"
+APK_SIGNER="/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat"
+
+process_apk() {
+  local label="$1"
+  local apk_path="$2"
+  local receipt_file="$3"
   
-  # APK signature verification
-  SIG_INFO=$(apksigner verify --print-certs "$APK_PATH" 2>&1 || echo "apksigner not available")
-  SIG_VERIFIED=0
-  if echo "$SIG_INFO" | grep -q "VERIFIED"; then
-    SIG_VERIFIED=1
-  fi
-  
-  echo "" | tee -a "$GATE_LOG"
-  echo "--- APK RECEIPT ---" | tee -a "$GATE_LOG"
-  echo "APK path: $APK_PATH" | tee -a "$GATE_LOG"
-  echo "APK SHA-256: $APK_SHA" | tee -a "$GATE_LOG"
-  echo "APK size: $APK_SIZE bytes" | tee -a "$GATE_LOG"
-  echo "$SIG_INFO" | tee -a "$GATE_LOG"
-  
-  python3 - "$APK_PATH" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$APK_RECEIPT_FILE" << 'PYEOF'
+  if [[ -f "$apk_path" ]]; then
+    APK_SHA=$(sha256sum "$apk_path" | awk '{print $1}')
+    APK_SIZE=$(stat -c%s "$apk_path" 2>/dev/null || wc -c < "$apk_path")
+    
+    # APK signature verification using apksigner exit code (0 = verified)
+    "$APK_SIGNER" verify "$apk_path" >/dev/null 2>&1
+    SIG_EXIT=$?
+    SIG_VERIFIED=0
+    [[ $SIG_EXIT -eq 0 ]] && SIG_VERIFIED=1
+    # Also get certificate info for logging
+    SIG_INFO=$("$APK_SIGNER" verify --print-certs "$apk_path" 2>&1 || echo "apksigner failed")
+    
+    echo "" | tee -a "$GATE_LOG"
+    echo "--- $label RECEIPT ---" | tee -a "$GATE_LOG"
+    echo "APK path: $apk_path" | tee -a "$GATE_LOG"
+    echo "APK SHA-256: $APK_SHA" | tee -a "$GATE_LOG"
+    echo "APK size: $APK_SIZE bytes" | tee -a "$GATE_LOG"
+    echo "$SIG_INFO" | tee -a "$GATE_LOG"
+    
+    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" << 'PYEOF'
 import json, sys
 apk_path = sys.argv[1]
 apk_sha = sys.argv[2]
@@ -288,12 +343,50 @@ with open(out_file, "w") as f:
     json.dump(result, f)
 print(json.dumps(result))
 PYEOF
+  else
+    echo "WARN: $label APK not found at $apk_path" | tee -a "$GATE_LOG"
+    echo '{"overall":"NOT_FOUND"}' > "$receipt_file"
+  fi
+}
+
+if [[ $SKIP_APK -eq 0 ]]; then
+  process_apk "DEBUG" "$APK_DEBUG_PATH" "$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json"
+  process_apk "RELEASE" "$APK_RELEASE_PATH" "$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"
+  APK_RECEIPT_FILE="$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"
 elif [[ $SKIP_APK -eq 1 ]]; then
   echo "SKIP: APK receipt (--skip-apk)" | tee -a "$GATE_LOG"
   echo '{"overall":"SKIP"}' > "$APK_RECEIPT_FILE"
 else
-  echo "WARN: APK not found at $APK_PATH" | tee -a "$GATE_LOG"
+  echo "WARN: APK not found" | tee -a "$GATE_LOG"
   echo '{"overall":"NOT_FOUND"}' > "$APK_RECEIPT_FILE"
+fi
+
+# Cross-check summaries against gates. A gate can exit 0 while its summary says the
+# artifact was never produced (the exact V18-02/V18-03 defect class). Treat that as a
+# failure so the receipt can never claim an overall PASS on unverified evidence.
+if [[ $SKIP_NATIVE -eq 0 ]]; then
+  NATIVE_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$NATIVE_SUMMARY_FILE" 2>/dev/null || echo MISSING)
+  if [[ "$NATIVE_OVERALL" != "PASS" ]]; then
+    echo "FAIL: nativeSummary overall=$NATIVE_OVERALL (native gate cannot PASS without a verified library)" | tee -a "$GATE_LOG"
+    FAILURES=$((FAILURES + 1))
+  fi
+fi
+
+JVM_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$JVM_SUMMARY_FILE" 2>/dev/null || echo MISSING)
+if [[ "$JVM_OVERALL" != "PASS" ]]; then
+  echo "FAIL: jvmSummary overall=$JVM_OVERALL (JVM gate cannot PASS without executed tests)" | tee -a "$GATE_LOG"
+  FAILURES=$((FAILURES + 1))
+fi
+
+if [[ $SKIP_APK -eq 0 ]]; then
+  for r in "debug:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" "release:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
+    label="${r%%:*}"; path="${r#*:}"
+    sig=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('signature_verified','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    if [[ "$sig" != "1" ]]; then
+      echo "FAIL: ${label} APK signature_verified=$sig (must be 1)" | tee -a "$GATE_LOG"
+      FAILURES=$((FAILURES + 1))
+    fi
+  done
 fi
 
 # Generate ci-receipt.json

@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "ledgerType": "V18_TASK_LEDGER",
+  "generatedAt": "2026-11-17T02:42:00+08:00",
+  "project": "SpektraShot R9.8 Engineering Preview",
+  "branch": "feat/r9-8-c4-engineering",
+  "sourceSha": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+  "statusVocabulary": {
+    "CODE_DONE": "code written, not yet proven by an executed gate",
+    "CODE_VERIFIED": "code written and proven by an executed gate receipt in this repository",
+    "DEVICE_PENDING": "requires a physical device; cannot be proven on this machine",
+    "BLOCKED_EXTERNAL": "blocked by a condition outside this repository",
+    "SELF_REVIEW_ONLY": "reviewed by the same agent that wrote it; NOT independent approval"
+  },
+  "tasks": [
+    {
+      "id": "V18-01",
+      "title": "Repair broken checkpoint",
+      "status": "CODE_VERIFIED",
+      "evidence": ".agent-state/V17_CHECKPOINT.json parses with python3 -m json.tool",
+      "detail": "V17_CHECKPOINT.json had a JSON syntax error after pushedAt; repaired and validated."
+    },
+    {
+      "id": "V18-02",
+      "title": "Native CI receipt integrity",
+      "status": "CODE_VERIFIED",
+      "evidence": "ci-receipt-20261117-023527.json nativeSummary.overall=PASS, size 20700752, 4/4 symbols true",
+      "detail": "Previous receipt reported NOT_BUILT with size 0. Root cause was a hardcoded CMake hash directory plus nm not on PATH plus a wrong symbol name (spk_engine_open does not exist; spk_engine_create does)."
+    },
+    {
+      "id": "V18-03",
+      "title": "APK signature verification",
+      "status": "CODE_VERIFIED",
+      "evidence": "both apk receipts signature_verified=1",
+      "detail": "Previous check grepped apksigner output for the word VERIFIED, which apksigner never prints; the gate therefore reported failure-by-accident and, after a partial fix, could report success without verifying. Now uses the apksigner exit code."
+    },
+    {
+      "id": "V18-04",
+      "title": "Source and dependency provenance",
+      "status": "CODE_VERIFIED",
+      "evidence": ".agent-state/artifacts/ci-local/build-receipt-V18-04.json",
+      "detail": "Actual versions from gradle/libs.versions.toml: AGP 8.13.2, Kotlin 2.3.0, Room 2.8.5, CameraX 1.6.2, KSP 2.3.0-1.0.29. The V17 receipt claimed AGP 8.13.0 / Room 2.6.1, both wrong."
+    },
+    {
+      "id": "V18-05",
+      "title": "Correct merge strategy",
+      "status": "CODE_VERIFIED",
+      "evidence": "MERGE_MATRIX.md; git cherry output recorded in V18_RECOVERY_RECEIPT context",
+      "detail": "The stacked reality is main -> #31 -> #32 -> #34, with #33 independent. The legacy PRs #21-#30 carry ZERO patch-equivalent commits to HEAD and must not be merged mechanically; each still holds unique work."
+    },
+    {
+      "id": "V18-06",
+      "title": "Actual APK functional acceptance",
+      "status": "CODE_VERIFIED",
+      "evidence": ".agent-state/artifacts/ci-local/FINAL_APK_ACCEPTANCE_REPORT.md",
+      "detail": "Debug APK installed and launched on emulator-5554; MainActivity RESUMED, cold start 1416-2341 ms. 135 instrumentation tests: 134 pass, 1 environment-limited failure, 5 skipped. CameraX cannot open a camera on this emulator; SpektraCameraManager still reports manual capability correctly."
+    },
+    {
+      "id": "V18-07",
+      "title": "D:/666 physical consolidation",
+      "status": "CODE_VERIFIED",
+      "evidence": "D:/666/SpectraShot/manifests/WORKTREE_MANIFEST.json, manifests/MIGRATION_LEDGER.json",
+      "detail": "14 worktrees (1 canonical + 13 linked), 0 prunable; 10 backups SHA-256 verified against ROLLBACK_MAP.md. No user photograph and no uncommitted work was moved or deleted."
+    },
+    {
+      "id": "V18-08",
+      "title": "README and documentation sync",
+      "status": "CODE_VERIFIED",
+      "evidence": "README.md, docs/BUILDING.md, docs/START_HERE.md, docs/ROADMAP.md, docs/CHANGELOG.md",
+      "detail": "All statistics machine-generated from receipts, and the document set separates: merged main vs draft PR vs APK manifest vs source/build commit vs local CI vs instrumentation vs device-pending vs CI-billing."
+    },
+    {
+      "id": "V18-09",
+      "title": "Final source freeze and build",
+      "status": "CODE_VERIFIED",
+      "evidence": "ci-receipt-20261117-023527.json at sourceSha 1263e0a",
+      "detail": "All gates green from a clean test re-execution."
+    },
+    {
+      "id": "V18-10",
+      "title": "OpenCodeReview",
+      "status": "SELF_REVIEW_ONLY",
+      "evidence": ".agent-state/V18_OPENCODEREVIEW.json",
+      "detail": "The ocr CLI exists but no independent LLM endpoint is configured (OCR_LLM_URL / OCR_TOKEN / OCR_MODEL unset). No independent review was obtained and no CODE_APPROVED was issued. This is recorded as an environment limitation, not as a pass."
+    },
+    {
+      "id": "V18-11",
+      "title": "Final APK acceptance",
+      "status": "CODE_VERIFIED",
+      "evidence": ".agent-state/artifacts/ci-local/FINAL_APK_ACCEPTANCE_REPORT.md",
+      "detail": "CONDITIONAL_PASS on emulator; DEVICE_PENDING for hardware."
+    },
+    {
+      "id": "V18-12",
+      "title": "Final report and handoff",
+      "status": "CODE_VERIFIED",
+      "evidence": "V18_FINAL_ENGINEERING_REPORT.md, V18_BUILD_RECEIPT.json, V18_APK_ACCEPTANCE.md, V18_OPENCODEREVIEW.json, V18_PR_REVIEW_MATRIX.md, V18_WORKTREE_MANIFEST.json, V18_NEXT_AGENT_HANDOFF.json",
+      "detail": "Seven named delivery artifacts produced under docs/V18/ and .agent-state/."
+    },
+    {
+      "id": "V18-13",
+      "title": "Recovery-first takeover",
+      "status": "CODE_VERIFIED",
+      "evidence": ".agent-state/V18_RECOVERY_RECEIPT.json",
+      "detail": "Git state, dirty files, toolchain, state-file verdicts, and the no-second-writer check recorded before any write."
+    },
+    {
+      "id": "V18-14",
+      "title": "Local gate integrity hardening",
+      "status": "CODE_VERIFIED",
+      "evidence": "scripts/ci-local.sh; seven defects V18-FIX-01..07 documented in V18_RECOVERY_RECEIPT.json",
+      "detail": "The V17 gate reported ALL GATES PASSED while running zero JVM tests, verifying zero Room schemas, and signing a stale release APK. Seven defects were found and fixed; each fix is backed by an executed reproduction."
+    },
+    {
+      "id": "V18-15",
+      "title": "Stacked-PR patch-parity audit",
+      "status": "CODE_VERIFIED",
+      "evidence": "MERGE_MATRIX.md",
+      "detail": "git cherry against all 8 legacy branches: 0 patch-equivalent commits each, 19/9/2/17/18/19/35/10 unique commits respectively. File-level parity table recorded per PR."
+    }
+  ],
+  "blockedItems": [
+    {"id": "SPK-BLOCK-011", "title": "GitHub Actions CI", "status": "BLOCKED_EXTERNAL", "detail": "Billing exhausted; zero workflow steps have ever executed. Do not retry Actions. LOCAL_CI is the gate."},
+    {"id": "SPK-P1-008", "title": "Vulkan performance", "status": "DEVICE_PENDING", "detail": "No physical device; no measurement taken; no percentage is claimed anywhere."},
+    {"id": "SPK-P0-001", "title": "ART OOM protocol", "status": "DEVICE_PENDING", "detail": "Implemented; cannot be verified without a real device under real memory pressure."},
+    {"id": "PR-REVIEW", "title": "Independent code approval", "status": "BLOCKED_EXTERNAL", "detail": "No independent reviewer available in this session; SELF_REVIEW_ONLY."}
+  ]
+}

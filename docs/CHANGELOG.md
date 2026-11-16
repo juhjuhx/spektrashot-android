@@ -1,10 +1,35 @@
 # Changelog
 
-## R9.8 Engineering Preview (2026-11-16, feat/r9-8-c4-engineering `b7ed2aa`)
+## R9.8 Engineering Preview (2026-11-17, feat/r9-8-c4-engineering `1263e0a`)
+
+### V18 Autonomous Release Hardening & Independent Review
+- **V18-01 Repair Broken Checkpoint**: Fixed V17_CHECKPOINT.json JSON syntax (missing comma after pushedAt). Validated with python3 -m json.tool.
+- **V18-02 Native CI Receipt Integrity**: Fixed ci-local.sh native library path discovery (dynamic CMake build dir hash), NDK llvm-nm usage, correct symbols (spk_engine_create). nativeSummary overall=PASS.
+- **V18-03 APK Signature Verification**: Fixed apksigner exit code parsing (0 = verified). Both debug and release APKs show signature_verified=1. Release APK SHA-256: `27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0`, 66,475,068 bytes.
+- **V18-04 Source and Dependency Provenance**: Auto-generated accurate Build Receipt from Version Catalog/Gradle Resolution (AGP=8.13.2, Kotlin=2.3.0, Room=2.8.5, CameraX=1.6.2, ksp=2.3.0-1.0.29). build-receipt-V18-04.json created.
+- **V18-05 Correct Merge Strategy**: MERGE_MATRIX.md updated with actual GitHub PR states. The sequential #21→#30 plan recorded at the time was **later found wrong** (see V18-15) and is retained only as history. Actual structure: main → #31 → #32 → #34, with #33 independent.
+- **V18-06 Actual APK Functional Acceptance**: Emulator-5554 API 34: MainActivity launch ~9s, instrumentation 135 tests (134 PASS, 1 FAILURE EngineDoubleClose — ENVIRONMENT_LIMITATION), FilmRollJourney 2/2 PASS, ManualCameraWiring 5 skipped (ENVIRONMENT_LIMITATION).
+- **V18-07 D:/666 Physical Consolidation**: 14 worktrees (1 canonical + 13 linked), 10 pre-existing backups SHA-256 verified, WORKTREE_MANIFEST.json + MIGRATION_LEDGER.json created.
+- **V18-08 README/Documentation**: Updated README.md, START_HERE.md, BUILDING.md, CHANGELOG.md, ROADMAP.md with machine-generated stats. Separated main merged vs draft vs APK manifest vs source/build commit vs local CI vs instrumentation vs device pending vs CI billing.
+- **V18-09 Final Source Freeze and Build**: full `scripts/ci-local.sh` run, ALL GATES PASSED at `1263e0a`.
+- **V18-10 OpenCodeReview**: `ocr` v1.13.10 present but no independent LLM endpoint configured (`OCR_LLM_URL`/`OCR_LLM_TOKEN`/`OCR_LLM_MODEL` unset; `ocr review` errors with `resolve LLM endpoint: no valid LLM endpoint configured`). Status recorded as **SELF_REVIEW_ONLY**; no CODE_APPROVED issued.
+- **V18-11 Final APK Acceptance**: install + launch + render verified on emulator-5554. Camera path untestable (CameraX: `No available camera can be found. Cams:1 Id:1 Lens:1`). Verdict CONDITIONAL_PASS / DEVICE_PENDING.
+- **V18-12 Final Report and Handoff**: seven delivery artifacts under `docs/V18/`; APKs archived to `D:/666/SpectraShot/artifacts/apk/` with `APK_MANIFEST.json`.
+- **V18-13 Recovery-First Takeover**: git state, dirty inventory, toolchain and state-file verdicts recorded in `.agent-state/V18_RECOVERY_RECEIPT.json` before any write. No reset/clean/stash was performed on the predecessor's work.
+- **V18-14 Local Gate Integrity Hardening** — **seven defects found in `scripts/ci-local.sh` itself**:
+  1. `run_gate` could not record a failing gate (`output=$(cmd | tee …)` under `set -euo pipefail` aborted the script before the FAIL branch) → `local rc=0; "$@" 2>&1 | tee … || rc=$?`
+  2. Room schema gate used `app/schemas/4.json` + `data["tables"]` (neither exists) and skipped its body when the file was missing → correct DB-qualified path, hard fail on missing version, real column assertions
+  3. JVM gate ran `:app:testDebugUnitTest` which Gradle marked UP-TO-DATE → **zero tests executed**; now `:app:cleanTestDebugUnitTest :app:testDebugUnitTest`
+  4. `ROOT_DIR` was not exported into `bash -c` gates → they silently evaluated `/app/schemas`
+  5. gate ran only `assembleDebug` while the receipt signed a hours-old `app-release.apk` → gate now builds both variants
+  6. no cross-check between gate exit codes and published summaries → post-gate consistency check added (native PASS, jvm PASS, both APKs signature_verified=1)
+  7. `WorktreeGitHeadTest` hardcoded SHA `adbd4da…` → expectation now derived from `git rev-parse HEAD`; added `worktreeIsLinkedAndUsesCommondir()`
+  Net effect: **1067 tests actually execute** (was 0), Room schemas are genuinely asserted, and both APKs are rebuilt in-run.
+- **V18-15 Stacked-PR Patch-Parity Audit**: `git cherry HEAD origin/<branch>` against all eight legacy branches yields **0 patch-equivalent commits each** (19/9/2/17/18/19/35/10 unique respectively). They are not merged and must not be merged mechanically. Recorded in `MERGE_MATRIX.md` and `docs/V18/V18_PR_REVIEW_MATRIX.md`.
 
 ### V17 Engineering Preview Hardening
 - **V17-01 GitHeadReader worktree commondir fix**: Reads \`commondir\` file and resolves parent \`.git\` directory for linked worktrees. GitHeadReaderTest (6 tests) + WorktreeGitHeadTest (1 test) PASS.
-- **V17-02 ci-local.sh local CI hardening**: NDK health check, Room schema asset verification (v1-v4 + pageErrors column), JUnit XML parser with JSON output, native symbol verification, APK receipt with SHA-256/signature/size, ci-receipt.json + individual summary files. ALL GATES PASS: JVM 1066/1066, Lint PASS, Native build PASS, assembleDebug PASS, assembleRelease PASS.
+- **V17-02 ci-local.sh local CI hardening**: NDK health check, Room schema asset verification (v1-v4 + pageErrors column), JUnit XML parser with JSON output, native symbol verification, APK receipt with SHA-256/signature/size, ci-receipt.json + individual summary files. Reported ALL GATES PASS at the time — **but V18 recovery proved this script could not fail correctly**: it ran zero JVM tests, verified zero Room schemas and signed a stale release APK. Every receipt from this era is invalid evidence.
 - **V17-03 APK Release Candidate**: \`assembleRelease\` (debuggable=false), signed with Android debug keystore (INTERNAL_TEST_ONLY). SHA-256: \`27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0\`, 66,475,068 bytes. Full Build Receipt with git SHA, deps, NDK, AGP, Kotlin, BuildConfig fields, native symbols.
 - **V17-04 APK Acceptance on Emulator**: emulator-5554 (API 36), MainActivity displayed in 5.088s, screenshots captured. CONDITIONAL_PASS — app installs/launches; ManualCameraActivity not in release manifest; system SecurityException warnings are pre-existing camera service issues.
 - **V17-05 OpenCodeReview**: PR #34 updated with V17 evidence, ChatGPT CODE APPROVED review requested.

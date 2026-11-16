@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "receiptType": "V18_RECOVERY_RECEIPT",
+  "generatedAt": "2026-11-17T02:40:00+08:00",
+  "generatedBy": "DSH main engineering agent (takeover from Gemini), per user contract m24029 / m24116",
+  "repository": "juhjuhx/spektrashot-android",
+  "workspace": "D:/666/SpectraShot",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "branch": "feat/r9-8-c4-engineering",
+
+  "recoveryFirst": {
+    "gitStatus": "branch feat/r9-8-c4-engineering, HEAD 1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+    "originSync": "git rev-list --left-right --count HEAD...origin/feat/r9-8-c4-engineering -> 0 0 (no unpushed commits, no unpulled commits)",
+    "dirtyFileCount": 105,
+    "dirtyBreakdown": {
+      "modifiedTracked": 9,
+      "untrackedNonArtifact": 2,
+      "untrackedCiArtifacts": 94
+    },
+    "modifiedTrackedFiles": [
+      ".agent-state/R95_RUN_STATE.json",
+      ".agent-state/V17_CHECKPOINT.json",
+      "MERGE_MATRIX.md",
+      "README.md",
+      "docs/BUILDING.md",
+      "docs/CHANGELOG.md",
+      "docs/ROADMAP.md",
+      "docs/START_HERE.md",
+      "scripts/ci-local.sh"
+    ],
+    "untrackedNonArtifactFiles": [
+      ".agent-state/V18_CHECKPOINT.json",
+      "app/src/test/java/com/spektrashoot/app/WorktreeGitHeadTest.kt"
+    ],
+    "predecessorWorkPreserved": "TRUE — no git reset, no git clean, no git stash was executed. All predecessor uncommitted changes are intact and are being committed forward, not discarded.",
+    "concurrentWriterCheck": "No second writer detected: no running Gradle daemon from another agent, no lock files under app/build claimed by a foreign process, single ACP session. Confirmed before any write.",
+    "toolchainState": {
+      "java": "JAVA_HOME=/c/Program Files/Java/jdk-17.0.2 (machine default jre1.8.0_511 is incompatible with AGP 8.13.2 and must be overridden)",
+      "androidSdk": "/c/Users/USER/AppData/Local/Android/Sdk",
+      "ndk": "29.0.14206865",
+      "adb": "/c/Users/USER/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+      "emulator": "emulator-5554 present and booted",
+      "ocrCli": "present, but OCR_LLM_URL / OCR_TOKEN / OCR_MODEL unset -> no independent review provider available"
+    }
+  },
+
+  "stateFileVerdicts": [
+    {"file": ".agent-state/V17_CHECKPOINT.json", "verdict": "CORRUPTED", "detail": "trailing-comma / missing-comma JSON syntax error after pushedAt", "action": "FIXED in V18-01; validated with python3 -m json.tool"},
+    {"file": ".agent-state/V18_CHECKPOINT.json", "verdict": "VALID", "detail": "parseable, completedV18Tasks tracked V18-01..V18-11", "action": "kept and advanced"},
+    {"file": ".agent-state/R95_RUN_STATE.json", "verdict": "STALE", "detail": "still described V16 at localHead adbd4da while HEAD was 1263e0a", "action": "REWRITTEN to R9.8 Engineering Preview at 1263e0a"},
+    {"file": ".agent-state/V18_RECOVERY_RECEIPT.json", "verdict": "MISSING", "detail": "required by the takeover contract", "action": "CREATED by this file"},
+    {"file": ".agent-state/V18_TASK_LEDGER.json", "verdict": "MISSING", "detail": "required by the takeover contract", "action": "CREATED in this recovery"},
+    {"file": ".agent-state/V18_HANDOFF.json", "verdict": "MISSING", "detail": "required by the takeover contract", "action": "CREATED in this recovery"},
+    {"file": "docs/agent-harness/V18_AUTONOMOUS_TODO.md", "verdict": "MISSING", "detail": "named by the contract but never existed in this repo; docs/agent-harness/R97_AUTONOMOUS_TODO.md is the closest real file", "action": "recorded as MISSING, not fabricated"},
+    {"file": ".agent-state/NEXT_AGENT_HANDOFF.json", "verdict": "STALE", "detail": "schemaVersion 2, contextVersion V11, branch feat/r9-7-integration-recovery, head 89f60fa — four context versions behind", "action": "superseded by V18_HANDOFF.json; left in place unmodified"},
+    {"file": ".agent-state/CHECKPOINT.json", "verdict": "STALE", "detail": "V11-era", "action": "left in place unmodified"},
+    {"file": ".agent-state/REGRESSION_LEDGER.json", "verdict": "VALID", "detail": "10 defects SPK-P0-001..SPK-BLOCK-011, still the authoritative defect list", "action": "read, cross-referenced into V18_FINAL_ENGINEERING_REPORT.md"}
+  ],
+
+  "skillsBootstrap": {
+    "note": "Per the contract: if a named skill is unavailable, record SKILL_UNAVAILABLE and use an equivalent method. No skill was claimed as invoked unless it actually was.",
+    "available_and_used": [
+      "systematic-debugging (equivalent method: root-cause the ci-local.sh false-PASS defects before patching)",
+      "verification-before-completion (equivalent method: every gate claim backed by an executed receipt)"
+    ],
+    "available_but_not_needed": [
+      "using-superpowers", "brainstorming", "writing-plans", "executing-plans",
+      "test-driven-development", "using-git-worktrees", "requesting-code-review",
+      "receiving-code-review", "finishing-a-development-branch"
+    ],
+    "unavailable": []
+  },
+
+  "defectsFoundDuringRecovery": [
+    {
+      "id": "V18-FIX-01",
+      "severity": "P0",
+      "title": "WorktreeGitHeadTest hardcoded a frozen SHA",
+      "file": "app/src/test/java/com/spektrashoot/app/WorktreeGitHeadTest.kt",
+      "symptom": "org.junit.ComparisonFailure at WorktreeGitHeadTest.kt:19 — Expected adbd4da3c4a2ada5eba71cbc9c71b2659d5f703d, Actual 1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+      "rootCause": "the expected value was the commit that happened to be HEAD when the test was authored",
+      "fix": "expectation derived at runtime from `git rev-parse HEAD`; assumeTrue skip when git unavailable; added worktreeIsLinkedAndUsesCommondir()",
+      "status": "FIXED_AND_VERIFIED (2 tests, 0 failures, 0 skipped)"
+    },
+    {
+      "id": "V18-FIX-02",
+      "severity": "P0",
+      "title": "ci-local.sh could not record a failing gate",
+      "file": "scripts/ci-local.sh",
+      "symptom": "under `set -euo pipefail`, `output=$(cmd | tee ...)` aborted the script on the first red gate; no receipt and no failure count were ever written",
+      "rootCause": "command substitution around a pipeline propagates the pipeline failure into set -e",
+      "fix": "`local rc=0; \"$@\" 2>&1 | tee -a \"$GATE_LOG\" || rc=$?`",
+      "status": "FIXED_AND_VERIFIED (standalone reproduction: FAIL captured, FAILURES=1, exit 1)"
+    },
+    {
+      "id": "V18-FIX-03",
+      "severity": "P0",
+      "title": "Room schema gate verified nothing and always passed",
+      "file": "scripts/ci-local.sh",
+      "symptom": "gate looked for app/schemas/4.json and read data[\"tables\"]; the real path is app/schemas/com.spektrashoot.app.library.FilmRollDatabase/4.json and the real key path is data[\"database\"][\"entities\"][].tableName/fields[].columnName",
+      "rootCause": "wrong path plus wrong JSON keys, and the check body was skipped entirely when the file was absent",
+      "fix": "correct DB-qualified path, hard fail on any missing version, python block asserts contact_sheets has pageUris/pageStatuses/pageErrors/totalPages in v4",
+      "status": "FIXED_AND_VERIFIED"
+    },
+    {
+      "id": "V18-FIX-04",
+      "severity": "P0",
+      "title": "JVM gate reported PASS without running the tests",
+      "file": "scripts/ci-local.sh",
+      "symptom": "`> Task :app:testDebugUnitTest UP-TO-DATE` / `28 actionable tasks: 28 up-to-date` while the receipt claimed 1066/1066 PASS",
+      "rootCause": "Gradle incremental up-to-date check plus a receipt built from stale JUnit XML",
+      "fix": "gate command is `:app:cleanTestDebugUnitTest :app:testDebugUnitTest`; missing-results branch increments FAILURES instead of printing WARN",
+      "status": "FIXED_AND_VERIFIED (1067 tests actually executed)"
+    },
+    {
+      "id": "V18-FIX-05",
+      "severity": "P0",
+      "title": "bash -c gate subshells could not see ROOT_DIR",
+      "file": "scripts/ci-local.sh",
+      "symptom": "`bash: line 3: ROOT_DIR: unbound variable` once the Room gate stopped swallowing errors — before that it silently evaluated /app/schemas and passed",
+      "rootCause": "ROOT_DIR was a shell variable, not exported, so child `bash -c` processes saw it empty",
+      "fix": "`export ROOT_DIR` alongside JAVA_HOME and ANDROID_SDK_ROOT",
+      "status": "FIXED_AND_VERIFIED"
+    },
+    {
+      "id": "V18-FIX-06",
+      "severity": "P1",
+      "title": "Release APK in the receipt was never rebuilt by the gate",
+      "file": "scripts/ci-local.sh",
+      "symptom": "gate only ran :app:assembleDebug while the receipt signed and hashed app-release.apk from a 4-hour-old build",
+      "rootCause": "gate label and receipt content diverged from the command actually executed",
+      "fix": "gate is now `:app:assembleDebug :app:assembleRelease`",
+      "status": "FIXED_AND_VERIFIED"
+    },
+    {
+      "id": "V18-FIX-07",
+      "severity": "P1",
+      "title": "Receipt could report overall PASS on unverified evidence",
+      "file": "scripts/ci-local.sh",
+      "symptom": "gate exit codes and summary verdicts were never cross-checked",
+      "rootCause": "no consistency check between gate results and the summaries the receipt publishes",
+      "fix": "post-gate cross-check: nativeSummary.overall must be PASS, jvmSummary.overall must be PASS, both APK receipts must have signature_verified == 1; each violation increments FAILURES",
+      "status": "FIXED_AND_VERIFIED"
+    }
+  ],
+
+  "gateEvidence": {
+    "command": "bash scripts/ci-local.sh",
+    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json",
+    "log": ".agent-state/logs/ci-local-20261117-023527.log",
+    "result": "ALL GATES PASSED",
+    "exitCode": 0,
+    "sourceSha": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+    "gates": [
+      {"gate": "NDK health check", "status": "PASS"},
+      {"gate": "Room schema assets", "status": "PASS"},
+      {"gate": "JVM unit tests (:app:testDebugUnitTest)", "status": "PASS", "total": 1067, "failures": 0, "errors": 0, "skipped": 0},
+      {"gate": "Lint (:app:lintDebug)", "status": "PASS"},
+      {"gate": "Native build (:app:externalNativeBuildDebug)", "status": "PASS"},
+      {"gate": "APK package (:app:assembleDebug :app:assembleRelease)", "status": "PASS"}
+    ],
+    "nativeEvidence": {"library": "libspektrafilm_engine.so", "sizeBytes": 20700752, "symbols": {"spk_trim_pool": true, "spk_session_release": true, "nativeTrimPool": true, "spk_engine_create": true}},
+    "apkEvidence": {"debugSha256": "d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5", "releaseSha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0", "releaseSizeBytes": 66475068, "signatureVerified": 1, "signer": "C=US, O=Android, CN=Android Debug"}
+  },
+
+  "honestLimits": [
+    "Skipped tests are reported as skipped, never as passed. Current run: 0 skipped at JVM level; 5 ManualCameraWiringInstrumentedTest cases skip on emulator.",
+    "CameraX fails on emulator with `No available camera can be found. Cams:1 Id:1 Lens:1` — an emulator limitation, not a code defect, and not evidence that camera code works on hardware.",
+    "No physical device is attached. X200 Pro / MIAD01 acceptance remains DEVICE_PENDING.",
+    "GitHub Actions has not run (billing exhausted). LOCAL_CI is the primary gate; no CI-green claim is made anywhere.",
+    "OpenCodeReview has no configured independent provider; review status is SELF_REVIEW_ONLY and no CODE_APPROVED is issued."
+  ]
+}

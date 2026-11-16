@@ -13,9 +13,8 @@ SpektraShot 是一個 Android 相機 App，把「底片攝影」的完整物理�
 核心運算在 SpektraLab（C++20 / Vulkan Compute），Android 端用
 Kotlin + Jetpack Compose Material 3 + CameraX。
 
-目前版本：**R8 全工程交付（M0–M5 已完成並合併 main）**。
-R7 Functional Alpha 是已核對的基線；R8 的 Film Roll、Contact Sheet、
-批次沖印、多鏡頭、RAW/DNG、Adaptive UI、CameraSkins 皆已落地。
+目前版本：**R9.8 Engineering Preview（V14–V18，feat/r9-8-c4-engineering）**。
+R7 Functional Alpha 是已核對的基線；R8 全工程交付（M0–M5）已合併 main；R9.5/R9.7/R9.8 累積 C1/C2/C3/C4 核心修復與進階功能。
 
 ---
 
@@ -35,12 +34,12 @@ R7 Functional Alpha 是已核對的基線；R8 的 Film Roll、Contact Sheet、
 3. **讀你手上任務的上下文**（只讀相關那一節，不要全文掃描）
    - 產品要做什麼 → `docs/PRODUCT_SPEC.md`
    - 程式怎麼組成 → `docs/ARCHITECTURE.md`
-   - 有哪些缺陷與進度 → `docs/R8_REVIEW_FINDINGS.md`
-   - 任務矩陣 → `docs/R8_TODO.md`
+   - 有哪些缺陷與進度 → `docs/R8_REVIEW_FINDINGS.md` (R8), `OPEN_DEFECTS.md` (R9.7/R9.8)
+   - 任務矩陣 → `docs/R8_TODO.md` (R8), `MERGE_MATRIX.md` (R9 merge order), `V18_CHECKPOINT.json` (V18 tasks)
    - 版本與下一版 Backlog → `docs/ROADMAP.md`
    - 建置環境 → `docs/BUILDING.md`
-   - 上一位 Agent 交接到哪 → `docs/HANDOFF.md`
-   - 最終交付狀態（MISSION 格式）→ `docs/R8_FINAL_REPORT.md`
+   - 上一位 Agent 交接到哪 → `docs/HANDOFF.md` (R8), `V17_CHECKPOINT.json` (V17), `V18_CHECKPOINT.json` (V18)
+   - 最終交付狀態（MISSION 格式）→ `docs/R8_FINAL_REPORT.md` (R8), `docs/R9_7_ENGINEERING_PREVIEW.md` (R9.7), V18 final report
    - 重要取捨 → `docs/ADR/README.md`
 
 4. **動手前先跑檢查**（一般機器 / CI 環境）
@@ -59,15 +58,22 @@ R7 Functional Alpha 是已核對的基線；R8 的 Film Roll、Contact Sheet、
 | --- | --- |
 | `AGENTS.md` | 你要在這個 repo 裡工作時——行為準則與邊界 |
 | `README.md` | 想了解產品功能與授權 |
-| `.agent-state/RUN_STATE.json` | 每次開始工作前 |
+| `.agent-state/R95_RUN_STATE.json` | 每次開始工作前 (R9 狀態) |
 | `docs/PRODUCT_SPEC.md` | 產品功能的唯一權威入口（取代舊版 R7/R8 規格） |
 | `docs/ARCHITECTURE.md` | 要改資料流、渲染、儲存或相機結構（取代舊版 R6 架構） |
-| `docs/R8_TODO.md` | 決定下一步做什麼 |
-| `docs/R8_REVIEW_FINDINGS.md` | 想修 bug 或理解某段程式為何這樣寫 |
-| `docs/R8_FINAL_REPORT.md` | 結案狀態、APK SHA、CI、交接與下一版 Backlog |
-| `docs/ROADMAP.md` | 目前版本與未來里程碑 |
+| `MERGE_MATRIX.md` | R9 PR 合併順序與衝突區 |
+| `OPEN_DEFECTS.md` | R9.7/R9.8 開放缺陷列表 (P0/P1/P2/BLOCK) |
+| `.agent-state/V18_RECOVERY_RECEIPT.json` | 接手時先讀——Git 狀態、7 個 gate 缺陷、工具鏈事實 |
+| `.agent-state/V18_HANDOFF.json` | 上一位 Agent 交接到哪、下一步確切動作 |
+| `.agent-state/V18_TASK_LEDGER.json` | V18 任務帳本（CODE_DONE / CODE_VERIFIED / DEVICE_PENDING 分級） |
+| `.agent-state/V18_CHECKPOINT.json` | V18 任務進度與下一步 |
+| `docs/V18/` | 七份 V18 交付件（工程報告、build receipt、APK 驗收、OCR、PR 矩陣、worktree manifest、handoff） |
+| `docs/R8_TODO.md` | R8 任務矩陣 (歷史) |
+| `docs/R8_REVIEW_FINDINGS.md` | R8 缺陷分析 (歷史) |
+| `docs/R8_FINAL_REPORT.md` | R8 結案狀態 (歷史) |
+| `docs/ROADMAP.md` | 版本歷程與下一版 Backlog |
 | `docs/BUILDING.md` | 建置失敗、換機器、設定環境 |
-| `docs/HANDOFF.md` | 接手他人工作（逐輪交付摘要） |
+| `docs/HANDOFF.md` | R8 交接摘要 (歷史) |
 | `docs/SKILLS_ROUTER.md` | 有哪些 Skills、何時載入、何時不用 |
 | `THIRD_PARTY_NOTICES.md`（根目錄） | 授權與上游來源（GPL-3.0 / CC BY-SA 4.0 義務） |
 | `docs/ADR/` | 六份架構決策記錄 |
@@ -153,6 +159,7 @@ Token 存放於工作區外的本機檔案（chmod 600），**不在 repo 內**�
 
 ## 現在該做什麼
 
-看 `.agent-state/RUN_STATE.json` 的 `nextAction` / `nextExactAction`。
-如果那裡已過期，看 `docs/R8_TODO.md` 第一個未完成且無阻塞依賴的項目，
+看 `.agent-state/R95_RUN_STATE.json` 的 `nextExactAction`（R9 狀態）。
+看 `V18_CHECKPOINT.json` 的 `nextExactAction`（V18 當前任務）。
+如果那裡已過期，看 `MERGE_MATRIX.md` 第一個未完成且無阻塞依賴的 PR，
 以及 `docs/ROADMAP.md` 的「下一版 Backlog」。

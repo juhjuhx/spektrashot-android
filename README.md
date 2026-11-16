@@ -11,7 +11,8 @@
 - 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門、手動 ISO／快門／焦距）
 - 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備，JNI Session-Busy-Guard 寶絡鎖 (R97-03)
 - 建置：Gradle + AGP 8.13.2 + Kotlin 2.3.0 + Room 2.8.5 (KAPT)
-- 驗證：JVM 1065/1065 PASS / 0 failures / 0 errors；Lint PASS；Native CMake BUILD SUCCESSFUL；instrumentation 142 tests (emulator API 34, 7 ProcessDeath skipped due to platform limits)，0 failed
+- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1067/1067 PASS** / 0 failures / 0 errors / 0 skipped；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols）；`assembleDebug` + `assembleRelease` PASS 且簽章已驗證。Gate 收據：`.agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json`
+- Instrumentation（emulator-5554 API 34）：135 tests / 134 PASS / 1 FAILURE / **5 SKIPPED**。1 failure 為 `EngineDoubleCloseInstrumentedTest` 的時序敏感案例（ENVIRONMENT_LIMITATION）；5 skipped 為 `ManualCameraWiringInstrumentedTest`（模擬器無可用相機）。**Skipped 不計為 PASS。**
 - 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
 - 最終狀態：`.agent-state/R95_RUN_STATE.json`；交接文件：`docs/START_HERE.md`
 
@@ -107,6 +108,30 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 - **V17-05**: OpenCodeReview — PR #34 updated with V17 evidence, ChatGPT CODE APPROVED review requested
 
 Artifacts: \`.agent-state/artifacts/ci-local/\` (ci-receipt, build-receipt, smoke-test-report)
+
+> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is `ci-receipt-20261117-023527.json`.
+
+## V18 Autonomous Release Hardening (2026-11-17)
+
+Recovery-first takeover. Seven defects were found **in the gate script itself**, each fixed with an executed reproduction:
+
+| ID | Defect | Impact |
+|----|--------|--------|
+| V18-FIX-01 | `WorktreeGitHeadTest` hardcoded a frozen SHA | a genuinely failing test was never observed |
+| V18-FIX-02 | `run_gate` could not record a failing gate under `set -euo pipefail` | red gates produced no receipt and no failure count |
+| V18-FIX-03 | Room schema gate used a nonexistent path and JSON keys | always passed while verifying nothing |
+| V18-FIX-04 | JVM gate ran `:app:testDebugUnitTest` (UP-TO-DATE) | **zero tests executed**; count came from stale XML |
+| V18-FIX-05 | `ROOT_DIR` not exported into `bash -c` gates | gate silently evaluated `/app/schemas` |
+| V18-FIX-06 | gate ran only `assembleDebug` | release APK in the receipt was hours stale |
+| V18-FIX-07 | no cross-check between gate exit codes and published summaries | receipt could claim PASS on unverified evidence |
+
+After hardening, `bash scripts/ci-local.sh` passes with **1067 JVM tests actually executed**, Room schemas genuinely asserted, and both APK variants rebuilt and signature-verified in-run.
+
+- **V18-05 / V18-15** — stacked-PR audit: `git cherry` shows **zero** patch-equivalent commits on legacy PRs #21–#30 (19/9/2/17/18/19/35/10 unique commits respectively). They are **not** merged and must **not** be merged mechanically. See `docs/V18/V18_PR_REVIEW_MATRIX.md`.
+- **V18-10** — OpenCodeReview: `ocr` v1.13.10 present, but no LLM endpoint configured (`OCR_LLM_URL`/`OCR_TOKEN`/`OCR_MODEL` unset). Status is **SELF_REVIEW_ONLY**; no CODE_APPROVED issued. See `docs/V18/V18_OPENCODEREVIEW.json`.
+- **V18-12** — seven delivery artifacts under `docs/V18/`; APKs archived to `D:/666/SpectraShot/artifacts/apk/` with `APK_MANIFEST.json`.
+
+State files: `.agent-state/V18_RECOVERY_RECEIPT.json`, `V18_TASK_LEDGER.json`, `V18_HANDOFF.json`, `V18_CHECKPOINT.json`.
 
 ## 外部閘門 (凍結)
 

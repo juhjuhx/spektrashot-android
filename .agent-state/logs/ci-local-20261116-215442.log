@@ -1,0 +1,11 @@
+============================================================
+ci-local.sh — SpektraShot R9.8 Local CI Gate
+Started: 2026-11-16 21:54:42 +0800
+Worktree: /d/666/SpectraShot/worktrees/r98-c4-engineering
+Branch: feat/r9-8-c4-engineering
+HEAD: adbd4da3c4a2ada5eba71cbc9c71b2659d5f703d
+============================================================
+
+--- GATE: NDK health check ---
+NDK dir: 
+NDK version: Not found

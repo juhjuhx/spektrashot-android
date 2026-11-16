@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "reviewType": "V18_OPENCODEREVIEW",
+  "generatedAt": "2026-11-17T02:48:00+08:00",
+
+  "verdict": "SELF_REVIEW_ONLY",
+  "independentApproval": false,
+  "codeApprovedIssued": false,
+
+  "tool": {
+    "name": "open-code-review",
+    "cli": "ocr",
+    "path": "/d/Node/npm_global/ocr",
+    "version": "open-code-review v1.13.10 (7e5ce06) windows/amd64",
+    "builtAt": "2026-11-15T02:41:21Z",
+    "available": true
+  },
+
+  "blockingReason": {
+    "code": "NO_INDEPENDENT_LLM_ENDPOINT",
+    "detail": "ocr resolves an LLM endpoint from OCR_LLM_URL / OCR_LLM_TOKEN / OCR_LLM_MODEL, ~/.opencodereview/config.json, or ANTHROPIC_BASE_URL / ANTHROPIC_AUTH_TOKEN / ANTHROPIC_MODEL. None of these is configured in this environment.",
+    "observedError": "Error: resolve LLM endpoint: no valid LLM endpoint configured; one of OCR_LLM_URL/OCR_LLM_TOKEN/OCR_LLM_MODEL, ~/.opencodereview/config.json, or ANTHROPIC_BASE_URL/ANTHROPIC_AUTH_TOKEN/ANTHROPIC_MODEL must be set",
+    "commandAttempted": "ocr review --from 1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b --format json",
+    "envCheck": "env | grep -i 'OCR_LLM|OCR_TOKEN|OCR_MODEL' -> no matches"
+  },
+
+  "whatWasReviewedInstead": {
+    "method": "self-review by the same agent that authored the changes",
+    "status": "SELF_REVIEW_ONLY — this is explicitly NOT independent review and must not be presented as approval",
+    "scope": [
+      "scripts/ci-local.sh (V18-FIX-02, 03, 04, 05, 06, 07)",
+      "app/src/test/java/com/spektrashoot/app/WorktreeGitHeadTest.kt (V18-FIX-01)"
+    ],
+    "selfReviewFindings": [
+      {
+        "id": "SR-01",
+        "severity": "P0",
+        "finding": "run_gate could not record a failing gate at all",
+        "disposition": "fixed and reproduced"
+      },
+      {
+        "id": "SR-02",
+        "severity": "P0",
+        "finding": "Room schema gate verified nothing and always passed",
+        "disposition": "fixed and reproduced"
+      },
+      {
+        "id": "SR-03",
+        "severity": "P0",
+        "finding": "JVM gate reported PASS while executing zero tests",
+        "disposition": "fixed; 1067 tests now actually run"
+      },
+      {
+        "id": "SR-04",
+        "severity": "P0",
+        "finding": "ROOT_DIR not exported into bash -c gates",
+        "disposition": "fixed and reproduced"
+      },
+      {
+        "id": "SR-05",
+        "severity": "P1",
+        "finding": "release APK in receipt was never rebuilt by the gate",
+        "disposition": "fixed; both variants now built in-gate"
+      },
+      {
+        "id": "SR-06",
+        "severity": "P1",
+        "finding": "no cross-check between gate exit codes and published summaries",
+        "disposition": "fixed; post-gate consistency check added"
+      },
+      {
+        "id": "SR-07",
+        "severity": "P1",
+        "finding": "WorktreeGitHeadTest hardcoded a frozen SHA, turning it into a time bomb",
+        "disposition": "fixed; expectation derived from git at runtime"
+      }
+    ]
+  },
+
+  "prReviewState": {
+    "note": "No PR in this repository carries an independent approval. reviewDecision is empty on every one of them.",
+    "prs": [
+      {"number": 31, "reviewDecision": "", "state": "OPEN", "isDraft": true, "mergeable": "MERGEABLE"},
+      {"number": 32, "reviewDecision": "", "state": "OPEN", "isDraft": true, "mergeable": "MERGEABLE"},
+      {"number": 33, "reviewDecision": "", "state": "OPEN", "isDraft": true},
+      {"number": 34, "reviewDecision": "", "state": "OPEN", "isDraft": true, "mergeable": "MERGEABLE"}
+    ]
+  },
+
+  "honestStatement": "No independent code review was obtained for this work. The only review performed was by the agent that wrote the changes. Marking this work CODE_APPROVED, or merging on the strength of it, would be a fabrication. Independent review (ChatGPT or another provider) remains outstanding."
+}

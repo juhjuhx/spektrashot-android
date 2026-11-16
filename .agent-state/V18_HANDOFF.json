@@ -1,0 +1,168 @@
+{
+  "schemaVersion": 2,
+  "handoffType": "V18_NEXT_AGENT_HANDOFF",
+  "generatedAt": "2026-11-17T02:55:00+08:00",
+  "supersedes": ".agent-state/NEXT_AGENT_HANDOFF.json (schemaVersion 2, contextVersion V11, head 89f60fa — four context versions stale; left in place unmodified)",
+
+  "currentTask": "V18 recovery complete. R9.8 Engineering Preview is built, gated and documented. Awaiting independent review before any merge.",
+  "currentHead": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+  "sourceSha": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+  "lastVerifiedGate": {
+    "command": "bash scripts/ci-local.sh",
+    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json",
+    "log": ".agent-state/logs/ci-local-20261117-023527.log",
+    "result": "ALL GATES PASSED",
+    "exitCode": 0,
+    "jvm": {"classes": 99, "tests": 1067, "failures": 0, "errors": 0, "skipped": 0},
+    "native": {"overall": "PASS", "sizeBytes": 20700752, "symbolsPresent": 4, "symbolsRequired": 4},
+    "apk": {"debugSha256": "d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5", "releaseSha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0", "signatureVerified": 1}
+  },
+
+  "activeWorker": {
+    "identity": "DSH main engineering agent",
+    "takeoverFrom": "Gemini (contract at m24029, restated m24116)",
+    "secondWriterPresent": false,
+    "note": "Only one writer is active on this worktree. Do not start a parallel agent on feat/r9-8-c4-engineering without first establishing ownership."
+  },
+
+  "dirtyFiles": {
+    "count": 108,
+    "modifiedTracked": [
+      ".agent-state/R95_RUN_STATE.json",
+      ".agent-state/V17_CHECKPOINT.json",
+      "MERGE_MATRIX.md",
+      "README.md",
+      "docs/BUILDING.md",
+      "docs/CHANGELOG.md",
+      "docs/ROADMAP.md",
+      "docs/START_HERE.md",
+      "scripts/ci-local.sh"
+    ],
+    "untrackedNonArtifact": [
+      ".agent-state/V18_CHECKPOINT.json",
+      ".agent-state/V18_RECOVERY_RECEIPT.json",
+      ".agent-state/V18_TASK_LEDGER.json",
+      ".agent-state/V18_HANDOFF.json",
+      "app/src/test/java/com/spektrashoot/app/WorktreeGitHeadTest.kt",
+      "docs/V18/ (7 delivery artifacts)"
+    ],
+    "untrackedArtifacts": ".agent-state/artifacts/ci-local/* and .agent-state/logs/* — 13 gate runs' worth of receipts, summaries and logs",
+    "policy": "All of it is being committed forward. Nothing was reset, cleaned, or stashed."
+  },
+
+  "completedTasks": [
+    "V18-01 repair broken V17_CHECKPOINT.json",
+    "V18-02 native CI receipt integrity",
+    "V18-03 APK signature verification",
+    "V18-04 source and dependency provenance",
+    "V18-05 correct merge strategy",
+    "V18-06 APK functional acceptance (emulator)",
+    "V18-07 D:/666 physical consolidation",
+    "V18-08 README and documentation sync",
+    "V18-09 final source freeze and build",
+    "V18-10 OpenCodeReview (SELF_REVIEW_ONLY — no provider)",
+    "V18-11 final APK acceptance",
+    "V18-12 final report and handoff",
+    "V18-13 recovery-first takeover",
+    "V18-14 local gate integrity hardening (7 defects)",
+    "V18-15 stacked-PR patch-parity audit"
+  ],
+
+  "openFindings": [
+    {
+      "id": "F-01",
+      "severity": "BLOCKING_FOR_MERGE",
+      "title": "No independent code review",
+      "detail": "reviewDecision is empty on every PR. ocr has no LLM endpoint configured. This work is SELF_REVIEW_ONLY and must not be self-approved.",
+      "action": "Obtain review from ChatGPT or another independent provider."
+    },
+    {
+      "id": "F-02",
+      "severity": "HIGH",
+      "title": "Camera path completely untested",
+      "detail": "CameraX cannot open a camera on emulator-5554 ('No available camera can be found. Cams:1 Id:1 Lens:1'). Preview, capture, manual control application, RAW/DNG, Film Roll capture, darkroom, export and Contact Sheet generation are all unverified end to end.",
+      "action": "Attach X200 Pro / MIAD01 and run Level B acceptance."
+    },
+    {
+      "id": "F-03",
+      "severity": "MEDIUM",
+      "title": "Emulator no longer attached",
+      "detail": "adb devices returns an empty list. The emulator acceptance evidence was captured earlier in this cycle; it cannot be re-run right now.",
+      "action": "Restart the emulator if re-verification is needed."
+    },
+    {
+      "id": "F-04",
+      "severity": "MEDIUM",
+      "title": "Legacy PRs #21-#30 still open",
+      "detail": "All eight carry zero patch-equivalent commits to HEAD and 2-35 unique commits each. They are not merged and must not be merged mechanically.",
+      "action": "Maintainer decision: close them as superseded by the #31 line, or cherry-pick specific work."
+    },
+    {
+      "id": "F-05",
+      "severity": "MEDIUM",
+      "title": "Canonical worktree has pre-existing dirty state",
+      "detail": "D:/666/spektrashot-canonical is on docs/r9-4-final-handoff (4e524df), not main, with 8 dirty entries including a modified .github/workflows/ci.yml (K-03).",
+      "action": "Left untouched deliberately. A human should decide what to do with the ci.yml modification."
+    },
+    {
+      "id": "F-06",
+      "severity": "LOW",
+      "title": "Pre-V18 gate receipts are invalid evidence",
+      "detail": "Every ci-receipt produced before 2026-11-17 02:35 came from a script that ran zero JVM tests, verified zero Room schemas, and signed a stale release APK.",
+      "action": "Do not cite them. Use ci-receipt-20261117-023527.json."
+    },
+    {
+      "id": "F-07",
+      "severity": "LOW",
+      "title": "Documentation gaps from legacy branches",
+      "detail": "Seven R95 docs, SKILLS_MANIFEST.json, docs/engineering/SKILL_ROUTING_LOG.md and docs/agent-harness/README.md exist only on legacy branches. None is production code.",
+      "action": "Cosmetic; recover only if the history matters."
+    }
+  ],
+
+  "nextExactAction": "Do NOT merge. Obtain independent review of PR #34 (head will advance after the V18 push). If review is unavailable, attach a physical device and run Level B acceptance — that path needs no reviewer and produces real evidence.",
+
+  "commandsThatWork": {
+    "gate": "cd /d/666/SpectraShot/worktrees/r98-c4-engineering && ./scripts/ci-local.sh",
+    "gradleDirect": "JAVA_HOME='/c/Program Files/Java/jdk-17.0.2' ./gradlew :app:cleanTestDebugUnitTest :app:testDebugUnitTest --no-daemon",
+    "adb": "/c/Users/USER/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+    "apksigner": "/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat verify <apk>",
+    "llvmNm": "/c/Users/USER/AppData/Local/Android/Sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-nm -D --defined-only <so>",
+    "note": "JAVA_HOME override is mandatory. The machine default JRE 1.8 cannot run AGP 8.13.2 and fails with 'Unrecognized option: --add-opens=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED'."
+  },
+
+  "invariants": [
+    "Never merge any PR",
+    "Never force push",
+    "Never self-approve CODE_APPROVED",
+    "Never edit .github/workflows/ci.yml",
+    "Never delete user photographs or uncommitted work",
+    "Never reset or clean another worktree",
+    "Never claim an unmeasured performance number",
+    "Never claim CI is green — GitHub Actions has never run (billing exhausted)",
+    "Never present skipped tests as passed",
+    "Release builds are INTERNAL_TEST_ONLY (debug keystore), not production"
+  ],
+
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING — zero workflow steps have ever executed. Do not retry.",
+    "physicalDevice": "DEVICE_PENDING — no X200 Pro / MIAD01 attached",
+    "artOom": "IMPLEMENTED_UNVERIFIED — needs real memory pressure",
+    "vulkanPerf": "UNMEASURED — no device, no number claimed",
+    "independentReview": "NOT_OBTAINED — SELF_REVIEW_ONLY",
+    "prMerge": "NOT_AUTHORIZED"
+  },
+
+  "deliverables": {
+    "engineeringReport": "docs/V18/V18_FINAL_ENGINEERING_REPORT.md",
+    "buildReceipt": "docs/V18/V18_BUILD_RECEIPT.json",
+    "apkAcceptance": "docs/V18/V18_APK_ACCEPTANCE.md",
+    "openCodeReview": "docs/V18/V18_OPENCODEREVIEW.json",
+    "prReviewMatrix": "docs/V18/V18_PR_REVIEW_MATRIX.md",
+    "worktreeManifest": "docs/V18/V18_WORKTREE_MANIFEST.json",
+    "nextAgentHandoff": ".agent-state/V18_HANDOFF.json",
+    "recoveryReceipt": ".agent-state/V18_RECOVERY_RECEIPT.json",
+    "taskLedger": ".agent-state/V18_TASK_LEDGER.json",
+    "apkArchive": "D:/666/SpectraShot/artifacts/apk/ + APK_MANIFEST.json"
+  }
+}

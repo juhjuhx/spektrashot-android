@@ -1,15 +1,60 @@
 # MERGE_MATRIX.md
 
-**Generated**: 2026-11-16T23:10:00+08:00
+**Generated**: 2026-11-17T00:28:00+08:00
+**Revised**: 2026-11-17T03:00:00+08:00 — patch-parity audit added; sequential Phase 1 plan marked SUPERSEDED
 **Branch**: feat/r9-8-c4-engineering
-**HEAD**: b7ed2aa8660a843c728e8e6867413b384782c390
+**HEAD**: 1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b
 **Purpose**: Document PR merge order dependencies, conflict resolution strategy, and post-merge verification gates for #21→#34 sequence.
 
 ---
 
-## Merge Order & Dependencies
+## Current PR States (from GitHub API)
 
-### Phase 1: R9.5/R9.7 Core (main branch targets)
+| PR | Title | Base | Head SHA | State | Draft | Review Decision |
+|----|-------|------|----------|-------|-------|-----------------|
+| #21 | R9.5-C1-S2: wrong-roll ownership + snapshot integrity + orphan reconcile | main | 7a0e0539e0ee16ac896f271e8bc3712c5e22bb39 | OPEN | false |  |
+| #22 | R9.5-C2-A F-03: Contact Sheet full-roll multi-page export | main | d93697960b687a94392677b48a518c71b3505819 | OPEN | false |  |
+| #23 | F-05: JniTransactionLock for process-level Render→Copy→End JNI atomicity | main | ea06d3d7c16bcadab6423db1e926e08af2e52fb5 | OPEN | false |  |
+| #25 | feat(ui): Material 3 adaptive layout, unified CropSpec and persistent regression ledger | main | 0d1478c71a9c836ca049ca423a960625ed1fd567 | OPEN | false |  |
+| #26 | R9.7 DSH Builder Harness: model routing, durable context and AGENTS contract | main | 794968610af242a162af404353219052c6d24709 | OPEN | false |  |
+| #28 | R9.7 T03: OOM Memory Budget — process-level admission gate | main | eff0d56dddaf970c226593d036dab52715417a46 | OPEN | false |  |
+| #29 | TASK 05: F-03 Contact Sheet multi-page + Room v4 migration | main | 0fe221ad8e46b6f82a3f499e28322e88929ed816 | OPEN | false |  |
+| #30 | R9.7 TASK 09: Integration Gate — all 7 PRs combined, full build+test+APK | main | 9239126b7735c5f561f41197efe25d8db3a730c3 | OPEN | false |  |
+| #31 | feat: R9.7 integration recovery branch (draft) | main | e66db8faad5e3af2700157bf4656a2ae9f8bd0f4 | OPEN | true |  |
+| #32 | R9.8-C3: manual camera control (ISO / shutter / focus) reaching the hardware | feat/r9-7-integration-recovery | 86dfcffdc6819df8a0c7985c56da497234f0de72 | OPEN | true |  |
+| #33 | R9.8-C4: upstream compatibility research (5 projects, 14 dimensions, 2 candidates) | feat/r9-7-integration-recovery | e56b41db4697ae8861681d587b730f806845a75c | OPEN | true |  |
+| #34 | R9.8-C4: export memory admission + native pool reclaim | feat/r9-8-manual-camera | 1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b | OPEN | true |  |
+
+---
+
+## Patch-Parity Audit — read before any merge plan
+
+**Executed 2026-11-17 with `git cherry HEAD origin/<branch>` against every legacy branch.** `git cherry` reports `-` for a commit already present in HEAD in patch-equivalent form, `+` for one that is not.
+
+| PR | Branch | Patch-equivalent | Unique commits |
+|----|--------|------------------|----------------|
+| #21 | feat/r9-5-c1-s2-roll-ownership | **0** | 19 |
+| #22 | feat/r9-5-c2-a-contact-sheet | **0** | 9 |
+| #23 | feat/r9-5-c2-b-jni-serialization | **0** | 2 |
+| #25 | feat/r9-6-m3-adaptive-ui | **0** | 17 |
+| #26 | feat/r97-dsh-builder-harness-contract | **0** | 18 |
+| #28 | feat/r9-7-t03-oom-memory-budget | **0** | 19 |
+| #29 | feat/r9-7-t05-roll-develop-export | **0** | 35 |
+| #30 | feat/r9-7-integration-gate | **0** | 10 |
+
+**No legacy commit is patch-identical to anything in HEAD.** Their work was folded into the `feat/r9-7-integration-recovery` line by hand rather than by merging, so git still sees every legacy commit as unique.
+
+Consequence: **the sequential Phase 1 plan below is wrong and is retained only as history.** Merging #21→#22→#23→#25→#26→#28→#29→#31→#30 in order would replay superseded implementations on top of the corrected ones — the exact failure this audit exists to prevent. Do not execute it.
+
+The correct disposition for #21–#30 is a maintainer decision: **close them as superseded by the #31 line**, or cherry-pick specific still-wanted work. Neither is an agent action.
+
+---
+
+## Merge Order & Dependencies (SUPERSEDED — retained as history)
+
+> The plan in this section predates the patch-parity audit above and contradicts it. Kept so the record of the earlier reasoning survives; **do not act on it.**
+
+### Phase 1: R9.5/R9.7 Core (SUPERSEDED)
 | Order | PR | Target Base | Dependencies | Blockers |
 |-------|-----|-------------|--------------|----------|
 | 1 | #21 | main | None | ChatGPT CODE APPROVED (G1/G2/G3 pending) |
@@ -19,14 +64,40 @@
 | 5 | #26 | feat/r9-7-integration-recovery | #21 merged | ChatGPT CODE APPROVED; DSH Harness contract |
 | 6 | #28 | feat/r9-7-integration-recovery | #21 merged | ChatGPT CODE APPROVED; MemoryBudgetController |
 | 7 | #29 | feat/r9-7-integration-recovery | #21, #22 merged | ChatGPT CODE APPROVED; Contact Sheet Room v4 (commit 5311613) |
-| 8 | #30 | feat/r9-7-integration-recovery | #21-#29 merged | ChatGPT CODE APPROVED; 18-file incomplete integration — DO NOT mechanically merge #30→#31 |
-| 9 | #31 | feat/r9-7-integration-recovery | #21-#29 merged | ChatGPT CODE APPROVED; Integration Recovery (commit 8850cf3, JVM 487/487) |
+| 8 | #31 | feat/r9-7-integration-recovery | #21-#29 merged | ChatGPT CODE APPROVED; Integration Recovery (commit e66db8fa) |
+| 9 | #30 | feat/r9-7-integration-recovery | #21-#29 merged | ChatGPT CODE APPROVED; 18-file incomplete integration — **#30 has head 9239126, #31 has head e66db8fa; DO NOT mechanically merge #30→#31** |
 
 ### Phase 2: C3/C4 Advanced (feat/r9-8-manual-camera base)
 | Order | PR | Target Base | Dependencies | Blockers |
 |-------|-----|-------------|--------------|----------|
-| 10 | #32 | feat/r9-8-manual-camera | Phase 1 complete | ChatGPT CODE APPROVED; C3 Manual Camera (C3-01 to C3-05) |
+| 10 | #32 | feat/r9-7-integration-recovery | Phase 1 complete (#31 merged to feat/r9-7-integration-recovery) | ChatGPT CODE APPROVED; C3 Manual Camera (C3-01 to C3-05) |
 | 11 | #34 | feat/r9-8-manual-camera | #32 merged | ChatGPT CODE APPROVED; C4 + V14-V17 (this branch, feat/r9-8-c4-engineering) |
+| 12 | #33 | feat/r9-7-integration-recovery | Independent (research) | ChatGPT CODE APPROVED; upstream research doc only |
+
+---
+
+## Corrected Merge Order (replaces the above)
+
+The PRs are stacked, not a flat list against `main`:
+
+```
+main
+ └── #31  feat/r9-7-integration-recovery
+      ├── #32  feat/r9-8-manual-camera
+      │    └── #34  feat/r9-8-c4-engineering   ← current work
+      └── #33  docs/r9-8-c4-upstream            ← sibling of #32, independent
+```
+
+| Order | PR | Target | Prerequisite |
+|-------|-----|--------|--------------|
+| 0 | — | — | **Independent review of #34.** Nothing merges before this. |
+| 1 | #31 | main | review approved |
+| 2 | #32 | main (retarget after #31) | #31 merged |
+| 3 | #34 | main (retarget after #32) | #32 merged |
+| 4 | #33 | main | independent — docs only |
+| — | #21–#30 | — | **close as superseded; do not merge** |
+
+See `docs/V18/V18_PR_REVIEW_MATRIX.md` for the full audit including file-level parity tables.
 
 ---
 
@@ -81,7 +152,7 @@ git pull origin <target-branch>
 
 ### Phase 1 Completion Gate (after #31 merged to feat/r9-7-integration-recovery)
 - [ ] All R9.5-C1, R9.7-C2 defects resolved (F-01 through F-05)
-- [ ] JVM tests ≥ 1066 PASS (current baseline)
+- [ ] JVM tests ≥ 1067 PASS (current baseline, executed)
 - [ ] Lint PASS
 - [ ] Native build PASS
 - [ ] assembleDebug PASS
@@ -93,7 +164,7 @@ git pull origin <target-branch>
 ### Phase 2 Completion Gate (after #34 merged to feat/r9-8-manual-camera)
 - [ ] All C3 manual camera tests PASS (C3-01 to C3-05)
 - [ ] All C4/V14-V17 tests PASS (ExportSessionPolicy, NativePoolTrimPolicy, MemoryBudgetController, CopyScratchGuard)
-- [ ] JVM tests ≥ 1066 PASS (no regression)
+- [ ] JVM tests ≥ 1067 PASS (no regression)
 - [ ] Lint PASS
 - [ ] Native build PASS
 - [ ] assembleDebug PASS
@@ -106,7 +177,7 @@ git pull origin <target-branch>
 
 ### Final Main Merge Gate (feat/r9-8-manual-camera → main)
 - [ ] Phase 1 + Phase 2 complete
-- [ ] All PRs #21-#34 merged in order
+- [ ] #31 → #32 → #34 merged in stacked order; #33 independent; #21-#30 closed as superseded
 - [ ] Full gate on main: `./scripts/ci-local.sh` PASS
 - [ ] Release APK built, signed, SHA-256 recorded
 - [ ] Emulator smoke test PASS

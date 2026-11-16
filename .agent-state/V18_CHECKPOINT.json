@@ -129,5 +129,7 @@
     "prReviewMatrix": "docs/V18/V18_PR_REVIEW_MATRIX.md",
     "worktreeManifest": "docs/V18/V18_WORKTREE_MANIFEST.json",
     "nextAgentHandoff": "docs/V18/V18_NEXT_AGENT_HANDOFF.json"
-  }
+  },
+  "productSourceSha": "f22a10694288998dd40f495f563ac284d0df4fbd",
+  "sourceShaNote": "Product source is pinned at f22a10694288998dd40f495f563ac284d0df4fbd (the V18 code+artifact commit). State-only commits after it advance HEAD without changing any product source, so HEAD may be newer than the pinned source SHA by design. Always build from, and cite, the product source SHA, not the tip of the state commits."
 }

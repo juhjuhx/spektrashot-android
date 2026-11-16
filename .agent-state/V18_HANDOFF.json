@@ -169,5 +169,7 @@
     "recoveryReceipt": ".agent-state/V18_RECOVERY_RECEIPT.json",
     "taskLedger": ".agent-state/V18_TASK_LEDGER.json",
     "apkArchive": "D:/666/SpectraShot/artifacts/apk/ + APK_MANIFEST.json"
-  }
+  },
+  "sourceShaNote": "Product source is pinned at f22a10694288998dd40f495f563ac284d0df4fbd (the V18 code+artifact commit). State-only commits after it advance HEAD without changing any product source, so HEAD may be newer than the pinned source SHA by design. Always build from, and cite, the product source SHA, not the tip of the state commits.",
+  "productSourceSha": "f22a10694288998dd40f495f563ac284d0df4fbd"
 }

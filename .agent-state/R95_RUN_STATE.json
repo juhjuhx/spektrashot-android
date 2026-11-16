@@ -110,7 +110,9 @@
     "remoteHead": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
     "mergeStatus": "OPEN (draft) — reviewDecision empty on every PR; independent review NOT obtained (SELF_REVIEW_ONLY); merge forbidden",
     "treeCheck": "108 dirty entries pending commit (V18 recovery work)",
-    "mergeDependencyOrder": "Stacked reality: main -> #31 -> #32 -> #34; #33 independent. Legacy #21-#30 carry ZERO patch-equivalent commits and must NOT be merged mechanically — see docs/V18/V18_PR_REVIEW_MATRIX.md."
+    "mergeDependencyOrder": "Stacked reality: main -> #31 -> #32 -> #34; #33 independent. Legacy #21-#30 carry ZERO patch-equivalent commits and must NOT be merged mechanically — see docs/V18/V18_PR_REVIEW_MATRIX.md.",
+    "productSourceSha": "f22a10694288998dd40f495f563ac284d0df4fbd",
+    "sourceShaNote": "Product source is pinned at f22a10694288998dd40f495f563ac284d0df4fbd (the V18 code+artifact commit). State-only commits after it advance HEAD without changing any product source, so HEAD may be newer than the pinned source SHA by design. Always build from, and cite, the product source SHA, not the tip of the state commits."
   },
   "openObjectives": [
     "ChatGPT CODE APPROVED PR #21→#34 sequence",

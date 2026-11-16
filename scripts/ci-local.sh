@@ -162,7 +162,7 @@ PYEOF
 # Gradle marks :app:testDebugUnitTest UP-TO-DATE when inputs are unchanged, so the gate
 # could print PASS while the JVM summary below was parsed from XML left by an older run.
 # `cleanTestDebugUnitTest` forces a real execution every time the gate runs.
-run_gate "JVM unit tests (:app:testDebugUnitTest)" \
+run_gate "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)" \
   ./gradlew :app:cleanTestDebugUnitTest :app:testDebugUnitTest --no-daemon
 
 # Lint

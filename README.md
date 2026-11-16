@@ -94,9 +94,19 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 |----|------|------|------|
 | #31 | main | FROZEN / draft | 等待 ChatGPT CODE APPROVED |
 | #32 | feat/r9-7-integration-recovery | OPEN / draft / MERGEABLE | 等待 ChatGPT CODE APPROVED |
-| #34 | feat/r9-8-manual-camera | OPEN / draft / MERGEABLE | OCR delegate REVIEW_PARTIAL (SELF_REVIEW_ONLY) |
+| #34 | feat/r9-8-manual-camera | OPEN / draft / MERGEABLE | V17 engineering preview evidence attached; awaiting ChatGPT CODE APPROVED |
 
 合併順序（獲得 CODE_APPROVED 與使用者授權後）：#31 → #32 → #34。**不得自行合併、Force Push、或自審批准。**
+
+## V17 Engineering Preview (2026-11-16)
+
+- **V17-01**: GitHeadReader worktree commondir resolution — handles linked git worktrees correctly
+- **V17-02**: ci-local.sh local CI hardening — reproduces full CI gate locally (JVM 1066/1066, Lint, Native, APK)
+- **V17-03**: APK Release Candidate — assembleRelease, debug keystore signed (INTERNAL_TEST_ONLY), full Build Receipt
+- **V17-04**: APK Acceptance on Emulator — app launches, MainActivity displayed in 5.088s, screenshots captured
+- **V17-05**: OpenCodeReview — PR #34 updated with V17 evidence, ChatGPT CODE APPROVED review requested
+
+Artifacts: \`.agent-state/artifacts/ci-local/\` (ci-receipt, build-receipt, smoke-test-report)
 
 ## 外部閘門 (凍結)
 

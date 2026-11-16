@@ -147,6 +147,8 @@ object ManualControlTransitions {
             // （那是舊 session 的證據），但狀態本身要留住。
             status = if (state.mode != ManualMode.MANUAL) {
                 ControlStatus.IDLE
+            } else if (!preserveVerdict && !capabilities.canControlExposure) {
+                ControlStatus.UNSUPPORTED
             } else if (!preserveVerdict) {
                 ControlStatus.PENDING
             } else {
@@ -169,6 +171,8 @@ object ManualControlTransitions {
             requestedDiopters = state.focus.requestedDiopters,
             status = if (state.mode != ManualMode.MANUAL) {
                 ControlStatus.IDLE
+            } else if (!preserveVerdict && !capabilities.canControlFocus) {
+                ControlStatus.UNSUPPORTED
             } else if (!preserveVerdict) {
                 ControlStatus.PENDING
             } else {

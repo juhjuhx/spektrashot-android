@@ -15,6 +15,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.spektrashoot.app.camera.ManualCameraCapabilities
 import com.spektrashoot.app.camera.ManualExposurePolicy
+import com.spektrashoot.app.camera.ShutterSliderScale
 import com.spektrashoot.app.ui.LocalCameraSkin
 import com.spektrashoot.app.ui.state.ControlStatus
 import com.spektrashoot.app.ui.state.ManualControlDisplay
@@ -60,6 +61,11 @@ fun ManualControlPanel(
 
     val previewNotice = ManualControlDisplay.previewNotice(previewPlan)
 
+    // R9.8-C3-04b：起點是量出來的還是我們挑的，使用者有權知道。
+    // 放在預覽說明下面、模式切換上面 —— 它解釋的是「這些數字哪來的」，
+    // 屬於整體語境而不是某個滑桿的細節。
+    val startProvenance = ManualControlDisplay.startProvenance(state.exposure)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -72,6 +78,15 @@ fun ManualControlPanel(
         if (previewNotice != null) {
             Text(
                 text = previewNotice,
+                color = skin.secondaryTextColor,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace
+            )
+        }
+
+        if (startProvenance != null) {
+            Text(
+                text = startProvenance,
                 color = skin.secondaryTextColor,
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace
@@ -129,12 +144,20 @@ fun ManualControlPanel(
                     activeColor = skin.primaryColor
                 )
                 val expRange = caps.exposureTimeRangeNs
+                // 快門用對數刻度（R9.8-C3-04c）。線性奈米秒映射會把
+                // 1/8000～1/60 這六格壓進軌道最左邊的 5.5%，剩下 94% 只涵蓋
+                // 1/60～1/3，使用者根本選不到 1/125 還是 1/250。
+                // 滑桿本身傳的是 0f..1f 的位置，換算交給 ShutterSliderScale。
+                val currentExpNs = state.exposure.requestedExposureTimeNs ?: expRange.first
                 LabeledValueSlider(
                     label = "快門 (${ManualExposurePolicy.formatShutter(expRange.first)}~${ManualExposurePolicy.formatShutter(expRange.last)})",
-                    value = state.exposure.requestedExposureTimeNs?.toFloat()
-                        ?: expRange.first.toFloat(),
-                    onValueChange = { onExposureChange(it.toLong()) },
-                    valueRange = expRange.first.toFloat()..expRange.last.toFloat(),
+                    value = ShutterSliderScale.positionOf(expRange.first, expRange.last, currentExpNs),
+                    onValueChange = { position ->
+                        onExposureChange(
+                            ShutterSliderScale.exposureAtPosition(expRange.first, expRange.last, position)
+                        )
+                    },
+                    valueRange = 0f..1f,
                     valueDisplay = ManualControlDisplay.shutter(state.exposure),
                     activeColor = skin.accentColor
                 )

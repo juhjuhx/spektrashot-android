@@ -581,10 +581,10 @@ fun CameraScreen(
 
     // R9.8-C3-04：手動曝光／對焦狀態。generation 由狀態機自己維護，
     // 這裡只持有它；鏡頭切換與 session 重綁會讓舊結果自動失效。
-    var manualState by remember { mutableStateOf(ManualControlTransitions.initial()) }
-    // R9.8-C3-01 (V13)：目前還在等結果的那一次快門。只保留最新一次；
-    // 舊的結果回來時會被 CaptureResultIdentity 判成 STALE 丟棄。
-    var latestManualCapture by remember { mutableStateOf<CaptureContext?>(null) }
+    // R9.8-C3-04d (V13)：manualState 與 latestManualCapture 提升到
+    // SpektraShotViewModel，避免拍完照進 Darkroom 後 CameraScreen
+    // dispose 把 remember 重置、手動模式丟回 AUTO。
+    // 直接讀取 viewModel 的 mutableStateOf 屬性（Compose 會追蹤並重組）。
 
     // M3：CameraManager 的 catalog / activeLens 是 plain var（非 Compose observable）。
     // logState() 一律會觸發 onStateChanged，而 scanCapabilities()/selectLens()/綁定完成
@@ -612,7 +612,7 @@ fun CameraScreen(
                 ?: ""
             val verdict = CaptureResultIdentity.match(
                 resultContext = ctx,
-                latestContext = latestManualCapture,
+                latestContext = viewModel.latestManualCapture,
                 currentCameraId = currentCamera
             )
             if (!CaptureResultIdentity.isApplicable(verdict)) {
@@ -628,8 +628,8 @@ fun CameraScreen(
                 // 舊版只有一條路徑：outcome.isConfirmed → 更新曝光。於是
                 // 「曝光成功、對焦失敗」會被報成「手動曝光失敗」，使用者
                 // 去調 ISO，真正壞掉的對焦永遠沒被修。
-                manualState = applyManualOutcome(
-                    state = manualState,
+                viewModel.manualState = applyManualOutcome(
+                    state = viewModel.manualState,
                     outcome = outcome,
                     generation = ctx.requestGeneration,
                     wantsExposure = ctx.wantsManualExposure,
@@ -640,8 +640,8 @@ fun CameraScreen(
                 )
             }
             // 這次快門結束，之後不再有等待中的結果。
-            if (latestManualCapture?.captureId == ctx.captureId) {
-                latestManualCapture = null
+            if (viewModel.latestManualCapture?.captureId == ctx.captureId) {
+                viewModel.latestManualCapture = null
             }
         }
         onDispose {
@@ -673,13 +673,13 @@ fun CameraScreen(
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_STOP ->
-                    manualState = ManualControlTransitions.invalidate(manualState)
+                    viewModel.manualState = ManualControlTransitions.invalidate(viewModel.manualState)
                 androidx.lifecycle.Lifecycle.Event.ON_START ->
                     cameraManager.probeManualCapabilities { caps ->
-                        manualState = if (caps == null) {
-                            ManualControlTransitions.invalidate(manualState)
+                        viewModel.manualState = if (caps == null) {
+                            ManualControlTransitions.invalidate(viewModel.manualState)
                         } else {
-                            ManualControlTransitions.bindCapabilities(manualState, caps)
+                            ManualControlTransitions.bindCapabilities(viewModel.manualState, caps)
                         }
                     }
                 else -> Unit
@@ -695,10 +695,10 @@ fun CameraScreen(
         cameraManager.probeManualCapabilities { caps ->
             // 探測失敗（caps == null）不是「沒有能力」，而是「不知道」。
             // 用 invalidate() 讓舊確認值失效但保留要求，而不是假裝不支援。
-            manualState = if (caps == null) {
-                ManualControlTransitions.invalidate(manualState)
+            viewModel.manualState = if (caps == null) {
+                ManualControlTransitions.invalidate(viewModel.manualState)
             } else {
-                ManualControlTransitions.bindCapabilities(manualState, caps)
+                ManualControlTransitions.bindCapabilities(viewModel.manualState, caps)
             }
             if (caps != null && !caps.canControlExposure) {
                 // 確定沒有能力時才清掉要求，避免帶著不可能實現的值去按快門。
@@ -1087,10 +1087,10 @@ fun CameraScreen(
             // R9.8-C3-04：手動曝光／對焦。選項全部由硬體能力產生；
             // 沒有能力時顯示原因，不顯示灰掉的假滑桿。
             com.spektrashoot.app.ui.components.ManualControlPanel(
-                state = manualState,
+                state = viewModel.manualState,
                 previewPlan = cameraManager.previewManualPlan,
                 onModeChange = { mode ->
-                    manualState = ManualControlTransitions.setMode(manualState, mode)
+                    viewModel.manualState = ManualControlTransitions.setMode(viewModel.manualState, mode)
                     if (mode == ManualMode.AUTO) {
                         cameraManager.setManualCaptureRequest(ManualCaptureRequest.NONE)
                     } else {
@@ -1102,15 +1102,16 @@ fun CameraScreen(
                         // 模擬器上那是 ISO 100 + 1000ns（1/1000000 秒）——
                         // 一張全黑的照片。下限是能力邊界，不是合理的曝光。
                         // 現在優先採用相機自己算出來的收斂曝光值。
-                        val caps = manualState.capabilities
+                        val caps = viewModel.manualState.capabilities
                         val start = ManualStartValuePolicy.resolve(
                             caps,
                             observation = cameraManager.lastTrustedAutoExposure()
                         )
                         if (start != null) {
-                            manualState = ManualControlTransitions.requestExposure(
-                                manualState, iso = start.iso, exposureTimeNs = start.exposureTimeNs
-                            )
+                            // R9.8-C3-04b：用 seedExposure 而不是 requestExposure，
+                            // 讓「這個起點是量出來的還是我們挑的」一路帶到 UI。
+                            // 只寫進 log 不算交代。
+                            viewModel.manualState = ManualControlTransitions.seedExposure(viewModel.manualState, start)
                             cameraManager.setManualCaptureRequest(
                                 ManualCaptureRequest(
                                     iso = start.iso,
@@ -1135,19 +1136,19 @@ fun CameraScreen(
                     }
                 },
                 onIsoChange = { iso ->
-                    manualState = ManualControlTransitions.requestExposure(
-                        manualState,
+                    viewModel.manualState = ManualControlTransitions.requestExposure(
+                        viewModel.manualState,
                         iso = iso,
-                        exposureTimeNs = manualState.exposure.requestedExposureTimeNs
+                        exposureTimeNs = viewModel.manualState.exposure.requestedExposureTimeNs
                     )
                     cameraManager.setManualCaptureRequest(
                         cameraManager.currentManualCaptureRequest().copy(iso = iso)
                     )
                 },
                 onExposureChange = { ns ->
-                    manualState = ManualControlTransitions.requestExposure(
-                        manualState,
-                        iso = manualState.exposure.requestedIso,
+                    viewModel.manualState = ManualControlTransitions.requestExposure(
+                        viewModel.manualState,
+                        iso = viewModel.manualState.exposure.requestedIso,
                         exposureTimeNs = ns
                     )
                     cameraManager.setManualCaptureRequest(
@@ -1155,7 +1156,7 @@ fun CameraScreen(
                     )
                 },
                 onFocusChange = { diopters ->
-                    manualState = ManualControlTransitions.requestFocus(manualState, diopters)
+                    viewModel.manualState = ManualControlTransitions.requestFocus(viewModel.manualState, diopters)
                     cameraManager.setManualCaptureRequest(
                         cameraManager.currentManualCaptureRequest().copy(focusDiopters = diopters)
                     )
@@ -1224,7 +1225,7 @@ fun CameraScreen(
                             val frozen = viewModel.beginShutterCapture(cameraManager)
                             // 先記下這次快門，再讓結果回呼比對 —— 順序顛倒會讓
                             // 極快的失敗回呼找不到對應的 context。
-                            latestManualCapture = cameraManager.takePhoto(
+                            viewModel.latestManualCapture = cameraManager.takePhoto(
                                 onSuccess = { file ->
                                     viewModel.processCapturedFile(file, context, cameraManager, frozen)
                                 },

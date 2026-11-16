@@ -1,6 +1,7 @@
 package com.spektrashoot.app.ui.state
 
 import com.spektrashoot.app.camera.ManualExposurePolicy
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 import com.spektrashoot.app.camera.PreviewManualPolicy
 
 /**
@@ -46,6 +47,27 @@ object ManualControlDisplay {
         }
     }
 
+    /**
+     * 起點的來源說明。只有在使用者還沒動過滑桿、且確實有 provenance 時
+     * 才有內容。
+     *
+     * 這條規則是 V13-C3-04 明寫的：不得把預設值呈現成硬體量測。ISO 400
+     * 這個數字本身沒有說謊，但一個只顯示「要求 400」的面板會讓使用者以為
+     * 那是相機量出來的。差別在於他下一步會不會去調整它。
+     *
+     * 回傳 null 代表不需要說明（例如使用者已經自己調過）。
+     */
+    fun startProvenance(exposure: ManualExposureUi): String? {
+        val source = exposure.startSource ?: return null
+        val detail = exposure.startExplanation?.takeIf { it.isNotBlank() }
+        val label = when (source) {
+            ManualStartValuePolicy.Source.MEASURED -> "起點：相機實測"
+            ManualStartValuePolicy.Source.DEFAULT -> "起點：預設值（非實測）"
+            ManualStartValuePolicy.Source.CAPABILITY_FLOOR -> "起點：能力下限（可能過暗）"
+        }
+        return if (detail != null) "$label — $detail" else label
+    }
+
     /** 對焦顯示字串，以公尺表示（屈光度對使用者沒有意義）。 */
     fun focus(focus: ManualFocusUi): String {
         val suffix = statusSuffix(focus.status)
@@ -87,6 +109,9 @@ object ManualControlDisplay {
         ControlStatus.PENDING -> " (套用中…)"
         ControlStatus.FAILED -> " (失敗)"
         ControlStatus.UNSUPPORTED -> " (不支援)"
+        // R9.8-C3-04d：不能寫「失敗」—— 照片拍成了，只是相機不回報。
+        // 也不能留白 —— 留白等於宣稱確認。唯一誠實的第三種說法是「未證實」。
+        ControlStatus.INCONCLUSIVE -> " (未證實)"
         ControlStatus.CONFIRMED, ControlStatus.IDLE -> ""
     }
 }
@@ -134,6 +159,12 @@ internal fun applyManualOutcome(
 
     // ── 曝光 ──
     if (wantsExposure) {
+        // 逐項資訊優先；只有拿不到逐項資訊時才退回舊的字串判斷。
+        val exposureInconclusive = when (val v = outcome.exposureVerdict) {
+            null -> outcome.isInconclusive
+            is com.spektrashoot.app.camera.ManualControlVerdicts.ControlVerdict.Inconclusive -> true
+            else -> false
+        }
         next = when {
             outcome.isExposureConfirmed && plannedIso != null && plannedExposureTimeNs != null ->
                 ManualControlTransitions.onExposureConfirmed(
@@ -145,9 +176,15 @@ internal fun applyManualOutcome(
                     next, generation,
                     reason = outcome.exposureVerdict?.problemMessage ?: "手動曝光未套用"
                 )
-            outcome.isInconclusive || outcome.exposureVerdict
-                is com.spektrashoot.app.camera.ManualControlVerdicts.ControlVerdict.Inconclusive ->
-                ManualControlTransitions.onExposureFailed(
+            // R9.8-C3-04d：這是 INCONCLUSIVE 不是 FAILED。原本走
+            // onExposureFailed，於是每一張 JPEG 手動照拍完，UI 都說「失敗」——
+            // 而 JPEG 路徑永遠拿不到 CaptureResult，等於永遠失敗。
+            //
+            // 有逐項資訊時以它為準：`exposure = NotRequested` 表示這次根本
+            // 沒要求手動曝光，那就不該因為整張照片的 note 帶 inconclusive
+            // 而把曝光標成未證實（MF-only 快門會踩到）。
+            exposureInconclusive ->
+                ManualControlTransitions.onExposureInconclusive(
                     next, generation,
                     reason = outcome.exposureVerdict?.problemMessage
                         ?: "無法證實手動值已套用（${outcome.note}）"
@@ -158,6 +195,8 @@ internal fun applyManualOutcome(
 
     // ── 對焦 ──
     if (wantsFocus) {
+        val focusInconclusive =
+            outcome.focusVerdict is com.spektrashoot.app.camera.ManualControlVerdicts.ControlVerdict.Inconclusive
         next = when {
             outcome.isFocusConfirmed && plannedFocusDiopters != null ->
                 ManualControlTransitions.onFocusConfirmed(
@@ -167,6 +206,13 @@ internal fun applyManualOutcome(
                 ManualControlTransitions.onFocusFailed(
                     next, generation,
                     reason = outcome.focusVerdict?.problemMessage ?: "手動對焦未套用"
+                )
+            // focusVerdict 是自訂 getter，智慧轉型不成立，先取成區域變數。
+            focusInconclusive ->
+                ManualControlTransitions.onFocusInconclusive(
+                    next, generation,
+                    reason = outcome.focusVerdict?.problemMessage
+                        ?: "無法證實手動對焦已套用（${outcome.note}）"
                 )
             else -> next
         }

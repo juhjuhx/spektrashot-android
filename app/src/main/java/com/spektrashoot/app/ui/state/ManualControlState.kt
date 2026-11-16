@@ -2,6 +2,7 @@ package com.spektrashoot.app.ui.state
 
 import com.spektrashoot.app.camera.ManualCameraCapabilities
 import com.spektrashoot.app.camera.ManualExposurePolicy
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 
 /**
  * R9.8-C3-02 — 手動曝光/對焦的狀態機。
@@ -39,7 +40,17 @@ data class ManualExposureUi(
     val confirmedExposureTimeNs: Long? = null,
     val status: ControlStatus = ControlStatus.IDLE,
     /** 夾限或拒絕的原因；顯示給使用者，不要吞掉。 */
-    val message: String? = null
+    val message: String? = null,
+    /**
+     * 起點是怎麼來的。只在「使用者還沒動過滑桿」時有意義。
+     *
+     * R9.8-C3-04 要求不得把預設值當成硬體量測。只把 source 寫進 log 不算
+     * 交代 —— 使用者在畫面上看到的仍然只是一個「ISO 400」，分不出那是
+     * 相機量出來的還是我們挑的。這個欄位讓 UI 能說出來。
+     */
+    val startSource: ManualStartValuePolicy.Source? = null,
+    /** 起點的說明文字，隨 [startSource] 一起顯示。 */
+    val startExplanation: String? = null
 ) {
     /** 是否真的被硬體確認過。UI 只能拿這個值顯示「已套用」。 */
     val isConfirmed: Boolean
@@ -106,17 +117,69 @@ object ManualControlTransitions {
     fun bindCapabilities(
         state: ManualControlState,
         capabilities: ManualCameraCapabilities
+    ): ManualControlState {
+        // R9.8-C3-04d：同一台相機重綁 vs 換鏡頭，處置不同。
+        //
+        //  - 同一台（拍完照 preview 重綁）：上一次的結論仍然成立，留著。
+        //  - 換一台（使用者切鏡頭）：舊相機的確認對新相機毫無意義，歸零。
+        //
+        // 第一版把兩種情況一起處理成「一律保留」，結果
+        // `switchingLensInvalidatesConfirmationFromTheOldLens` 立刻紅了 ——
+        // 既有的測試抓到我把修正做得太寬。
+        val sameCamera = state.capabilities?.cameraId == capabilities.cameraId
+        return bindCapabilitiesInternal(state, capabilities, preserveVerdict = sameCamera)
+    }
+
+    private fun bindCapabilitiesInternal(
+        state: ManualControlState,
+        capabilities: ManualCameraCapabilities,
+        preserveVerdict: Boolean
     ): ManualControlState = state.copy(
         generation = state.generation + 1,
         capabilities = capabilities,
         exposure = ManualExposureUi(
             requestedIso = state.exposure.requestedIso,
             requestedExposureTimeNs = state.exposure.requestedExposureTimeNs,
-            status = if (state.mode == ManualMode.MANUAL) ControlStatus.PENDING else ControlStatus.IDLE
+            // R9.8-C3-04d：重新綁定不代表上一次的結論失效。拍照後 preview
+            // 會重綁（手動鍵變更 → bindPreviewAndCapture），若這裡一律打回
+            // PENDING，面板上「已確認／無法證實」會在每次拍完後退回
+            // 「套用中…」—— 實際跑 App 時看到的就是這個。確認值仍然清空
+            // （那是舊 session 的證據），但狀態本身要留住。
+            status = if (state.mode != ManualMode.MANUAL) {
+                ControlStatus.IDLE
+            } else if (!preserveVerdict) {
+                ControlStatus.PENDING
+            } else {
+                when (state.exposure.status) {
+                    ControlStatus.CONFIRMED,
+                    ControlStatus.INCONCLUSIVE,
+                    ControlStatus.FAILED,
+                    ControlStatus.UNSUPPORTED -> state.exposure.status
+                    ControlStatus.IDLE, ControlStatus.PENDING -> ControlStatus.PENDING
+                }
+            },
+            // R9.8-C3-04b：能力探測是非同步的，通常在種下起點之後才回來。
+            // 這裡若把 provenance 清掉，面板上那行「起點是量出來的還是
+            // 我們挑的」就永遠不會出現 —— 實際跑 App 時就是這樣發現的。
+            // 重新綁定改變的是「這台相機能做什麼」，不是「這些數字哪來的」。
+            startSource = state.exposure.startSource,
+            startExplanation = state.exposure.startExplanation
         ),
         focus = ManualFocusUi(
             requestedDiopters = state.focus.requestedDiopters,
-            status = if (state.mode == ManualMode.MANUAL) ControlStatus.PENDING else ControlStatus.IDLE
+            status = if (state.mode != ManualMode.MANUAL) {
+                ControlStatus.IDLE
+            } else if (!preserveVerdict) {
+                ControlStatus.PENDING
+            } else {
+                when (state.focus.status) {
+                    ControlStatus.CONFIRMED,
+                    ControlStatus.INCONCLUSIVE,
+                    ControlStatus.FAILED,
+                    ControlStatus.UNSUPPORTED -> state.focus.status
+                    ControlStatus.IDLE, ControlStatus.PENDING -> ControlStatus.PENDING
+                }
+            }
         )
     )
 
@@ -148,6 +211,52 @@ object ManualControlTransitions {
      *  - Exact / Clamped → PENDING（等 CaptureResult 回來才算數）
      *  - Rejected → REJECTED 原因寫進 message，requested 保留讓使用者看到自己填了什麼
      */
+    /**
+     * 種下手動模式的起點，並保留它是怎麼來的。
+     *
+     * 與 [requestExposure] 的差別只有一件事：這裡把 `source` 與
+     * `explanation` 帶進狀態，讓 UI 能說「這是相機量出來的」還是「這是我們
+     * 挑的預設值」。使用者一旦自己動了滑桿就改用 [requestExposure]，那個
+     * 時候起點已經不重要了，provenance 自然被清掉。
+     */
+    fun seedExposure(
+        state: ManualControlState,
+        start: ManualStartValuePolicy.StartValue
+    ): ManualControlState {
+        val caps = state.capabilities ?: return state
+        return when (val verdict = ManualExposurePolicy.evaluateExposure(
+            caps, start.iso, start.exposureTimeNs
+        )) {
+            is ManualExposurePolicy.Verdict.Exact -> state.copy(
+                exposure = ManualExposureUi(
+                    requestedIso = verdict.iso,
+                    requestedExposureTimeNs = verdict.exposureTimeNs,
+                    status = ControlStatus.PENDING,
+                    startSource = start.source,
+                    startExplanation = start.explanation
+                )
+            )
+            is ManualExposurePolicy.Verdict.Clamped -> state.copy(
+                exposure = ManualExposureUi(
+                    requestedIso = verdict.iso,
+                    requestedExposureTimeNs = verdict.exposureTimeNs,
+                    status = ControlStatus.PENDING,
+                    message = clampedMessage(verdict),
+                    startSource = start.source,
+                    startExplanation = start.explanation
+                )
+            )
+            is ManualExposurePolicy.Verdict.Rejected -> state.copy(
+                exposure = ManualExposureUi(
+                    requestedIso = start.iso,
+                    requestedExposureTimeNs = start.exposureTimeNs,
+                    status = ControlStatus.FAILED,
+                    message = verdict.reason
+                )
+            )
+        }
+    }
+
     fun requestExposure(
         state: ManualControlState,
         iso: Int?,
@@ -268,6 +377,47 @@ object ManualControlTransitions {
     }
 
     /** Camera2 送 request 失敗。 */
+    /**
+     * R9.8-C3-04d — 拍成了，但無法證實硬體接受了這個值。
+     *
+     * 與 [onExposureFailed] 的差別是使用者的下一步：FAILED 要去改設定，
+     * INCONCLUSIVE 不需要改 —— 相機就是沒回報，改了也不會讓它開始回報。
+     * 兩者都清掉 confirmed（沒有證據就不能說確認），但只有 FAILED 是錯的。
+     *
+     * 世代不符一樣丟棄：那是上一台相機／上一次請求的結果。
+     */
+    fun onExposureInconclusive(
+        state: ManualControlState,
+        generation: Long,
+        reason: String
+    ): ManualControlState {
+        if (generation != state.generation) return state
+        return state.copy(
+            exposure = state.exposure.copy(
+                confirmedIso = null,
+                confirmedExposureTimeNs = null,
+                status = ControlStatus.INCONCLUSIVE,
+                message = reason
+            )
+        )
+    }
+
+    /** 對焦的 INCONCLUSIVE，語意同 [onExposureInconclusive]。 */
+    fun onFocusInconclusive(
+        state: ManualControlState,
+        generation: Long,
+        reason: String
+    ): ManualControlState {
+        if (generation != state.generation) return state
+        return state.copy(
+            focus = state.focus.copy(
+                confirmedDiopters = null,
+                status = ControlStatus.INCONCLUSIVE,
+                message = reason
+            )
+        )
+    }
+
     fun onExposureFailed(
         state: ManualControlState,
         generation: Long,

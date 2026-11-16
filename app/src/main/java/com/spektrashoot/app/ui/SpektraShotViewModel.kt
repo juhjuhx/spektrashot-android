@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
@@ -56,6 +57,8 @@ import com.spektrashoot.app.ui.state.ControlStatus
 import com.spektrashoot.app.ui.state.DarkroomUiState
 import com.spektrashoot.app.ui.state.EvState
 import com.spektrashoot.app.ui.state.LensState
+import com.spektrashoot.app.ui.state.ManualControlState
+import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ZoomState
 import java.io.File
 import java.io.FileInputStream
@@ -115,6 +118,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     // 成片與暗房 UI 狀態
     var resultPhoto: PhotoResult? by mutableStateOf(null)
+    // R9.8-C3-04d (V13)：手動曝光／對焦狀態與待回快門 context。
+    // 放在 ViewModel 而非 CameraScreen 的 remember：拍完照進 DarkroomScreen
+    // 會 dispose CameraScreen，remember 重置會把手動模式丟回 AUTO。
+    var manualState: ManualControlState by mutableStateOf(ManualControlTransitions.initial())
+    var latestManualCapture: CaptureContext? by mutableStateOf(null)
     /**
      * 目前暗房預覽 Bitmap。slider 變動時只更新這張圖，
      * 不寫出新的 JPEG 暫存檔。

@@ -103,7 +103,7 @@
   },
   "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt / build.gradle.kts / GitHeadReader.kt / GitHeadReaderTest.kt / scripts/ci-local.sh / README.md / docs/* / MERGE_MATRIX.md / SOURCE_PROVENANCE_MATRIX.md / OPEN_DEFECTS.md in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15-V18.",
   "delivery": {
-    "commitSha": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+    "commitSha": "f22a10694288998dd40f495f563ac284d0df4fbd",
     "branch": "feat/r9-8-c4-engineering",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/34",
     "prNumber": 34,

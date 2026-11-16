@@ -1,12 +1,26 @@
-/** R9.4-A1: read the real Git HEAD without spawning a subprocess.
- * Detached HEAD (CI checkout) and symbolic refs are both handled.
- * Any failure returns "" so BuildIdentityPolicy reports an honest UNKNOWN. */
+/** R9.4-A1 / V16-04: read the real Git HEAD without spawning a subprocess.
+ * Handles both plain repos and linked git worktrees (.git file with `gitdir:`).
+ * Detached HEAD and symbolic refs both handled. Any failure returns ""
+ * so BuildIdentityPolicy reports an honest UNKNOWN (never fabricated). */
 fun gitHeadSha(): String = try {
-    val head = File(rootDir, ".git/HEAD").readText().trim()
-    val sha = if (head.startsWith("ref:")) {
-        val ref = head.removePrefix("ref:").trim()
-        File(rootDir, ".git/$ref").readText().trim()
-    } else head
+    val gitFile = File(rootDir, ".git")
+    val gitDir = if (!gitFile.exists() || gitFile.isDirectory) {
+        gitFile
+    } else {
+        val content = gitFile.readText().trim()
+        if (content.startsWith("gitdir:")) {
+            File(content.removePrefix("gitdir:").trim())
+        } else {
+            gitFile
+        }
+    }
+
+    val headContent = File(gitDir, "HEAD").readText().trim()
+    val sha = if (headContent.startsWith("ref:")) {
+        val ref = headContent.removePrefix("ref:").trim()
+        File(gitDir, ref).readText().trim()
+    } else headContent
+
     sha.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: ""
 } catch (e: Exception) { "" }
 

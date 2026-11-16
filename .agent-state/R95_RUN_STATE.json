@@ -5,7 +5,7 @@
   "baseline": {
     "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
     "localWorktree": "feat/r9-8-c4-engineering",
-    "localHead": "8fc8aed (V16-04 gitHeadSha + V15 all done, pushed to origin)",
+    "localHead": "94ce7c9 (V16 state complete + R9.8 README, pushed to origin)",
     "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
   },
   "environment": {
@@ -61,11 +61,11 @@
   },
   "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt / build.gradle.kts / GitHeadReader.kt / GitHeadReaderTest.kt / README.md in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15/V16.",
   "delivery": {
-    "commitSha": "8fc8aed",
+    "commitSha": "94ce7c9",
     "branch": "feat/r9-8-c4-engineering",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/34",
     "prNumber": 34,
-    "remoteHead": "8fc8aed",
+    "remoteHead": "94ce7c9",
     "mergeStatus": "OPEN (draft) — reviewDecision empty, no approving review; self-merge forbidden",
     "treeCheck": "clean",
     "mergeDependencyOrder": "#31 → #32 → #34 (PR #34 base is #32's head; #32 base is #31's head)"

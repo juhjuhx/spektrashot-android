@@ -137,7 +137,7 @@ main 最終 HEAD `09ef5d92f00185bdf0317ec5c16e739ad9f6b06d`（PR #6 merge commit
 - [x] R97-FIX-01: storage check BEFORE DB transaction, removed cacheDir fallback
 - [x] R97-FIX-02 IN PROGRESS: file I/O separated from DB transactions
 
-## R9.8 / V14-V18 — Engineering Preview Hardening — COMPLETE (feat/r9-8-c4-engineering `1263e0a`)
+## R9.8 / V14-V18 — Engineering Preview Hardening — COMPLETE (feat/r9-8-c4-engineering)
 - [x] V14: C3-04c log-shutter, C3-04d inconclusive, C3/C4 integration merge
 - [x] V15: Export memory admission (existingSessionActive), C3-05 lifecycle, Native Pool Trim
 - [x] V16: GitHeadReader worktree fix, local CI gate, instrumentation 142 tests, APK build/install/smoke
@@ -146,7 +146,8 @@ main 最終 HEAD `09ef5d92f00185bdf0317ec5c16e739ad9f6b06d`（PR #6 merge commit
 
 ## 最終交付（2026-11-17 V18 完成）
 
-- **feat/r9-8-c4-engineering HEAD**：`1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b`
+- **已驗證的 product source SHA**：`44e41baf2846b17ad105abe17617f088bcb415b9`（clean worktree 上的 gate 執行點）
+- **分支 tip**：`a91ab4bda807f88a9a266f8d3edab20d6cc3f373`（其後僅 state 檔提交，不動產品原始碼）
 - **JVM tests（實際執行）**：**1067** / 0 failures / 0 errors / 0 skipped
 - **Lint**：0 errors
 - **Native build**：CMake arm64-v8a PASS（4/4 symbols）

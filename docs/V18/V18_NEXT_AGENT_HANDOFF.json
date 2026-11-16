@@ -4,7 +4,7 @@
   "generatedAt": "2026-11-17T02:55:00+08:00",
   "supersedes": ".agent-state/NEXT_AGENT_HANDOFF.json (schemaVersion 2, contextVersion V11, head 89f60fa — four context versions stale; left in place unmodified)",
   "currentTask": "V18 recovery complete. R9.8 Engineering Preview is built, gated and documented. Awaiting independent review before any merge.",
-  "currentHead": "44e41baf2846b17ad105abe17617f088bcb415b9",
+  "currentHead": "a91ab4bda807f88a9a266f8d3edab20d6cc3f373",
   "sourceSha": "44e41baf2846b17ad105abe17617f088bcb415b9",
   "lastVerifiedGate": {
     "command": "bash scripts/ci-local.sh",
@@ -171,6 +171,6 @@
     "taskLedger": ".agent-state/V18_TASK_LEDGER.json",
     "apkArchive": "D:/666/SpectraShot/artifacts/apk/ + APK_MANIFEST.json"
   },
-  "sourceShaNote": "Product source is pinned at f22a10694288998dd40f495f563ac284d0df4fbd (the V18 code+artifact commit). State-only commits after it advance HEAD without changing any product source, so HEAD may be newer than the pinned source SHA by design. Always build from, and cite, the product source SHA, not the tip of the state commits.",
-  "productSourceSha": "f22a10694288998dd40f495f563ac284d0df4fbd"
+  "sourceShaNote": "sourceSha is the commit the gate actually ran against (clean worktree). currentHead is the branch tip and may be newer because state/evidence-only commits follow it. The APKs were compiled from product source 1263e0a; V18 changed only scripts/ci-local.sh and one JVM test file, neither packaged, so APK bytes are unchanged (hashes and mtimes identical).",
+  "productSourceSha": "44e41baf2846b17ad105abe17617f088bcb415b9"
 }

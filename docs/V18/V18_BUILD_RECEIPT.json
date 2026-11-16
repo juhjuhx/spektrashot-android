@@ -3,7 +3,6 @@
   "receiptType": "V18_BUILD_RECEIPT",
   "generatedAt": "2026-11-17T02:44:00+08:00",
   "note": "Every value below was read from an executed build or from the resolved Gradle version catalog at the time of this receipt. The previous V17 receipt claimed AGP=8.13.0 and Room=2.6.1; both were wrong.",
-
   "source": {
     "repository": "juhjuhx/spektrashot-android",
     "branch": "feat/r9-8-c4-engineering",
@@ -11,7 +10,6 @@
     "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
     "baseMain": "8e019467145844dc226699c2748bb3a4ead34100"
   },
-
   "application": {
     "applicationId": "com.spektrashoot.app",
     "versionName": "R9.4.0-alpha",
@@ -19,9 +17,11 @@
     "compileSdk": 36,
     "minSdk": 30,
     "targetSdk": 36,
-    "buildTypes": ["debug", "release"]
+    "buildTypes": [
+      "debug",
+      "release"
+    ]
   },
-
   "toolchain": {
     "jdk": "17.0.2 (JAVA_HOME=/c/Program Files/Java/jdk-17.0.2)",
     "jdkNote": "The machine default JRE 1.8.0_511 cannot run AGP 8.13.2; it fails with 'Unrecognized option: --add-opens=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED'.",
@@ -31,7 +31,6 @@
     "gradleWrapper": "gradle/wrapper/gradle-wrapper.properties",
     "llvmNm": "/c/Users/USER/AppData/Local/Android/Sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-nm"
   },
-
   "dependencies": {
     "source": "gradle/libs.versions.toml (version catalog) — resolved values",
     "agp": "8.13.2",
@@ -43,7 +42,6 @@
     "coroutines": "from catalog",
     "workManager": "from catalog"
   },
-
   "native": {
     "library": "libspektrafilm_engine.so",
     "abi": "arm64-v8a",
@@ -60,7 +58,6 @@
     "symbolsPresent": 4,
     "symbolsRequired": 4
   },
-
   "room": {
     "databaseClass": "com.spektrashoot.app.library.FilmRollDatabase",
     "schemaVersion": 4,
@@ -71,9 +68,22 @@
       "app/schemas/com.spektrashoot.app.library.FilmRollDatabase/4.json"
     ],
     "migration3to4": "MIGRATION_3_4 adds pageUris, pageStatuses, pageErrors, totalPages to contact_sheets",
-    "v4ContactSheetColumns": ["sheetId", "rollId", "sheetName", "columns", "rows", "thumbnailSizePx", "outputUri", "createdAt", "status", "pageUris", "pageStatuses", "pageErrors", "totalPages"]
+    "v4ContactSheetColumns": [
+      "sheetId",
+      "rollId",
+      "sheetName",
+      "columns",
+      "rows",
+      "thumbnailSizePx",
+      "outputUri",
+      "createdAt",
+      "status",
+      "pageUris",
+      "pageStatuses",
+      "pageErrors",
+      "totalPages"
+    ]
   },
-
   "artifacts": {
     "debugApk": {
       "sha256": "d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5",
@@ -93,7 +103,6 @@
       "releaseIdentity": "INTERNAL_TEST_ONLY — signed with the debug keystore, NOT a production release"
     }
   },
-
   "gates": {
     "command": "bash scripts/ci-local.sh",
     "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json",
@@ -102,15 +111,44 @@
     "exitCode": 0,
     "sourceSha": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
     "results": [
-      {"gate": "NDK health check", "status": "PASS", "exitCode": 0},
-      {"gate": "Room schema assets", "status": "PASS", "exitCode": 0},
-      {"gate": "JVM unit tests", "status": "PASS", "exitCode": 0, "classes": 99, "tests": 1067, "failures": 0, "errors": 0, "skipped": 0},
-      {"gate": "Lint", "status": "PASS", "exitCode": 0},
-      {"gate": "Native build", "status": "PASS", "exitCode": 0},
-      {"gate": "APK package (debug + release)", "status": "PASS", "exitCode": 0}
-    ]
+      {
+        "gate": "NDK health check",
+        "status": "PASS",
+        "exitCode": 0
+      },
+      {
+        "gate": "Room schema assets",
+        "status": "PASS",
+        "exitCode": 0
+      },
+      {
+        "gate": "JVM unit tests",
+        "status": "PASS",
+        "exitCode": 0,
+        "classes": 99,
+        "tests": 1067,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "gate": "Lint",
+        "status": "PASS",
+        "exitCode": 0
+      },
+      {
+        "gate": "Native build",
+        "status": "PASS",
+        "exitCode": 0
+      },
+      {
+        "gate": "APK package (debug + release)",
+        "status": "PASS",
+        "exitCode": 0
+      }
+    ],
+    "sourceShaNote": "Product source. The gate ran at 44e41baf2846b17ad105abe17617f088bcb415b9; the only delta is scripts/ci-local.sh plus one JVM test, neither packaged, so the APK bytes are identical."
   },
-
   "instrumentation": {
     "device": "emulator-5554 (no physical device attached)",
     "total": 135,
@@ -121,11 +159,18 @@
     "skipDetail": "ManualCameraWiringInstrumentedTest x5 — emulator exposes no usable camera",
     "skippedIsNotPassed": true
   },
-
   "integrity": {
     "gateScriptDefectsFound": 7,
     "gateScriptDefectsFixed": 7,
-    "defectIds": ["V18-FIX-01", "V18-FIX-02", "V18-FIX-03", "V18-FIX-04", "V18-FIX-05", "V18-FIX-06", "V18-FIX-07"],
+    "defectIds": [
+      "V18-FIX-01",
+      "V18-FIX-02",
+      "V18-FIX-03",
+      "V18-FIX-04",
+      "V18-FIX-05",
+      "V18-FIX-06",
+      "V18-FIX-07"
+    ],
     "priorReceiptsInvalidated": [
       ".agent-state/artifacts/ci-local/ci-receipt-20261117-005816.json",
       ".agent-state/artifacts/ci-local/ci-receipt-20261117-022322.json",

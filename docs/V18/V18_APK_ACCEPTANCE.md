@@ -2,7 +2,7 @@
 
 **Date**: 2026-11-17
 **Branch**: `feat/r9-8-c4-engineering`
-**HEAD**: `1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b`
+**Product source**: `1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b` — the APKs below were compiled from this source. V18 hardening changed only `scripts/ci-local.sh` and one JVM test file, neither of which is packaged, so the APK bytes are unchanged by it (verified: both APKs still hash to the same values and their mtimes never moved).
 **Verdict**: **CONDITIONAL_PASS** (emulator only) — **DEVICE_PENDING** for hardware
 
 ---

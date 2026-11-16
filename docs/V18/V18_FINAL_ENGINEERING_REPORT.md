@@ -2,7 +2,8 @@
 
 **Date**: 2026-11-17
 **Branch**: `feat/r9-8-c4-engineering`
-**HEAD**: `1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b`
+**Verified source SHA**: `44e41baf2846b17ad105abe17617f088bcb415b9`
+**Branch tip at report time**: `a91ab4bda807f88a9a266f8d3edab20d6cc3f373` (state-only commits after the source SHA)
 **Worktree**: `D:/666/SpectraShot/worktrees/r98-c4-engineering`
 **Canonical repo**: `D:/666/spektrashot-canonical` (main `8e019467145844dc226699c2748bb3a4ead34100`)
 **Gate receipt of record**: `.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json`
@@ -39,7 +40,7 @@ All seven are fixed in `scripts/ci-local.sh` and `app/src/test/java/com/spektras
 
 **Command**: `bash scripts/ci-local.sh`
 **Result**: `ALL GATES PASSED`, exit 0
-**Source SHA**: `1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b`
+**Source SHA**: `44e41baf2846b17ad105abe17617f088bcb415b9` (clean worktree; the run's own artifacts were the only untracked files)
 
 | Gate | Status | Evidence |
 |------|--------|----------|

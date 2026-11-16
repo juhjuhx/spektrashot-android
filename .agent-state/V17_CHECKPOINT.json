@@ -33,9 +33,11 @@
     "V17-11": "Final Evidence Bundle — V17_FINAL_ENGINEERING_REPORT.md, V17_BUILD_RECEIPT.json, V17_APK_ACCEPTANCE.md, V17_NEXT_AGENT_HANDOFF.json",
     "V17-12": "Handoff Commit — update R95_RUN_STATE.json to V17 complete, push, PR #34 head updated, working tree clean"
   },
-  "completedV17Tasks": ["V17-01", "V17-02", "V17-03", "V17-04", "V17-05", "V17-06", "V17-07", "V17-08", "V17-09", "V17-10", "V17-11"],
+  "completedV17Tasks": ["V17-01", "V17-02", "V17-03", "V17-04", "V17-05", "V17-06", "V17-07", "V17-08", "V17-09", "V17-10", "V17-11", "V17-12"],
   "failedV17Tasks": [],
-  "nextExactAction": "V17-12 Handoff Commit — commit all V17 artifacts, update R95_RUN_STATE.json with V17 completion, push feat/r9-8-c4-engineering branch, update PR #34 with final evidence, final state sync",
+  "nextExactAction": "Await ChatGPT CODE APPROVED on PR #21→#34 sequence → Phase 1 merge order #21→#31 → Phase 2 merge order #32→#34 → Final main merge → Device validation (X200 Pro/MIAD01) → D:/666 re-verification → R9.8_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING",
+  "lastCommit": "2fe9efc",
+  "pushedAt": "2026-11-16T23:20:00+08:00"
   "externalBlockers": [
     "CI=BLOCKED_BILLING — GitHub Actions billing exhausted, zero CI steps ever ran",
     "DEVICE_PENDING — no physical device; emulator verification != device acceptance",

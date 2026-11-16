@@ -698,15 +698,9 @@ class RenderCoordinator(private val context: Context) {
                         val bitmap = decodedExport
                         if (bitmap != null) {
                             // R9.8-C4-02 (V13)：開原生會話前先問記憶體。
-                            //
-                            // 這裡原本直接 openSession。配置失敗時它只回
-                            // null，程式碼掉進 FAST，errorMsg 寫「openSession
-                            // 失敗」—— 沒有人知道是記憶體不夠，因為從來沒有
-                            // 人問過記憶體。
-                            //
-                            // 現在先過 ExportSessionPolicy：預算不足就主動
-                            // 走 FAST，並把原因寫進結果，讓「這張是降級的」
-                            // 這件事可被看見而不是被猜。
+                            // V15-P1-01：用持久 session 的真實狀態，而非硬編碼 false。
+                            val session = persistentSession
+                            val existingSessionActive = session != null && !session.isClosed
                             val exportAdmission = ExportSessionPolicy.decide(
                                 width = bitmap.width,
                                 height = bitmap.height,
@@ -715,7 +709,7 @@ class RenderCoordinator(private val context: Context) {
                                 },
                                 ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
                                 engineAvailable = SpectralEngine.isVulkanAvailable,
-                                existingSessionActive = false
+                                existingSessionActive = existingSessionActive
                             )
                             val fullSession = when (exportAdmission) {
                                 is ExportSessionPolicy.Verdict.ProceedFull ->

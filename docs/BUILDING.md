@@ -131,7 +131,7 @@ JAVA_HOME='/c/Program Files/Java/jdk-17.0.2' ./gradlew :app:testDebugUnitTest --
 > **2026-11-17 之前的收據一律作廢。** V18 在腳本本身找到 7 個缺陷，其中最嚴重的是 JVM gate
 > 被 Gradle 判定 `UP-TO-DATE`、**實際執行 0 個測試**，而收據卻寫著 1066/1066 PASS；同時
 > Room schema gate 路徑與 JSON 鍵都錯、永遠通過；release APK 是幾小時前的舊檔。
-> 現在唯一有效的收據是 `.agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json`。
+> 現在唯一有效的收據是 `.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json`。
 
 ---
 

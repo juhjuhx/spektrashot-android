@@ -85,7 +85,7 @@
     "apkDebugSha256": "d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5 (90,013,993 bytes, INTERNAL_TEST_ONLY)",
     "apkReleaseSha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0 (66,475,068 bytes, INTERNAL_TEST_ONLY)",
     "apkStatus": "INTERNAL_TEST_ONLY — signed with Android debug keystore",
-    "gateLog": ".agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json (receipt of record)",
+    "gateLog": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json (receipt of record)",
     "jvmNote": "The earlier 1066 figure came from ci-receipt-20261117-005816.json, which is INVALID evidence: the JVM gate was UP-TO-DATE and executed zero tests. Current count is 1067 executed (the extra test is WorktreeGitHeadTest.worktreeIsLinkedAndUsesCommondir).",
     "invalidPriorReceipts": [
       ".agent-state/artifacts/ci-local/ci-receipt-20261117-005816.json",
@@ -103,7 +103,7 @@
   },
   "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt / build.gradle.kts / GitHeadReader.kt / GitHeadReaderTest.kt / scripts/ci-local.sh / README.md / docs/* / MERGE_MATRIX.md / SOURCE_PROVENANCE_MATRIX.md / OPEN_DEFECTS.md in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15-V18.",
   "delivery": {
-    "commitSha": "f22a10694288998dd40f495f563ac284d0df4fbd",
+    "commitSha": "44e41baf2846b17ad105abe17617f088bcb415b9",
     "branch": "feat/r9-8-c4-engineering",
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/34",
     "prNumber": 34,
@@ -111,7 +111,7 @@
     "mergeStatus": "OPEN (draft) — reviewDecision empty on every PR; independent review NOT obtained (SELF_REVIEW_ONLY); merge forbidden",
     "treeCheck": "108 dirty entries pending commit (V18 recovery work)",
     "mergeDependencyOrder": "Stacked reality: main -> #31 -> #32 -> #34; #33 independent. Legacy #21-#30 carry ZERO patch-equivalent commits and must NOT be merged mechanically — see docs/V18/V18_PR_REVIEW_MATRIX.md.",
-    "productSourceSha": "f22a10694288998dd40f495f563ac284d0df4fbd",
+    "productSourceSha": "44e41baf2846b17ad105abe17617f088bcb415b9",
     "sourceShaNote": "Product source is pinned at f22a10694288998dd40f495f563ac284d0df4fbd (the V18 code+artifact commit). State-only commits after it advance HEAD without changing any product source, so HEAD may be newer than the pinned source SHA by design. Always build from, and cite, the product source SHA, not the tip of the state commits."
   },
   "openObjectives": [

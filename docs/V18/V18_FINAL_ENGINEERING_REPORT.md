@@ -5,7 +5,7 @@
 **HEAD**: `1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b`
 **Worktree**: `D:/666/SpectraShot/worktrees/r98-c4-engineering`
 **Canonical repo**: `D:/666/spektrashot-canonical` (main `8e019467145844dc226699c2748bb3a4ead34100`)
-**Gate receipt of record**: `.agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json`
+**Gate receipt of record**: `.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json`
 
 ---
 

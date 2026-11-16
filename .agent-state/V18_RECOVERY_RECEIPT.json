@@ -146,7 +146,7 @@
 
   "gateEvidence": {
     "command": "bash scripts/ci-local.sh",
-    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json",
+    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json",
     "log": ".agent-state/logs/ci-local-20261117-023527.log",
     "result": "ALL GATES PASSED",
     "exitCode": 0,

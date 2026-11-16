@@ -4,11 +4,11 @@
   "generatedAt": "2026-11-17T02:55:00+08:00",
   "supersedes": ".agent-state/NEXT_AGENT_HANDOFF.json (schemaVersion 2, contextVersion V11, head 89f60fa — four context versions stale; left in place unmodified)",
   "currentTask": "V18 recovery complete. R9.8 Engineering Preview is built, gated and documented. Awaiting independent review before any merge.",
-  "currentHead": "f22a10694288998dd40f495f563ac284d0df4fbd",
-  "sourceSha": "f22a10694288998dd40f495f563ac284d0df4fbd",
+  "currentHead": "44e41baf2846b17ad105abe17617f088bcb415b9",
+  "sourceSha": "44e41baf2846b17ad105abe17617f088bcb415b9",
   "lastVerifiedGate": {
     "command": "bash scripts/ci-local.sh",
-    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json",
+    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json",
     "log": ".agent-state/logs/ci-local-20261117-023527.log",
     "result": "ALL GATES PASSED",
     "exitCode": 0,
@@ -29,7 +29,8 @@
       "debugSha256": "d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5",
       "releaseSha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0",
       "signatureVerified": 1
-    }
+    },
+    "sourceSha": "44e41baf2846b17ad105abe17617f088bcb415b9"
   },
   "activeWorker": {
     "identity": "DSH main engineering agent",
@@ -119,7 +120,7 @@
       "severity": "LOW",
       "title": "Pre-V18 gate receipts are invalid evidence",
       "detail": "Every ci-receipt produced before 2026-11-17 02:35 came from a script that ran zero JVM tests, verified zero Room schemas, and signed a stale release APK.",
-      "action": "Do not cite them. Use ci-receipt-20261117-023527.json."
+      "action": "Do not cite them. Use ci-receipt-20261117-031519.json."
     },
     {
       "id": "F-07",

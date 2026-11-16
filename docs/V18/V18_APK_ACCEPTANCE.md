@@ -113,7 +113,7 @@ Consequently the following are **NOT TESTED** and remain DEVICE_PENDING:
 
 ## JVM gate (current, re-executed)
 
-99 classes / **1067 tests** / 0 failures / 0 errors / 0 skipped — from `ci-receipt-20261117-023527.json`, produced by a gate that forces `cleanTestDebugUnitTest`.
+99 classes / **1067 tests** / 0 failures / 0 errors / 0 skipped — from `ci-receipt-20261117-031519.json`, produced by a gate that forces `cleanTestDebugUnitTest`.
 
 > The earlier V18 acceptance report cited 1066 tests from `ci-receipt-20261117-005816.json`. That receipt is now known to be invalid: the JVM gate in that era reported UP-TO-DATE and never executed a test. The 1066 figure was parsed from stale XML. The current, executed count is 1067 — the extra test is `WorktreeGitHeadTest.worktreeIsLinkedAndUsesCommondir`.
 

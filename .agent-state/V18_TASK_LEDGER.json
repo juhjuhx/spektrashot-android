@@ -24,7 +24,7 @@
       "id": "V18-02",
       "title": "Native CI receipt integrity",
       "status": "CODE_VERIFIED",
-      "evidence": "ci-receipt-20261117-023527.json nativeSummary.overall=PASS, size 20700752, 4/4 symbols true",
+      "evidence": "ci-receipt-20261117-031519.json nativeSummary.overall=PASS, size 20700752, 4/4 symbols true",
       "detail": "Previous receipt reported NOT_BUILT with size 0. Root cause was a hardcoded CMake hash directory plus nm not on PATH plus a wrong symbol name (spk_engine_open does not exist; spk_engine_create does)."
     },
     {
@@ -73,7 +73,7 @@
       "id": "V18-09",
       "title": "Final source freeze and build",
       "status": "CODE_VERIFIED",
-      "evidence": "ci-receipt-20261117-023527.json at sourceSha 1263e0a",
+      "evidence": "ci-receipt-20261117-031519.json at sourceSha 1263e0a",
       "detail": "All gates green from a clean test re-execution."
     },
     {

@@ -11,7 +11,7 @@
 - 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門、手動 ISO／快門／焦距）
 - 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備，JNI Session-Busy-Guard 寶絡鎖 (R97-03)
 - 建置：Gradle + AGP 8.13.2 + Kotlin 2.3.0 + Room 2.8.5 (KAPT)
-- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1067/1067 PASS** / 0 failures / 0 errors / 0 skipped；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols）；`assembleDebug` + `assembleRelease` PASS 且簽章已驗證。Gate 收據：`.agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json`
+- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1067/1067 PASS** / 0 failures / 0 errors / 0 skipped；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols）；`assembleDebug` + `assembleRelease` PASS 且簽章已驗證。Gate 收據：`.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json`
 - Instrumentation（emulator-5554 API 34）：135 tests / 134 PASS / 1 FAILURE / **5 SKIPPED**。1 failure 為 `EngineDoubleCloseInstrumentedTest` 的時序敏感案例（ENVIRONMENT_LIMITATION）；5 skipped 為 `ManualCameraWiringInstrumentedTest`（模擬器無可用相機）。**Skipped 不計為 PASS。**
 - 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
 - 最終狀態：`.agent-state/R95_RUN_STATE.json`；交接文件：`docs/START_HERE.md`
@@ -109,7 +109,7 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 
 Artifacts: \`.agent-state/artifacts/ci-local/\` (ci-receipt, build-receipt, smoke-test-report)
 
-> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is `ci-receipt-20261117-023527.json`.
+> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is `ci-receipt-20261117-031519.json`.
 
 ## V18 Autonomous Release Hardening (2026-11-17)
 

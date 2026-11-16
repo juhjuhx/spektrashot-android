@@ -153,7 +153,7 @@ main 最終 HEAD `09ef5d92f00185bdf0317ec5c16e739ad9f6b06d`（PR #6 merge commit
 - **assembleDebug**：PASS（SHA-256 `d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5`, 90,013,993 bytes, INTERNAL_TEST_ONLY）
 - **assembleRelease**：PASS (SHA-256 `27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0`, 66,475,068 bytes, INTERNAL_TEST_ONLY)
 - **Instrumentation**：135 tests (134 PASS, 1 FAILURE EngineDoubleClose — ENVIRONMENT_LIMITATION, **5 SKIPPED** ManualCameraWiring)
-- **Local CI (ci-local.sh)**：ALL GATES PASSED — 收據 `.agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json`
+- **Local CI (ci-local.sh)**：ALL GATES PASSED — 收據 `.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json`
 - **D:/666 Consolidation**：14 worktrees verified, 10 pre-existing backups SHA-256 verified
 - **Documentation**：README, BUILDING, CHANGELOG, ROADMAP, START_HERE, MERGE_MATRIX, SOURCE_PROVENANCE_MATRIX, OPEN_DEFECTS，加上 `docs/V18/` 七份交付件
 

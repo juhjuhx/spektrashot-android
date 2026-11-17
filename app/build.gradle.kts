@@ -106,10 +106,28 @@ android {
         }
     }
 
+    // V19-06: `assembleRelease` produced `app-release-unsigned.apk`, which cannot be
+    // installed and does not verify. The documented release identity has always been
+    // "debug keystore, INTERNAL_TEST_ONLY" — that signing was done by hand outside
+    // Gradle, so a clean `assembleRelease` never reproduced the artifact the gate and
+    // the docs described. Wire the debug keystore into the release build type so the
+    // identity is reproducible from source.
+    //
+    // This is explicitly NOT a production signing configuration: no release keystore,
+    // no secrets in the repository, and the output is labelled INTERNAL_TEST_ONLY.
+    signingConfigs {
+        getByName("debug") {
+            // AGP already points this at ~/.android/debug.keystore; naming it here
+            // documents the intent rather than changing it.
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
             isShrinkResources = false
+            // INTERNAL_TEST_ONLY: debug keystore, reproducible from a clean checkout.
+            signingConfig = signingConfigs.getByName("debug")
         }
         debug {
             applicationIdSuffix = ".debug"

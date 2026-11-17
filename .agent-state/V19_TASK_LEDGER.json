@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "mission": "SPEKTRASHOT_V19_NATIVE_CONCURRENCY_CAMERA_E2E_RELEASE_ACCEPTANCE",
-  "generatedAt": "2026-11-17T19:26:00+08:00",
+  "generatedAt": "2026-11-17T19:46:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "branch": "feat/r9-8-c4-engineering",
   "startHead": "6825f550f487f2cbad003bf813fa8c553a37a957",
@@ -148,19 +148,36 @@
       "id": "V19-10",
       "priority": "P1",
       "title": "Final APK build + smoke",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "commit 01fc6ad",
+        ".agent-state/artifacts/ci-local/ci-receipt-20261117-193105.json",
+        "D:/666/SpectraShot/artifacts/v19/v19_10_final_capture.png",
+        "D:/666/SpectraShot/artifacts/v19/v19_11_final_export.jpg"
+      ],
+      "note": "Final gate at 680854f: JVM 1068/1068, native 4/4, release f149b03e 66,431,349 B signed. APK installed on emulator-5554; cold launch 5875 ms; capture 60488 B -> FAST 7ms render -> export 928x696 -> SAVE_SUCCEEDED 44ms; pulled JPEG 12,582 B SOI/EOI intact, decodes 464x696. Logcat showed T03 OOM gate engaging during the real export."
     },
     {
       "id": "V19-11",
       "priority": "P1",
       "title": "PR independent review handoff",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "https://github.com/juhjuhx/spektrashot-android/pull/34#issuecomment-6947098909"
+      ],
+      "note": "V19 evidence comment posted on PR #34 requesting independent review. reviewDecision remains empty; no CODE_APPROVED issued by me."
     },
     {
       "id": "V19-12",
       "priority": "P1",
       "title": "Final progress report",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "docs/V19/V19_FINAL_ENGINEERING_REPORT.md",
+        ".agent-state/V19_CHECKPOINT.json",
+        ".agent-state/V19_HANDOFF.json"
+      ],
+      "note": "Final report written with an explicit gaps table; all four external gates recorded as open. No merge, no self-approval, no unmeasured performance claim."
     }
   ],
   "externalGates": {
@@ -183,5 +200,5 @@
     "never edit .github/workflows/ci.yml",
     "skipped is not passed"
   ],
-  "currentHead": "418b35166ce48653940477e3b92b474f8b80e9bd"
+  "currentHead": "01fc6ad48eea9536bd32446680b40c38b59888c7"
 }

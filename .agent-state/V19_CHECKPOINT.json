@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V19_NATIVE_CONCURRENCY_CAMERA_E2E_RELEASE_ACCEPTANCE",
+  "projectPhase": "R9.8_ENGINEERING_PREVIEW",
+  "mode": "LONG_CYCLE_SELF_RESUME",
+  "generatedAt": "2026-11-17T17:15:39+08:00",
+  "repository": "juhjuhx/spektrashot-android",
+  "workspace": "D:/666/SpectraShot",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "branch": "feat/r9-8-c4-engineering",
+  "currentHead": "d63f902",
+  "startHead": "6825f550f487f2cbad003bf813fa8c553a37a957",
+  "lastCommit": "d63f902",
+  "activeWorker": "DSH engineering supervisor (this session)",
+  "secondWriterDetected": false,
+  "completedTasks": [
+    "V19-01",
+    "V19-02",
+    "V19-03",
+    "V19-04"
+  ],
+  "inProgressTask": "V19-05",
+  "failedTasks": [],
+  "gateReceiptOfRecord": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json",
+  "gateReceiptNote": "Predates the V19-01 test change. A new full local CI run is required after all V19 product/test edits are committed (V19-10).",
+  "instrumentationEvidence": {
+    "discovered": 135,
+    "passed": 128,
+    "failed": 0,
+    "error": 0,
+    "skipped": 7,
+    "classes": 22,
+    "artifact": "app/build/outputs/androidTest-results/connected/debug/",
+    "emulator": "spektra_r95_test AVD API 34 x86_64",
+    "note": "Gradle console said 'Finished 142 tests'; the JUnit XML contains 135 testcases. XML is authoritative."
+  },
+  "emulatorState": {
+    "avd": "spektra_r95_test",
+    "api": 34,
+    "abi": "x86_64",
+    "cameras": 2,
+    "back": "Device 0",
+    "front": "Device 1",
+    "launchArgs": "-no-snapshot-load -camera-back emulated -camera-front emulated -gpu swiftshader_indirect -no-audio -no-boot-anim -no-window",
+    "configChanged": "/c/Users/USER/.android/avd/spektra_r95_test.avd/config.ini had hw.camera.front=none and hw.gpu.enabled=no; backed up to /tmp/avd_config.ini.backup"
+  },
+  "nextExactAction": "V19-05 Local CI negative-path acceptance — prove scripts/ci-local.sh fails closed on: Gradle gate failure, missing JUnit XML, JUnit XML with failures, missing Room schema, missing native library, invalid APK signature, APK receipt/entity SHA mismatch. Use isolated fixtures and injectable command results; do not corrupt real build outputs and do not run the full Gradle build seven times.",
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING",
+    "deviceAcceptance": "PENDING_UNTIL_HARDWARE",
+    "artOom": "IMPLEMENTED_UNVERIFIED",
+    "vulkan": "UNMEASURED",
+    "prMerge": "NOT_AUTHORIZED",
+    "independentReview": "SELF_REVIEW_ONLY"
+  },
+  "stateFiles": {
+    "V19_CHECKPOINT": "VALID",
+    "V19_TASK_LEDGER": "VALID",
+    "V19_HANDOFF": "MISSING",
+    "V19_PLAN": "docs/superpowers/plans/2026-11-17-v19-acceptance.md"
+  },
+  "invariants": [
+    "never merge",
+    "never force push",
+    "never self-issue CODE APPROVED",
+    "never publish a public release",
+    "never delete user photographs",
+    "never reset or clean another worktree",
+    "never claim unmeasured performance",
+    "never claim CI green when CI has not run",
+    "never edit .github/workflows/ci.yml",
+    "skipped is not passed"
+  ]
+}

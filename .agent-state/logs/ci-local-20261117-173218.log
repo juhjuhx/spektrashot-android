@@ -1,0 +1,261 @@
+============================================================
+ci-local.sh — SpektraShot R9.8 Local CI Gate
+Started: 2026-11-17 17:32:18 +0800
+Worktree: /d/666/SpectraShot/worktrees/r98-c4-engineering
+Branch: feat/r9-8-c4-engineering
+HEAD: d63f902265193e810c3f78c963d279f8ca41e026
+============================================================
+
+--- GATE: NDK health check ---
+NDK dir: /c/Users/USER/AppData/Local/Android/Sdk/ndk/29.0.14206865
+NDK version:  29.0.14206865
+CMake: cmake version 4.4.4
+PASS: NDK health check (2s)
+
+--- GATE: Room schema assets ---
+bash: line 3: SCHEMA_DB_DIR: unbound variable
+FAIL: Room schema assets (exit 1, 0s)
+
+--- GATE: JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest) ---
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.13/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:cleanTestDebugUnitTest
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :app:kaptDebugKotlin UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:bundleDebugClassesToRuntimeJar UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :app:kaptGenerateStubsDebugUnitTestKotlin UP-TO-DATE
+> Task :app:kaptDebugUnitTestKotlin UP-TO-DATE
+> Task :app:compileDebugUnitTestKotlin UP-TO-DATE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:javaPreCompileDebugUnitTest UP-TO-DATE
+> Task :app:compileDebugUnitTestJavaWithJavac NO-SOURCE
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:processDebugUnitTestJavaRes UP-TO-DATE
+> Task :app:testDebugUnitTest
+
+BUILD SUCCESSFUL in 36s
+29 actionable tasks: 2 executed, 27 up-to-date
+PASS: JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest) (38s)
+
+--- GATE: Lint (:app:lintDebug) ---
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.13/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :app:kaptDebugKotlin UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:bundleDebugClassesToCompileJar UP-TO-DATE
+> Task :app:preDebugAndroidTestBuild SKIPPED
+> Task :app:generateDebugAndroidTestResValues UP-TO-DATE
+> Task :app:generateDebugAndroidTestLintModel
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:generateDebugLintReportModel UP-TO-DATE
+> Task :app:preDebugUnitTestBuild UP-TO-DATE
+> Task :app:generateDebugUnitTestLintModel UP-TO-DATE
+> Task :app:lintAnalyzeDebug UP-TO-DATE
+> Task :app:lintAnalyzeDebugUnitTest UP-TO-DATE
+> Task :app:lintAnalyzeDebugAndroidTest
+> Task :app:lintReportDebug UP-TO-DATE
+> Task :app:lintDebug
+
+BUILD SUCCESSFUL in 1m 3s
+30 actionable tasks: 3 executed, 27 up-to-date
+PASS: Lint (:app:lintDebug) (66s)
+
+--- GATE: Native build (:app:externalNativeBuildDebug) ---
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.13/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:configureCMakeDebug[arm64-v8a]
+> Task :app:buildCMakeDebug[arm64-v8a]
+> Task :app:externalNativeBuildDebug
+
+BUILD SUCCESSFUL in 16s
+3 actionable tasks: 3 executed
+PASS: Native build (:app:externalNativeBuildDebug) (18s)
+
+--- GATE: APK package (:app:assembleDebug :app:assembleRelease) ---
+To honour the JVM settings for this build a single-use Daemon process will be forked. For more on this, please refer to https://docs.gradle.org/8.13/userguide/gradle_daemon.html#sec:disabling_the_daemon in the Gradle documentation.
+Daemon will be stopped at the end of the build 
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:checkKotlinGradlePluginConfigurationErrors SKIPPED
+> Task :app:generateDebugBuildConfig UP-TO-DATE
+> Task :app:checkDebugAarMetadata UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:compileDebugNavigationResources UP-TO-DATE
+> Task :app:generateDebugResValues UP-TO-DATE
+> Task :app:mapDebugSourceSetPaths UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:mergeDebugResources UP-TO-DATE
+> Task :app:createDebugCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksDebug UP-TO-DATE
+> Task :app:processDebugMainManifest UP-TO-DATE
+> Task :app:processDebugManifest UP-TO-DATE
+> Task :app:processDebugManifestForPackage UP-TO-DATE
+> Task :app:processDebugResources UP-TO-DATE
+> Task :app:kaptGenerateStubsDebugKotlin UP-TO-DATE
+> Task :app:kaptDebugKotlin UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac UP-TO-DATE
+> Task :app:mergeDebugShaders UP-TO-DATE
+> Task :app:compileDebugShaders NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets UP-TO-DATE
+> Task :app:compressDebugAssets UP-TO-DATE
+> Task :app:desugarDebugFileDependencies UP-TO-DATE
+> Task :app:dexBuilderDebug UP-TO-DATE
+> Task :app:mergeDebugGlobalSynthetics UP-TO-DATE
+> Task :app:processDebugJavaRes UP-TO-DATE
+> Task :app:mergeDebugJavaResource UP-TO-DATE
+> Task :app:checkDebugDuplicateClasses UP-TO-DATE
+> Task :app:mergeExtDexDebug UP-TO-DATE
+> Task :app:mergeLibDexDebug UP-TO-DATE
+> Task :app:mergeProjectDexDebug UP-TO-DATE
+> Task :app:configureCMakeDebug[arm64-v8a]
+> Task :app:buildCMakeDebug[arm64-v8a]
+> Task :app:mergeDebugJniLibFolders UP-TO-DATE
+> Task :app:mergeDebugNativeLibs UP-TO-DATE
+> Task :app:stripDebugDebugSymbols UP-TO-DATE
+> Task :app:validateSigningDebug UP-TO-DATE
+> Task :app:writeDebugAppMetadata UP-TO-DATE
+> Task :app:writeDebugSigningConfigVersions UP-TO-DATE
+> Task :app:packageDebug UP-TO-DATE
+> Task :app:createDebugApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleDebug UP-TO-DATE
+> Task :app:preReleaseBuild UP-TO-DATE
+> Task :app:configureCMakeRelWithDebInfo[arm64-v8a]
+> Task :app:buildCMakeRelWithDebInfo[arm64-v8a]
+> Task :app:mergeReleaseJniLibFolders UP-TO-DATE
+> Task :app:mergeReleaseNativeLibs UP-TO-DATE
+> Task :app:stripReleaseDebugSymbols UP-TO-DATE
+> Task :app:extractReleaseNativeSymbolTables UP-TO-DATE
+> Task :app:mergeReleaseNativeDebugMetadata UP-TO-DATE
+> Task :app:checkReleaseDuplicateClasses UP-TO-DATE
+> Task :app:buildKotlinToolingMetadata UP-TO-DATE
+> Task :app:generateReleaseBuildConfig UP-TO-DATE
+> Task :app:checkReleaseAarMetadata UP-TO-DATE
+> Task :app:processReleaseNavigationResources UP-TO-DATE
+> Task :app:compileReleaseNavigationResources UP-TO-DATE
+> Task :app:generateReleaseResValues UP-TO-DATE
+> Task :app:mapReleaseSourceSetPaths UP-TO-DATE
+> Task :app:generateReleaseResources UP-TO-DATE
+> Task :app:mergeReleaseResources UP-TO-DATE
+> Task :app:createReleaseCompatibleScreenManifests UP-TO-DATE
+> Task :app:extractDeepLinksRelease UP-TO-DATE
+> Task :app:processReleaseMainManifest UP-TO-DATE
+> Task :app:processReleaseManifest UP-TO-DATE
+> Task :app:processReleaseManifestForPackage UP-TO-DATE
+> Task :app:processReleaseResources UP-TO-DATE
+> Task :app:kaptGenerateStubsReleaseKotlin UP-TO-DATE
+> Task :app:kaptReleaseKotlin UP-TO-DATE
+> Task :app:compileReleaseKotlin UP-TO-DATE
+> Task :app:javaPreCompileRelease UP-TO-DATE
+> Task :app:compileReleaseJavaWithJavac UP-TO-DATE
+> Task :app:dexBuilderRelease UP-TO-DATE
+> Task :app:desugarReleaseFileDependencies UP-TO-DATE
+> Task :app:mergeReleaseStartupProfile UP-TO-DATE
+> Task :app:mergeExtDexRelease UP-TO-DATE
+> Task :app:mergeDexRelease UP-TO-DATE
+> Task :app:mergeReleaseArtProfile UP-TO-DATE
+> Task :app:mergeReleaseGlobalSynthetics UP-TO-DATE
+> Task :app:compileReleaseArtProfile UP-TO-DATE
+> Task :app:mergeReleaseShaders UP-TO-DATE
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets UP-TO-DATE
+> Task :app:compressReleaseAssets UP-TO-DATE
+> Task :app:extractReleaseVersionControlInfo UP-TO-DATE
+> Task :app:extractProguardFiles UP-TO-DATE
+> Task :app:generateReleaseLintVitalReportModel UP-TO-DATE
+> Task :app:lintVitalAnalyzeRelease UP-TO-DATE
+> Task :app:lintVitalReportRelease UP-TO-DATE
+> Task :app:lintVitalRelease
+> Task :app:processReleaseJavaRes UP-TO-DATE
+> Task :app:mergeReleaseJavaResource UP-TO-DATE
+> Task :app:optimizeReleaseResources UP-TO-DATE
+> Task :app:collectReleaseDependencies UP-TO-DATE
+> Task :app:sdkReleaseDependencyData UP-TO-DATE
+> Task :app:writeReleaseAppMetadata UP-TO-DATE
+> Task :app:writeReleaseSigningConfigVersions UP-TO-DATE
+> Task :app:packageRelease UP-TO-DATE
+> Task :app:createReleaseApkListingFileRedirect UP-TO-DATE
+> Task :app:assembleRelease UP-TO-DATE
+
+BUILD SUCCESSFUL in 29s
+95 actionable tasks: 5 executed, 90 up-to-date
+PASS: APK package (:app:assembleDebug :app:assembleRelease) (31s)
+
+--- TEST RESULT SUMMARY ---
+Test classes: 99
+Tests: 1067, Failures: 0, Errors: 0, Skipped: 0
+{"totalClasses": 99, "totalTests": 1067, "totalFailures": 0, "totalErrors": 0, "totalSkipped": 0, "classes": [{"file": "TEST-com.spektrashoot.app.ActiveRollOwnershipTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.AdaptiveLayoutPolicyTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.AspectRatioCompositionTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.AspectRatioPolicyTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.BoundCameraDisplayTest.xml", "tests": 11, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.BuildIdentityDisplayTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.BuildIdentityPolicyTest.xml", "tests": 15, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.BoundManualRequestPolicyTest.xml", "tests": 14, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.CameraControlStatePolicyTest.xml", "tests": 14, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.CaptureIdentityTest.xml", "tests": 15, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualCameraCapabilitiesTest.xml", "tests": 14, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualCapturePlannerTest.xml", "tests": 23, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualCaptureResultPolicyTest.xml", "tests": 14, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualControlVerdictsTest.xml", "tests": 16, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualExposurePolicyTest.xml", "tests": 20, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualJpegRequestPolicyTest.xml", "tests": 15, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualRequestFailurePolicyTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualShutterFormatTest.xml", "tests": 4, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ManualStartValuePolicyTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.PreviewManualPolicyTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.camera.ShutterSliderScaleTest.xml", "tests": 16, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CameraCatalogTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CameraControlPolicyTest.xml", "tests": 17, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CameraSkinCatalogTest.xml", "tests": 8, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CaptureAssetPolicyTest.xml", "tests": 17, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CaptureBrowseStateTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CaptureContextTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CapturePersistenceInvariantTest.xml", "tests": 14, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CaptureQualityPolicyTest.xml", "tests": 10, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.CaptureQueuePolicyTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetOutputNamingTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetPageIntegrityTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetPageJsonTest.xml", "tests": 14, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetPagingTest.xml", "tests": 11, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetResultConsistencyTest.xml", "tests": 9, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetRollOwnershipTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetSourceSelectionTest.xml", "tests": 9, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ContactSheetUpsertTest.xml", "tests": 22, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.DevelopmentStatusPolicyTest.xml", "tests": 10, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.DeviceCapabilityReportTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.DurableAssetStoreCollisionTest.xml", "tests": 11, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.DurableAssetStoreDurabilityTest.xml", "tests": 9, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.DurableAssetStoreTest.xml", "tests": 11, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ExportFaultInjectionTest.xml", "tests": 16, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ExportIdentityPolicyTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ExportRecoveryPolicyTest.xml", "tests": 9, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ExportSidecarJsonTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ExportStatePolicyTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.FilmRenderValidationHarnessTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.FilmRollExportSourceTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.FilmRollModePolicyTest.xml", "tests": 11, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.FilmRollStatusTest.xml", "tests": 4, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.finish.CropAuthorityBoundaryTest.xml", "tests": 16, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.finish.CropSpecAuthorityTest.xml", "tests": 10, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.FrameCommitAtomicityTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.FrameCommitCancellationTest.xml", "tests": 3, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.FrameDarkroomPolicyTest.xml", "tests": 11, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.GitHeadReaderTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.HighResCapabilityPolicyTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.JpegIntegrityTest.xml", "tests": 14, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.LastFrameConcurrencyIntegrationTest.xml", "tests": 3, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.MaxResolutionCapturePolicyTest.xml", "tests": 11, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.MaxResolutionQualityModeTest.xml", "tests": 5, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.MetadataValidationStrictTest.xml", "tests": 19, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.MigrationChainNonAsciiTest.xml", "tests": 5, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.MigrationSchemaIndexContractTest.xml", "tests": 4, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.OperationTraceTest.xml", "tests": 9, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.OrphanReconciliationEdgeCasesTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.OrphanReconciliationTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.OutputFormatPolicyTest.xml", "tests": 10, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.PendingCaptureTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.PendingMetadataPublicationTest.xml", "tests": 9, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.PerfTraceBufferTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.PostPrintTonePolicyTest.xml", "tests": 17, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.PostPrintToneRecipeTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.PostPrintToneRgbCurveTest.xml", "tests": 10, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.PublishOwnershipPolicyTest.xml", "tests": 15, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.RawInputModuleTest.xml", "tests": 9, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.RecipeSnapshotIntegrityTest.xml", "tests": 8, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.RecipeSnapshotMigrationConsistencyTest.xml", "tests": 8, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.RecipeSnapshotSchemaContractTest.xml", "tests": 6, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.render.ExportSessionPolicyTest.xml", "tests": 20, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.render.JniTransactionLockTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.render.MemoryBudgetControllerTest.xml", "tests": 8, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.render.MemoryBudgetPolicyTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.render.NativePoolTrimPolicyTest.xml", "tests": 15, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.RenderBenchmarkFixtureTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.SessionClosePolicyTest.xml", "tests": 8, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ShutterRecipeFreezeChainTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.StabilityTest.xml", "tests": 8, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ThumbnailCachePolicyTest.xml", "tests": 7, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ui.state.ApplyManualOutcomeTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ui.state.InconclusiveIsNotFailureTest.xml", "tests": 15, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ui.state.ManualControlDisplayTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ui.state.ManualControlLifecycleAcceptanceTest.xml", "tests": 19, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ui.state.ManualControlLifecycleMatrixTest.xml", "tests": 12, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ui.state.ManualControlStateTest.xml", "tests": 21, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.ui.state.ManualStartProvenanceTest.xml", "tests": 13, "failures": 0, "errors": 0, "skipped": 0}, {"file": "TEST-com.spektrashoot.app.WorktreeGitHeadTest.xml", "tests": 2, "failures": 0, "errors": 0, "skipped": 0}], "overall": "PASS"}
+
+--- DEBUG RECEIPT ---
+APK path: /d/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/debug/app-debug.apk
+APK SHA-256: 6afb721f56fe88e2826e24de81de6d20d8e32ba67e17b3be58053c00057716e1
+APK size: 90013993 bytes
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487
+Signer #1 certificate SHA-1 digest: 8eb560fd25cc8a854bc54ae56082090f86ce8ca3
+Signer #1 certificate MD5 digest: 0ad3e3555aaa500e66a3cf956fc85944
+
+--- RELEASE RECEIPT ---
+APK path: /d/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release.apk
+APK SHA-256: 27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0
+APK size: 66475068 bytes
+Signer #1 certificate DN: C=US, O=Android, CN=Android Debug
+Signer #1 certificate SHA-256 digest: 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487
+Signer #1 certificate SHA-1 digest: 8eb560fd25cc8a854bc54ae56082090f86ce8ca3
+Signer #1 certificate MD5 digest: 0ad3e3555aaa500e66a3cf956fc85944
+OK: debug APK receipt sha256 matches the artifact on disk
+OK: release APK receipt sha256 matches the artifact on disk
+
+============================================================
+Finished: 2026-11-17 17:35:08 +0800
+RESULT: 1 GATE(S) FAILED
+Log: /d/666/SpectraShot/worktrees/r98-c4-engineering/.agent-state/logs/ci-local-20261117-173218.log
+Receipt: /d/666/SpectraShot/worktrees/r98-c4-engineering/.agent-state/artifacts/ci-local/ci-receipt-20261117-173218.json
+============================================================

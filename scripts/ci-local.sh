@@ -20,9 +20,47 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-LOG_DIR="$ROOT_DIR/.agent-state/logs"
-ARTIFACT_DIR="$ROOT_DIR/.agent-state/artifacts/ci-local"
+LOG_DIR="${CI_LOCAL_LOG_DIR:-$ROOT_DIR/.agent-state/logs}"
+ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:-$ROOT_DIR/.agent-state/artifacts/ci-local}"
 mkdir -p "$LOG_DIR" "$ARTIFACT_DIR"
+
+# -----------------------------------------------------------------------------
+# Injection seams (V19-05).
+#
+# Every gate below reads its input through one of these variables. The defaults
+# are the real build outputs, so a normal run is unaffected. The negative-path
+# acceptance suite (scripts/ci-local-negative-test.sh) overrides them to point at
+# disposable fixtures, which lets us prove each gate fails closed WITHOUT
+# corrupting app/build/ and without running the full Gradle build seven times.
+#
+# Rule: a gate must never treat a missing input as a pass. If a seam points at
+# nothing, the gate has to fail.
+# -----------------------------------------------------------------------------
+GRADLE_CMD="${CI_LOCAL_GRADLE:-./gradlew}"
+TEST_RESULTS_DIR="${CI_LOCAL_TEST_RESULTS_DIR:-$ROOT_DIR/app/build/test-results/testDebugUnitTest}"
+SCHEMA_DB_DIR="${CI_LOCAL_SCHEMA_DB_DIR:-$ROOT_DIR/app/schemas/com.spektrashoot.app.library.FilmRollDatabase}"
+APK_DEBUG_PATH="${CI_LOCAL_APK_DEBUG:-$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk}"
+APK_RELEASE_PATH="${CI_LOCAL_APK_RELEASE:-$ROOT_DIR/app/build/outputs/apk/release/app-release.apk}"
+APK_SIGNER="${CI_LOCAL_APKSIGNER:-/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat}"
+# Comma-separated gate selector; empty = run every gate.
+ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
+
+# The NDK and Room gates execute inside `bash -c` subshells, which only inherit
+# exported variables. Forgetting this is the same defect class as V18-FIX-05
+# (unexported ROOT_DIR made the gate check /app/schemas and "pass" verifying
+# nothing). Export every seam a subshell gate reads.
+export ROOT_DIR SCHEMA_DB_DIR GRADLE_CMD TEST_RESULTS_DIR APK_DEBUG_PATH APK_RELEASE_PATH APK_SIGNER
+
+gate_selected() {
+  [[ -z "$ONLY_GATES" ]] && return 0
+  local want
+  IFS=',' read -ra want <<< "$ONLY_GATES"
+  local w
+  for w in "${want[@]}"; do
+    [[ "$w" == "$1" ]] && return 0
+  done
+  return 1
+}
 
 SKIP_NATIVE=0
 SKIP_APK=0
@@ -102,6 +140,7 @@ PYEOF
 }
 
 # NDK health check
+if gate_selected ndk; then
 run_gate "NDK health check" bash -c '
   NDK_DIR=$(find "$ANDROID_SDK_ROOT/ndk" -maxdepth 1 -type d -name "29*" 2>/dev/null | head -1)
   echo "NDK dir: $NDK_DIR"
@@ -114,6 +153,7 @@ run_gate "NDK health check" bash -c '
   echo "CMake: $(cmake --version | head -1)"
   [[ -n "$NDK_DIR" ]] || exit 1
 '
+fi
 
 # Room schema asset verification.
 # Room writes schemas under app/schemas/<fully.qualified.DatabaseClass>/N.json with
@@ -121,10 +161,10 @@ run_gate "NDK health check" bash -c '
 # The previous version looked for app/schemas/4.json and read data["tables"]; neither
 # exists, and because the check body was skipped when the file was absent the gate
 # reported PASS while verifying nothing.
+if gate_selected room; then
 run_gate "Room schema assets" bash -c '
   set -euo pipefail
-  SCHEMA_DIR="$ROOT_DIR/app/schemas"
-  DB_DIR="$SCHEMA_DIR/com.spektrashoot.app.library.FilmRollDatabase"
+  DB_DIR="$SCHEMA_DB_DIR"
   echo "Schema dir: $DB_DIR"
   [[ -d "$DB_DIR" ]] || { echo "FAIL: schema dir missing: $DB_DIR"; exit 1; }
   for v in 1 2 3 4; do
@@ -157,22 +197,29 @@ print("schema version:", data["database"]["version"])
 sys.exit(rc)
 PYEOF
 '
+fi
 
 # JVM unit tests.
 # Gradle marks :app:testDebugUnitTest UP-TO-DATE when inputs are unchanged, so the gate
 # could print PASS while the JVM summary below was parsed from XML left by an older run.
 # `cleanTestDebugUnitTest` forces a real execution every time the gate runs.
+if gate_selected jvm; then
 run_gate "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)" \
-  ./gradlew :app:cleanTestDebugUnitTest :app:testDebugUnitTest --no-daemon
+  "$GRADLE_CMD" :app:cleanTestDebugUnitTest :app:testDebugUnitTest --no-daemon
+fi
 
 # Lint
+if gate_selected lint; then
 run_gate "Lint (:app:lintDebug)" \
-  ./gradlew :app:lintDebug --no-daemon
+  "$GRADLE_CMD" :app:lintDebug --no-daemon
+fi
 
 # Native build
-if [[ $SKIP_NATIVE -eq 0 ]]; then
+if ! gate_selected native; then
+  :
+elif [[ $SKIP_NATIVE -eq 0 ]]; then
   run_gate "Native build (:app:externalNativeBuildDebug)" \
-    ./gradlew :app:externalNativeBuildDebug --no-daemon
+    "$GRADLE_CMD" :app:externalNativeBuildDebug --no-daemon
 else
   echo "SKIP: Native build (--no-native)" | tee -a "$GATE_LOG"
   python3 - "$GATE_RESULTS_FILE" "Native build" "SKIP" 0 0 << 'PYEOF'
@@ -189,14 +236,15 @@ fi
 # APK package. Both variants are built here: the receipt below reports on the DEBUG
 # and RELEASE artifacts, so a release APK left over from an earlier run would otherwise
 # be signed and hashed as if this run had produced it.
+if gate_selected apk; then
 run_gate "APK package (:app:assembleDebug :app:assembleRelease)" \
-  ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
+  "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease --no-daemon
+fi
 
 # Test result summary from JUnit XML
 echo "" | tee -a "$GATE_LOG"
 echo "--- TEST RESULT SUMMARY ---" | tee -a "$GATE_LOG"
 
-TEST_RESULTS_DIR="$ROOT_DIR/app/build/test-results/testDebugUnitTest"
 
 if [[ -d "$TEST_RESULTS_DIR" ]]; then
   python3 - "$TEST_RESULTS_DIR" "$JVM_SUMMARY_FILE" << 'PYEOF' 2>&1 | tee -a "$GATE_LOG"
@@ -229,7 +277,8 @@ result = {
     "totalErrors": total_errors,
     "totalSkipped": total_skipped,
     "classes": class_results,
-    "overall": "PASS" if total_failures == 0 and total_errors == 0 and total_tests > 0 else "FAIL"
+    # V19-05: FAIL when any test failed, errored, or when no test actually ran.
+    "overall": "PASS" if (total_failures == 0 and total_errors == 0 and total_tests > 0) else "FAIL"
 }
 with open(out_file, "w") as f:
     json.dump(result, f)
@@ -244,11 +293,18 @@ fi
 # Native summary
 NATIVE_STATS="{}"
 # Find the actual native library path (Gradle CMake output varies by build)
-LIB_PATHS=(
-  "$ROOT_DIR/app/build/intermediates/cxx/Debug/30735715/obj/arm64-v8a/libspektrafilm_engine.so"
-  "$ROOT_DIR/app/.cxx/Debug/30735715/obj/arm64-v8a/libspektrafilm_engine.so"
-  "$ROOT_DIR/app/build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib/arm64-v8a/libspektrafilm_engine.so"
-)
+# V19-05 seam: CI_LOCAL_NATIVE_LIB overrides the search entirely so the
+# negative-path suite can point at an absent library. Without an override we
+# search the known Gradle/CMake output locations.
+if [[ -n "${CI_LOCAL_NATIVE_LIB:-}" ]]; then
+  LIB_PATHS=( "$CI_LOCAL_NATIVE_LIB" )
+else
+  LIB_PATHS=(
+    "$ROOT_DIR/app/build/intermediates/cxx/Debug/30735715/obj/arm64-v8a/libspektrafilm_engine.so"
+    "$ROOT_DIR/app/.cxx/Debug/30735715/obj/arm64-v8a/libspektrafilm_engine.so"
+    "$ROOT_DIR/app/build/intermediates/merged_native_libs/debug/mergeDebugNativeLibs/out/lib/arm64-v8a/libspektrafilm_engine.so"
+  )
+fi
 CMAKE_BUILD_DIR=""
 for p in "${LIB_PATHS[@]}"; do
   if [[ -f "$p" ]]; then
@@ -294,12 +350,15 @@ print(json.dumps(result))
 PYEOF
 else
   echo '{"library":"libspektrafilm_engine.so","size":0,"symbols":{},"overall":"NOT_BUILT"}' > "$NATIVE_SUMMARY_FILE"
+  # V19-05: an absent library is a failure of the native gate. Use --no-native to
+  # skip native verification deliberately; do not let a missing artifact pass.
+  if [[ $SKIP_NATIVE -eq 0 ]]; then
+    echo "FAIL: native library not found in any known output path" | tee -a "$GATE_LOG"
+    FAILURES=$((FAILURES + 1))
+  fi
 fi
 
 # APK receipt
-APK_DEBUG_PATH="$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
-APK_RELEASE_PATH="$ROOT_DIR/app/build/outputs/apk/release/app-release.apk"
-APK_SIGNER="/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat"
 
 process_apk() {
   local label="$1"
@@ -310,9 +369,12 @@ process_apk() {
     APK_SHA=$(sha256sum "$apk_path" | awk '{print $1}')
     APK_SIZE=$(stat -c%s "$apk_path" 2>/dev/null || wc -c < "$apk_path")
     
-    # APK signature verification using apksigner exit code (0 = verified)
-    "$APK_SIGNER" verify "$apk_path" >/dev/null 2>&1
-    SIG_EXIT=$?
+    # APK signature verification using apksigner exit code (0 = verified).
+    # V19-05: `set -e` aborted the whole script the moment apksigner rejected a
+    # signature, so the run exited non-zero WITHOUT writing a receipt or a FAIL
+    # line — the failure was invisible in the evidence. Capture it instead.
+    SIG_EXIT=0
+    "$APK_SIGNER" verify "$apk_path" >/dev/null 2>&1 || SIG_EXIT=$?
     SIG_VERIFIED=0
     [[ $SIG_EXIT -eq 0 ]] && SIG_VERIFIED=1
     # Also get certificate info for logging
@@ -337,15 +399,20 @@ result = {
     "sha256": apk_sha,
     "size": apk_size,
     "signature_verified": sig_verified,
-    "overall": "PASS"
+    # V19-05: overall is derived, not asserted. A receipt may only claim PASS when
+    # the signature actually verified and the artifact is non-empty.
+    "overall": "PASS" if (sig_verified == 1 and apk_size > 0) else "FAIL"
 }
 with open(out_file, "w") as f:
     json.dump(result, f)
 print(json.dumps(result))
 PYEOF
   else
-    echo "WARN: $label APK not found at $apk_path" | tee -a "$GATE_LOG"
-    echo '{"overall":"NOT_FOUND"}' > "$receipt_file"
+    # V19-05: a missing APK is a gate failure. The previous WARN left FAILURES
+    # untouched and the receipt could still print "ALL GATES PASSED".
+    echo "FAIL: $label APK not found at $apk_path" | tee -a "$GATE_LOG"
+    echo '{"overall":"NOT_FOUND","signature_verified":0}' > "$receipt_file"
+    FAILURES=$((FAILURES + 1))
   fi
 }
 
@@ -367,7 +434,7 @@ fi
 if [[ $SKIP_NATIVE -eq 0 ]]; then
   NATIVE_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$NATIVE_SUMMARY_FILE" 2>/dev/null || echo MISSING)
   if [[ "$NATIVE_OVERALL" != "PASS" ]]; then
-    echo "FAIL: nativeSummary overall=$NATIVE_OVERALL (native gate cannot PASS without a verified library)" | tee -a "$GATE_LOG"
+    echo "FAIL: nativeSummary overall=$NATIVE_OVERALL (native gate cannot PASS without a verified library; PARTIAL means at least one required symbol is missing, NOT_BUILT means no .so was found)" | tee -a "$GATE_LOG"
     FAILURES=$((FAILURES + 1))
   fi
 fi
@@ -385,6 +452,20 @@ if [[ $SKIP_APK -eq 0 ]]; then
     if [[ "$sig" != "1" ]]; then
       echo "FAIL: ${label} APK signature_verified=$sig (must be 1)" | tee -a "$GATE_LOG"
       FAILURES=$((FAILURES + 1))
+    fi
+    # V19-05: re-hash the artifact and compare with the receipt. A receipt that
+    # names a SHA the file on disk does not have is evidence of a stale or
+    # swapped artifact, so it must fail rather than be trusted.
+    receipt_sha=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('sha256','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    receipt_apk=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('path','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    if [[ -f "$receipt_apk" ]]; then
+      actual_sha=$(sha256sum "$receipt_apk" | awk '{print $1}')
+      if [[ "$actual_sha" != "$receipt_sha" ]]; then
+        echo "FAIL: ${label} APK receipt sha256=$receipt_sha does not match on-disk sha256=$actual_sha" | tee -a "$GATE_LOG"
+        FAILURES=$((FAILURES + 1))
+      else
+        echo "OK: ${label} APK receipt sha256 matches the artifact on disk" | tee -a "$GATE_LOG"
+      fi
     fi
   done
 fi

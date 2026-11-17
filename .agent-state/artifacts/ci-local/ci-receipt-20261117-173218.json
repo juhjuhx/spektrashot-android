@@ -1,0 +1,769 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-11-17T17:35:08.110411",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "branch": "feat/r9-8-c4-engineering",
+  "sourceSha": "d63f902265193e810c3f78c963d279f8ca41e026",
+  "command": "ci-local.sh",
+  "exitCode": 1,
+  "gates": [
+    {
+      "gate": "NDK health check",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 2
+    },
+    {
+      "gate": "Room schema assets",
+      "status": "FAIL",
+      "exitCode": 1,
+      "duration": 0
+    },
+    {
+      "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 38
+    },
+    {
+      "gate": "Lint (:app:lintDebug)",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 66
+    },
+    {
+      "gate": "Native build (:app:externalNativeBuildDebug)",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 18
+    },
+    {
+      "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 31
+    }
+  ],
+  "jvmSummary": {
+    "totalClasses": 99,
+    "totalTests": 1067,
+    "totalFailures": 0,
+    "totalErrors": 0,
+    "totalSkipped": 0,
+    "classes": [
+      {
+        "file": "TEST-com.spektrashoot.app.ActiveRollOwnershipTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.AdaptiveLayoutPolicyTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.AspectRatioCompositionTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.AspectRatioPolicyTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.BoundCameraDisplayTest.xml",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.BuildIdentityDisplayTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.BuildIdentityPolicyTest.xml",
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.BoundManualRequestPolicyTest.xml",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.CameraControlStatePolicyTest.xml",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.CaptureIdentityTest.xml",
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualCameraCapabilitiesTest.xml",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualCapturePlannerTest.xml",
+        "tests": 23,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualCaptureResultPolicyTest.xml",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualControlVerdictsTest.xml",
+        "tests": 16,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualExposurePolicyTest.xml",
+        "tests": 20,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualJpegRequestPolicyTest.xml",
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualRequestFailurePolicyTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualShutterFormatTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ManualStartValuePolicyTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.PreviewManualPolicyTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.ShutterSliderScaleTest.xml",
+        "tests": 16,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CameraCatalogTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CameraControlPolicyTest.xml",
+        "tests": 17,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CameraSkinCatalogTest.xml",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CaptureAssetPolicyTest.xml",
+        "tests": 17,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CaptureBrowseStateTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CaptureContextTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CapturePersistenceInvariantTest.xml",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CaptureQualityPolicyTest.xml",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.CaptureQueuePolicyTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetOutputNamingTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetPageIntegrityTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetPageJsonTest.xml",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetPagingTest.xml",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetResultConsistencyTest.xml",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetRollOwnershipTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetSourceSelectionTest.xml",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ContactSheetUpsertTest.xml",
+        "tests": 22,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.DevelopmentStatusPolicyTest.xml",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.DeviceCapabilityReportTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.DurableAssetStoreCollisionTest.xml",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.DurableAssetStoreDurabilityTest.xml",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.DurableAssetStoreTest.xml",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ExportFaultInjectionTest.xml",
+        "tests": 16,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ExportIdentityPolicyTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ExportRecoveryPolicyTest.xml",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ExportSidecarJsonTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ExportStatePolicyTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.FilmRenderValidationHarnessTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.FilmRollExportSourceTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.FilmRollModePolicyTest.xml",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.FilmRollStatusTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.finish.CropAuthorityBoundaryTest.xml",
+        "tests": 16,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.finish.CropSpecAuthorityTest.xml",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.FrameCommitAtomicityTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.FrameCommitCancellationTest.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.FrameDarkroomPolicyTest.xml",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.GitHeadReaderTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.HighResCapabilityPolicyTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.JpegIntegrityTest.xml",
+        "tests": 14,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.LastFrameConcurrencyIntegrationTest.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.MaxResolutionCapturePolicyTest.xml",
+        "tests": 11,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.MaxResolutionQualityModeTest.xml",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.MetadataValidationStrictTest.xml",
+        "tests": 19,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.MigrationChainNonAsciiTest.xml",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.MigrationSchemaIndexContractTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.OperationTraceTest.xml",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.OrphanReconciliationEdgeCasesTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.OrphanReconciliationTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.OutputFormatPolicyTest.xml",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.PendingCaptureTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.PendingMetadataPublicationTest.xml",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.PerfTraceBufferTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.PostPrintTonePolicyTest.xml",
+        "tests": 17,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.PostPrintToneRecipeTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.PostPrintToneRgbCurveTest.xml",
+        "tests": 10,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.PublishOwnershipPolicyTest.xml",
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.RawInputModuleTest.xml",
+        "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.RecipeSnapshotIntegrityTest.xml",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.RecipeSnapshotMigrationConsistencyTest.xml",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.RecipeSnapshotSchemaContractTest.xml",
+        "tests": 6,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.render.ExportSessionPolicyTest.xml",
+        "tests": 20,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.render.JniTransactionLockTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.render.MemoryBudgetControllerTest.xml",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.render.MemoryBudgetPolicyTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.render.NativePoolTrimPolicyTest.xml",
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.RenderBenchmarkFixtureTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.SessionClosePolicyTest.xml",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ShutterRecipeFreezeChainTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.StabilityTest.xml",
+        "tests": 8,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ThumbnailCachePolicyTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ApplyManualOutcomeTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.InconclusiveIsNotFailureTest.xml",
+        "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ManualControlDisplayTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ManualControlLifecycleAcceptanceTest.xml",
+        "tests": 19,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ManualControlLifecycleMatrixTest.xml",
+        "tests": 12,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ManualControlStateTest.xml",
+        "tests": 21,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ManualStartProvenanceTest.xml",
+        "tests": 13,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.WorktreeGitHeadTest.xml",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      }
+    ],
+    "overall": "PASS"
+  },
+  "nativeSummary": {
+    "library": "libspektrafilm_engine.so",
+    "size": 20700752,
+    "symbols": {
+      "spk_trim_pool": true,
+      "spk_session_release": true,
+      "nativeTrimPool": true,
+      "spk_engine_create": true
+    },
+    "overall": "PASS"
+  },
+  "apkSummary": {
+    "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release.apk",
+    "sha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0",
+    "size": 66475068,
+    "signature_verified": 1,
+    "overall": "PASS"
+  },
+  "treeStatus": "11 uncommitted files"
+}

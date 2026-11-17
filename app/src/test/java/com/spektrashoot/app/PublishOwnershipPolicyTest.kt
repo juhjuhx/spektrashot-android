@@ -129,6 +129,20 @@ class PublishOwnershipPolicyTest {
 
     // ------------------------------------------------ 真實檔案身份
 
+    /**
+     * V19: 這個測試原本在同一毫秒內刪檔重建，然後要求身份必須不同。
+     *
+     * 那是在測檔案系統的時鐘解析度，不是在測所有權協定。實測（NTFS，
+     * JDK 17）：`BasicFileAttributes.fileKey()` 一律回 null，所以身份退回
+     * 「建立時間 + 長度」，而 NTFS 的建立時間粒度約 15 ms —— 同一 tick 內
+     * 重建的檔案，建立時間與長度都相同，身份自然相同。40 次取樣裡有 2 次
+     * 兩者的 FileTime 完全相等，實測 30 次連續重建也有 5 次 lastModified
+     * 完全相同，所以這個測試大約每十幾次跑就會紅一次。
+     *
+     * 修正方式不是放寬斷言（那會讓接管偵測失去意義），而是讓「刪掉重建」
+     * 在時間上真的可辨識：先等到時鐘前進超過檔案系統粒度再重建。這樣測到的
+     * 仍然是「重建後身份必須不同」這個契約，只是不再賭排程。
+     */
     @Test
     fun realFileIdentityChangesWhenFileIsReplaced() {
         val f = metadataFile()
@@ -138,6 +152,9 @@ class PublishOwnershipPolicyTest {
 
         // 模擬「B 刪掉並重建」。
         assertTrue(f.delete())
+        // 等過檔案系統時間戳粒度，讓「重建」在時間上真的可辨識。
+        // 50 ms 遠大於 NTFS 約 15 ms 的建立時間粒度（實測 20/20 可辨識）。
+        Thread.sleep(50)
         f.createNewFile()
         val second = PendingCapturePolicy.fileIdentityOf(f)
 

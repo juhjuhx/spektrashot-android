@@ -1,12 +1,12 @@
 {
   "schemaVersion": 4,
   "mission": "SPEKTRASHOT_R9_8_ENGINEERING_PREVIEW",
-  "updatedAt": "2026-11-17T02:58:00+08:00",
+  "updatedAt": "2026-11-17T19:50:00+08:00",
   "baseline": {
-    "remoteMainSha": "8e019467145844dc226699c2748bb3a4ead34100",
-    "localWorktree": "feat/r9-8-c4-engineering",
-    "localHead": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b (V18 complete, pushed to origin)",
-    "note": "origin/main and source are authoritative; canonical worktree at D:/666/spektrashot-canonical"
+    "branch": "feat/r9-8-c4-engineering",
+    "head": "d87c84d",
+    "verifiedSourceSha": "680854f9bc0655f8efb0275b625aee5a66036a12",
+    "note": "head carries only state/doc commits after the verified product source SHA"
   },
   "environment": {
     "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
@@ -15,7 +15,7 @@
     "k03Workflow": "BLOCKED_EXTERNAL — Actions billing/quota; workflow OAuth scope missing (token has gist/read:org/repo only). ci.yml not editable by this agent.",
     "chatGptReview": "PENDING — PR #21-#34 require ChatGPT CODE APPROVED before merge; PR #31 FROZEN"
   },
-  "currentSlice": "V18 COMPLETE — V18-01 Checkpoint Repair, V18-02 Native CI Receipt Integrity, V18-03 APK Signature Verification, V18-04 Source/Dependency Provenance, V18-05 Correct Merge Strategy, V18-06 APK Functional Acceptance, V18-07 D:/666 Physical Consolidation, V18-08 README/Documentation, V18-09 Final Source Freeze & Build, V18-10 OpenCodeReview (ENV_LIMITATION), V18-11 Final APK Acceptance, V18-12 Final Report & Handoff. All local gates PASS.",
+  "currentSlice": "V19 complete — Native Concurrency, Camera E2E & Release Acceptance",
   "scope": [
     "V15-P1-01 DONE — RenderCoordinator.renderExport() existingSessionActive reads real persistent session state. Commit e4bf113, pushed.",
     "V15-P1-02 DONE — Fixed ExportSessionPolicyTest budgetAllows assertion. Commit bed0667, pushed.",
@@ -74,63 +74,66 @@
     "/d/666/Spektrashot_R96_Engineering_Handoff/ (V17 artifacts: README_START_HERE.md, EVIDENCE_MANIFEST.json, etc.)"
   ],
   "testEvidence": {
-    "jvmTests": 1067,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "lintErrors": 0,
-    "fullGate": "bash scripts/ci-local.sh -> ALL GATES PASSED (exit 0) at 1263e0a. JVM 1067/1067 executed via :app:cleanTestDebugUnitTest; Lint PASS; Native PASS; assembleDebug+assembleRelease PASS.",
-    "nativeGate": "externalNativeBuildDebug PASS (arm64-v8a, 4/4 symbols verified)",
-    "instrumentationGate": "BUILD SUCCESSFUL — :app:connectedDebugAndroidTest on emulator-5554 API 34: 135 tests, 134 PASS, 1 ENV_LIMITATION, 5 skipped. Emulator is currently detached; this evidence was captured earlier in the same cycle.",
-    "apkDebugSha256": "d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5 (90,013,993 bytes, INTERNAL_TEST_ONLY)",
-    "apkReleaseSha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0 (66,475,068 bytes, INTERNAL_TEST_ONLY)",
-    "apkStatus": "INTERNAL_TEST_ONLY — signed with Android debug keystore",
-    "gateLog": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json (receipt of record)",
-    "jvmNote": "The earlier 1066 figure came from ci-receipt-20261117-005816.json, which is INVALID evidence: the JVM gate was UP-TO-DATE and executed zero tests. Current count is 1067 executed (the extra test is WorktreeGitHeadTest.worktreeIsLinkedAndUsesCommondir).",
-    "invalidPriorReceipts": [
-      ".agent-state/artifacts/ci-local/ci-receipt-20261117-005816.json",
-      "all V17-era ci-receipts"
-    ],
-    "gateScriptDefectsFixed": [
-      "V18-FIX-01",
-      "V18-FIX-02",
-      "V18-FIX-03",
-      "V18-FIX-04",
-      "V18-FIX-05",
-      "V18-FIX-06",
-      "V18-FIX-07"
-    ]
+    "jvm": {
+      "executed": 1068,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "source": "ci-receipt-20261117-193105.json"
+    },
+    "lint": "PASS",
+    "native": {
+      "result": "PASS",
+      "sizeBytes": 20700752,
+      "symbols": "4/4"
+    },
+    "apk": {
+      "debug": {
+        "sha256": "10ab09a232c6907702c851ef0327a4e5097c9e21a8deb911b968f17bc485a276",
+        "sizeBytes": 90013993,
+        "signatureVerified": true
+      },
+      "release": {
+        "sha256Prefix": "f149b03e",
+        "sizeBytes": 66431349,
+        "signatureVerified": true
+      },
+      "reproducible": true
+    },
+    "instrumentation": {
+      "discovered": 135,
+      "passed": 128,
+      "failed": 0,
+      "skipped": 7,
+      "note": "ProcessDeathRecovery 6 + ProcessDeathWriter 1 need a separate harness; skipped is not passed"
+    },
+    "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-193105.json"
   },
   "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt / build.gradle.kts / GitHeadReader.kt / GitHeadReaderTest.kt / scripts/ci-local.sh / README.md / docs/* / MERGE_MATRIX.md / SOURCE_PROVENANCE_MATRIX.md / OPEN_DEFECTS.md in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15-V18.",
   "delivery": {
-    "commitSha": "44e41baf2846b17ad105abe17617f088bcb415b9",
-    "branch": "feat/r9-8-c4-engineering",
+    "state": "R9.8_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING",
+    "pr": 34,
     "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/34",
-    "prNumber": 34,
-    "remoteHead": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
-    "mergeStatus": "OPEN (draft) — reviewDecision empty on every PR; independent review NOT obtained (SELF_REVIEW_ONLY); merge forbidden",
-    "treeCheck": "108 dirty entries pending commit (V18 recovery work)",
-    "mergeDependencyOrder": "Stacked reality: main -> #31 -> #32 -> #34; #33 independent. Legacy #21-#30 carry ZERO patch-equivalent commits and must NOT be merged mechanically — see docs/V18/V18_PR_REVIEW_MATRIX.md.",
-    "productSourceSha": "44e41baf2846b17ad105abe17617f088bcb415b9",
-    "sourceShaNote": "Product source is pinned at f22a10694288998dd40f495f563ac284d0df4fbd (the V18 code+artifact commit). State-only commits after it advance HEAD without changing any product source, so HEAD may be newer than the pinned source SHA by design. Always build from, and cite, the product source SHA, not the tip of the state commits."
+    "prComment": "https://github.com/juhjuhx/spektrashot-android/pull/34#issuecomment-6947098909",
+    "reviewDecision": "",
+    "codeApprovedIssued": false,
+    "merged": false,
+    "finalReport": "docs/V19/V19_FINAL_ENGINEERING_REPORT.md"
   },
   "openObjectives": [
-    "ChatGPT CODE APPROVED PR #21→#34 sequence",
-    "Merge order: Phase 1 #21→#30 (main), Phase 2 #32→#34 (feat/r9-8-manual-camera), Final: feat/r9-8-manual-camera → main",
-    "Verify main CI + APK after merge (blocked by CI=BLOCKED_BILLING)",
-    "TASK 08 Vulkan perf (DEVICE_PENDING — no X200 Pro/MIAD01)",
-    "Level B device acceptance (DEVICE_PENDING — X200 Pro / MIAD01)",
-    "D:/666 re-verification post-merge",
-    "R9.8_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING"
+    "Independent review of PR #34 (SELF_REVIEW_ONLY until a second party reviews)",
+    "Level B physical device acceptance: RAW/DNG, manual ISO/shutter/focus read-back, OEM extension honesty, Vulkan measurement",
+    "Resolve Actions billing so CI can run once against the final head",
+    "Close legacy PRs #21-#30 as superseded (0 patch-equivalent commits; must not be merged mechanically)",
+    "Merge only after the above, in the order main -> #31 -> #32 -> #34"
   ],
   "remainingRisks": [
-    "CI=BLOCKED_BILLING — GitHub account billing, not a code defect; no test ever ran in CI (0 steps).",
-    "DEVICE_PENDING — no physical device; emulator verification ≠ device acceptance.",
-    "ART_OOM=IMPLEMENTED_UNVERIFIED — protocol implemented but not verified on device.",
-    "VULKAN=UNMEASURED — no device to measure.",
-    "PR Merge=NOT_AUTHORIZED — all PRs remain open/draft; ChatGPT CODE APPROVED + user authorization required.",
-    "BuildIdentityPolicy honesty — gitHeadSha() inline fix is pure Kotlin at configure time; BuildIdentityPolicyTest (15 tests) covers UNKNOWN/validation/JSON — no Android deps needed.",
-    "OpenCodeReview not executed — OCR_LLM_URL/TOKEN/MODEL not configured (ENVIRONMENT_LIMITATION)."
+    "No independent review exists; ocr is installed but has no LLM endpoint",
+    "No physical device: Camera2 RAW/DNG, OEM extensions, real AF/AE/EV and Vulkan are unverified",
+    "GitHub Actions has never executed for this work",
+    "ART OOM is implemented but never induced on hardware",
+    "7 process-death instrumentation tests are skipped by design",
+    "Emulator evidence covers the CameraX path only"
   ],
-  "nextExactAction": "Do NOT merge. Obtain independent review of PR #34, or attach a physical device for Level B acceptance. Do not force push, do not self-approve, do not edit ci.yml, do not delete user photos."
+  "nextExactAction": "Await independent review or attach a physical device. Do not merge, do not self-approve, do not claim CI green."
 }

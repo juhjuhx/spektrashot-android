@@ -1,27 +1,73 @@
-/** R9.4-A1 / V16-04: read the real Git HEAD without spawning a subprocess.
+/** R9.4-A1 / V16-04 / V19-06: read the real Git HEAD without spawning a subprocess.
  * Handles both plain repos and linked git worktrees (.git file with `gitdir:`).
  * Detached HEAD and symbolic refs both handled. Any failure returns ""
- * so BuildIdentityPolicy reports an honest UNKNOWN (never fabricated). */
-fun gitHeadSha(): String = try {
-    val gitFile = File(rootDir, ".git")
-    val gitDir = if (!gitFile.exists() || gitFile.isDirectory) {
-        gitFile
-    } else {
-        val content = gitFile.readText().trim()
-        if (content.startsWith("gitdir:")) {
-            File(content.removePrefix("gitdir:").trim())
-        } else {
-            gitFile
+ * so BuildIdentityPolicy reports an honest UNKNOWN (never fabricated).
+ *
+ * V19-06: linked worktrees keep their refs in the COMMON dir, not in their own
+ * gitdir. `<parent>/.git/worktrees/<name>/HEAD` contains `ref: refs/heads/<b>`
+ * but `<parent>/.git/worktrees/<name>/refs/heads/<b>` does not exist — the file
+ * lives at `<parent>/.git/refs/heads/<b>`, reachable via the `commondir` file.
+ * The previous version read the ref straight out of the worktree gitdir, threw,
+ * and returned "" — so every APK built from a worktree shipped
+ * BuildConfig.GIT_SHA = "" and could not name its own source commit.
+ */
+fun resolveGitDir(start: File): File? {
+    val dotGit = File(start, ".git")
+    if (dotGit.isDirectory) return dotGit
+    if (!dotGit.isFile) return null
+    val content = dotGit.readText().trim()
+    if (!content.startsWith("gitdir:")) return null
+    val raw = content.removePrefix("gitdir:").trim()
+    val asFile = File(raw)
+    return if (asFile.isAbsolute) asFile else File(start, raw)
+}
+
+/** The directory that actually holds `refs/` and `packed-refs`.
+ * For a linked worktree that is the commondir target, not the worktree gitdir. */
+fun resolveRefsDir(gitDir: File): File {
+    val commonFile = File(gitDir, "commondir")
+    if (!commonFile.isFile) return gitDir
+    val raw = commonFile.readText().trim()
+    if (raw.isEmpty()) return gitDir
+    val resolved = File(gitDir, raw).absoluteFile
+    return if (resolved.isDirectory) resolved else gitDir
+}
+
+/** Resolve a ref name to a 40-hex SHA, checking loose refs then packed-refs. */
+fun readRefSha(refsDir: File, ref: String): String? {
+    val loose = File(refsDir, ref)
+    if (loose.isFile) {
+        val sha = loose.readText().trim()
+        if (sha.matches(Regex("[0-9a-f]{40}"))) return sha
+    }
+    val packed = File(refsDir, "packed-refs")
+    if (packed.isFile) {
+        for (line in packed.readLines()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("^")) continue
+            val parts = trimmed.split(Regex("\\s+"))
+            if (parts.size == 2 && parts[1] == ref && parts[0].matches(Regex("[0-9a-f]{40}"))) {
+                return parts[0]
+            }
         }
     }
+    return null
+}
 
-    val headContent = File(gitDir, "HEAD").readText().trim()
-    val sha = if (headContent.startsWith("ref:")) {
-        val ref = headContent.removePrefix("ref:").trim()
-        File(gitDir, ref).readText().trim()
-    } else headContent
-
-    sha.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: ""
+fun gitHeadSha(): String = try {
+    val gitDir = resolveGitDir(rootDir)
+    if (gitDir == null) {
+        ""
+    } else {
+        val headContent = File(gitDir, "HEAD").readText().trim()
+        if (!headContent.startsWith("ref:")) {
+            // Detached HEAD: HEAD itself holds the SHA.
+            headContent.takeIf { it.matches(Regex("[0-9a-f]{40}")) } ?: ""
+        } else {
+            val ref = headContent.removePrefix("ref:").trim()
+            readRefSha(resolveRefsDir(gitDir), ref) ?: ""
+        }
+    }
 } catch (e: Exception) { "" }
 
 plugins {

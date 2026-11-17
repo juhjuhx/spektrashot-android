@@ -146,19 +146,21 @@ main 最終 HEAD `09ef5d92f00185bdf0317ec5c16e739ad9f6b06d`（PR #6 merge commit
 
 ## 最終交付（2026-11-17 V18 完成）
 
-- **已驗證的 product source SHA**：`44e41baf2846b17ad105abe17617f088bcb415b9`（clean worktree 上的 gate 執行點）
-- **分支 tip**：`a91ab4bda807f88a9a266f8d3edab20d6cc3f373`（其後僅 state 檔提交，不動產品原始碼）
-- **JVM tests（實際執行）**：**1067** / 0 failures / 0 errors / 0 skipped
+- **已驗證的 product source SHA**：`552e3a220d69b9b4ae93cd8b34b7eed211ba2fc1`（clean worktree 上的 gate 執行點，V19）
+- **分支 tip**：`418b35166ce48653940477e3b92b474f8b80e9bd`（其後僅 state 檔提交，不動產品原始碼）
+- **JVM tests（實際執行）**：**1068** / 0 failures / 0 errors / 0 skipped
 - **Lint**：0 errors
 - **Native build**：CMake arm64-v8a PASS（4/4 symbols）
-- **assembleDebug**：PASS（SHA-256 `d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5`, 90,013,993 bytes, INTERNAL_TEST_ONLY）
-- **assembleRelease**：PASS (SHA-256 `27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0`, 66,475,068 bytes, INTERNAL_TEST_ONLY)
-- **Instrumentation**：135 tests (134 PASS, 1 FAILURE EngineDoubleClose — ENVIRONMENT_LIMITATION, **5 SKIPPED** ManualCameraWiring)
-- **Local CI (ci-local.sh)**：ALL GATES PASSED — 收據 `.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json`
+- **assembleDebug**：PASS（SHA-256 `10ab09a232c6907702c851ef0327a4e5097c9e21a8deb911b968f17bc485a276`, 90,013,993 bytes, INTERNAL_TEST_ONLY）
+- **assembleRelease**：PASS (SHA-256 `2ecaff992d6073ca902e4caafb76c8f75ab7b006a454b403b8926d6ff8e49866`, 66,431,349 bytes, INTERNAL_TEST_ONLY, 由 Gradle 以 debug keystore 簽章)
+- **Instrumentation**：135 tests (128 PASS, 0 FAILURE, **7 SKIPPED** — ProcessDeathRecovery 6 + ProcessDeathWriter 1，需獨立 process-death harness)
+- **Local CI (ci-local.sh)**：ALL GATES PASSED — 收據 `.agent-state/artifacts/ci-local/ci-receipt-20261117-185630.json`
 - **D:/666 Consolidation**：14 worktrees verified, 10 pre-existing backups SHA-256 verified
 - **Documentation**：README, BUILDING, CHANGELOG, ROADMAP, START_HERE, MERGE_MATRIX, SOURCE_PROVENANCE_MATRIX, OPEN_DEFECTS，加上 `docs/V18/` 七份交付件
 
-> **1066 → 1067 與「收據作廢」說明**：先前的 1066/1066 來自 `ci-receipt-20261117-005816.json`，該收據**不成立** — 當時的 JVM gate 被 Gradle 判定 UP-TO-DATE，**實際執行 0 個測試**，數字是從舊 XML 解析出來的。V18 修正 gate 腳本（7 個缺陷）後，實際執行 1067 個測試（多出的是 `WorktreeGitHeadTest.worktreeIsLinkedAndUsesCommondir`）。所有 V17 期收據與 `ci-receipt-20261117-005816.json` 一律視為無效證據。
+> **1066 → 1067 → 1068 與「收據作廢」說明**：最初的 1066/1066 來自 `ci-receipt-20261117-005816.json`，該收據**不成立** — 當時的 JVM gate 被 Gradle 判定 UP-TO-DATE，**實際執行 0 個測試**，數字是從舊 XML 解析出來的。V18 修正 gate 腳本（7 個缺陷）後實際執行 1067 個測試；V19 新增 `BuildConfigGitShaTest` 後為 1068。所有 V17 期收據與 `ci-receipt-20261117-005816.json` 一律視為無效證據。
+>
+> **APK 為何又換了 SHA**：`d966f5d1`→`10ab09a2`（debug）與 `27aa7106`→`2ecaff99`（release）不是改版，是 V19-06 修掉兩個缺陷 —— APK 現在內嵌自己的來源 commit（先前 `GIT_SHA` 是空的），而 release variant 現在由 Gradle 簽章（先前產出的是 `app-release-unsigned.apk`，根本無法安裝）。
 
 ---
 

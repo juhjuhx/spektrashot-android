@@ -13,7 +13,7 @@ SpektraShot 是一個 Android 相機 App，把「底片攝影」的完整物理�
 核心運算在 SpektraLab（C++20 / Vulkan Compute），Android 端用
 Kotlin + Jetpack Compose Material 3 + CameraX。
 
-目前版本：**R9.8 Engineering Preview（V14–V18，feat/r9-8-c4-engineering）**。
+目前版本：**R9.8 Engineering Preview（V14–V19，feat/r9-8-c4-engineering）**。
 R7 Functional Alpha 是已核對的基線；R8 全工程交付（M0–M5）已合併 main；R9.5/R9.7/R9.8 累積 C1/C2/C3/C4 核心修復與進階功能。
 
 ---
@@ -68,6 +68,10 @@ R7 Functional Alpha 是已核對的基線；R8 全工程交付（M0–M5）已�
 | `.agent-state/V18_TASK_LEDGER.json` | V18 任務帳本（CODE_DONE / CODE_VERIFIED / DEVICE_PENDING 分級） |
 | `.agent-state/V18_CHECKPOINT.json` | V18 任務進度與下一步 |
 | `docs/V18/` | 七份 V18 交付件（工程報告、build receipt、APK 驗收、OCR、PR 矩陣、worktree manifest、handoff） |
+| `.agent-state/V19_HANDOFF.json` | **接手時最先讀**——目前 HEAD、gate 收據、7 個開放缺口、可用的指令與環境陷阱 |
+| `.agent-state/V19_CHECKPOINT.json` | V19 任務進度與下一步 |
+| `.agent-state/V19_TASK_LEDGER.json` | V19 任務帳本（12 項，CODE_VERIFIED / DEVICE_PENDING / SELF_REVIEW_ONLY 分級） |
+| `docs/superpowers/plans/2026-11-17-v19-acceptance.md` | V19 驗收計畫與限制 |
 | `docs/R8_TODO.md` | R8 任務矩陣 (歷史) |
 | `docs/R8_REVIEW_FINDINGS.md` | R8 缺陷分析 (歷史) |
 | `docs/R8_FINAL_REPORT.md` | R8 結案狀態 (歷史) |
@@ -160,6 +164,6 @@ Token 存放於工作區外的本機檔案（chmod 600），**不在 repo 內**�
 ## 現在該做什麼
 
 看 `.agent-state/R95_RUN_STATE.json` 的 `nextExactAction`（R9 狀態）。
-看 `V18_CHECKPOINT.json` 的 `nextExactAction`（V18 當前任務）。
+看 `V19_CHECKPOINT.json` 的 `nextExactAction`（V19 當前任務）。
 如果那裡已過期，看 `MERGE_MATRIX.md` 第一個未完成且無阻塞依賴的 PR，
 以及 `docs/ROADMAP.md` 的「下一版 Backlog」。

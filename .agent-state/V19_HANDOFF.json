@@ -1,0 +1,144 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V19_NATIVE_CONCURRENCY_CAMERA_E2E_RELEASE_ACCEPTANCE",
+  "generatedAt": "2026-11-17T19:20:00+08:00",
+  "repository": "juhjuhx/spektrashot-android",
+  "branch": "feat/r9-8-c4-engineering",
+  "workspace": "D:/666/SpectraShot",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "currentHead": "418b35166ce48653940477e3b92b474f8b80e9bd",
+  "startHead": "6825f550f487f2cbad003bf813fa8c553a37a957",
+  "branchSync": "0 0 vs origin/feat/r9-8-c4-engineering (three-dot rev-list)",
+  "activeWorker": "DSH engineering supervisor (this session)",
+  "secondWriterDetected": false,
+
+  "currentTask": "V19-08 D:/666 consolidation complete; V19-09..V19-12 remain",
+  "lastVerifiedGate": {
+    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-185630.json",
+    "sourceSha": "552e3a220d69b9b4ae93cd8b34b7eed211ba2fc1",
+    "exitCode": 0,
+    "result": "ALL GATES PASSED",
+    "treeStatus": "clean at start; only the run's own 7 artifacts were untracked when it finished",
+    "jvm": "1068 tests, 0 failed, 0 errors, 0 skipped",
+    "native": "PASS, 20,700,752 B, 4/4 symbols",
+    "debugApk": "10ab09a232c6907702c851ef0327a4e5097c9e21a8deb911b968f17bc485a276, 90,013,993 B, signature_verified=1",
+    "releaseApk": "2ecaff992d6073ca902e4caafb76c8f75ab7b006a454b403b8926d6ff8e49866, 66,431,349 B, signature_verified=1",
+    "reproducible": "Rebuilding :app:assembleRelease at the same HEAD produced the identical release SHA-256."
+  },
+
+  "commitsSinceV18": [
+    { "sha": "d63f902", "task": "V19-01", "summary": "EngineDoubleClose racing test made deterministic (CountDownLatch); root cause shown to be scheduling, not native lifetime" },
+    { "sha": "8201ce9", "task": "V19-05", "summary": "ci-local.sh fail-closed hardening + 9-case negative acceptance suite; found and fixed 4 more gate defects" },
+    { "sha": "741b574", "task": "V19-06", "summary": "BuildConfig.GIT_SHA now resolves in linked worktrees (commondir); APKs can name their source commit" },
+    { "sha": "9178800", "task": "V19-06", "summary": "release variant signed by Gradle; assembleRelease no longer emits app-release-unsigned.apk" },
+    { "sha": "83756c0", "task": "V19-07", "summary": "PublishOwnershipPolicyTest no longer bets on filesystem timestamp granularity" },
+    { "sha": "552e3a2", "task": "V19", "summary": "gate receipts committed including the two RED runs that exposed the release-signing defect" },
+    { "sha": "418b351", "task": "V19", "summary": "clean-tree receipt of record at 552e3a2" }
+  ],
+
+  "completedTasks": [
+    "V19-01", "V19-02", "V19-03", "V19-04",
+    "V19-05", "V19-06", "V19-07", "V19-08"
+  ],
+
+  "openFindings": [
+    {
+      "id": "V19-F-01",
+      "severity": "P1",
+      "status": "SELF_REVIEW_ONLY",
+      "finding": "No independent code review exists. `ocr` is installed (open-code-review v1.13.10) but has no LLM endpoint configured; OCR_LLM_URL/OCR_LLM_TOKEN/OCR_LLM_MODEL are all unset. PR #34 reviewDecision is \"\".",
+      "evidence": "docs/V18/V18_OPENCODEREVIEW.json"
+    },
+    {
+      "id": "V19-F-02",
+      "severity": "P1",
+      "status": "DEVICE_PENDING",
+      "finding": "No physical device. X200 Pro and MIAD01 are both absent, so Camera2 RAW/DNG, OEM extension probing, real AF/AE/EV application, and Vulkan performance are unverified. Emulator evidence covers the CameraX path only.",
+      "evidence": "V19-02/03 emulator runs; deviceAcceptance=PENDING_UNTIL_HARDWARE"
+    },
+    {
+      "id": "V19-F-03",
+      "severity": "P1",
+      "status": "BLOCKED_EXTERNAL",
+      "finding": "GitHub Actions never ran for this work: billing exhausted. The workflow also cannot be edited (gh lacks workflow scope, K-03). LOCAL_CI is the only gate that has ever executed.",
+      "evidence": "externalGates.githubActions=BLOCKED_BILLING"
+    },
+    {
+      "id": "V19-F-04",
+      "severity": "P2",
+      "status": "DEVICE_PENDING",
+      "finding": "7 instrumentation tests skip by design: ProcessDeathRecoveryInstrumentedTest 6/6 and ProcessDeathWriterInstrumentedTest 1/1 need a separate process-death harness. Skipped is not passed.",
+      "evidence": "app/build/outputs/androidTest-results/connected/debug/"
+    },
+    {
+      "id": "V19-F-05",
+      "severity": "P2",
+      "status": "IMPLEMENTED_UNVERIFIED",
+      "finding": "ART OOM handling is implemented (MemoryBudgetController) but no OOM has been induced on a real device.",
+      "evidence": "SPK-P0-001"
+    },
+    {
+      "id": "V19-F-06",
+      "severity": "P2",
+      "status": "UNMEASURED",
+      "finding": "Vulkan/native performance is unmeasured. No percentage improvement is claimed anywhere in V19 output.",
+      "evidence": "SPK-P1-008"
+    },
+    {
+      "id": "V19-F-07",
+      "severity": "P2",
+      "status": "OPEN",
+      "finding": "Legacy PRs #21–#30 carry 0 patch-equivalent commits against HEAD and 8/12/3/88/12/60/60/18 files respectively; they must be closed as superseded, not merged. #31 is the only legitimate stack base.",
+      "evidence": "docs/V18/V18_PR_REVIEW_MATRIX.md"
+    }
+  ],
+
+  "dirtyFiles": {
+    "productWorktree": "clean at 418b351",
+    "canonicalRepo": "11 entries on docs/r9-4-final-handoff (4e524df), including a pre-existing modified .github/workflows/ci.yml (K-03) — left untouched by instruction",
+    "otherWorktrees": "r97-dsh-builder-harness-contract dirty=2, h2/dsh-router-one-shot dirty=1, r9-7-t03-oom-memory-budget dirty=1 — all pre-existing, untouched"
+  },
+
+  "commandsThatWork": {
+    "gate": "export JAVA_HOME='/c/Program Files/Java/jdk-17.0.2' && export ANDROID_SDK_ROOT=/c/Users/USER/AppData/Local/Android/Sdk && ./scripts/ci-local.sh",
+    "negativeSuite": "./scripts/ci-local-negative-test.sh",
+    "gradleDirect": "JAVA_HOME='/c/Program Files/Java/jdk-17.0.2' ./gradlew :app:testDebugUnitTest --no-daemon",
+    "adb": "/c/Users/USER/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+    "emulator": "/c/Users/USER/AppData/Local/Android/Sdk/emulator/emulator.exe -avd spektra_r95_test -no-snapshot-load -camera-back emulated -camera-front emulated -gpu swiftshader_indirect -no-audio -no-boot-anim -no-window",
+    "apksigner": "/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat verify --print-certs <apk>",
+    "llvmNm": "/c/Users/USER/AppData/Local/Android/Sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-nm",
+    "branchSyncCheck": "git rev-list --left-right --count HEAD...origin/feat/r9-8-c4-engineering  (three-dot; two-dot gives a misleading count)"
+  },
+
+  "environmentGotchas": [
+    "Default JAVA_HOME on this machine is jre1.8.0_511 and Gradle fails with `Unrecognized option: --add-opens=jdk.compiler/...`. Always export JAVA_HOME=/c/Program Files/Java/jdk-17.0.2.",
+    "Python's os.path does not resolve MSYS /d/666/... paths — use D:/666/... inside python3.",
+    "adb pull needs MSYS_NO_PATHCONV=1 and a relative destination, or /sdcard/... is rewritten to C:/Program Files/Git/sdcard/...",
+    "emulator.exe started with & inside a bash tool call dies when the call ends; use nohup ... & disown.",
+    "Kotlin script expression-body functions cannot use `return`; restructure to if/else."
+  ],
+
+  "invariants": [
+    "never merge",
+    "never force push",
+    "never self-issue CODE APPROVED",
+    "never publish a public release",
+    "never delete user photographs",
+    "never reset or clean another worktree",
+    "never claim unmeasured performance",
+    "never claim CI green when CI has not run",
+    "never edit .github/workflows/ci.yml",
+    "skipped is not passed"
+  ],
+
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING",
+    "deviceAcceptance": "PENDING_UNTIL_HARDWARE",
+    "artOom": "IMPLEMENTED_UNVERIFIED",
+    "vulkan": "UNMEASURED",
+    "prMerge": "NOT_AUTHORIZED",
+    "independentReview": "SELF_REVIEW_ONLY"
+  },
+
+  "nextExactAction": "V19-09: update README.md / docs/BUILDING.md / docs/START_HERE.md with the V19 gate receipt, the two APK SHAs, the new 1068 test count, and the release-signing and GIT_SHA corrections; then V19-10 re-run the full gate on the final tree, V19-11 post the V19 evidence comment on PR #34 requesting independent review, V19-12 write the final report and sync V19_CHECKPOINT/V19_TASK_LEDGER. Do NOT merge, do NOT self-approve."
+}

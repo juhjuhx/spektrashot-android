@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "mission": "SPEKTRASHOT_V19_NATIVE_CONCURRENCY_CAMERA_E2E_RELEASE_ACCEPTANCE",
-  "generatedAt": "2026-11-17T17:14:47+08:00",
+  "generatedAt": "2026-11-17T19:26:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "branch": "feat/r9-8-c4-engineering",
   "startHead": "6825f550f487f2cbad003bf813fa8c553a37a957",
@@ -88,31 +88,61 @@
       "id": "V19-05",
       "priority": "P1",
       "title": "Local CI negative-path acceptance",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "scripts/ci-local-negative-test.sh (9 cases + control)",
+        "scripts/ci-local.sh",
+        "commit 8201ce9"
+      ],
+      "note": "Found 4 further gate defects (missing native lib not counted, APK overall hardcoded PASS, set -e abort before receipt, unexported seams)."
     },
     {
       "id": "V19-06",
       "priority": "P1",
       "title": "APK source/build provenance",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "app/build.gradle.kts",
+        "app/src/test/java/com/spektrashoot/app/BuildConfigGitShaTest.kt",
+        "commits 741b574, 9178800"
+      ],
+      "note": "GIT_SHA was empty in both APKs (commondir defect); assembleRelease emitted an unsigned APK. Both fixed and verified."
     },
     {
       "id": "V19-07",
       "priority": "P1",
       "title": "OpenCodeReview",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "app/src/test/java/com/spektrashoot/app/PublishOwnershipPolicyTest.kt",
+        "commit 83756c0"
+      ],
+      "note": "Not an OpenCodeReview run — ocr has no LLM endpoint (SELF_REVIEW_ONLY). The slot was used for a real flake found by the gate."
     },
     {
       "id": "V19-08",
       "priority": "P2",
       "title": "D:/666 physical consolidation",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "D:/666/SpectraShot/artifacts/apk/APK_MANIFEST.json",
+        "D:/666/SpectraShot/manifests/WORKTREE_MANIFEST.json"
+      ],
+      "note": "14 worktrees verified; APKs archived with hashes matching the clean-tree receipt."
     },
     {
       "id": "V19-09",
       "priority": "P2",
       "title": "README / BUILDING / PR evidence",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED",
+      "evidence": [
+        "README.md",
+        "docs/BUILDING.md",
+        "docs/START_HERE.md",
+        "docs/ROADMAP.md",
+        "docs/CHANGELOG.md"
+      ],
+      "note": "Stale 1067/1066 figures and old APK SHAs replaced with V19 values; V17 receipts marked invalid."
     },
     {
       "id": "V19-10",
@@ -152,5 +182,6 @@
     "never claim CI green when CI has not run",
     "never edit .github/workflows/ci.yml",
     "skipped is not passed"
-  ]
+  ],
+  "currentHead": "418b35166ce48653940477e3b92b474f8b80e9bd"
 }

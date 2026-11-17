@@ -11,8 +11,8 @@
 - 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門、手動 ISO／快門／焦距）
 - 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備，JNI Session-Busy-Guard 寶絡鎖 (R97-03)
 - 建置：Gradle + AGP 8.13.2 + Kotlin 2.3.0 + Room 2.8.5 (KAPT)
-- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1067/1067 PASS** / 0 failures / 0 errors / 0 skipped；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols）；`assembleDebug` + `assembleRelease` PASS 且簽章已驗證。Gate 收據：`.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json`
-- Instrumentation（emulator-5554 API 34）：135 tests / 134 PASS / 1 FAILURE / **5 SKIPPED**。1 failure 為 `EngineDoubleCloseInstrumentedTest` 的時序敏感案例（ENVIRONMENT_LIMITATION）；5 skipped 為 `ManualCameraWiringInstrumentedTest`（模擬器無可用相機）。**Skipped 不計為 PASS。**
+- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1068/1068 PASS** / 0 failures / 0 errors / 0 skipped；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols）；`assembleDebug` + `assembleRelease` PASS 且簽章已驗證。Gate 收據：`.agent-state/artifacts/ci-local/ci-receipt-20261117-185630.json`（sourceSha `552e3a2`）
+- Instrumentation（emulator-5554 API 34）：135 tests / 128 PASS / 0 FAILURE / **7 SKIPPED**。7 skipped 全部是 `ProcessDeathRecoveryInstrumentedTest`（6）與 `ProcessDeathWriterInstrumentedTest`（1），需要獨立的 process-death harness。**Skipped 不計為 PASS。**
 - 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
 - 最終狀態：`.agent-state/R95_RUN_STATE.json`；交接文件：`docs/START_HERE.md`
 
@@ -109,7 +109,7 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 
 Artifacts: \`.agent-state/artifacts/ci-local/\` (ci-receipt, build-receipt, smoke-test-report)
 
-> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is `ci-receipt-20261117-031519.json`.
+> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is now `ci-receipt-20261117-185630.json` (V19, sourceSha `552e3a2`).
 
 ## V18 Autonomous Release Hardening (2026-11-17)
 
@@ -125,13 +125,46 @@ Recovery-first takeover. Seven defects were found **in the gate script itself**,
 | V18-FIX-06 | gate ran only `assembleDebug` | release APK in the receipt was hours stale |
 | V18-FIX-07 | no cross-check between gate exit codes and published summaries | receipt could claim PASS on unverified evidence |
 
-After hardening, `bash scripts/ci-local.sh` passes with **1067 JVM tests actually executed**, Room schemas genuinely asserted, and both APK variants rebuilt and signature-verified in-run.
+After hardening, `bash scripts/ci-local.sh` passes with **1068 JVM tests actually executed**, Room schemas genuinely asserted, and both APK variants rebuilt and signature-verified in-run.
 
 - **V18-05 / V18-15** — stacked-PR audit: `git cherry` shows **zero** patch-equivalent commits on legacy PRs #21–#30 (19/9/2/17/18/19/35/10 unique commits respectively). They are **not** merged and must **not** be merged mechanically. See `docs/V18/V18_PR_REVIEW_MATRIX.md`.
 - **V18-10** — OpenCodeReview: `ocr` v1.13.10 present, but no LLM endpoint configured (`OCR_LLM_URL`/`OCR_TOKEN`/`OCR_MODEL` unset). Status is **SELF_REVIEW_ONLY**; no CODE_APPROVED issued. See `docs/V18/V18_OPENCODEREVIEW.json`.
 - **V18-12** — seven delivery artifacts under `docs/V18/`; APKs archived to `D:/666/SpectraShot/artifacts/apk/` with `APK_MANIFEST.json`.
 
 State files: `.agent-state/V18_RECOVERY_RECEIPT.json`, `V18_TASK_LEDGER.json`, `V18_HANDOFF.json`, `V18_CHECKPOINT.json`.
+
+## V19 Native Concurrency, Camera E2E & Release Acceptance (2026-11-17)
+
+V19 pushed on the same gate rather than adding features, and the gate paid for itself again: **four more defects were in the build and the script**, not in the app.
+
+| ID | Defect | Why it had stayed hidden |
+|----|--------|--------------------------|
+| V19-01 | `EngineDoubleClose` racing test asserted on scheduler timing | the assertion needed the opener thread to win a 20 ms race; forcing `sleep(0)` showed `opened=0 refused=12` with **no** native fault in logcat |
+| V19-05 | gate accepted an absent native library, hardcoded APK `overall="PASS"`, and aborted under `set -e` before writing any receipt | a receipt could read ALL GATES PASSED with no native library and no signature check |
+| V19-06a | `BuildConfig.GIT_SHA` was **empty in both APKs** | `gitHeadSha()` read refs from the worktree gitdir, but linked worktrees keep refs in the **commondir** — same defect V17-01 fixed in `GitHeadReader` |
+| V19-06b | `assembleRelease` emitted `app-release-unsigned.apk` | the documented debug-keystore signing had always been done **by hand outside Gradle**, so a clean checkout could never reproduce it |
+| V19-07 | `PublishOwnershipPolicyTest` bet on filesystem timestamp granularity | `fileKey()` returns null on NTFS; the fallback uses creationTime with ~15 ms granularity, so recreate-within-a-tick was indistinguishable (~1 run in 10) |
+
+Every fix is backed by an executed reproduction, and the negative-path suite (`scripts/ci-local-negative-test.sh`, 9 cases) now proves the gate **can** go red — a receipt set containing only green runs cannot show that.
+
+**V19 gate of record** — `.agent-state/artifacts/ci-local/ci-receipt-20261117-185630.json`, sourceSha `552e3a2`:
+
+| Gate | Result |
+|------|--------|
+| JVM | 1068 tests, 0 failed, 0 errors, 0 skipped |
+| Lint | PASS |
+| Native | PASS, 20,700,752 B, 4/4 symbols |
+| debug APK | `10ab09a2…` 90,013,993 B, signature verified |
+| release APK | `2ecaff99…` 66,431,349 B, signature verified |
+
+Both APKs now embed their own source commit, and `:app:assembleRelease` is bit-reproducible at a fixed HEAD (rebuilding produced the identical SHA-256).
+
+- **V19-03** — real end-to-end run on the emulator: capture → `RENDER_SUCCEEDED (FAST, 10ms)` → darkroom → export `928x696` → `SAVE_SUCCEEDED`, with the exported JPEG pulled and byte-verified (SOI/EOI, decodes 464x696). Evidence in `D:/666/SpectraShot/artifacts/v19/`.
+- **V19-04** — Gradle printed "Finished 142 tests"; the JUnit XML contains **135** testcases. The XML is authoritative, and the discrepancy is recorded rather than smoothed.
+
+State files: `.agent-state/V19_CHECKPOINT.json`, `V19_TASK_LEDGER.json`, `V19_HANDOFF.json`, plan at `docs/superpowers/plans/2026-11-17-v19-acceptance.md`.
+
+> **What V19 does not establish.** No independent code review (`SELF_REVIEW_ONLY` — `ocr` has no LLM endpoint). No physical device, so Camera2 RAW/DNG, OEM extension probing, real AF/AE/EV application and Vulkan performance remain unverified. GitHub Actions never ran (billing). 7 instrumentation tests skip by design and are not counted as passing.
 
 ## 外部閘門 (凍結)
 

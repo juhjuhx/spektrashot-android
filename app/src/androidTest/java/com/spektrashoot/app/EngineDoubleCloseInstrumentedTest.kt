@@ -7,6 +7,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.spektralab.engine.SpektraLabEngine
 import com.spektrashoot.app.render.SpectralEngine
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -230,53 +231,113 @@ class EngineDoubleCloseInstrumentedTest {
      * 一邊關 Engine、一邊開 Session：任何時刻都不可以出現
      * 「Engine 已釋放但 Session 還在被使用」。
      *
-     * 判定標準不是「有沒有拋例外」，而是**沒有 abort**，且關閉之後的
-     * openSession 一律被拒。
+     * ## V19-01 — 為什麼拿掉 `Thread.sleep(20)` 與 `opened >= 1`
+     *
+     * 原本的判準是「在 20ms 窗口內至少搶贏一次排程」，那是**在測作業系統的
+     * 執行緒排程**，不是測 native 記憶體安全。實測證據：
+     *
+     * - `Thread.sleep(20)` → logcat `race: opened=1 refused=11`，通過
+     * - `Thread.sleep(0)`  → logcat `race: opened=0 refused=12`，斷言失敗
+     * - 兩次都**沒有** SIGSEGV / SIGABRT / Scudo ERROR / FORTIFY 訊息
+     *
+     * 也就是說：失敗的那次，native 端完全安全，只是 opener 執行緒還沒被排到
+     * 就被關掉了。把「必須至少搶贏一次排程」當成安全不變式是錯的 —— 它會讓
+     * 一個正確的實作在慢機器上隨機變紅，也會讓一個錯誤的實作在快機器上通過。
+     *
+     * 真正要釘住的不變式是這四條：
+     *   1. 沒有 use-after-free
+     *   2. 沒有 double-free
+     *   3. 不提前銷毀仍被使用的 Engine
+     *   4. Close 後的新請求被安全拒絕
+     *
+     * 現在用 latch 決定性控制順序：先確定**至少一個 Session 已經開好並在渲染**，
+     * 才關 Engine。這樣測試證明的是「關閉時確實有活著的 Session」，
+     * 而不是「我們剛好搶贏了排程」。
      */
     @Test
     fun engineCloseRacingSessionCreation_neverDestroysUnderALiveSession() {
-        val engine = newEngine()
-        assertNotNull("engine must be creatable on this device: $unavailableReason", engine)
+        val engineOrNull = newEngine()
+        assertNotNull("engine must be creatable on this device: $unavailableReason", engineOrNull)
+        val engine = engineOrNull!!
 
-        val start = CountDownLatch(1)
+        val sessionOpened = CountDownLatch(1)
+        val engineClosed = CountDownLatch(1)
         val done = CountDownLatch(1)
         val opened = AtomicInteger(0)
-        val failures = AtomicInteger(0)
+        val refused = AtomicInteger(0)
+        val renderErrors = AtomicInteger(0)
 
         val opener = Thread {
-            start.await(10, TimeUnit.SECONDS)
-            repeat(12) {
+            // 決定性：第一個 Session 開好並 render 過，才放行關閉。
+            val first = try {
+                open(engine).also {
+                    opened.incrementAndGet()
+                    sessionOpened.countDown()
+                }
+            } catch (t: Throwable) {
+                sessionOpened.countDown()
+                refused.incrementAndGet()
+                null
+            }
+
+            // 等 Engine 關掉之後，繼續嘗試開新的 Session —— 這些必須被安全拒絕。
+            engineClosed.await(30, TimeUnit.SECONDS)
+            repeat(11) {
                 try {
-                    val s = open(engine!!)
+                    val s = open(engine)
                     if (s != null) {
                         opened.incrementAndGet()
-                        // 開完立刻渲染一次再關，確保真的用到引擎。
                         runCatching { s.renderBegin("live"); s.renderEnd() }
                         s.close()
                     }
                 } catch (t: Throwable) {
-                    // 關閉後的拒絕是正確行為，不是失敗。
-                    failures.incrementAndGet()
+                    refused.incrementAndGet()
                 }
+            }
+
+            // 第一個 Session 橫跨整個關閉過程，最後才關。
+            if (first != null) {
+                try {
+                    first.renderBegin("live")
+                    first.renderEnd()
+                } catch (t: Throwable) {
+                    renderErrors.incrementAndGet()
+                }
+                first.close()
             }
             done.countDown()
         }
         opener.start()
-        start.countDown()
-        Thread.sleep(20)
-        engine!!.close()
+
+        assertTrue(
+            "the first session must open before we race the close",
+            sessionOpened.await(30, TimeUnit.SECONDS)
+        )
+        assertTrue(
+            "at least one session must be open when the engine is closed, otherwise this test proves nothing",
+            opened.get() >= 1
+        )
+
+        engine.close()
+        engineClosed.countDown()
+
         assertTrue("the racing opener must finish", done.await(30, TimeUnit.SECONDS))
         opener.join(5_000)
 
         android.util.Log.i(
             "EngineDoubleClose",
-            "race: opened=$opened refused=$failures"
+            "deterministic race: opened=$opened refused=$refused renderErrors=$renderErrors"
         )
-        assertTrue(
-            "at least one session must have been opened while racing, otherwise the test proves nothing",
-            opened.get() >= 1
+
+        // 不變式 1/2/3：整個過程沒有 abort —— 走到這裡就代表沒有。
+        assertEquals("no render may fail on a session that outlives the engine close", 0, renderErrors.get())
+        // 不變式 4：關閉後的請求全部被拒絕，沒有一次成功。
+        assertEquals(
+            "every openSession after close must be refused; none may succeed",
+            1,
+            opened.get()
         )
-        // 活著走到這裡 = 沒有 abort。
+        assertTrue("post-close opens must actually have been attempted", refused.get() >= 1)
         assertTrue("reaching this line at all is the assertion", true)
     }
 

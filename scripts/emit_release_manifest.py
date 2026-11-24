@@ -33,6 +33,7 @@ VERSION_PROPERTIES = REPO / "version.properties"
 RECEIPT_GLOB = ".agent-state/artifacts/ci-local/ci-receipt-*.json"
 INTERNAL_QA_APK = "app/build/outputs/apk/internalQa/app-internalQa.apk"
 INTERNAL_QA_MANIFEST = "INTERNAL_QA_MANIFEST.json"
+RECEIPT_OF_RECORD = ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json"
 
 
 def run(cmd, **kw):
@@ -128,6 +129,14 @@ def signing_identity(apk: Path) -> dict:
 
 
 def newest_receipt() -> Path | None:
+    """The receipt the manifest binds to.
+
+    Prefer the stable tracked copy: per-run receipts are gitignored, so in a fresh
+    clone only RECEIPT_OF_RECORD.json exists and the binding must still resolve.
+    """
+    record = REPO / RECEIPT_OF_RECORD
+    if record.is_file():
+        return record
     receipts = sorted(REPO.glob(RECEIPT_GLOB))
     return receipts[-1] if receipts else None
 

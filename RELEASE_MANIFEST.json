@@ -8,8 +8,8 @@
   "source": {
     "commit": "6d2ec31babfe97a5c265f53c703f5a3efca8c004",
     "branch": "feat/r9-8-c4-engineering",
-    "manifestGeneratedAtCommit": "6d2ec31babfe97a5c265f53c703f5a3efca8c004",
-    "dirty": false
+    "manifestGeneratedAtCommit": "4c97449478004eac7bb11fff7171e1d704c83318",
+    "dirty": true
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
@@ -24,7 +24,7 @@
     }
   },
   "gateReceipt": {
-    "path": ".agent-state/artifacts/ci-local/ci-receipt-20261125-045422.json",
+    "path": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
     "exitCode": 0,
     "sourceSha": "6d2ec31babfe97a5c265f53c703f5a3efca8c004",
     "jvmTests": 1123,

@@ -11,7 +11,7 @@
 - 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門、手動 ISO／快門／焦距）
 - 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備，JNI Session-Busy-Guard 寶絡鎖 (R97-03)
 - 建置：Gradle + AGP 8.13.2 + Kotlin 2.3.0 + Room 2.8.5 (KAPT)
-- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1095/1095 PASS** / 0 failures / 0 errors / 0 skipped（105 個測試類別）；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols，20,700,752 B）；`assembleDebug` + `assembleRelease` PASS。Gate 收據：`.agent-state/artifacts/ci-local/ci-receipt-20261125-013643.json`（sourceSha `8ee9484`）
+- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1123/1123 PASS** / 0 failures / 0 errors / 0 skipped（110 個測試類別）；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols，20,700,752 B）；`assembleDebug` + `assembleRelease` PASS。Gate 收據：`.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`（sourceSha `6d2ec31`）
 - APK 簽章政策：debug APK 必須簽章且驗證通過（INTERNAL_TEST_ONLY）；release APK 目前**未簽章**（`SIGNING_PENDING`，缺生產金鑰），閘門只把它當「非必簽」處理，不會把未簽章的 RC 當成可交付成品
 - Instrumentation（emulator-5554 API 34）：135 tests / 128 PASS / 0 FAILURE / **7 SKIPPED**。7 skipped 全部是 `ProcessDeathRecoveryInstrumentedTest`（6）與 `ProcessDeathWriterInstrumentedTest`（1），需要獨立的 process-death harness。**Skipped 不計為 PASS。**
 - 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
@@ -110,7 +110,7 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 
 Artifacts: \`.agent-state/artifacts/ci-local/\` (ci-receipt, build-receipt, smoke-test-report)
 
-> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record moves with each verified slice; the current one is `ci-receipt-20261125-013643.json` (V21, sourceSha `8ee9484`).
+> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is the tracked file `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json` (currently sourceSha `6d2ec31`, JVM 1123/1123). Per-run receipts are gitignored and only a passing run overwrites the record, so a red gate can never replace the last green one.
 
 ## V18 Autonomous Release Hardening (2026-11-17)
 
@@ -126,7 +126,7 @@ Recovery-first takeover. Seven defects were found **in the gate script itself**,
 | V18-FIX-06 | gate ran only `assembleDebug` | release APK in the receipt was hours stale |
 | V18-FIX-07 | no cross-check between gate exit codes and published summaries | receipt could claim PASS on unverified evidence |
 
-After hardening, `bash scripts/ci-local.sh` passes with **1095 JVM tests actually executed**, Room schemas genuinely asserted, both APK variants rebuilt in-run, and the debug APK signature-verified (the release APK is unsigned under `SIGNING_PENDING`, so it is verified for presence/size only — the gate never reports an unsigned RC as signature-verified).
+After hardening, `bash scripts/ci-local.sh` passes with **1123 JVM tests actually executed**, Room schemas genuinely asserted, both APK variants rebuilt in-run, and the debug APK signature-verified (the release APK is unsigned under `SIGNING_PENDING`, so it is verified for presence/size only — the gate never reports an unsigned RC as signature-verified).
 
 - **V18-05 / V18-15** — stacked-PR audit: `git cherry` shows **zero** patch-equivalent commits on legacy PRs #21–#30 (19/9/2/17/18/19/35/10 unique commits respectively). They are **not** merged and must **not** be merged mechanically. See `docs/V18/V18_PR_REVIEW_MATRIX.md`.
 - **V18-10** — OpenCodeReview: `ocr` v1.13.10 present, but no LLM endpoint configured (`OCR_LLM_URL`/`OCR_TOKEN`/`OCR_MODEL` unset). Status is **SELF_REVIEW_ONLY**; no CODE_APPROVED issued. See `docs/V18/V18_OPENCODEREVIEW.json`.
@@ -152,7 +152,7 @@ Every fix is backed by an executed reproduction, and the negative-path suite (`s
 
 | Gate | Result |
 |------|--------|
-| JVM | 1095 tests, 0 failed, 0 errors, 0 skipped |
+| JVM | 1123 tests, 0 failed, 0 errors, 0 skipped |
 | Lint | PASS |
 | Native | PASS, 20,700,752 B, 4/4 symbols |
 | debug APK | `10ab09a2…` 90,013,993 B, signature verified |

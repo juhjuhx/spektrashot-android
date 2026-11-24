@@ -22,7 +22,7 @@
   "source": {
     "commit": "6d2ec31babfe97a5c265f53c703f5a3efca8c004",
     "branch": "feat/r9-8-c4-engineering",
-    "manifestGeneratedAtCommit": "6d2ec31babfe97a5c265f53c703f5a3efca8c004",
-    "dirty": false
+    "manifestGeneratedAtCommit": "4c97449478004eac7bb11fff7171e1d704c83318",
+    "dirty": true
   }
 }

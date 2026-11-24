@@ -561,7 +561,7 @@ SOURCE_SHA=$(git rev-parse HEAD 2>/dev/null || echo UNKNOWN)
 TREE_STATUS=$(git status --porcelain=v1 -uall | wc -l)
 
 python3 - "$RECEIPT_FILE" "$ROOT_DIR" "$BRANCH" "$SOURCE_SHA" "$FAILURES" "$GATE_RESULTS_FILE" "$JVM_SUMMARY_FILE" "$NATIVE_SUMMARY_FILE" "$APK_RECEIPT_FILE" "$TREE_STATUS" << 'PYEOF'
-import json, datetime, sys
+import json, datetime, os, sys
 receipt_file = sys.argv[1]
 worktree = sys.argv[2]
 branch = sys.argv[3]
@@ -599,6 +599,18 @@ receipt = {
 with open(receipt_file, "w") as f:
     json.dump(receipt, f, indent=2)
 print(f"Receipt written: {receipt_file}")
+
+# Stable, tracked copy of the receipt that README.md and RELEASE_MANIFEST.json cite.
+# Per-run receipts are gitignored (one 25 KB file per run inflates clones), so the
+# evidence chain must survive a fresh clone through a single named file. Only a
+# passing run overwrites it — a red gate must never replace the last green receipt.
+if receipt.get("exitCode") == 0:
+    record = os.path.join(os.path.dirname(receipt_file), "RECEIPT_OF_RECORD.json")
+    with open(record, "w") as f:
+        json.dump(receipt, f, indent=2)
+    print(f"Receipt of record: {record}")
+else:
+    print(f"Receipt of record NOT updated (exit {receipt.get('exitCode')})")
 PYEOF
 
 echo "" | tee -a "$GATE_LOG"

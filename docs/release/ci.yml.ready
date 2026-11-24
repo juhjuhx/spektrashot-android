@@ -71,12 +71,33 @@ jobs:
           echo "HEAD=$(git rev-parse HEAD)"
 
       - name: Signing gate (only when a production key is configured)
+        # F-02 (V20 independent audit): actually SIGN the release APK with the
+        # external key, then verify the SIGNED output. The previous step only
+        # verified the unsigned APK (always failed when a key was configured).
         if: ${{ env.SPEKTRASHOT_KEYSTORE_BASE64 != '' }}
         env:
           SPEKTRASHOT_KEYSTORE_BASE64: ${{ secrets.SPEKTRASHOT_KEYSTORE_BASE64 }}
+          SPEKTRASHOT_STORE_PASSWORD: ${{ secrets.SPEKTRASHOT_STORE_PASSWORD }}
+          SPEKTRASHOT_KEY_ALIAS: ${{ secrets.SPEKTRASHOT_KEY_ALIAS }}
+          SPEKTRASHOT_KEY_PASSWORD: ${{ secrets.SPEKTRASHOT_KEY_PASSWORD }}
         run: |
-          echo "$SPEKTRASHOT_KEYSTORE_BASE64" | base64 -d > /tmp/release.jks
-          bash signing/verify.sh app/build/outputs/apk/release/app-release-unsigned.apk
+          set -euo pipefail
+          # Keystore + signing properties live OUTSIDE the repo checkout.
+          mkdir -p "$RUNNER_TEMP/spektrashot-signing"
+          echo "$SPEKTRASHOT_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/spektrashot-signing/release.jks"
+          cat > "$RUNNER_TEMP/spektrashot-signing/signing.properties" <<EOF
+          storeFile=$RUNNER_TEMP/spektrashot-signing/release.jks
+          storePassword=$SPEKTRASHOT_STORE_PASSWORD
+          keyAlias=$SPEKTRASHOT_KEY_ALIAS
+          keyPassword=$SPEKTRASHOT_KEY_PASSWORD
+          EOF
+          export SPEKTRASHOT_SIGNING_PROPERTIES="$RUNNER_TEMP/spektrashot-signing/signing.properties"
+          # sign.sh discovers apksigner from ANDROID_HOME (set up by android-actions/setup-android).
+          bash signing/sign.sh app/build/outputs/apk/release/app-release.apk
+          # Verify the SIGNED output, not the unsigned RC. Emits a fingerprint receipt.
+          bash signing/verify.sh app/build/outputs/apk/release/app-release.apk \
+            "$RUNNER_TEMP/spektrashot-signing/apk-receipt.json"
+          rm -rf "$RUNNER_TEMP/spektrashot-signing"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

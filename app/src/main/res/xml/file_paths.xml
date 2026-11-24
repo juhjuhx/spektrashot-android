@@ -14,6 +14,10 @@
     perf         - PerfLog.exportToFile
     oem_capture  - OemCamera.createCaptureIntent (system camera writes here)
     external_spektrashot - getExternalFilesDir(PICTURES)/SpektraShot/{originals,exports}
+    internal_originals/internal_developed/internal_pending - filesDir fallbacks used by
+                    DurableAssetStore.save() / BatchDevelopmentCoordinator / PendingCapturePolicy
+                    when external Pictures is unavailable; these become processedFile/originalFile
+                    and are shared by shareCurrentPhoto(), so they MUST have narrow roots.
   An unseen directory now fails closed (IllegalArgumentException -> caught by
   the caller, shown as a Toast) instead of silently widening the grant.
 -->
@@ -27,4 +31,9 @@
     <cache-path name="perf" path="perf/" />
     <cache-path name="oem_capture" path="oem_capture/" />
     <external-files-path name="external_spektrashot" path="Pictures/SpektraShot/" />
+    <!-- F-01 (V20 independent audit): narrow filesDir fallbacks that can be shared.
+         Each path is a specific SpektraShot subdir — never "." (no DB/state leak). -->
+    <files-path name="internal_originals" path="SpektraShot/originals/" />
+    <files-path name="internal_developed" path="SpektraShot/developed/" />
+    <files-path name="internal_pending" path="SpektraShot/pending_captures/" />
 </paths>

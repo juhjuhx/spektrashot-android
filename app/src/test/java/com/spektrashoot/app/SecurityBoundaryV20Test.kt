@@ -53,6 +53,30 @@ class SecurityBoundaryV20Test {
         }
     }
 
+    /**
+     * F-01 (V20 independent audit): every durable filesDir fallback that can
+     * become resultPhoto.originalFile/processedFile (and thus be passed to
+     * FileProvider.getUriForFile by shareCurrentPhoto) must have a narrow
+     * <files-path> root. Missing one => IllegalArgumentException on share.
+     * This asserts on the concrete subdirs, not just root names, so a future
+     * "add a 10th shared dir without a provider root" regression is caught.
+     */
+    @Test
+    fun filePaths_coversInternalStorageFallbacks() {
+        val xml = res("file_paths.xml")
+        listOf(
+            "SpektraShot/originals/" to "internal_originals",
+            "SpektraShot/developed/" to "internal_developed",
+            "SpektraShot/pending_captures/" to "internal_pending"
+        ).forEach { (path, name) ->
+            assertTrue("missing files-path root for $path",
+                xml.contains("name=\"$name\"") && xml.contains("path=\"$path\""))
+        }
+        // Guard: no wide "." files-path can reappear alongside the narrow ones.
+        assertFalse("wide files-path '.' root forbidden",
+            Regex("<files-path[^>]*path=\"\\.\"").containsMatchIn(xml))
+    }
+
     @Test
     fun manifest_disablesBackupAndDataExtraction() {
         val m = manifest()

@@ -5,7 +5,28 @@ set -euo pipefail
 
 APK="${1:?usage: verify.sh <apk> [receipt.json]}"
 RECEIPT="${2:-}"
-APKSIGNER="${APKSIGNER:-/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat}"
+
+# F-02 (V20 independent audit): discover apksigner from the Android SDK so this
+# works on both Windows hosts and GitHub ubuntu runners. No hardcoded user path.
+discover_apksigner() {
+  local sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+  [[ -n "$sdk" && -d "$sdk/build-tools" ]] || return 1
+  local bt
+  for bt in $(ls -1 "$sdk/build-tools" | sort -Vr); do
+    if [[ -f "$sdk/build-tools/$bt/apksigner" ]]; then
+      echo "$sdk/build-tools/$bt/apksigner"; return 0
+    fi
+    if [[ -f "$sdk/build-tools/$bt/apksigner.bat" ]]; then
+      echo "$sdk/build-tools/$bt/apksigner.bat"; return 0
+    fi
+  done
+  return 1
+}
+APKSIGNER="${APKSIGNER:-$(discover_apksigner || true)}"
+if [[ -z "$APKSIGNER" ]]; then
+  echo "ERROR: apksigner not found. Set APKSIGNER=<path to apksigner> or ANDROID_HOME/ANDROID_SDK_ROOT." >&2
+  exit 6
+fi
 
 [[ -f "$APK" ]] || { echo "ERROR: APK not found: $APK" >&2; exit 3; }
 

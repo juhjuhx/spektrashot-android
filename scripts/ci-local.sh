@@ -37,6 +37,63 @@ mkdir -p "$LOG_DIR" "$ARTIFACT_DIR"
 # nothing, the gate has to fail.
 # -----------------------------------------------------------------------------
 GRADLE_CMD="${CI_LOCAL_GRADLE:-./gradlew}"
+
+# -----------------------------------------------------------------------------
+# Portable Android SDK / NDK / apksigner discovery (RG21-04).
+#
+# V20 left three absolute Windows user paths hardcoded in this script, so the
+# gate could only ever pass on the original author's machine — the exact defect
+# class the owner asked to fix ("SDK/NDK/apksigner path probing, no hardcoded
+# user paths"). Resolution order is: explicit CI_LOCAL_* seam -> ANDROID_SDK_ROOT
+# / ANDROID_HOME -> standard per-OS install locations. Nothing user-specific
+# remains below.
+# -----------------------------------------------------------------------------
+discover_android_sdk() {
+  local candidate
+  for candidate in "${ANDROID_SDK_ROOT:-}" "${ANDROID_HOME:-}" \
+                   "${LOCALAPPDATA:-}/Android/Sdk" \
+                   "$HOME/Android/Sdk" \
+                   "$HOME/Library/Android/sdk" \
+                   "$HOME/.android/sdk"; do
+    if [[ -n "$candidate" && -d "$candidate" ]]; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+discover_apksigner() {
+  local sdk="$1" bt
+  # newest build-tools first
+  for bt in $(ls -1 "$sdk/build-tools" 2>/dev/null | sort -Vr); do
+    if [[ -x "$sdk/build-tools/$bt/apksigner" ]]; then
+      printf '%s\n' "$sdk/build-tools/$bt/apksigner"; return 0
+    fi
+    if [[ -f "$sdk/build-tools/$bt/apksigner.bat" ]]; then
+      printf '%s\n' "$sdk/build-tools/$bt/apksigner.bat"; return 0
+    fi
+  done
+  return 1
+}
+
+discover_ndk_llvm_nm() {
+  local sdk="$1" ndk
+  for ndk in $(ls -1 "$sdk/ndk" 2>/dev/null | sort -Vr); do
+    local p
+    for p in "$sdk/ndk/$ndk/toolchains/llvm/prebuilt"/*/bin/llvm-nm; do
+      if [[ -x "$p" ]]; then printf '%s\n' "$p"; return 0; fi
+    done
+  done
+  return 1
+}
+
+ANDROID_SDK_DISCOVERED="$(discover_android_sdk || true)"
+if [[ -z "$ANDROID_SDK_DISCOVERED" ]]; then
+  echo "FATAL: no Android SDK found (set ANDROID_SDK_ROOT or ANDROID_HOME)" >&2
+  exit 1
+fi
+
 TEST_RESULTS_DIR="${CI_LOCAL_TEST_RESULTS_DIR:-$ROOT_DIR/app/build/test-results/testDebugUnitTest}"
 SCHEMA_DB_DIR="${CI_LOCAL_SCHEMA_DB_DIR:-$ROOT_DIR/app/schemas/com.spektrashoot.app.library.FilmRollDatabase}"
 APK_DEBUG_PATH="${CI_LOCAL_APK_DEBUG:-$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk}"
@@ -51,7 +108,10 @@ if [[ -z "$APK_RELEASE_PATH" ]]; then
     APK_RELEASE_PATH="$ROOT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
   fi
 fi
-APK_SIGNER="${CI_LOCAL_APKSIGNER:-/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat}"
+APK_SIGNER="${CI_LOCAL_APKSIGNER:-$(discover_apksigner "$ANDROID_SDK_DISCOVERED" || true)}"
+if [[ -z "$APK_SIGNER" ]]; then
+  echo "WARN: apksigner not found under $ANDROID_SDK_DISCOVERED/build-tools — APK signature will be UNVERIFIED" >&2
+fi
 # Comma-separated gate selector; empty = run every gate.
 ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
 
@@ -90,7 +150,8 @@ cd "$ROOT_DIR"
 # `/app/schemas` — the gate then "passed" while verifying nothing.
 export ROOT_DIR
 export JAVA_HOME="${JAVA_HOME:-/c/Program Files/Java/jdk-17.0.2}"
-export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-/c/Users/USER/AppData/Local/Android/Sdk}"
+export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_SDK_DISCOVERED}"
+export ANDROID_HOME="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
 
 TIMESTAMP=$(date +%Y%m%d-%H%M%S)
 GATE_LOG="$LOG_DIR/ci-local-$TIMESTAMP.log"
@@ -325,7 +386,7 @@ done
 
 if [[ -n "$CMAKE_BUILD_DIR" && -f "$CMAKE_BUILD_DIR" ]]; then
   # Use NDK llvm-nm for symbol extraction
-  NDK_LLVM_NM="/c/Users/USER/AppData/Local/Android/Sdk/ndk/29.0.14206865/toolchains/llvm/prebuilt/windows-x86_64/bin/llvm-nm"
+  NDK_LLVM_NM="${CI_LOCAL_LLVM_NM:-$(discover_ndk_llvm_nm "$ANDROID_SDK_DISCOVERED" || true)}"
   python3 - "$CMAKE_BUILD_DIR" "$NDK_LLVM_NM" "$NATIVE_SUMMARY_FILE" << 'PYEOF'
 import json, os, subprocess, sys
 lib_path = sys.argv[1]

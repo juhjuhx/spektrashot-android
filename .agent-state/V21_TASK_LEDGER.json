@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
+  "branch": "feat/r9-8-c4-engineering",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "productSourceSha": "6d2ec31babfe",
+  "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261125-045422.json",
+  "controlPack": "NOT_FOUND — SpektraShot_V21_Control_Pack / TASK_QUEUE.json / DSH_ONE_SHOT.md / REPORT_TEMPLATE.md / ARCHITECTURE_ROADMAP.md do not exist on this machine; RG21-01..RG21-08 are therefore UNKNOWN as a list",
+  "tasks": [
+    {
+      "id": "V21-P0A-01",
+      "title": "Asset integrity: profile manifest hashes",
+      "status": "CODE_VERIFIED",
+      "commit": "7eb2c3a",
+      "evidence": "35 profiles enumerated, all contentHashSha256 recomputed from shipped bytes; ProfileManifestIntegrityTest 4 tests"
+    },
+    {
+      "id": "V21-P0A-02",
+      "title": "Signing identity: separate Internal QA from RC",
+      "status": "CODE_VERIFIED",
+      "commit": "acd91e0",
+      "evidence": "INTERNAL_QA_MANIFEST.json; assembleInternalQa APK sha256 da4ba1919138, apksigner exit 0, DN CN=Android Debug; ReleaseManifestTest 7 tests"
+    },
+    {
+      "id": "V21-P0A-03",
+      "title": "Source consistency: README gate receipt + counts",
+      "status": "CODE_VERIFIED",
+      "commit": "3b34952",
+      "evidence": "README cited stale receipt 20261117-185630/JVM 1068; now cites 20261125-013643 and states per-variant signing policy"
+    },
+    {
+      "id": "V21-P0A-04",
+      "title": "Licensing closure: deterministic asset generation",
+      "status": "CODE_VERIFIED",
+      "commit": "62dc091",
+      "evidence": "scripts/generate_assets.py emits sRGB.icc + test chart; lcms identity verified; AssetProvenanceTest 4 tests; LICENSE_PENDING 3 to 2"
+    },
+    {
+      "id": "V21-P0A-05",
+      "title": "APK gate: bind artifact to source",
+      "status": "CODE_VERIFIED",
+      "commit": "8ee9484",
+      "evidence": "RELEASE_MANIFEST.json from APK bytes; source.commit == receipt.sourceSha; mutation-verified both directions"
+    },
+    {
+      "id": "V21-P0A-06",
+      "title": "CI portability: no absolute user paths",
+      "status": "CODE_VERIFIED",
+      "commit": "e1c3513",
+      "evidence": "discover_android_sdk/apksigner/ndk_llvm_nm; no Users/USER literal remains"
+    },
+    {
+      "id": "V21-P0A-07",
+      "title": "Integrate #33 research",
+      "status": "CODE_VERIFIED",
+      "commit": "4c4a76b",
+      "evidence": "3 research docs; #33 closed with 0 remaining branch-only files"
+    },
+    {
+      "id": "V21-P0A-08",
+      "title": "Recover orphaned tests from legacy PRs",
+      "status": "CODE_VERIFIED",
+      "commit": "6d2ec31",
+      "evidence": "27 tests recovered (UiStateTest 5, LabeledValueSliderTest 3, CropSpecTest 8, RoomV4MigrationTest 4, PendingCapturePolicyTest 7); ContactSheetSourcePolicyTest rejected as pre-F-03"
+    },
+    {
+      "id": "V21-P0A-09",
+      "title": "Tidy superseded PRs",
+      "status": "CODE_VERIFIED",
+      "commit": null,
+      "evidence": "closed #21 #22 #23 #25 #28 #29 #30 (0 production files each), #31 #32 (ancestors of HEAD), #33 (integrated); #12 #26 left open as owner decisions"
+    },
+    {
+      "id": "V21-P0A-10",
+      "title": "Merge to main after real independent review",
+      "status": "BLOCKED_EXTERNAL",
+      "commit": null,
+      "evidence": "requires CODE_APPROVED from Astra/ChatGPT; reviewer not available in this harness; merge NOT performed"
+    },
+    {
+      "id": "V21-P0B-01",
+      "title": "Delivery ZIP with Internal QA APK + RC + source",
+      "status": "IN_PROGRESS",
+      "commit": null,
+      "evidence": null
+    },
+    {
+      "id": "V21-P1-01",
+      "title": "Engineering report per template",
+      "status": "NOT_STARTED",
+      "commit": null,
+      "evidence": "template missing (control pack not found)"
+    }
+  ],
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING",
+    "device": "DEVICE_PENDING",
+    "independentReview": "SELF_REVIEW_ONLY",
+    "productionSigning": "SIGNING_PENDING",
+    "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
+  },
+  "nextExactAction": "V21-P0B-01: build the delivery ZIP (Internal QA APK + unsigned RC + corresponding source + gate evidence + licensing docs + workspace inventory) under D:/666/SpectraShot/delivery/, then V21-P1 engineering report"
+}

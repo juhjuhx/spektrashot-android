@@ -50,12 +50,33 @@
     "FIXED_BUT_DEAD_API": 1,
     "total": 32
   },
-  "nextExactAction": "Await real independent CODE_APPROVED on product source 9d93b42 (docs/handoff/CLAUDE_TO_ASTRA_V20.md); merge held. Then ff-only main, production signing, device acceptance.",
+  "nextExactAction": "V21-P0B-01 delivery ZIP, then V21-P1 engineering report; merge to main still blocked on independent review",
   "delivery": {
     "packagePath": "D:/666/SpectraShot/delivery/SpektraShot-Commercial-RC",
     "verdict": "CONDITIONAL_RC / SIGNING_PENDING",
     "files": 26,
     "sha256Verified": "26/26",
     "apkSha256": "6da9acb0235ee347771355c5441f862c91e41afa4d8acc6d2894756357eecabe"
-  }
+  },
+  "phase": "V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
+  "productSourceSha": "6d2ec31babfe",
+  "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261125-045422.json",
+  "jvmTests": 1123,
+  "openPullRequests": [
+    34,
+    26,
+    12
+  ],
+  "closedThisRound": [
+    21,
+    22,
+    23,
+    25,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33
+  ]
 }

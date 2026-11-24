@@ -147,6 +147,15 @@ def main() -> int:
         ]
         apk = next((c for c in candidates if c.is_file()), candidates[-1])
 
+    head = git("rev-parse", "HEAD")
+    receipt_path = newest_receipt()
+    build_sha = head
+    if receipt_path:
+        try:
+            build_sha = json.loads(receipt_path.read_text(encoding="utf-8")).get("sourceSha") or head
+        except (json.JSONDecodeError, OSError):
+            build_sha = head
+
     manifest: dict = {
         "schemaVersion": 1,
         "product": props.get("PRODUCT_NAME", "SpektraShot"),
@@ -154,11 +163,17 @@ def main() -> int:
         "versionCode": int(props.get("VERSION_CODE", "0")),
         "channel": props.get("VERSION_CHANNEL"),
         "applicationId": "com.spektrashoot.app",
+        # `source.commit` is the commit the ARTIFACT was built from — taken from
+        # the gate receipt, not from HEAD. Recording HEAD here would make the
+        # manifest self-invalidating: every later docs commit would mark the
+        # artifact stale even though the APK bytes never changed.
         "source": {
-            "commit": git("rev-parse", "HEAD"),
+            "commit": build_sha,
             "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "manifestGeneratedAtCommit": head,
             "dirty": bool(git("status", "--porcelain", "--", ".",
                                   ":!.agent-state/artifacts/ci-local",
+                                  ":!.agent-state/logs",
                                   ":!RELEASE_MANIFEST.json")),
         },
         "apk": None,
@@ -181,7 +196,7 @@ def main() -> int:
     else:
         manifest["apk"] = {"path": None, "reason": "no APK on disk — run assembleRelease first"}
 
-    receipt = newest_receipt()
+    receipt = receipt_path
     if receipt:
         try:
             data = json.loads(receipt.read_text(encoding="utf-8"))

@@ -8,6 +8,7 @@
   "source": {
     "commit": "62dc091ac302b55d7f63bfb6db5063bc0ce38a8b",
     "branch": "feat/r9-8-c4-engineering",
+    "manifestGeneratedAtCommit": "4b89624a62c491f47e2ec211dd61381fbc400574",
     "dirty": true
   },
   "apk": {

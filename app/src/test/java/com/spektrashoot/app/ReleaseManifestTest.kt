@@ -102,44 +102,53 @@ class ReleaseManifestTest {
         assertEquals("manifest APK size must match disk", file.length(), apk.getLong("size"))
     }
 
+    /**
+     * `source.commit` must be exactly the SHA the cited gate receipt certified.
+     *
+     * That is the real invariant: the APK is bound to a commit that actually
+     * passed the gate. Recording HEAD instead would make the manifest
+     * self-invalidating — every later docs commit would mark the artifact stale
+     * even though the APK bytes never changed.
+     */
     @Test
-    fun manifestSourceCommitMatchesHead() {
+    fun manifestSourceCommitMatchesTheGateReceiptItCites() {
         val root = repoRoot()
-        val headFile = File(root, ".git/HEAD")
-        if (!headFile.isFile) return // detached worktree layout we cannot resolve cheaply
-
         val m = manifest()
-        val source = m.getJSONObject("source")
-        val commit = source.getString("commit")
+        val commit = m.getJSONObject("source").getString("commit")
         assertEquals("manifest source.commit must be a full 40-char SHA", 40, commit.length)
         assertTrue("manifest source.commit must be hex", commit.all { it in "0123456789abcdef" })
 
-        // Resolve HEAD ourselves so the test does not shell out.
-        val headText = headFile.readText().trim()
-        val headSha = if (headText.startsWith("ref: ")) {
-            val ref = headText.removePrefix("ref: ").trim()
-            val refFile = File(root, ".git/$ref")
-            when {
-                refFile.isFile -> refFile.readText().trim()
-                else -> {
-                    // packed-refs fallback
-                    val packed = File(root, ".git/packed-refs")
-                    if (packed.isFile) {
-                        packed.readLines()
-                            .firstOrNull { it.endsWith(" $ref") }
-                            ?.substringBefore(' ')
-                            ?.trim()
-                    } else null
-                }
-            }
-        } else headText
+        val receipt = m.optJSONObject("gateReceipt") ?: return
+        val receiptPath = receipt.optString("path", "")
+        if (receiptPath.isEmpty()) return
 
-        if (headSha == null) return
+        val receiptFile = File(root, receiptPath)
+        assertTrue("cited gate receipt must exist: $receiptPath", receiptFile.isFile)
+        val onDisk = JSONObject(receiptFile.readText())
+
         assertEquals(
-            "RELEASE_MANIFEST.json source.commit must equal the checked-out HEAD",
-            headSha,
+            "manifest source.commit must equal the certified receipt sourceSha",
+            onDisk.optString("sourceSha"),
             commit
         )
+        assertEquals(
+            "manifest must record the receipt exit code truthfully",
+            onDisk.optInt("exitCode", -1),
+            receipt.optInt("exitCode", -2)
+        )
+        assertEquals(
+            "the cited receipt must be a passing run",
+            0,
+            receipt.optInt("exitCode", -1)
+        )
+    }
+
+    @Test
+    fun manifestGeneratedAtCommitIsAWellFormedSha() {
+        val generatedAt = manifest().getJSONObject("source").optString("manifestGeneratedAtCommit", "")
+        if (generatedAt.isEmpty()) return
+        assertEquals("manifestGeneratedAtCommit must be a full SHA", 40, generatedAt.length)
+        assertTrue("manifestGeneratedAtCommit must be hex", generatedAt.all { it in "0123456789abcdef" })
     }
 
     @Test

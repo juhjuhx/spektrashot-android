@@ -31,3 +31,4 @@ __pycache__/
 .agent-state/artifacts/ci-local/jvm-summary-*.json
 .agent-state/artifacts/ci-local/native-summary-*.json
 .agent-state/artifacts/ci-local/smoke-test-report-*.md
+.agent-state/logs/ci-local-*.log

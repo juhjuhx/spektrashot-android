@@ -27,3 +27,7 @@ __pycache__/
 # record is named explicitly in README.md / RELEASE_MANIFEST.json; keeping one 25 KB
 # JSON per historical run grows the repo without adding verifiable claims.
 .agent-state/artifacts/ci-local/ci-receipt-*.json
+.agent-state/artifacts/ci-local/gate-results-*.json
+.agent-state/artifacts/ci-local/jvm-summary-*.json
+.agent-state/artifacts/ci-local/native-summary-*.json
+.agent-state/artifacts/ci-local/smoke-test-report-*.md

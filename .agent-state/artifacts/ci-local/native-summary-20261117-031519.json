@@ -1,1 +1,0 @@
-{"library": "libspektrafilm_engine.so", "size": 20700752, "symbols": {"spk_trim_pool": true, "spk_session_release": true, "nativeTrimPool": true, "spk_engine_create": true}, "overall": "PASS"}

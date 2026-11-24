@@ -1,6 +1,6 @@
 # SpektraShot — Customer License Notice
 
-> **Status (V20-05):** DRAFT, not committed. This notice accompanies every
+> **Status:** COMMITTED (V20-05, 0cd2f8b); identity fields refreshed at V20-10 packaging. This notice accompanies every
 > distributed copy of the SpektraShot APK. It explains what you receive, what
 > the licenses require, and what is **not** granted. It is a plain-language
 > summary; the authoritative terms are the full license texts (root `LICENSE`,

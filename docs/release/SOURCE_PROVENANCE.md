@@ -1,6 +1,6 @@
 # SpektraShot — Source Provenance & Corresponding Source Mapping
 
-> **Status (V20-05):** DRAFT, not committed. This document maps every upstream
+> **Status:** COMMITTED (V20-05, 0cd2f8b); identity fields refreshed at V20-10 packaging. This document maps every upstream
 > source used by SpektraShot to (a) what was used, (b) where it lives in this
 > repository, (c) its source URL, (d) its license, and (e) how the GPL/CQA
 > Corresponding Source will be delivered. No SHAs or URLs are invented — all

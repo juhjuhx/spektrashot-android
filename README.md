@@ -4,7 +4,7 @@
 
 ## 專案狀態
 
-- **版本：R9.4.0-alpha（versionCode 14）**，正接近 R9.7 / R9.8 Engineering Preview
+- **版本：R9.8.0-rc（versionCode 14，COMMERCIAL_RC）**；產品身份唯一來源為 `version.properties`，UI 關於頁讀取 `PackageManager.versionName`
 - 主線 baseline：`juhjuhx/spektrashot-android` main `8e019467145844dc226699c2748bb3a4ead34100`
 - 平台：Android (minSdk 30, targetSdk 36)
 - UI：Jetpack Compose (Material 3) + 自適應版型

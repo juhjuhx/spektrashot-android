@@ -1,6 +1,6 @@
 # SpektraShot — Third-Party Notices & Licensing
 
-> **Status (V20-05):** DRAFT, not committed. This document inventories every
+> **Status:** COMMITTED (V20-05, 0cd2f8b); identity fields refreshed at V20-10 packaging. This document inventories every
 > dependency, native library, profile, font and asset that is compiled into or
 > packaged into the released APK. It preserves the original R5 notices
 > (sections 1–7) verbatim and adds the V20 audited inventory (sections 8–13).

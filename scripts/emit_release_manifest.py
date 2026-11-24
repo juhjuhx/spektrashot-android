@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Emit RELEASE_MANIFEST.json describing the artifacts this build produced.
+
+RG21-01 (APK gate): before this, nothing in the repository tied a built APK to
+the source commit that produced it. A reviewer had to trust a prose claim, and a
+stale APK could be relabelled as a fresh build. This script makes the binding
+machine-checkable:
+
+    RELEASE_MANIFEST.json  <->  the APK bytes  <->  the git commit  <->  the gate receipt
+
+It reads the APK that is actually on disk (never a remembered hash), derives the
+signing identity from the APK itself with apksigner, and records the source SHA
+from git. `ReleaseManifestTest` asserts the manifest on disk agrees with the
+current commit so it cannot drift.
+
+Usage:  python3 scripts/emit_release_manifest.py [--check]
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+OUT = REPO / "RELEASE_MANIFEST.json"
+VERSION_PROPERTIES = REPO / "version.properties"
+RECEIPT_GLOB = ".agent-state/artifacts/ci-local/ci-receipt-*.json"
+
+
+def run(cmd, **kw):
+    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+
+
+def git(*args) -> str:
+    r = run(["git", *args], cwd=REPO)
+    if r.returncode != 0:
+        raise SystemExit(f"git {' '.join(args)} failed: {r.stderr.strip()}")
+    return r.stdout.strip()
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_version_properties() -> dict[str, str]:
+    props: dict[str, str] = {}
+    for line in VERSION_PROPERTIES.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        props[k.strip()] = v.strip()
+    return props
+
+
+def discover_android_sdk() -> Path | None:
+    for candidate in (
+        os.environ.get("ANDROID_SDK_ROOT"),
+        os.environ.get("ANDROID_HOME"),
+        os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk"),
+        os.path.expanduser("~/Android/Sdk"),
+        os.path.expanduser("~/Library/Android/sdk"),
+    ):
+        if candidate and Path(candidate).is_dir():
+            return Path(candidate)
+    return None
+
+
+def discover_apksigner() -> str | None:
+    sdk = discover_android_sdk()
+    if not sdk:
+        return None
+    bt_dir = sdk / "build-tools"
+    if not bt_dir.is_dir():
+        return None
+    for bt in sorted(bt_dir.iterdir(), key=lambda p: p.name, reverse=True):
+        for name in ("apksigner", "apksigner.bat"):
+            p = bt / name
+            if p.is_file():
+                return str(p)
+    return None
+
+
+def signing_identity(apk: Path) -> dict:
+    """Derive the signing state from the APK bytes, not from build config."""
+    apksigner = discover_apksigner()
+    result = {
+        "state": "UNKNOWN",
+        "verified": False,
+        "certificateDn": None,
+        "certificateSha256": None,
+        "verifier": "apksigner",
+    }
+    if not apksigner:
+        return result
+
+    verify = run([apksigner, "verify", str(apk)])
+    result["verified"] = verify.returncode == 0
+    if not result["verified"]:
+        result["state"] = "UNSIGNED_SIGNING_READY"
+        return result
+
+    certs = run([apksigner, "verify", "--print-certs", str(apk)])
+    out = certs.stdout
+    dn = re.search(r"Signer #1 certificate DN:\s*(.+)", out)
+    sha = re.search(r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)", out)
+    result["certificateDn"] = dn.group(1).strip() if dn else None
+    result["certificateSha256"] = sha.group(1).strip().lower() if sha else None
+
+    dn_text = result["certificateDn"] or ""
+    if "CN=Android Debug" in dn_text:
+        result["state"] = "INTERNAL_TEST_ONLY"
+    elif result["certificateSha256"]:
+        result["state"] = "SIGNED_KEY_PRESENT"
+    return result
+
+
+def newest_receipt() -> Path | None:
+    receipts = sorted(REPO.glob(RECEIPT_GLOB))
+    return receipts[-1] if receipts else None
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--apk", default=None, help="explicit APK path (default: pick the built release APK)")
+    args = ap.parse_args()
+
+    props = read_version_properties()
+
+    if args.apk:
+        apk = Path(args.apk)
+    else:
+        candidates = [
+            REPO / "app/build/outputs/apk/release/app-release.apk",
+            REPO / "app/build/outputs/apk/release/app-release-unsigned.apk",
+        ]
+        apk = next((c for c in candidates if c.is_file()), candidates[-1])
+
+    manifest: dict = {
+        "schemaVersion": 1,
+        "product": props.get("PRODUCT_NAME", "SpektraShot"),
+        "versionName": props.get("VERSION_NAME"),
+        "versionCode": int(props.get("VERSION_CODE", "0")),
+        "channel": props.get("VERSION_CHANNEL"),
+        "applicationId": "com.spektrashoot.app",
+        "source": {
+            "commit": git("rev-parse", "HEAD"),
+            "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "dirty": bool(git("status", "--porcelain", "--", ".",
+                                  ":!.agent-state/artifacts/ci-local",
+                                  ":!RELEASE_MANIFEST.json")),
+        },
+        "apk": None,
+        "gateReceipt": None,
+        "externalGates": {
+            "githubActions": "BLOCKED_BILLING",
+            "device": "DEVICE_PENDING",
+            "independentReview": "SELF_REVIEW_ONLY",
+            "productionSigning": "SIGNING_PENDING",
+        },
+    }
+
+    if apk.is_file():
+        manifest["apk"] = {
+            "path": apk.relative_to(REPO).as_posix(),
+            "sha256": sha256(apk),
+            "size": apk.stat().st_size,
+            "signing": signing_identity(apk),
+        }
+    else:
+        manifest["apk"] = {"path": None, "reason": "no APK on disk — run assembleRelease first"}
+
+    receipt = newest_receipt()
+    if receipt:
+        try:
+            data = json.loads(receipt.read_text(encoding="utf-8"))
+            manifest["gateReceipt"] = {
+                "path": receipt.relative_to(REPO).as_posix(),
+                "exitCode": data.get("exitCode"),
+                "sourceSha": data.get("sourceSha"),
+                "jvmTests": (data.get("jvmSummary") or {}).get("totalTests"),
+                "jvmFailures": (data.get("jvmSummary") or {}).get("totalFailures"),
+            }
+        except (json.JSONDecodeError, OSError) as exc:
+            manifest["gateReceipt"] = {"path": receipt.relative_to(REPO).as_posix(), "error": str(exc)}
+
+    text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+
+    if args.check:
+        if not OUT.is_file():
+            print("MISSING RELEASE_MANIFEST.json")
+            return 1
+        current = OUT.read_text(encoding="utf-8")
+        if current == text:
+            print(f"OK       RELEASE_MANIFEST.json matches HEAD {manifest['source']['commit'][:12]}")
+            return 0
+        print("STALE    RELEASE_MANIFEST.json does not match the current tree")
+        try:
+            old = json.loads(current)
+            print(f"  manifest source.commit = {old.get('source', {}).get('commit', '')[:12]}")
+            print(f"  current HEAD           = {manifest['source']['commit'][:12]}")
+        except json.JSONDecodeError:
+            print("  manifest is not valid JSON")
+        return 1
+
+    OUT.write_text(text, encoding="utf-8", newline="\n")
+    print(f"WROTE    RELEASE_MANIFEST.json  source={manifest['source']['commit'][:12]}  "
+          f"apk={manifest['apk'].get('sha256', 'none')}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

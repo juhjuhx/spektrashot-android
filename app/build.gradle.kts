@@ -70,6 +70,49 @@ fun gitHeadSha(): String = try {
     }
 } catch (e: Exception) { "" }
 
+/** V20-03: single source of product/version identity. No secrets here. */
+fun loadVersionProperties(): Map<String, String> {
+    val f = File(rootDir, "version.properties")
+    if (!f.isFile) return emptyMap()
+    val out = mutableMapOf<String, String>()
+    f.readLines().forEach { line ->
+        val t = line.trim()
+        if (t.isEmpty() || t.startsWith("#")) return@forEach
+        val i = t.indexOf('=')
+        if (i > 0) out[t.substring(0, i).trim()] = t.substring(i + 1).trim()
+    }
+    return out
+}
+
+/** V20-02: OPTIONAL external production signing. The property file must live
+ * OUTSIDE this repository (env SPEKTRASHOT_SIGNING_PROPERTIES). No key, password,
+ * alias or token is ever stored in Git or in a receipt. Missing/incomplete file
+ * means SIGNING_PENDING — never a debug keystore used as a production fallback. */
+fun loadProductionSigning(): Map<String, String> {
+    val path = System.getenv("SPEKTRASHOT_SIGNING_PROPERTIES") ?: return emptyMap()
+    val f = File(path)
+    if (!f.isFile) return emptyMap()
+    val out = mutableMapOf<String, String>()
+    f.readLines().forEach { line ->
+        val t = line.trim()
+        if (t.isEmpty() || t.startsWith("#")) return@forEach
+        val i = t.indexOf('=')
+        if (i > 0) out[t.substring(0, i).trim()] = t.substring(i + 1).trim()
+    }
+    return out
+}
+
+val versionProps = loadVersionProperties()
+val productName = versionProps["PRODUCT_NAME"] ?: "SpektraShot"
+val productVersionName = versionProps["VERSION_NAME"] ?: "UNKNOWN"
+val productVersionCode = (versionProps["VERSION_CODE"] ?: "0").toIntOrNull() ?: 0
+val versionChannel = versionProps["VERSION_CHANNEL"] ?: "UNKNOWN"
+
+val productionSigning = loadProductionSigning()
+val hasProductionSigning = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !productionSigning[it].isNullOrBlank() }
+val releaseSigningState = if (hasProductionSigning) "PRODUCTION_SIGNED" else "SIGNING_PENDING"
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -88,10 +131,14 @@ android {
         applicationId = "com.spektrashoot.app"
         minSdk = 30
         targetSdk = 36
-        versionCode = 14
-        versionName = "R9.4.0-alpha"
+        versionCode = productVersionCode
+        versionName = productVersionName
         // R9.4-A1: real Git HEAD at configure time; empty -> "UNKNOWN" (never fabricated).
         buildConfigField("String", "GIT_SHA", "\"${gitHeadSha()}\"")
+        // V20-03: product/version identity generated from version.properties.
+        buildConfigField("String", "PRODUCT_NAME", "\"${productName}\"")
+        buildConfigField("String", "VERSION_CHANNEL", "\"${versionChannel}\"")
+        // V20-02: SIGNING_STATE is declared per build type (see buildTypes).
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -106,31 +153,49 @@ android {
         }
     }
 
-    // V19-06: `assembleRelease` produced `app-release-unsigned.apk`, which cannot be
-    // installed and does not verify. The documented release identity has always been
-    // "debug keystore, INTERNAL_TEST_ONLY" — that signing was done by hand outside
-    // Gradle, so a clean `assembleRelease` never reproduced the artifact the gate and
-    // the docs described. Wire the debug keystore into the release build type so the
-    // identity is reproducible from source.
-    //
-    // This is explicitly NOT a production signing configuration: no release keystore,
-    // no secrets in the repository, and the output is labelled INTERNAL_TEST_ONLY.
+    // V20-02: signing architecture. Three clearly separated identities:
+    //   - debug / internalQa : debug keystore, INTERNAL_TEST_ONLY (installable QA).
+    //   - release            : UNSIGNED by default (SIGNING_PENDING). If, and only if,
+    //                          an EXTERNAL production signing properties file is
+    //                          supplied via SPEKTRASHOT_SIGNING_PROPERTIES, release is
+    //                          signed with that key (PRODUCTION_SIGNED).
+    // No key, password, alias or token lives in Git or in any receipt. A missing key
+    // is NEVER replaced with the debug keystore as a production fallback.
     signingConfigs {
         getByName("debug") {
-            // AGP already points this at ~/.android/debug.keystore; naming it here
-            // documents the intent rather than changing it.
+            // AGP default: ~/.android/debug.keystore. INTERNAL_TEST_ONLY.
+        }
+        if (hasProductionSigning) {
+            create("production") {
+                storeFile = File(productionSigning["storeFile"]!!)
+                storePassword = productionSigning["storePassword"]
+                keyAlias = productionSigning["keyAlias"]
+                keyPassword = productionSigning["keyPassword"]
+            }
         }
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            buildConfigField("String", "SIGNING_STATE", "\"INTERNAL_TEST_ONLY\"")
+        }
+        create("internalQa") {
+            // Internal QA build: installable, debug-signed, distinct applicationId.
+            applicationIdSuffix = ".internalqa"
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
+            buildConfigField("String", "SIGNING_STATE", "\"INTERNAL_TEST_ONLY\"")
+        }
         release {
             isMinifyEnabled = false
             isShrinkResources = false
-            // INTERNAL_TEST_ONLY: debug keystore, reproducible from a clean checkout.
-            signingConfig = signingConfigs.getByName("debug")
-        }
-        debug {
-            applicationIdSuffix = ".debug"
+            // UNSIGNED (SIGNING_PENDING) unless external production config supplied.
+            if (hasProductionSigning) {
+                signingConfig = signingConfigs.getByName("production")
+            }
+            buildConfigField("String", "SIGNING_STATE", "\"${releaseSigningState}\"")
         }
     }
 

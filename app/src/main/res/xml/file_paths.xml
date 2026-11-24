@@ -1,6 +1,30 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  V20-04 (RepoGuard RG-08): narrow FileProvider roots to the explicit
+  directories that are actually shared. The previous configuration exposed
+  cache-path ".", external-cache-path "." and files-path "." — the entire
+  cache and files trees (Room DB, diagnostics, internal state) were reachable
+  by any URI handed to FileProvider.getUriForFile().
+
+  Every path below corresponds to a real caller:
+    share        - MainActivity.sharePhoto compressed preview copy
+    camera_captures, imported, rendered_photos, exports - photo.processedFile
+                    / originalFile fallbacks in sharePhoto
+    diagnostics  - DeviceDiagnostics.exportToJsonFile
+    perf         - PerfLog.exportToFile
+    oem_capture  - OemCamera.createCaptureIntent (system camera writes here)
+    external_spektrashot - getExternalFilesDir(PICTURES)/SpektraShot/{originals,exports}
+  An unseen directory now fails closed (IllegalArgumentException -> caught by
+  the caller, shown as a Toast) instead of silently widening the grant.
+-->
 <paths>
-    <cache-path name="cache" path="." />
-    <external-cache-path name="external-cache" path="." />
-    <files-path name="files" path="." />
+    <cache-path name="share" path="share/" />
+    <cache-path name="camera_captures" path="camera_captures/" />
+    <cache-path name="imported" path="imported/" />
+    <cache-path name="rendered_photos" path="rendered_photos/" />
+    <cache-path name="exports" path="exports/" />
+    <cache-path name="diagnostics" path="diagnostics/" />
+    <cache-path name="perf" path="perf/" />
+    <cache-path name="oem_capture" path="oem_capture/" />
+    <external-files-path name="external_spektrashot" path="Pictures/SpektraShot/" />
 </paths>

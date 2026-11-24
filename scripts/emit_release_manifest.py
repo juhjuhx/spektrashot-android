@@ -228,16 +228,44 @@ def main() -> int:
             print("MISSING RELEASE_MANIFEST.json")
             return 1
         current = OUT.read_text(encoding="utf-8")
+
+        def durable(doc: dict) -> dict:
+            """The claims that must not drift.
+
+            `manifestGeneratedAtCommit` and `dirty` describe the moment the file was
+            written, not the artifact, so a later docs commit legitimately changes
+            them. Comparing them would mark the manifest stale on every commit and
+            make --check useless — it would never be able to report OK.
+            """
+            clone = json.loads(json.dumps(doc))
+            src = clone.get("source", {})
+            src.pop("manifestGeneratedAtCommit", None)
+            src.pop("dirty", None)
+            return clone
+
         if current == text:
             print(f"OK       RELEASE_MANIFEST.json matches HEAD {manifest['source']['commit'][:12]}")
             return 0
-        print("STALE    RELEASE_MANIFEST.json does not match the current tree")
         try:
             old = json.loads(current)
-            print(f"  manifest source.commit = {old.get('source', {}).get('commit', '')[:12]}")
-            print(f"  current HEAD           = {manifest['source']['commit'][:12]}")
         except json.JSONDecodeError:
-            print("  manifest is not valid JSON")
+            print("STALE    RELEASE_MANIFEST.json is not valid JSON")
+            return 1
+
+        if durable(old) == durable(manifest):
+            print(f"OK       RELEASE_MANIFEST.json durable claims match "
+                  f"(source {manifest['source']['commit'][:12]}); only the "
+                  f"generation stamp differs")
+            return 0
+
+        print("STALE    RELEASE_MANIFEST.json durable claims disagree with the current tree")
+        old_d, new_d = durable(old), durable(manifest)
+        for key in sorted(set(old_d) | set(new_d)):
+            if old_d.get(key) != new_d.get(key):
+                print(f"  differs: {key}")
+        old_commit = old.get("source", {}).get("commit", "")[:12]
+        print(f"  manifest source.commit = {old_commit}")
+        print(f"  current  source.commit = {manifest['source']['commit'][:12]}")
         return 1
 
     OUT.write_text(text, encoding="utf-8", newline="\n")

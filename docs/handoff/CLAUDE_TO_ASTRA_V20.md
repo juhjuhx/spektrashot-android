@@ -13,7 +13,7 @@ Owner directive (session 2026-11-24): complete **SpektraShot V20 — Commercial 
 | Repository | `juhjuhx/spektrashot-android` (private) |
 | main baseline | `8e019467145844dc226699c2748bb3a4ead34100` |
 | Candidate branch | `feat/r9-8-c4-engineering` |
-| Candidate HEAD (review SHA) | `2f05776` (V20 code ac3d0a7 + merge plan 6380df5 + receipt 2f05776) |
+| Candidate HEAD (review SHA) | `15b629d` (final candidate; includes V20 code, audit fixes F-01..F-04, RC packaging, workspace verification) |
 | PRs marked Ready for Review | #31 (e66db8fa), #32 (86dfcffd), #33 (e56b41db), #34 (head = candidate branch) |
 | All PRs `reviewDecision` | empty — no independent approval exists yet |
 
@@ -46,7 +46,7 @@ Topology verified: `main → #31 → #32 → #34 → V20` is linear; the candida
 ## 6. Exact review decisions requested
 
 Return one of:
-- `CODE_APPROVED` on SHA `2f05776` (only if you verified the source and find no P0/P1 defect);
+- `CODE_APPROVED` on SHA `15b629d` (only if you verified the source and find no P0/P1 defect);
 - `CHANGES_REQUIRED` — for each finding: `Finding / Source SHA / File:Line / Risk (P0/P1/P2) / Fix scope / Regression test`;
 - `REVIEW_PARTIAL` — state exactly what you could not verify.
 

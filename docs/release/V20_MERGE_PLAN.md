@@ -1,6 +1,6 @@
 # SpektraShot V20 — Merge Execution Plan & Review Packet
 
-> Candidate SHA for review: **ac3d0a7174bad8c549d80523fa679b03e9a2df7b**
+> Candidate SHA for review: **15b629d650a205b9d07986bd18f0e629d207dee1**
 > Branch: `feat/r9-8-c4-engineering` (pushed, 0/0 sync)
 > main baseline: `8e019467145844dc226699c2748bb3a4ead34100`
 > Status: **MERGE HELD — independent review (Astra/ChatGPT) required.**
@@ -21,11 +21,11 @@
 
 ## 3. What has been done this cycle (authorized, reversible)
 
-- Pushed V20 code to `feat/r9-8-c4-engineering` (HEAD ac3d0a7, 0/0 vs origin).
+- Pushed V20 code to `feat/r9-8-c4-engineering` (HEAD 15b629d, 0/0 vs origin).
 - Marked #31, #32, #33, #34 Ready for Review.
 - Produced the review packet below and the Claude→Astra handoff (`docs/handoff/CLAUDE_TO_ASTRA_V20.md`, built in V20-16).
 
-## 4. Merge sequence — to be executed by a human/Astra after CODE_APPROVED on ac3d0a7
+## 4. Merge sequence — to be executed by a human/Astra after CODE_APPROVED on 15b629d
 
 Because the candidate already linearly contains main→#31→#32→#34 plus V20 work, the safe sequence is a single fast-forward of main to the candidate, not per-PR merges (per-PR merges after the fact would be no-op or duplicate). Execute only after an independent CODE_APPROVED on the exact SHA:
 
@@ -37,19 +37,19 @@ sha256sum <candidate APK>                                  # must match receipt 
 # 1. Fast-forward main to the reviewed candidate
 git fetch origin
 git checkout main && git pull --ff-only origin main
-git merge --ff-only ac3d0a7174bad8c549d80523fa679b03e9a2df7b
-# expected main HEAD after merge == ac3d0a7174bad8c549d80523fa679b03e9a2df7b
+git merge --ff-only 15b629d650a205b9d07986bd18f0e629d207dee1
+# expected main HEAD after merge == 15b629d650a205b9d07986bd18f0e629d207dee1
 
 # 2. Verify remote main tree == candidate tree
 git push origin main
-git rev-parse origin/main                                   # must equal ac3d0a7
-git diff --stat origin/main ac3d0a7                         # must be empty
+git rev-parse origin/main                                   # must equal 15b629d
+git diff --stat origin/main 15b629d                         # must be empty
 
 # 3. Post-merge gate (Local CI, since Actions can't run)
 bash scripts/ci-local.sh                                    # ALL GATES PASSED expected
 
 # 4. Close superseded PRs with a comment (do not delete branches)
-#    #21 #22 #23 #25 #28 #29 #30 -> "Superseded by V20 integration on main (ac3d0a7)"
+#    #21 #22 #23 #25 #28 #29 #30 -> "Superseded by V20 integration on main (15b629d)"
 #    #12 / #26 -> explicit human decision only
 
 # 5. #33 (independent research docs) -> separate human decision / independent PR to main

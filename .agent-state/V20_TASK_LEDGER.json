@@ -410,9 +410,11 @@
         "rollback map valid"
       ],
       "validation": "git worktree list --porcelain; sha256sum backups; compare FOLDER_TREE.txt to disk",
-      "evidenceRefs": [],
+      "evidenceRefs": [
+        "docs/release/V20_WORKSPACE_VERIFICATION.md"
+      ],
       "nextExactAction": "Unlock V20-12.",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED"
     },
     {
       "taskId": "V20-12",
@@ -435,9 +437,11 @@
         "no signing script depends on D:/666/spektrashot-canonical absolute path"
       ],
       "validation": "bash scripts/ci-local.sh from new path; grep scripts for old absolute paths",
-      "evidenceRefs": [],
+      "evidenceRefs": [
+        "docs/release/V20_WORKSPACE_VERIFICATION.md"
+      ],
       "nextExactAction": "Close P0 set.",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED"
     },
     {
       "taskId": "V20-13",
@@ -572,9 +576,11 @@
         "link to evidence"
       ],
       "validation": "read report against owner section 17 checklist",
-      "evidenceRefs": [],
+      "evidenceRefs": [
+        "docs/reports/V20_ENGINEERING_REPORT.md"
+      ],
       "nextExactAction": "Unlock V20-18.",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED"
     },
     {
       "taskId": "V20-18",

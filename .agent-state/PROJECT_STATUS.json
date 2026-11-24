@@ -14,7 +14,7 @@
   "git": {
     "mainBaseline": "8e019467145844dc226699c2748bb3a4ead34100",
     "candidateBranch": "feat/r9-8-c4-engineering",
-    "candidateHead": "e5db22d",
+    "candidateHead": "6d5a1c4",
     "originSync": "0/0",
     "topology": "main -> #31 -> #32 -> #34 -> V20 (linear); #33 independent research docs not in candidate",
     "rcSourceSha": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f"
@@ -36,9 +36,9 @@
     "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
   },
   "v20TaskCounts": {
-    "CODE_VERIFIED": 12,
+    "CODE_VERIFIED": 15,
     "BLOCKED_EXTERNAL": 1,
-    "NOT_STARTED": 6
+    "NOT_STARTED": 3
   },
   "openDefectsSummary": {
     "FIXED_AND_VERIFIED": 27,
@@ -49,7 +49,7 @@
     "FIXED_BUT_DEAD_API": 1,
     "total": 32
   },
-  "nextExactAction": "V20-17 final engineering report; V20-11/12 D:/666 consolidation verification; merge to main only after real CODE_APPROVED on candidate SHA.",
+  "nextExactAction": "Merge held pending real CODE_APPROVED (docs/handoff/CLAUDE_TO_ASTRA_V20.md); then ff-only main->candidate, supply production key, device acceptance.",
   "delivery": {
     "packagePath": "D:/666/SpectraShot/delivery/SpektraShot-Commercial-RC",
     "verdict": "CONDITIONAL_RC / SIGNING_PENDING",

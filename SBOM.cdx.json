@@ -17,7 +17,7 @@
       "type": "application",
       "bom-ref": "SpektraShot",
       "name": "SpektraShot",
-      "version": "R9.4.0-alpha (VERSION_PENDING_OWNER)",
+      "version": "R9.8.0-rc",
       "description": "Private local-first digital film camera Android app; compiled APK is GPL-3.0-or-later",
       "licenses": [
         {
@@ -37,11 +37,11 @@
         },
         {
           "name": "spektrashot:sourceHead",
-          "value": "86ef28c3891c8d98eaf7de6d151ad8c5b9c394f1"
+          "value": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f"
         },
         {
           "name": "spektrashot:apkHash",
-          "value": "NOT_AVAILABLE - no APK built in this worktree; add at RC packaging"
+          "value": "6da9acb0235ee347771355c5441f862c91e41afa4d8acc6d2894756357eecabe (unsigned RC — SIGNING_PENDING)"
         },
         {
           "name": "spektrashot:correspondingSource",
@@ -49,7 +49,15 @@
         },
         {
           "name": "spektrashot:draftStatus",
-          "value": "DRAFT - V20-05, not committed"
+          "value": "COMMITTED — V20-10 RC packaging; version/HEAD/APK refreshed from clean-tree gate 20261124-200254"
+        },
+        {
+          "name": "spektrashot:versionCode",
+          "value": "14"
+        },
+        {
+          "name": "spektrashot:channel",
+          "value": "COMMERCIAL_RC"
         }
       ]
     }

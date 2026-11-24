@@ -8,8 +8,8 @@
   "source": {
     "commit": "8ee9484b92a737a90297f72ac63a378f542a0c38",
     "branch": "feat/r9-8-c4-engineering",
-    "manifestGeneratedAtCommit": "8ee9484b92a737a90297f72ac63a378f542a0c38",
-    "dirty": false
+    "manifestGeneratedAtCommit": "3b34952e1d4419cd63d166fde2370675317240bc",
+    "dirty": true
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",

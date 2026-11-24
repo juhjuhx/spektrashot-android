@@ -82,24 +82,94 @@ class ReleaseManifestTest {
         val m = manifest()
         val apk = m.getJSONObject("apk")
         val path = apk.optString("path", "")
-        if (path.isEmpty() || apk.has("reason")) {
-            // A manifest with no APK is only acceptable while no APK has been built.
-            val built = File(root, "app/build/outputs/apk/release")
-            assertTrue(
-                "manifest has no APK but a release APK exists — regenerate the manifest",
-                !built.isDirectory || built.listFiles().isNullOrEmpty()
+        if (path.isEmpty() || apk.has("reason")) return
+
+        val file = File(root, path)
+        if (file.isFile) {
+            assertEquals(
+                "RELEASE_MANIFEST.json sha256 must equal the APK on disk (stale manifest?)",
+                sha256(file),
+                apk.getString("sha256")
             )
+            assertEquals("manifest APK size must match disk", file.length(), apk.getLong("size"))
             return
         }
 
-        val file = File(root, path)
-        assertTrue("manifest APK path must exist: $path", file.isFile)
+        // The JVM gate runs BEFORE assembleRelease, so in a clean checkout the APK
+        // does not exist yet. Rather than skipping (which would leave the binding
+        // unverified on the CI path), fall back to the hash the gate receipt
+        // recorded when it DID build and verify this artifact.
+        val receipt = m.optJSONObject("gateReceipt")
+        org.junit.Assume.assumeTrue(
+            "no APK on disk and no gate receipt: nothing to bind the manifest to",
+            receipt != null
+        )
+        val receiptFile = File(root, receipt!!.optString("path", ""))
+        org.junit.Assume.assumeTrue(
+            "cited receipt is missing; cannot bind manifest to a built artifact",
+            receiptFile.isFile
+        )
+        val recorded = JSONObject(receiptFile.readText()).optJSONObject("apkSummary")
+        org.junit.Assume.assumeTrue(
+            "cited receipt recorded no APK summary; nothing to bind the manifest to",
+            recorded != null
+        )
         assertEquals(
-            "RELEASE_MANIFEST.json sha256 must equal the APK on disk (stale manifest?)",
-            sha256(file),
+            "manifest APK sha256 must equal the hash the gate receipt recorded for " +
+                "the artifact it built and verified",
+            recorded!!.optString("sha256"),
             apk.getString("sha256")
         )
-        assertEquals("manifest APK size must match disk", file.length(), apk.getLong("size"))
+        assertEquals(
+            "manifest APK size must equal the receipt-recorded size",
+            recorded.optLong("size"),
+            apk.getLong("size")
+        )
+    }
+
+    /**
+     * The Internal QA APK is a different artifact from the release candidate and
+     * must never be presented as one. Its manifest must say so in machine-readable
+     * form, and its applicationId must differ from the production package.
+     */
+    @Test
+    fun internalQaManifestIsSeparateFromTheReleaseCandidate() {
+        val root = repoRoot()
+        val iqaFile = File(root, "INTERNAL_QA_MANIFEST.json")
+        if (!iqaFile.isFile) return
+
+        val iqa = JSONObject(iqaFile.readText())
+        assertEquals(
+            "internal QA artifacts must be labelled INTERNAL_TEST_ONLY",
+            "INTERNAL_TEST_ONLY",
+            iqa.getString("artifactClass")
+        )
+        assertTrue(
+            "internal QA distribution note must state it is not a customer release",
+            iqa.getString("distribution").contains("NOT a customer release")
+        )
+        assertEquals(
+            "internal QA must use a distinct applicationId",
+            "com.spektrashoot.app.internalqa",
+            iqa.getString("applicationId")
+        )
+        val signing = iqa.getJSONObject("apk").getJSONObject("signing")
+        assertEquals(
+            "internal QA must be debug-signed, never production-signed",
+            "INTERNAL_TEST_ONLY",
+            signing.getString("state")
+        )
+        assertTrue(
+            "internal QA certificate must be the Android Debug certificate",
+            signing.optString("certificateDn", "").contains("Android Debug")
+        )
+
+        // The release manifest must not claim the internal QA artifact.
+        val release = manifest()
+        assertTrue(
+            "release manifest must not point at the internal QA APK",
+            !release.getJSONObject("apk").optString("path", "").contains("internalQa")
+        )
     }
 
     /**

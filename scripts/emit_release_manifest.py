@@ -31,6 +31,8 @@ REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "RELEASE_MANIFEST.json"
 VERSION_PROPERTIES = REPO / "version.properties"
 RECEIPT_GLOB = ".agent-state/artifacts/ci-local/ci-receipt-*.json"
+INTERNAL_QA_APK = "app/build/outputs/apk/internalQa/app-internalQa.apk"
+INTERNAL_QA_MANIFEST = "INTERNAL_QA_MANIFEST.json"
 
 
 def run(cmd, **kw):
@@ -232,6 +234,35 @@ def main() -> int:
     OUT.write_text(text, encoding="utf-8", newline="\n")
     print(f"WROTE    RELEASE_MANIFEST.json  source={manifest['source']['commit'][:12]}  "
           f"apk={manifest['apk'].get('sha256', 'none')}")
+
+    # Internal QA APK: installable, debug-signed, distinct applicationId. Written as
+    # a SEPARATE manifest so it can never be mistaken for the customer release
+    # candidate — the two artifacts carry different signing identities.
+    iqa = REPO / INTERNAL_QA_APK
+    if iqa.is_file():
+        iqa_signing = signing_identity(iqa)
+        iqa_manifest = {
+            "schemaVersion": 1,
+            "product": props.get("PRODUCT_NAME", "SpektraShot"),
+            "versionName": props.get("VERSION_NAME"),
+            "versionCode": int(props.get("VERSION_CODE", "0")),
+            "channel": props.get("VERSION_CHANNEL"),
+            "artifactClass": "INTERNAL_TEST_ONLY",
+            "distribution": "Internal QA only - NOT a customer release",
+            "applicationId": "com.spektrashoot.app.internalqa",
+            "apk": {
+                "path": INTERNAL_QA_APK,
+                "sha256": sha256(iqa),
+                "size": iqa.stat().st_size,
+                "signing": iqa_signing,
+            },
+            "source": manifest["source"],
+        }
+        (REPO / INTERNAL_QA_MANIFEST).write_text(
+            json.dumps(iqa_manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+        print(f"WROTE    {INTERNAL_QA_MANIFEST}  sha256={iqa_manifest['apk']['sha256'][:12]}  "
+              f"signing={iqa_signing['state']}")
     return 0
 
 

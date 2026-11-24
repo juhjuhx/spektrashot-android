@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_COMMERCIAL_RELEASE_CLOSURE",
+  "generatedAt": "2026-11-24T18:45:00+08:00",
+  "repository": "juhjuhx/spektrashot-android",
+  "sourceOfTruth": {
+    "projectStatus": ".agent-state/PROJECT_STATUS.json",
+    "taskLedger": ".agent-state/V20_TASK_LEDGER.json",
+    "plan": "docs/superpowers/plans/V20_COMMERCIAL_CLOSURE.md",
+    "defects": ".agent-state/REGRESSION_LEDGER.json",
+    "merge": "docs/release/V20_MERGE_PLAN.md",
+    "provenance": ".agent-state/V20_PR_PROVENANCE.json"
+  },
+  "git": {
+    "mainBaseline": "8e019467145844dc226699c2748bb3a4ead34100",
+    "candidateBranch": "feat/r9-8-c4-engineering",
+    "candidateHead": "2f05776",
+    "originSync": "0/0",
+    "topology": "main -> #31 -> #32 -> #34 -> V20 (linear); #33 independent research docs not in candidate"
+  },
+  "buildIdentity": {
+    "productName": "SpektraShot",
+    "versionName": "R9.8.0-rc",
+    "versionCode": 14,
+    "channel": "COMMERCIAL_RC",
+    "applicationId": "com.spektrashoot.app",
+    "signingState": "SIGNING_PENDING (production key not supplied)"
+  },
+  "gates": {
+    "localCi": "PASS (ci-receipt-20261124-174337.json: JVM 1080/1080, native 4/4, debug signed, release unsigned, negative 9/9)",
+    "githubActions": "BLOCKED_BILLING",
+    "device": "DEVICE_PENDING (no X200 Pro / MIAD01; emulator E2E CONDITIONAL_PASS)",
+    "independentReview": "SELF_REVIEW_ONLY (no CODE_APPROVED; merge held)",
+    "productionSigning": "SIGNING_PENDING",
+    "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
+  },
+  "v20TaskCounts": {
+    "CODE_VERIFIED": 10,
+    "BLOCKED_EXTERNAL": 1,
+    "NOT_STARTED": 7,
+    "CODE_DONE": 1
+  },
+  "openDefectsSummary": {
+    "FIXED_AND_VERIFIED": 27,
+    "IMPLEMENTED_UNVERIFIED": 1,
+    "DEVICE_PENDING": 1,
+    "NOT_STARTED": 1,
+    "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
+    "FIXED_BUT_DEAD_API": 1,
+    "total": 32
+  },
+  "nextExactAction": "Receive release-audit findings -> fix any P0/P1 -> new SHA -> V20-10 commercial RC package -> V20-11 D:/666 consolidation -> V20-17 report; merge to main only after real CODE_APPROVED on candidate SHA."
+}

@@ -1,5 +1,5 @@
---- .github/workflows/ci.yml	2026-11-16 03:28:37.031115400 +0800
-+++ docs/release/ci.yml.ready	2026-11-24 17:54:32.626733200 +0800
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
 @@ -1,3 +1,17 @@
 +# SpektraShot V20-06 — READY-TO-APPLY GitHub Actions workflow.
 +# This is a PROPOSAL, not applied: the current gh token scopes are
@@ -52,7 +52,7 @@
  
        - name: Make gradlew executable
          run: chmod +x ./gradlew
-@@ -42,23 +52,60 @@
+@@ -42,23 +52,81 @@
              ~/.gradle/wrapper
            key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle/wrapper/gradle-wrapper.properties') }}
  
@@ -81,12 +81,33 @@
 +          echo "HEAD=$(git rev-parse HEAD)"
 +
 +      - name: Signing gate (only when a production key is configured)
++        # F-02 (V20 independent audit): actually SIGN the release APK with the
++        # external key, then verify the SIGNED output. The previous step only
++        # verified the unsigned APK (always failed when a key was configured).
 +        if: ${{ env.SPEKTRASHOT_KEYSTORE_BASE64 != '' }}
 +        env:
 +          SPEKTRASHOT_KEYSTORE_BASE64: ${{ secrets.SPEKTRASHOT_KEYSTORE_BASE64 }}
++          SPEKTRASHOT_STORE_PASSWORD: ${{ secrets.SPEKTRASHOT_STORE_PASSWORD }}
++          SPEKTRASHOT_KEY_ALIAS: ${{ secrets.SPEKTRASHOT_KEY_ALIAS }}
++          SPEKTRASHOT_KEY_PASSWORD: ${{ secrets.SPEKTRASHOT_KEY_PASSWORD }}
 +        run: |
-+          echo "$SPEKTRASHOT_KEYSTORE_BASE64" | base64 -d > /tmp/release.jks
-+          bash signing/verify.sh app/build/outputs/apk/release/app-release-unsigned.apk
++          set -euo pipefail
++          # Keystore + signing properties live OUTSIDE the repo checkout.
++          mkdir -p "$RUNNER_TEMP/spektrashot-signing"
++          echo "$SPEKTRASHOT_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/spektrashot-signing/release.jks"
++          cat > "$RUNNER_TEMP/spektrashot-signing/signing.properties" <<EOF
++          storeFile=$RUNNER_TEMP/spektrashot-signing/release.jks
++          storePassword=$SPEKTRASHOT_STORE_PASSWORD
++          keyAlias=$SPEKTRASHOT_KEY_ALIAS
++          keyPassword=$SPEKTRASHOT_KEY_PASSWORD
++          EOF
++          export SPEKTRASHOT_SIGNING_PROPERTIES="$RUNNER_TEMP/spektrashot-signing/signing.properties"
++          # sign.sh discovers apksigner from ANDROID_HOME (set up by android-actions/setup-android).
++          bash signing/sign.sh app/build/outputs/apk/release/app-release.apk
++          # Verify the SIGNED output, not the unsigned RC. Emits a fingerprint receipt.
++          bash signing/verify.sh app/build/outputs/apk/release/app-release.apk \
++            "$RUNNER_TEMP/spektrashot-signing/apk-receipt.json"
++          rm -rf "$RUNNER_TEMP/spektrashot-signing"
  
 -      - name: Upload APK Artifact
 +      - name: Upload artifacts

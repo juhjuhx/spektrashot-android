@@ -379,9 +379,12 @@
         "CONDITIONAL_RC/SIGNING_PENDING if gaps"
       ],
       "validation": "sha256sum -c SHA256SUMS; grep package for secret patterns; list tree",
-      "evidenceRefs": [],
+      "evidenceRefs": [
+        "delivery/SpektraShot-Commercial-RC/",
+        "SHA256SUMS 26/26 OK"
+      ],
       "nextExactAction": "Deliver RC and mark remaining formal-acceptance gaps.",
-      "status": "NOT_STARTED"
+      "status": "CODE_VERIFIED"
     },
     {
       "taskId": "V20-11",
@@ -541,7 +544,7 @@
         "docs/handoff/CLAUDE_TO_ASTRA_V20.md"
       ],
       "nextExactAction": "Deliver prompt to owner for Astra.",
-      "status": "CODE_DONE"
+      "status": "CODE_VERIFIED"
     },
     {
       "taskId": "V20-17",

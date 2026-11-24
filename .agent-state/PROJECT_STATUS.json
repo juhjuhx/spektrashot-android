@@ -14,9 +14,10 @@
   "git": {
     "mainBaseline": "8e019467145844dc226699c2748bb3a4ead34100",
     "candidateBranch": "feat/r9-8-c4-engineering",
-    "candidateHead": "2f05776",
+    "candidateHead": "e5db22d",
     "originSync": "0/0",
-    "topology": "main -> #31 -> #32 -> #34 -> V20 (linear); #33 independent research docs not in candidate"
+    "topology": "main -> #31 -> #32 -> #34 -> V20 (linear); #33 independent research docs not in candidate",
+    "rcSourceSha": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f"
   },
   "buildIdentity": {
     "productName": "SpektraShot",
@@ -27,7 +28,7 @@
     "signingState": "SIGNING_PENDING (production key not supplied)"
   },
   "gates": {
-    "localCi": "PASS (ci-receipt-20261124-174337.json: JVM 1080/1080, native 4/4, debug signed, release unsigned, negative 9/9)",
+    "localCi": "PASS (ci-receipt-20261124-200254.json: JVM 1081/1081, native 4/4, debug signed, release unsigned SIGNING_PENDING, negative 9/9)",
     "githubActions": "BLOCKED_BILLING",
     "device": "DEVICE_PENDING (no X200 Pro / MIAD01; emulator E2E CONDITIONAL_PASS)",
     "independentReview": "SELF_REVIEW_ONLY (no CODE_APPROVED; merge held)",
@@ -35,10 +36,9 @@
     "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
   },
   "v20TaskCounts": {
-    "CODE_VERIFIED": 10,
+    "CODE_VERIFIED": 12,
     "BLOCKED_EXTERNAL": 1,
-    "NOT_STARTED": 7,
-    "CODE_DONE": 1
+    "NOT_STARTED": 6
   },
   "openDefectsSummary": {
     "FIXED_AND_VERIFIED": 27,
@@ -49,5 +49,12 @@
     "FIXED_BUT_DEAD_API": 1,
     "total": 32
   },
-  "nextExactAction": "Receive release-audit findings -> fix any P0/P1 -> new SHA -> V20-10 commercial RC package -> V20-11 D:/666 consolidation -> V20-17 report; merge to main only after real CODE_APPROVED on candidate SHA."
+  "nextExactAction": "V20-17 final engineering report; V20-11/12 D:/666 consolidation verification; merge to main only after real CODE_APPROVED on candidate SHA.",
+  "delivery": {
+    "packagePath": "D:/666/SpectraShot/delivery/SpektraShot-Commercial-RC",
+    "verdict": "CONDITIONAL_RC / SIGNING_PENDING",
+    "files": 26,
+    "sha256Verified": "26/26",
+    "apkSha256": "6da9acb0235ee347771355c5441f862c91e41afa4d8acc6d2894756357eecabe"
+  }
 }

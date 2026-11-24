@@ -40,7 +40,17 @@ GRADLE_CMD="${CI_LOCAL_GRADLE:-./gradlew}"
 TEST_RESULTS_DIR="${CI_LOCAL_TEST_RESULTS_DIR:-$ROOT_DIR/app/build/test-results/testDebugUnitTest}"
 SCHEMA_DB_DIR="${CI_LOCAL_SCHEMA_DB_DIR:-$ROOT_DIR/app/schemas/com.spektrashoot.app.library.FilmRollDatabase}"
 APK_DEBUG_PATH="${CI_LOCAL_APK_DEBUG:-$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk}"
-APK_RELEASE_PATH="${CI_LOCAL_APK_RELEASE:-$ROOT_DIR/app/build/outputs/apk/release/app-release.apk}"
+# V20-02/06: release is UNSIGNED by default (SIGNING_PENDING). Prefer a
+# production-signed app-release.apk if one was built with an external key,
+# otherwise the unsigned RC that assembleRelease now emits.
+APK_RELEASE_PATH="${CI_LOCAL_APK_RELEASE:-}"
+if [[ -z "$APK_RELEASE_PATH" ]]; then
+  if [[ -f "$ROOT_DIR/app/build/outputs/apk/release/app-release.apk" ]]; then
+    APK_RELEASE_PATH="$ROOT_DIR/app/build/outputs/apk/release/app-release.apk"
+  else
+    APK_RELEASE_PATH="$ROOT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+  fi
+fi
 APK_SIGNER="${CI_LOCAL_APKSIGNER:-/c/Users/USER/AppData/Local/Android/Sdk/build-tools/30.0.3/apksigner.bat}"
 # Comma-separated gate selector; empty = run every gate.
 ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
@@ -364,6 +374,9 @@ process_apk() {
   local label="$1"
   local apk_path="$2"
   local receipt_file="$3"
+  # V20-06: "required" (debug/internal-QA must be signed) vs "optional"
+  # (release is SIGNING_PENDING and legitimately unsigned without a key).
+  local sig_policy="${4:-required}"
   
   if [[ -f "$apk_path" ]]; then
     APK_SHA=$(sha256sum "$apk_path" | awk '{print $1}')
@@ -387,21 +400,27 @@ process_apk() {
     echo "APK size: $APK_SIZE bytes" | tee -a "$GATE_LOG"
     echo "$SIG_INFO" | tee -a "$GATE_LOG"
     
-    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" << 'PYEOF'
+    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" << 'PYEOF'
 import json, sys
 apk_path = sys.argv[1]
 apk_sha = sys.argv[2]
 apk_size = int(sys.argv[3])
 sig_verified = int(sys.argv[4])
 out_file = sys.argv[5]
+sig_policy = sys.argv[6]  # required | optional
+# V20-06: an unsigned release is a legitimate SIGNING_PENDING RC. A required
+# (debug/QA) APK still fails if unsigned. Non-empty + real SHA is mandatory for
+# both, so a stale/swapped artifact can never pass.
+signing_ok = (sig_verified == 1) if sig_policy == "required" else True
 result = {
     "path": apk_path,
     "sha256": apk_sha,
     "size": apk_size,
     "signature_verified": sig_verified,
-    # V19-05: overall is derived, not asserted. A receipt may only claim PASS when
-    # the signature actually verified and the artifact is non-empty.
-    "overall": "PASS" if (sig_verified == 1 and apk_size > 0) else "FAIL"
+    "signaturePolicy": sig_policy,
+    "signingState": ("SIGNED" if sig_verified else
+                     "SIGNING_PENDING" if sig_policy == "optional" else "INVALID"),
+    "overall": "PASS" if (signing_ok and apk_size > 0) else "FAIL"
 }
 with open(out_file, "w") as f:
     json.dump(result, f)
@@ -417,8 +436,8 @@ PYEOF
 }
 
 if [[ $SKIP_APK -eq 0 ]]; then
-  process_apk "DEBUG" "$APK_DEBUG_PATH" "$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json"
-  process_apk "RELEASE" "$APK_RELEASE_PATH" "$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"
+  process_apk "DEBUG" "$APK_DEBUG_PATH" "$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" required
+  process_apk "RELEASE" "$APK_RELEASE_PATH" "$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json" optional
   APK_RECEIPT_FILE="$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"
 elif [[ $SKIP_APK -eq 1 ]]; then
   echo "SKIP: APK receipt (--skip-apk)" | tee -a "$GATE_LOG"
@@ -446,12 +465,17 @@ if [[ "$JVM_OVERALL" != "PASS" ]]; then
 fi
 
 if [[ $SKIP_APK -eq 0 ]]; then
-  for r in "debug:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" "release:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
-    label="${r%%:*}"; path="${r#*:}"
+  for r in "debug:required:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" "release:optional:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
+    label="${r%%:*}"; rest="${r#*:}"; sig_policy="${rest%%:*}"; path="${rest#*:}"
     sig=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('signature_verified','MISSING'))" "$path" 2>/dev/null || echo MISSING)
-    if [[ "$sig" != "1" ]]; then
+    # V20-06: debug/QA must be signed; release may legitimately be unsigned
+    # (SIGNING_PENDING) when no external production key is supplied. A policy
+    # of "optional" only relaxes the signature, NOT the SHA/size checks below.
+    if [[ "$sig_policy" == "required" && "$sig" != "1" ]]; then
       echo "FAIL: ${label} APK signature_verified=$sig (must be 1)" | tee -a "$GATE_LOG"
       FAILURES=$((FAILURES + 1))
+    elif [[ "$sig_policy" == "optional" && "$sig" != "1" ]]; then
+      echo "NOTE: ${label} APK is unsigned (SIGNING_PENDING — no external production key supplied)" | tee -a "$GATE_LOG"
     fi
     # V19-05: re-hash the artifact and compare with the receipt. A receipt that
     # names a SHA the file on disk does not have is evidence of a stale or

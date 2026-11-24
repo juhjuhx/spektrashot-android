@@ -176,8 +176,10 @@ record "native-library-absent" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && echo 1 || e
   "native library not found|nativeSummary overall=" "$c6"
 
 # ---------------------------------------------------------------------------
-# Case 7 — APK present but signature does not verify.
-# A stub apksigner that always rejects stands in for an unsigned/tampered APK.
+# Case 7 — DEBUG APK present but signature does not verify.
+# A stub apksigner that always rejects stands in for a tampered unsigned build.
+# V20-06: the DEBUG APK is signature-required; the RELEASE APK is signature-
+# optional (SIGNING_PENDING), so only the DEBUG receipt must fail this case.
 # ---------------------------------------------------------------------------
 c7="$TMP/c7"; mkdir -p "$c7/logs" "$c7/artifacts"
 printf 'not-a-real-apk\n' > "$c7/app.apk"

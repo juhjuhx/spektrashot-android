@@ -1,0 +1,437 @@
+# Files (287 reviewable / 428 total)
+
+- mode: range
+- from: main
+- to: HEAD
+- merge_base: 8e019467145844dc226699c2748bb3a4ead34100
+- total_insertions: 76325
+- total_deletions: 1848
+
+  - `.agent-state/CHECKPOINT.json` [added] +162/-0
+  - `.agent-state/NEXT_AGENT_HANDOFF.json` [added] +125/-0
+  - `.agent-state/PROJECT_STATUS.json` [added] +60/-0
+  - `.agent-state/R95_RUN_STATE.json` [modified] +123/-64
+  - `.agent-state/REGRESSION_LEDGER.json` [added] +867/-0
+  - `.agent-state/V16_CHECKPOINT.json` [added] +62/-0
+  - `.agent-state/V17_CHECKPOINT.json` [added] +66/-0
+  - `.agent-state/V18_CHECKPOINT.json` [added] +140/-0
+  - `.agent-state/V18_HANDOFF.json` [added] +176/-0
+  - `.agent-state/V18_RECOVERY_RECEIPT.json` [added] +173/-0
+  - `.agent-state/V18_TASK_LEDGER.json` [added] +128/-0
+  - `.agent-state/V19_CHECKPOINT.json` [added] +110/-0
+  - `.agent-state/V19_HANDOFF.json` [added] +188/-0
+  - `.agent-state/V19_TASK_LEDGER.json` [added] +204/-0
+  - `.agent-state/V20_PR_PROVENANCE.json` [added] +783/-0
+  - `.agent-state/V20_TASK_LEDGER.json` [added] +611/-0
+~~- `.agent-state/artifacts/ci-local/FINAL_APK_ACCEPTANCE_REPORT.md` [added] +26/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/artifacts/ci-local/FINAL_ENGINEERING_REPORT.md` [added] +225/-0 (excluded: unsupported_ext)~~
+  - `.agent-state/artifacts/ci-local/apk-receipt-20261116-221456.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261116-234952.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261116-235355.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261116-235810.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-000445.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-000858.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-001300.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-001517.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-001801.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-005816.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-022322.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-023111.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-023527.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-031000.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-031519.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-173218.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-175047.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-181206.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-183050.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-184712.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-185630.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261117-193105.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-debug-20261124-174337.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261116-234952.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261116-235355.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261116-235810.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-000445.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-000858.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-001300.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-001517.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-001801.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-005816.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-022322.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-023111.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-023527.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-031000.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-031519.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-173218.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-175047.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-181206.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-183050.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-184712.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-185630.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261117-193105.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/apk-receipt-release-20261124-174337.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/build-receipt-V17-03.json` [added] +73/-0
+  - `.agent-state/artifacts/ci-local/build-receipt-V18-04.json` [added] +87/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261116-221456.json` [added] +764/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261116-234952.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261116-235355.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261116-235810.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-000445.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-000858.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-001300.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-001517.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-001801.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-005816.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-022322.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-023111.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-023527.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-031000.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-173218.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-175047.json` [added] +769/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-181206.json` [added] +773/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-183050.json` [added] +776/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-184712.json` [added] +776/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-185630.json` [added] +776/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261117-193105.json` [added] +776/-0
+  - `.agent-state/artifacts/ci-local/ci-receipt-20261124-174337.json` [added] +792/-0
+  - `.agent-state/artifacts/ci-local/consolidation-verification-V17-07.json` [added] +89/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261116-221456.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261116-234952.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261116-235355.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261116-235810.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-000445.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-000858.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-001300.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-001517.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-001801.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-005816.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-022322.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-023111.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-023527.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-031000.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-031519.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-173218.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-175047.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-181206.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-183050.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-184712.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-185630.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261117-193105.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/gate-results-20261124-174337.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261116-221456.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261116-234952.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261116-235355.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261116-235810.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-000445.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-000858.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-001300.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-001517.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-001801.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-005816.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-022322.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-023111.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-023527.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-031000.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-031519.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-173218.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-175047.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-181206.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-183050.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-184712.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-185630.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261117-193105.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/jvm-summary-20261124-174337.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261116-221456.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261116-234952.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261116-235355.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261116-235810.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-000445.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-000858.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-001300.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-001517.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-001801.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-005816.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-022322.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-023111.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-023527.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-031000.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-031519.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-173218.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-175047.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-181206.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-183050.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-184712.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-185630.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261117-193105.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/native-summary-20261124-174337.json` [added] +1/-0
+  - `.agent-state/artifacts/ci-local/smoke-test-report-V17-04.json` [added] +68/-0
+~~- `.agent-state/artifacts/ci-local/smoke1.png` [binary] +0/-0 (excluded: binary)~~
+~~- `.agent-state/artifacts/ci-local/smoke2.png` [binary] +0/-0 (excluded: binary)~~
+~~- `.agent-state/logs/ci-local-20261116-191203.log` [added] +176/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-215342.log` [added] +11/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-215442.log` [added] +11/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-215557.log` [added] +186/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-215829.log` [added] +186/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-220618.log` [added] +186/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-221041.log` [added] +186/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-221456.log` [added] +193/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-234952.log` [added] +192/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-235355.log` [added] +192/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261116-235810.log` [added] +192/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-000445.log` [added] +192/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-000858.log` [added] +204/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-001300.log` [added] +192/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-001517.log` [added] +192/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-001801.log` [added] +204/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-005816.log` [added] +204/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-022322.log` [added] +201/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-023111.log` [added] +207/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-023527.log` [added] +265/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-031000.log` [added] +265/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-031519.log` [added] +265/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-173218.log` [added] +261/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-175047.log` [added] +267/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-181206.log` [added] +282/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-183050.log` [added] +309/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-184712.log` [added] +288/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-185630.log` [added] +288/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261117-193105.log` [added] +288/-0 (excluded: unsupported_ext)~~
+~~- `.agent-state/logs/ci-local-20261124-174337.log` [added] +291/-0 (excluded: unsupported_ext)~~
+  - `.gitignore` [modified] +3/-0
+  - `.opencodereview/rule.json` [added] +64/-0
+~~- `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/APK_RECEIPT.md` [added] +173/-0 (excluded: unsupported_ext)~~
+~~- `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/ART_OOM_DEVICE_PROTOCOL.md` [added] +120/-0 (excluded: unsupported_ext)~~
+~~- `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/D666_CONSOLIDATION_VERIFICATION.md` [added] +72/-0 (excluded: unsupported_ext)~~
+~~- `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/EVIDENCE_BUNDLE.md` [added] +82/-0 (excluded: unsupported_ext)~~
+~~- `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/EVIDENCE_BUNDLE_V6.md` [added] +196/-0 (excluded: unsupported_ext)~~
+~~- `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md` [added] +926/-0 (excluded: unsupported_ext)~~
+~~- `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/launch-ok.png` [binary] +0/-0 (excluded: binary)~~
+  - `AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/ui-launch.xml` [added] +1/-0
+  - `EVIDENCE_MANIFEST.json` [added] +103/-0
+  - `LICENSE` [added] +706/-0
+~~- `MERGE_MATRIX.md` [added] +241/-0 (excluded: unsupported_ext)~~
+~~- `OPEN_DEFECTS.md` [added] +132/-0 (excluded: unsupported_ext)~~
+~~- `README.md` [modified] +139/-34 (excluded: unsupported_ext)~~
+  - `SBOM.cdx.json` [added] +4148/-0
+~~- `SOURCE_PROVENANCE_MATRIX.md` [added] +156/-0 (excluded: unsupported_ext)~~
+~~- `THIRD_PARTY_NOTICES.md` [modified] +231/-1 (excluded: unsupported_ext)~~
+  - `app/build.gradle.kts` [modified] +178/-14
+  - `app/schemas/com.spektrashoot.app.library.FilmRollDatabase/1.json` [added] +336/-0
+  - `app/schemas/com.spektrashoot.app.library.FilmRollDatabase/2.json` [added] +488/-0
+  - `app/schemas/com.spektrashoot.app.library.FilmRollDatabase/3.json` [added] +502/-0
+  - `app/schemas/com.spektrashoot.app.library.FilmRollDatabase/4.json` [added] +522/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/CopyScratchReuseInstrumentedTest.kt` [added] +469/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/CropPixelAcceptanceInstrumentedTest.kt` [added] +303/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/EngineDoubleCloseInstrumentedTest.kt` [added] +365/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/EngineQueryCloseRaceInstrumentedTest.kt` [added] +339/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/FailedSessionOpenInstrumentedTest.kt` [added] +259/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/FilmRollFilePersistenceReopenInstrumentedTest.kt` [added] +202/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/FilmRollJourneyInstrumentedTest.kt` [modified] +1/-1
+  - `app/src/androidTest/java/com/spektrashoot/app/FilmRollRoomMigrationInstrumentedTest.kt` [added] +220/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/ManualCameraWiringInstrumentedTest.kt` [added] +231/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/MemoryPressureInstrumentedTest.kt` [added] +261/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/NativeDeterminismProbeInstrumentedTest.kt` [added] +99/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/NativePixelSubstitutionInstrumentedTest.kt` [added] +493/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/NativePoolTrimInstrumentedTest.kt` [added] +290/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/NativeSessionDoubleCloseInstrumentedTest.kt` [added] +189/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/NativeSessionOwnershipInstrumentedTest.kt` [added] +343/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/PendingMetadataAndroidInstrumentedTest.kt` [added] +519/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/ProcessDeathRecoveryInstrumentedTest.kt` [added] +248/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/ProcessDeathWriterInstrumentedTest.kt` [added] +110/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/ProductRegressionInstrumentedTest.kt` [added] +371/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/RealRoomLastFrameConcurrencyInstrumentedTest.kt` [added] +451/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/RecipeSnapshotMigrationInstrumentedTest.kt` [added] +107/-0
+  - `app/src/androidTest/java/com/spektrashoot/app/SessionLifecycleInstrumentedTest.kt` [added] +349/-0
+  - `app/src/main/AndroidManifest.xml` [modified] +15/-11
+  - `app/src/main/cpp/spektralab/include/spektrafilm/spk_engine.h` [modified] +22/-0
+  - `app/src/main/cpp/spektralab/jni/spektralab_jni.cpp` [modified] +813/-63
+  - `app/src/main/cpp/spektralab/pipeline/engine.cpp` [modified] +33/-6
+  - `app/src/main/cpp/spektralab/pipeline/view.hpp` [modified] +0/-5
+  - `app/src/main/java/app/spektralab/engine/SpektraLabEngine.java` [modified] +179/-9
+  - `app/src/main/java/com/spektrashoot/app/camera/AeObservationRecorder.kt` [added] +89/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/BoundManualRequestPolicy.kt` [added] +197/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/CameraControlStatePolicy.kt` [added] +127/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt` [modified] +641/-30
+  - `app/src/main/java/com/spektrashoot/app/camera/CaptureContext.kt` [added] +159/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/DngCaptureSession.kt` [modified] +122/-4
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualCameraCapabilities.kt` [added] +137/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualCameraCapabilityReader.kt` [added] +183/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualCaptureOutcome.kt` [added] +59/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualCapturePlanner.kt` [added] +292/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualCaptureResultPolicy.kt` [added] +131/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualControlVerdicts.kt` [added] +185/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualExposurePolicy.kt` [added] +209/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualJpegRequestPolicy.kt` [added] +129/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ManualStartValuePolicy.kt` [added] +158/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/PreviewManualPolicy.kt` [added] +146/-0
+  - `app/src/main/java/com/spektrashoot/app/camera/ShutterSliderScale.kt` [added] +137/-0
+  - `app/src/main/java/com/spektrashoot/app/diagnostics/GitHeadReader.kt` [added] +78/-0
+  - `app/src/main/java/com/spektrashoot/app/finish/AspectRatioPolicy.kt` [modified] +10/-1
+  - `app/src/main/java/com/spektrashoot/app/finish/CropSpec.kt` [added] +91/-0
+  - `app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt` [modified] +37/-10
+  - `app/src/main/java/com/spektrashoot/app/library/ActiveRollPolicy.kt` [added] +98/-0
+  - `app/src/main/java/com/spektrashoot/app/library/AtomicFrameCommitter.kt` [modified] +7/-1
+  - `app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt` [modified] +3/-3
+  - `app/src/main/java/com/spektrashoot/app/library/CaptureBrowseStatePolicy.kt` [added] +80/-0
+  - `app/src/main/java/com/spektrashoot/app/library/CaptureContextPolicy.kt` [added] +79/-0
+  - `app/src/main/java/com/spektrashoot/app/library/CapturePersistencePolicy.kt` [added] +203/-0
+  - `app/src/main/java/com/spektrashoot/app/library/ContactSheetEntity.kt` [modified] +18/-2
+  - `app/src/main/java/com/spektrashoot/app/library/ContactSheetPageReusePolicy.kt` [added] +64/-0
+  - `app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt` [modified] +398/-31
+  - `app/src/main/java/com/spektrashoot/app/library/ContactSheetSourcePolicy.kt` [added] +245/-0
+  - `app/src/main/java/com/spektrashoot/app/library/ContactSheetSourceSelection.kt` [added] +27/-0
+  - `app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt` [modified] +12/-2
+  - `app/src/main/java/com/spektrashoot/app/library/ExportIdentityPolicy.kt` [added] +140/-0
+  - `app/src/main/java/com/spektrashoot/app/library/ExportStatePolicy.kt` [added] +144/-0
+  - `app/src/main/java/com/spektrashoot/app/library/FilmRollDatabase.kt` [modified] +67/-11
+  - `app/src/main/java/com/spektrashoot/app/library/FilmRollEntity.kt` [modified] +13/-2
+  - `app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt` [modified] +534/-6
+  - `app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt` [modified] +182/-41
+  - `app/src/main/java/com/spektrashoot/app/library/JpegIntegrity.kt` [added] +88/-0
+  - `app/src/main/java/com/spektrashoot/app/library/MetadataValidation.kt` [added] +125/-0
+  - `app/src/main/java/com/spektrashoot/app/library/OrphanAssetPolicy.kt` [added] +131/-0
+  - `app/src/main/java/com/spektrashoot/app/library/OrphanAssetReconciler.kt` [added] +88/-0
+  - `app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt` [added] +779/-0
+  - `app/src/main/java/com/spektrashoot/app/library/RecipeSnapshotKeyPolicy.kt` [added] +71/-0
+  - `app/src/main/java/com/spektrashoot/app/render/ExportSessionPolicy.kt` [added] +146/-0
+  - `app/src/main/java/com/spektrashoot/app/render/JniTransactionLock.kt` [added] +84/-0
+  - `app/src/main/java/com/spektrashoot/app/render/MemoryBudgetController.kt` [added] +340/-0
+  - `app/src/main/java/com/spektrashoot/app/render/NativePoolTrimPolicy.kt` [added] +113/-0
+  - `app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt` [modified] +129/-4
+  - `app/src/main/java/com/spektrashoot/app/render/SessionClosePolicy.kt` [added] +53/-0
+  - `app/src/main/java/com/spektrashoot/app/render/SpectralEngine.kt` [modified] +24/-0
+  - `app/src/main/java/com/spektrashoot/app/render/SpectralSession.kt` [modified] +71/-41
+  - `app/src/main/java/com/spektrashoot/app/ui/AdaptiveLayoutPolicy.kt` [modified] +54/-9
+  - `app/src/main/java/com/spektrashoot/app/ui/ContactSheetScreen.kt` [modified] +10/-2
+  - `app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt` [modified] +4/-3
+  - `app/src/main/java/com/spektrashoot/app/ui/FilmRollScreen.kt` [modified] +13/-1
+  - `app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt` [modified] +254/-37
+  - `app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt` [modified] +1591/-1363
+  - `app/src/main/java/com/spektrashoot/app/ui/components/AspectRatioPicker.kt` [added] +79/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/DiagnosticSheet.kt` [added] +153/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/FilmPicker.kt` [added] +133/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/LabeledValueSlider.kt` [added] +105/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/LensSelector.kt` [added] +102/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/ManualControlPanel.kt` [added] +224/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/ShutterBar.kt` [added] +132/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/ViewfinderOverlay.kt` [added] +156/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/components/ZoomEVControl.kt` [added] +96/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/state/CameraUiState.kt` [added] +88/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/state/DarkroomUiState.kt` [added] +28/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/state/DiagnosticInfo.kt` [added] +67/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/state/ManualControlDisplay.kt` [added] +222/-0
+  - `app/src/main/java/com/spektrashoot/app/ui/state/ManualControlState.kt` [added] +485/-0
+  - `app/src/main/res/xml/data_extraction_rules.xml` [added] +23/-0
+  - `app/src/main/res/xml/file_paths.xml` [modified] +36/-3
+~~- `app/src/test/java/com/spektrashoot/app/ActiveRollOwnershipTest.kt` [added] +183/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/BuildConfigGitShaTest.kt` [added] +44/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/BuildIdentityV20Test.kt` [added] +45/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/CaptureBrowseCountTest.kt` [added] +102/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/CaptureContextTest.kt` [added] +115/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/CapturePersistenceInvariantTest.kt` [added] +210/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetOutputNamingTest.kt` [added] +73/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetPageIntegrityTest.kt` [added] +117/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetPageJsonTest.kt` [added] +164/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetPagingTest.kt` [added] +199/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetResultConsistencyTest.kt` [added] +175/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetRollOwnershipTest.kt` [added] +104/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetSourceSelectionTest.kt` [added] +107/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ContactSheetUpsertTest.kt` [added] +520/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ExportFaultInjectionTest.kt` [added] +341/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ExportIdentityPolicyTest.kt` [added] +220/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ExportRecoveryPolicyTest.kt` [added] +104/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ExportSidecarJsonTest.kt` [added] +117/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ExportStatePolicyTest.kt` [added] +113/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/FilmRollExportSourceTest.kt` [added] +148/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/FrameCommitAtomicityTest.kt` [modified] +3/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/FrameCommitCancellationTest.kt` [added] +91/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/GitHeadReaderTest.kt` [added] +117/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/JpegIntegrityTest.kt` [added] +149/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/LastFrameConcurrencyIntegrationTest.kt` [added] +201/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/MetadataValidationStrictTest.kt` [added] +181/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/MigrationChainNonAsciiTest.kt` [added] +64/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/MigrationSchemaIndexContractTest.kt` [added] +74/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/OrphanReconciliationEdgeCasesTest.kt` [added] +125/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/OrphanReconciliationTest.kt` [added] +129/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/PendingCaptureTest.kt` [added] +352/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/PendingMetadataPublicationTest.kt` [added] +200/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/PublishOwnershipPolicyTest.kt` [added] +407/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/RecipeSnapshotIntegrityTest.kt` [added] +104/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/RecipeSnapshotMigrationConsistencyTest.kt` [added] +112/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/RecipeSnapshotSchemaContractTest.kt` [added] +89/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/SecurityBoundaryV20Test.kt` [added] +112/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/SessionClosePolicyTest.kt` [added] +172/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ShutterRecipeFreezeChainTest.kt` [added] +180/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/WorktreeGitHeadTest.kt` [added] +79/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/BoundManualRequestPolicyTest.kt` [added] +258/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/CameraControlStatePolicyTest.kt` [added] +205/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/CaptureIdentityTest.kt` [added] +255/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualCameraCapabilitiesTest.kt` [added] +184/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualCapturePlannerTest.kt` [added] +335/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualCaptureResultPolicyTest.kt` [added] +243/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualControlVerdictsTest.kt` [added] +257/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualExposurePolicyTest.kt` [added] +255/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualJpegRequestPolicyTest.kt` [added] +240/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualRequestFailurePolicyTest.kt` [added] +178/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ManualStartValuePolicyTest.kt` [added] +232/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/PreviewManualPolicyTest.kt` [added] +220/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/camera/ShutterSliderScaleTest.kt` [added] +240/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/finish/CropAuthorityBoundaryTest.kt` [added] +326/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/finish/CropSpecAuthorityTest.kt` [added] +158/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/render/ExportSessionPolicyTest.kt` [added] +345/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/render/JniTransactionLockTest.kt` [added] +268/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/render/MemoryBudgetControllerTest.kt` [added] +93/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/render/MemoryBudgetPolicyTest.kt` [added] +184/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/render/NativePoolTrimPolicyTest.kt` [added] +186/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ui/state/ApplyManualOutcomeTest.kt` [added] +311/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ui/state/InconclusiveIsNotFailureTest.kt` [added] +296/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ui/state/ManualControlDisplayTest.kt` [added] +183/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ui/state/ManualControlLifecycleAcceptanceTest.kt` [added] +447/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ui/state/ManualControlLifecycleMatrixTest.kt` [added] +237/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ui/state/ManualControlStateTest.kt` [added] +304/-0 (excluded: default_path)~~
+~~- `app/src/test/java/com/spektrashoot/app/ui/state/ManualStartProvenanceTest.kt` [added] +274/-0 (excluded: default_path)~~
+~~- `artifacts/v20/v20_01_preview.png` [binary] +0/-0 (excluded: binary)~~
+~~- `artifacts/v20/v20_02_exported.jpg` [binary] +0/-0 (excluded: binary)~~
+~~- `docs/BUILDING.md` [modified] +39/-0 (excluded: unsupported_ext)~~
+~~- `docs/CHANGELOG.md` [modified] +83/-13 (excluded: unsupported_ext)~~
+~~- `docs/ROADMAP.md` [modified] +76/-5 (excluded: unsupported_ext)~~
+~~- `docs/START_HERE.md` [modified] +26/-15 (excluded: unsupported_ext)~~
+~~- `docs/V18/V18_APK_ACCEPTANCE.md` [added] +128/-0 (excluded: unsupported_ext)~~
+  - `docs/V18/V18_BUILD_RECEIPT.json` [added] +181/-0
+~~- `docs/V18/V18_FINAL_ENGINEERING_REPORT.md` [added] +157/-0 (excluded: unsupported_ext)~~
+  - `docs/V18/V18_NEXT_AGENT_HANDOFF.json` [added] +176/-0
+  - `docs/V18/V18_OPENCODEREVIEW.json` [added] +91/-0
+~~- `docs/V18/V18_PR_REVIEW_MATRIX.md` [added] +147/-0 (excluded: unsupported_ext)~~
+  - `docs/V18/V18_WORKTREE_MANIFEST.json` [added] +159/-0
+~~- `docs/V19/V19_FINAL_ENGINEERING_REPORT.md` [added] +148/-0 (excluded: unsupported_ext)~~
+~~- `docs/agent-harness/R97_AUTONOMOUS_TODO.md` [added] +86/-0 (excluded: unsupported_ext)~~
+~~- `docs/handoff/CLAUDE_TO_ASTRA_V20.md` [added] +53/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/BUILD_INSTRUCTIONS.md` [added] +136/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/CI_WORKFLOW_READY.patch` [added] +145/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/CUSTOMER_LICENSE_NOTICE.md` [added] +122/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/SOURCE_PROVENANCE.md` [added] +97/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/V20_ACCEPTANCE_SCOPE.md` [added] +87/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/V20_MERGE_PLAN.md` [added] +73/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/V20_PRODUCT_ACCEPTANCE.md` [added] +42/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/V20_PR_PROVENANCE.md` [added] +120/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/V20_WORKSPACE_VERIFICATION.md` [added] +16/-0 (excluded: unsupported_ext)~~
+~~- `docs/release/ci.yml.ready` [added] +132/-0 (excluded: unsupported_ext)~~
+~~- `docs/reports/V20_ENGINEERING_REPORT.md` [added] +82/-0 (excluded: unsupported_ext)~~
+~~- `docs/superpowers/plans/2026-11-13-r97-engineering-completion.md` [added] +68/-0 (excluded: unsupported_ext)~~
+~~- `docs/superpowers/plans/2026-11-17-v19-acceptance.md` [added] +57/-0 (excluded: unsupported_ext)~~
+~~- `docs/superpowers/plans/V20_COMMERCIAL_CLOSURE.md` [added] +120/-0 (excluded: unsupported_ext)~~
+  - `gradle/libs.versions.toml` [modified] +2/-0
+  - `schemas/com.spektrashoot.app.library.FilmRollDatabase/1.json` [added] +336/-0
+  - `schemas/com.spektrashoot.app.library.FilmRollDatabase/2.json` [added] +488/-0
+  - `schemas/com.spektrashoot.app.library.FilmRollDatabase/3.json` [added] +502/-0
+  - `schemas/com.spektrashoot.app.library.FilmRollDatabase/4.json` [added] +517/-0
+  - `scripts/ci-local-negative-test.sh` [added] +254/-0
+  - `scripts/ci-local.sh` [added] +555/-0
+  - `scripts/process-death-acceptance.sh` [added] +72/-0
+  - `scripts/resume_from_checkpoint.sh` [added] +188/-0
+~~- `signing/SIGNING_GUIDE.md` [added] +54/-0 (excluded: unsupported_ext)~~
+  - `signing/sign.sh` [added] +61/-0
+~~- `signing/signing-config.example` [added] +15/-0 (excluded: unsupported_ext)~~
+  - `signing/verify.sh` [added] +68/-0
+  - `version.properties` [added] +9/-0

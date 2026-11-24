@@ -1,6 +1,7 @@
 # SpektraShot V20 — Merge Execution Plan & Review Packet
 
-> Candidate SHA for review: **15b629d650a205b9d07986bd18f0e629d207dee1**
+> Product source SHA for review (immutable APK/CSP source): **9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f**
+> Branch tip may advance with documentation-only commits; review/merge the product source tree.
 > Branch: `feat/r9-8-c4-engineering` (pushed, 0/0 sync)
 > main baseline: `8e019467145844dc226699c2748bb3a4ead34100`
 > Status: **MERGE HELD — independent review (Astra/ChatGPT) required.**
@@ -37,12 +38,12 @@ sha256sum <candidate APK>                                  # must match receipt 
 # 1. Fast-forward main to the reviewed candidate
 git fetch origin
 git checkout main && git pull --ff-only origin main
-git merge --ff-only 15b629d650a205b9d07986bd18f0e629d207dee1
+git merge --ff-only 9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f
 # expected main HEAD after merge == 15b629d650a205b9d07986bd18f0e629d207dee1
 
 # 2. Verify remote main tree == candidate tree
 git push origin main
-git rev-parse origin/main                                   # must equal 15b629d
+git rev-parse origin/main                                   # must equal the reviewed commit
 git diff --stat origin/main 15b629d                         # must be empty
 
 # 3. Post-merge gate (Local CI, since Actions can't run)

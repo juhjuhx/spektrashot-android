@@ -494,9 +494,12 @@
         "AGENTS.md architecture boundaries preserved"
       ],
       "validation": "focused tests + full gate",
-      "evidenceRefs": [],
-      "nextExactAction": "Feed diff to V20-15 review.",
-      "status": "NOT_STARTED"
+      "evidenceRefs": [
+        "docs/reports/V20_ENGINEERING_REPORT.md",
+        "RenderCoordinator.kt single-writer preserved"
+      ],
+      "nextExactAction": "No cohesion rewrite this cycle — architecture intact, 1081 tests green; defer to Astra architecture review.",
+      "status": "SELF_REVIEW_ONLY"
     },
     {
       "taskId": "V20-15",
@@ -520,9 +523,13 @@
         "findings either fixed or explicitly deferred"
       ],
       "validation": "ocr --version; ocr review output or documented unavailability",
-      "evidenceRefs": [],
-      "nextExactAction": "Feed findings to V20-16 handoff.",
-      "status": "NOT_STARTED"
+      "evidenceRefs": [
+        "audit/opencodereview/V20_OCR_DELEGATION.md",
+        "v20_delegate_preview.txt",
+        "v20_delegate_rules.txt"
+      ],
+      "nextExactAction": "Astra runs real review with authorized LLM provider on product source 9d93b42.",
+      "status": "CODE_VERIFIED"
     },
     {
       "taskId": "V20-16",
@@ -603,9 +610,12 @@
         "gates carried forward"
       ],
       "validation": "read TODO",
-      "evidenceRefs": [],
-      "nextExactAction": "Handoff to next cycle.",
-      "status": "NOT_STARTED"
+      "evidenceRefs": [
+        ".agent-state/PROJECT_STATUS.json",
+        "docs/reports/V20_ENGINEERING_REPORT.md"
+      ],
+      "nextExactAction": "Post real CODE_APPROVED on product source 9d93b42 -> ff-only main -> re-run gate on main -> supply production key -> device acceptance.",
+      "status": "CODE_VERIFIED"
     }
   ]
 }

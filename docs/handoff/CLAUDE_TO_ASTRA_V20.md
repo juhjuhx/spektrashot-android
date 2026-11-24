@@ -13,7 +13,8 @@ Owner directive (session 2026-11-24): complete **SpektraShot V20 — Commercial 
 | Repository | `juhjuhx/spektrashot-android` (private) |
 | main baseline | `8e019467145844dc226699c2748bb3a4ead34100` |
 | Candidate branch | `feat/r9-8-c4-engineering` |
-| Candidate HEAD (review SHA) | `15b629d` (final candidate; includes V20 code, audit fixes F-01..F-04, RC packaging, workspace verification) |
+| Product source SHA (review anchor) | `9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f` — the exact tree the RC APK and Corresponding Source were built from; this is the immutable review target |
+| Branch tip | `feat/r9-8-c4-engineering` tip may advance with documentation-only commits; review the product source SHA above, not a moving tip |
 | PRs marked Ready for Review | #31 (e66db8fa), #32 (86dfcffd), #33 (e56b41db), #34 (head = candidate branch) |
 | All PRs `reviewDecision` | empty — no independent approval exists yet |
 
@@ -46,7 +47,7 @@ Topology verified: `main → #31 → #32 → #34 → V20` is linear; the candida
 ## 6. Exact review decisions requested
 
 Return one of:
-- `CODE_APPROVED` on SHA `15b629d` (only if you verified the source and find no P0/P1 defect);
+- `CODE_APPROVED` on product source SHA `9d93b42` (only if you verified the source and find no P0/P1 defect);
 - `CHANGES_REQUIRED` — for each finding: `Finding / Source SHA / File:Line / Risk (P0/P1/P2) / Fix scope / Regression test`;
 - `REVIEW_PARTIAL` — state exactly what you could not verify.
 

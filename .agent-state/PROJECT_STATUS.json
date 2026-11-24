@@ -17,7 +17,8 @@
     "candidateHead": "6d5a1c4",
     "originSync": "0/0",
     "topology": "main -> #31 -> #32 -> #34 -> V20 (linear); #33 independent research docs not in candidate",
-    "rcSourceSha": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f"
+    "rcSourceSha": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f",
+    "reviewAnchorSha": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f"
   },
   "buildIdentity": {
     "productName": "SpektraShot",
@@ -31,14 +32,14 @@
     "localCi": "PASS (ci-receipt-20261124-200254.json: JVM 1081/1081, native 4/4, debug signed, release unsigned SIGNING_PENDING, negative 9/9)",
     "githubActions": "BLOCKED_BILLING",
     "device": "DEVICE_PENDING (no X200 Pro / MIAD01; emulator E2E CONDITIONAL_PASS)",
-    "independentReview": "SELF_REVIEW_ONLY (no CODE_APPROVED; merge held)",
+    "independentReview": "SELF_REVIEW_ONLY + OCR_DELEGATION_READY (no CODE_APPROVED; merge held)",
     "productionSigning": "SIGNING_PENDING",
     "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
   },
   "v20TaskCounts": {
-    "CODE_VERIFIED": 15,
+    "CODE_VERIFIED": 17,
     "BLOCKED_EXTERNAL": 1,
-    "NOT_STARTED": 3
+    "SELF_REVIEW_ONLY": 1
   },
   "openDefectsSummary": {
     "FIXED_AND_VERIFIED": 27,
@@ -49,7 +50,7 @@
     "FIXED_BUT_DEAD_API": 1,
     "total": 32
   },
-  "nextExactAction": "Merge held pending real CODE_APPROVED (docs/handoff/CLAUDE_TO_ASTRA_V20.md); then ff-only main->candidate, supply production key, device acceptance.",
+  "nextExactAction": "Await real independent CODE_APPROVED on product source 9d93b42 (docs/handoff/CLAUDE_TO_ASTRA_V20.md); merge held. Then ff-only main, production signing, device acceptance.",
   "delivery": {
     "packagePath": "D:/666/SpectraShot/delivery/SpektraShot-Commercial-RC",
     "verdict": "CONDITIONAL_RC / SIGNING_PENDING",

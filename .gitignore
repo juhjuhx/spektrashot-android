@@ -10,3 +10,6 @@ captures
 .cxx
 *.apk
 dist/
+
+# V20 read-only provenance analysis scratch (evidence captured in .agent-state/V20_PR_PROVENANCE.json)
+/.agent-state/v20-pr-work/

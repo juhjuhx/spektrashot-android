@@ -1,0 +1,4140 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.5",
+  "serialNumber": "urn:uuid:a535e5f9-c107-4ab3-b3bc-bb12aebda113",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-11-24T17:22:02+08:00",
+    "tools": [
+      {
+        "vendor": "SpektraShot",
+        "name": "V20-05 manual audited inventory",
+        "version": "1.0",
+        "description": "Authored from libs.versions.toml, app/build.gradle.kts, CMakeLists.txt, THIRD_PARTY_NOTICES.md and on-disk sha256sum verification"
+      }
+    ],
+    "component": {
+      "type": "application",
+      "bom-ref": "SpektraShot",
+      "name": "SpektraShot",
+      "version": "R9.4.0-alpha (VERSION_PENDING_OWNER)",
+      "description": "Private local-first digital film camera Android app; compiled APK is GPL-3.0-or-later",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:repository",
+          "value": "https://github.com/juhjuhx/spektrashot-android (PRIVATE)"
+        },
+        {
+          "name": "spektrashot:branch",
+          "value": "feat/r9-8-c4-engineering"
+        },
+        {
+          "name": "spektrashot:sourceHead",
+          "value": "86ef28c3891c8d98eaf7de6d151ad8c5b9c394f1"
+        },
+        {
+          "name": "spektrashot:apkHash",
+          "value": "NOT_AVAILABLE - no APK built in this worktree; add at RC packaging"
+        },
+        {
+          "name": "spektrashot:correspondingSource",
+          "value": "private GitHub repo is NOT delivered Corresponding Source; separate package required (GPL-3.0 section 6)"
+        },
+        {
+          "name": "spektrashot:draftStatus",
+          "value": "DRAFT - V20-05, not committed"
+        }
+      ]
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "SpektraLab",
+      "bom-ref": "SpektraLab",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "version": "445e314e28b9b455d2457471fadaffd28c07270b",
+      "purl": "pkg:github/JamesQiu2005/SpektraLab@445e314e28b9b455d2457471fadaffd28c07270b",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "core C++20 spectral engine + Vulkan SPIR-V kernels"
+        },
+        {
+          "name": "spektrashot:correspondingSource",
+          "value": "GPL Corresponding Source Package built from exact upstream commit plus repo patches"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/spektralab/"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "SpektraLab-Android",
+      "bom-ref": "SpektraLab-Android",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "version": "43ac34145996574ff5365fe0793a46ff556953b4",
+      "purl": "pkg:github/SAINTTaiYi/SpektraLab-Android@43ac34145996574ff5365fe0793a46ff556953b4",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "Android Vulkan compat patches + JNI bridge"
+        },
+        {
+          "name": "spektrashot:correspondingSource",
+          "value": "GPL Corresponding Source Package built from exact upstream commit plus repo patches"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/spektralab/jni/,gpu/"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm",
+      "bom-ref": "spektrafilm",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "version": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "purl": "pkg:github/andreavolpato/spektrafilm@3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "properties": [
+        {
+          "name": "spektrashot:attribution",
+          "value": "Andrea Volpato; link https://github.com/andreavolpato/spektrafilm; modifications must be noted; share-alike"
+        },
+        {
+          "name": "spektrashot:role",
+          "value": "spectral film/paper measurement profiles"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "darktable-spektrafilm",
+      "bom-ref": "darktable-spektrafilm",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "version": "b15cfe18fb35ec15084f78c986b0ebc730338e6e",
+      "purl": "pkg:github/darktable-org/darktable-spektrafilm@b15cfe18fb35ec15084f78c986b0ebc730338e6e",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "reference implementation only; no code compiled into APK"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "reference-only per THIRD_PARTY_NOTICES section 4"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "PhotonCamera",
+      "bom-ref": "PhotonCamera",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "aa9d8a26e7b2fbaee9841e5e54e8d3c698f28ad7",
+      "purl": "pkg:github/bjzhou/PhotonCamera@aa9d8a26e7b2fbaee9841e5e54e8d3c698f28ad7",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "architectural reference only; no code compiled into APK"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "reference-only per THIRD_PARTY_NOTICES section 5"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "libjpeg-turbo",
+      "bom-ref": "libjpeg-turbo",
+      "licenses": [
+        {
+          "expression": "IJG OR BSD-3-Clause OR Zlib"
+        }
+      ],
+      "version": "3.1.3",
+      "purl": "pkg:github/libjpeg-turbo/libjpeg-turbo@3.1.3",
+      "properties": [
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "CMakeLists.txt line 17: set(VERSION 3.1.3)"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "app/src/main/cpp/libjpeg-turbo/LICENSE.md (IJG / Modified BSD / zlib)"
+        },
+        {
+          "name": "spektrashot:role",
+          "value": "statically linked jpeg-static in libspektrafilm_engine.so"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/libjpeg-turbo/"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "volk",
+      "bom-ref": "volk",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "version": "header-version-341",
+      "purl": "pkg:github/zeux/volk",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f00569b4893c2a320cf121e4ef50c2d69a5ec7dfd37f48e733bf1aece1a1bc7e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "third_party/volk/LICENSE.md (c) 2018-2026 Arseny Kapoulkine"
+        },
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "volk.h line 22: VOLK_HEADER_VERSION 341"
+        },
+        {
+          "name": "spektrashot:role",
+          "value": "Vulkan meta-loader compiled into libspektrafilm_engine.so"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/spektralab/third_party/volk/"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "stb",
+      "bom-ref": "stb",
+      "licenses": [
+        {
+          "expression": "MIT OR Unlicense"
+        }
+      ],
+      "version": "2.30",
+      "purl": "pkg:github/nothings/stb@2.30",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "third_party/stb/LICENSE: Alternative A MIT / Alternative B public domain (Unlicense)"
+        },
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "stb_image.h line 1: stb_image - v2.30"
+        },
+        {
+          "name": "spektrashot:role",
+          "value": "image/truetype headers in native include path; newly disclosed in V20 audit"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/spektralab/third_party/stb/"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.core:core-ktx",
+      "bom-ref": "androidx.core:core-ktx",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.13.0",
+      "purl": "pkg:maven/androidx.core/core-ktx@1.13.0",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.lifecycle:lifecycle-runtime-ktx",
+      "bom-ref": "androidx.lifecycle:lifecycle-runtime-ktx",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.8.2",
+      "purl": "pkg:maven/androidx.lifecycle/lifecycle-runtime-ktx@2.8.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.activity:activity-compose",
+      "bom-ref": "androidx.activity:activity-compose",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.9.0",
+      "purl": "pkg:maven/androidx.activity/activity-compose@1.9.0",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.appcompat:appcompat",
+      "bom-ref": "androidx.appcompat:appcompat",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.7.1",
+      "purl": "pkg:maven/androidx.appcompat/appcompat@1.7.1",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose.ui:ui",
+      "bom-ref": "androidx.compose.ui:ui",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:maven/androidx.compose.ui/ui",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "version supplied by Compose BOM 2024.10.00; no fixed version in libs.versions.toml"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose.ui:ui-graphics",
+      "bom-ref": "androidx.compose.ui:ui-graphics",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:maven/androidx.compose.ui/ui-graphics",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "version supplied by Compose BOM 2024.10.00; no fixed version in libs.versions.toml"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose.ui:ui-tooling-preview",
+      "bom-ref": "androidx.compose.ui:ui-tooling-preview",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:maven/androidx.compose.ui/ui-tooling-preview",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "version supplied by Compose BOM 2024.10.00; no fixed version in libs.versions.toml"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose.material3:material3",
+      "bom-ref": "androidx.compose.material3:material3",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.3.0",
+      "purl": "pkg:maven/androidx.compose.material3/material3@1.3.0",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose.material3:material3-window-size-class",
+      "bom-ref": "androidx.compose.material3:material3-window-size-class",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:maven/androidx.compose.material3/material3-window-size-class",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "version supplied by Compose BOM 2024.10.00; no fixed version in libs.versions.toml"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose.material:material-icons-extended",
+      "bom-ref": "androidx.compose.material:material-icons-extended",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "purl": "pkg:maven/androidx.compose.material/material-icons-extended",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:versionEvidence",
+          "value": "version supplied by Compose BOM 2024.10.00; no fixed version in libs.versions.toml"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.fragment:fragment-ktx",
+      "bom-ref": "androidx.fragment:fragment-ktx",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.6.2",
+      "purl": "pkg:maven/androidx.fragment/fragment-ktx@1.6.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.exifinterface:exifinterface",
+      "bom-ref": "androidx.exifinterface:exifinterface",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.3.7",
+      "purl": "pkg:maven/androidx.exifinterface/exifinterface@1.3.7",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "io.coil-kt:coil-compose",
+      "bom-ref": "io.coil-kt:coil-compose",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.6.0",
+      "purl": "pkg:maven/io.coil-kt/coil-compose@2.6.0",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.navigation:navigation-compose",
+      "bom-ref": "androidx.navigation:navigation-compose",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.7.7",
+      "purl": "pkg:maven/androidx.navigation/navigation-compose@2.7.7",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.camera:camera-core",
+      "bom-ref": "androidx.camera:camera-core",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.6.2",
+      "purl": "pkg:maven/androidx.camera/camera-core@1.6.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.camera:camera-camera2",
+      "bom-ref": "androidx.camera:camera-camera2",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.6.2",
+      "purl": "pkg:maven/androidx.camera/camera-camera2@1.6.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.camera:camera-lifecycle",
+      "bom-ref": "androidx.camera:camera-lifecycle",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.6.2",
+      "purl": "pkg:maven/androidx.camera/camera-lifecycle@1.6.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.camera:camera-view",
+      "bom-ref": "androidx.camera:camera-view",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.6.2",
+      "purl": "pkg:maven/androidx.camera/camera-view@1.6.2",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.room:room-runtime",
+      "bom-ref": "androidx.room:room-runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.8.5",
+      "purl": "pkg:maven/androidx.room/room-runtime@2.8.5",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.room:room-ktx",
+      "bom-ref": "androidx.room:room-ktx",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.8.5",
+      "purl": "pkg:maven/androidx.room/room-ktx@2.8.5",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+      "bom-ref": "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.8.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-android@1.8.1",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.work:work-runtime-ktx",
+      "bom-ref": "androidx.work:work-runtime-ktx",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.10.1",
+      "purl": "pkg:maven/androidx.work/work-runtime-ktx@2.10.1",
+      "scope": "required",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged APK dependency"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.compose:compose-bom",
+      "bom-ref": "androidx.compose:compose-bom",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2024.10.00",
+      "purl": "pkg:maven/androidx.compose/compose-bom@2024.10.00",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "junit:junit",
+      "bom-ref": "junit:junit",
+      "licenses": [
+        {
+          "license": {
+            "name": "EPL-1.0"
+          }
+        }
+      ],
+      "version": "4.13.2",
+      "purl": "pkg:maven/junit/junit@4.13.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "JUnit 4 POM declares Eclipse Public License 1.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "org.json:json",
+      "bom-ref": "org.json:json",
+      "licenses": [
+        {
+          "license": {
+            "name": "JSON license"
+          }
+        }
+      ],
+      "version": "20240303",
+      "purl": "pkg:maven/org.json/json@20240303",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "org.json license (JSON license) per upstream POM"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "org.jetbrains.kotlinx:kotlinx-coroutines-test",
+      "bom-ref": "org.jetbrains.kotlinx:kotlinx-coroutines-test",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.8.1",
+      "purl": "pkg:maven/org.jetbrains.kotlinx/kotlinx-coroutines-test@1.8.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.test:core",
+      "bom-ref": "androidx.test:core",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.6.1",
+      "purl": "pkg:maven/androidx.test/core@1.6.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.test:runner",
+      "bom-ref": "androidx.test:runner",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.6.2",
+      "purl": "pkg:maven/androidx.test/runner@1.6.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.test.ext:junit",
+      "bom-ref": "androidx.test.ext:junit",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "1.2.1",
+      "purl": "pkg:maven/androidx.test.ext/junit@1.2.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.test.espresso:espresso-core",
+      "bom-ref": "androidx.test.espresso:espresso-core",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "3.6.1",
+      "purl": "pkg:maven/androidx.test.espresso/espresso-core@3.6.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.room:room-testing",
+      "bom-ref": "androidx.room:room-testing",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.8.5",
+      "purl": "pkg:maven/androidx.room/room-testing@2.8.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "androidx.room:room-compiler",
+      "bom-ref": "androidx.room:room-compiler",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.8.5",
+      "purl": "pkg:maven/androidx.room/room-compiler@2.8.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test/build only, not packaged"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "locally cached Maven POM declares The Apache Software License, Version 2.0"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "Android Gradle Plugin",
+      "bom-ref": "Android Gradle Plugin",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "8.13.2",
+      "purl": "pkg:maven/com.android.tools.build/gradle@8.13.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "build-time only"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "declared in gradle/libs.versions.toml / build.gradle.kts / gradle-wrapper.properties"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "Kotlin",
+      "bom-ref": "Kotlin",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.3.0",
+      "purl": "pkg:maven/org.jetbrains.kotlin/kotlin-gradle-plugin@2.3.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "build-time only"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "declared in gradle/libs.versions.toml / build.gradle.kts / gradle-wrapper.properties"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "KSP",
+      "bom-ref": "KSP",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "2.3.0-1.0.29",
+      "purl": "pkg:maven/com.google.devtools.ksp/symbol-processing@2.3.0-1.0.29",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "declared in catalog; Room codegen actually uses KAPT"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "declared in gradle/libs.versions.toml / build.gradle.kts / gradle-wrapper.properties"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "Android NDK",
+      "bom-ref": "Android NDK",
+      "licenses": [
+        {
+          "license": {
+            "name": "NDK/LLVM license set - not individually verified"
+          }
+        }
+      ],
+      "version": "29.0.14206865",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "native toolchain"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "declared in gradle/libs.versions.toml / build.gradle.kts / gradle-wrapper.properties"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "CMake",
+      "bom-ref": "CMake",
+      "licenses": [
+        {
+          "license": {
+            "name": "BSD-3-Clause - not individually verified"
+          }
+        }
+      ],
+      "version": "3.22.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "build-time only"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "declared in gradle/libs.versions.toml / build.gradle.kts / gradle-wrapper.properties"
+        }
+      ]
+    },
+    {
+      "type": "framework",
+      "name": "Gradle",
+      "bom-ref": "Gradle",
+      "licenses": [
+        {
+          "license": {
+            "name": "Apache-2.0"
+          }
+        }
+      ],
+      "version": "8.13",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "build tool"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "declared in gradle/libs.versions.toml / build.gradle.kts / gradle-wrapper.properties"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "LiberationSans-Regular.ttf",
+      "bom-ref": "LiberationSans-Regular.ttf",
+      "licenses": [
+        {
+          "license": {
+            "name": "OFL-1.1"
+          }
+        }
+      ],
+      "version": "2.1.5",
+      "purl": "pkg:generic/spektrashot/LiberationSans-Regular.ttf@liberation-fonts-2.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "76d04c18ea243f426b7de1f3ad208e927008f961dc5945e5aad352d0dfde8ee8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "embedded into libspektrafilm_engine.so via CMake file(READ ... HEX)"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "SIL OFL 1.1; (c) 2010 Google / 2012 Red Hat; Reserved Font Name Liberation"
+        },
+        {
+          "name": "spektrashot:hashVerification",
+          "value": "sha256sum on disk; matches fonts/README.md"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/spektralab/resources_product/fonts/LiberationSans-Regular.ttf"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "LiberationSans-Bold.ttf",
+      "bom-ref": "LiberationSans-Bold.ttf",
+      "licenses": [
+        {
+          "license": {
+            "name": "OFL-1.1"
+          }
+        }
+      ],
+      "version": "2.1.5",
+      "purl": "pkg:generic/spektrashot/LiberationSans-Bold.ttf@liberation-fonts-2.1.5",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "788abee4c806d660e8aee46689dd8540cd4bb98da03dcc9d171ce3efd99a9173"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "embedded into libspektrafilm_engine.so via CMake file(READ ... HEX)"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "SIL OFL 1.1; (c) 2010 Google / 2012 Red Hat; Reserved Font Name Liberation"
+        },
+        {
+          "name": "spektrashot:hashVerification",
+          "value": "sha256sum on disk; matches fonts/README.md"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/spektralab/resources_product/fonts/LiberationSans-Bold.ttf"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "DejaVuSansMono-Bold.ttf",
+      "bom-ref": "DejaVuSansMono-Bold.ttf",
+      "licenses": [
+        {
+          "license": {
+            "name": "Bitstream-Vera"
+          }
+        }
+      ],
+      "version": "2.37",
+      "purl": "pkg:generic/spektrashot/DejaVuSansMono-Bold.ttf@dejavu-fonts-2.37",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "bce60f1b4421acd9ea51ba6623d7024ecbe6817a953e3654df62a5e6bdf8f769"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "embedded into libspektrafilm_engine.so via CMake file(READ ... HEX)"
+        },
+        {
+          "name": "spektrashot:licenseEvidence",
+          "value": "Bitstream Vera / DejaVu permissive license; DejaVu changes public domain"
+        },
+        {
+          "name": "spektrashot:hashVerification",
+          "value": "sha256sum on disk; matches fonts/README.md"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/cpp/spektralab/resources_product/fonts/DejaVuSansMono-Bold.ttf"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/cinestill_800t",
+      "bom-ref": "spektrafilm-profile/cinestill_800t",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/cinestill_800t",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4b5c5771a1d4755cf2f2994bbc0529387d579cc8d9fb6e23fe5d3d856fc13161"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; derived_from links to CC BY-SA 4.0 profile (cinestill_800t)"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/cinestill_800t.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/fujifilm_c200",
+      "bom-ref": "spektrafilm-profile/fujifilm_c200",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/fujifilm_c200",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "30db07d88090aadc62e03d18c2c51f67a20a1673390c69f99933b7ed5406d2c8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/fujifilm_c200.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/fujifilm_crystal_archive_typeii",
+      "bom-ref": "spektrafilm-profile/fujifilm_crystal_archive_typeii",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/fujifilm_crystal_archive_typeii",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b613da2fc9cde092da450abe00b230c73d7ec6afc20fed2b4112e5b5fa77e80e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/fujifilm_crystal_archive_typeii.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/fujifilm_neopan_acros_100_ii",
+      "bom-ref": "spektrafilm-profile/fujifilm_neopan_acros_100_ii",
+      "licenses": [
+        {
+          "license": {
+            "name": "LICENSE_PENDING"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/fujifilm_neopan_acros_100_ii",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4429b45664a06c7ee8d16687bcc7adf656403e534fba584f83762e160abdc4f9"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; referenced NOTICE.md absent; redistribution right unconfirmed"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/fujifilm_neopan_acros_100_ii.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/fujifilm_pro_400h",
+      "bom-ref": "spektrafilm-profile/fujifilm_pro_400h",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/fujifilm_pro_400h",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "da1be731ab79fb5535c43042494fa7298c942179abb68270b928aa012c629b31"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/fujifilm_pro_400h.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/fujifilm_provia_100f",
+      "bom-ref": "spektrafilm-profile/fujifilm_provia_100f",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/fujifilm_provia_100f",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f061f7aa55e3fefe1c89ee2edb8555a2d44fe8167d02f663c787067d131137b6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/fujifilm_provia_100f.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/fujifilm_velvia_100",
+      "bom-ref": "spektrafilm-profile/fujifilm_velvia_100",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/fujifilm_velvia_100",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "af696fa9662e0483cb9428d2939675044f2016fc3fad760b50a20a0a586fc04b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/fujifilm_velvia_100.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/fujifilm_xtra_400",
+      "bom-ref": "spektrafilm-profile/fujifilm_xtra_400",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/fujifilm_xtra_400",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5f2a3642c7c8db5e750d7366c34b47d24b89ad78d2abe41da4b5282fd4286e58"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/fujifilm_xtra_400.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/ilford_hp5_plus_400",
+      "bom-ref": "spektrafilm-profile/ilford_hp5_plus_400",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/ilford_hp5_plus_400",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a09ccdb57816f220ab598e534318a743ef79e16a300f8bd2de7453d451fe8ec5"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/ilford_hp5_plus_400.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/ilford_multigrade_iv_rc",
+      "bom-ref": "spektrafilm-profile/ilford_multigrade_iv_rc",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/ilford_multigrade_iv_rc",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0f776f1f26f04aca4ec438ed377dc1acf4073dc1a8ae32c51607a6cb1a02521d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/ilford_multigrade_iv_rc.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_2383",
+      "bom-ref": "spektrafilm-profile/kodak_2383",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_2383",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "273eda5e3c9f4a624c1ce65a8249e343fb227d49bcf9bab54167415ac6fd5540"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_2383.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_2393",
+      "bom-ref": "spektrafilm-profile/kodak_2393",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_2393",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "11fc419921ac81bde811305c46c4bc25a833373e5378a06f3c88929b55d16b33"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_2393.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_ektachrome_100",
+      "bom-ref": "spektrafilm-profile/kodak_ektachrome_100",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_ektachrome_100",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ef194fd80c60a1ac42bbbf1df458b4d047fc07bc17eebce674bb3bcba2ccf62a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_ektachrome_100.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_ektacolor_edge",
+      "bom-ref": "spektrafilm-profile/kodak_ektacolor_edge",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_ektacolor_edge",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "82af7d6f3e268f2debbf1a6993356193ac0e948f8fb9725bb8b68d75daddaef4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_ektacolor_edge.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_ektar_100",
+      "bom-ref": "spektrafilm-profile/kodak_ektar_100",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_ektar_100",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "60acbd46c75005771569eafb97f534a4495e9d4e1e9c1e419b90cea2676ec7cf"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_ektar_100.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_endura_premier",
+      "bom-ref": "spektrafilm-profile/kodak_endura_premier",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_endura_premier",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7dd0ffe44fc383aa68dc0cee85d4a7e084bec7698784675ea567ca313af00fc1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_endura_premier.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_gold_200",
+      "bom-ref": "spektrafilm-profile/kodak_gold_200",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_gold_200",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aa8a0c1c7851fface3752f968cdf6c6d74a26fc9756a4460d3155d2382506b7c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_gold_200.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_kodachrome_64",
+      "bom-ref": "spektrafilm-profile/kodak_kodachrome_64",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_kodachrome_64",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f88ede487219cf75090ed6663af6923c595707b3c48819f2ccf27122130e921d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_kodachrome_64.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_portra_160",
+      "bom-ref": "spektrafilm-profile/kodak_portra_160",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_portra_160",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1bc9b65a6940f3a4381e8d14d0ac43594aff9495051992ce4d7408e761549992"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_portra_160.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_portra_400",
+      "bom-ref": "spektrafilm-profile/kodak_portra_400",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_portra_400",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "b5cdc73dbec8f462f488bca70bedf23fd13ce79969c0457e8ac2a2565d92bf5d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_portra_400.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_portra_800",
+      "bom-ref": "spektrafilm-profile/kodak_portra_800",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_portra_800",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5b0c6e861c6273a2ecdf552525e80738037918e650a0dc206e095acfd02f8b43"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_portra_800.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_portra_800_push1",
+      "bom-ref": "spektrafilm-profile/kodak_portra_800_push1",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_portra_800_push1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "dac9cbcd2442442d9dee90bd2d6a28dcc4b996635dcac0b44ac8ecd32c4b3a4f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_portra_800_push1.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_portra_800_push2",
+      "bom-ref": "spektrafilm-profile/kodak_portra_800_push2",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_portra_800_push2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5ee01e4a00c157721738314313a43b46fcd5dae62ed3a7e4730f9054b66f6282"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_portra_800_push2.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_portra_endura",
+      "bom-ref": "spektrafilm-profile/kodak_portra_endura",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_portra_endura",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ad5ac4b98640c2d6ad0ba24c33ac880d927cbbf1c60551594f2a081cfc2d8d9a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_portra_endura.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_supra_endura",
+      "bom-ref": "spektrafilm-profile/kodak_supra_endura",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_supra_endura",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8d49b240952c77b8302d6d7e652400e21bed595233f926bcc588481d100d2055"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_supra_endura.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_tmax_100",
+      "bom-ref": "spektrafilm-profile/kodak_tmax_100",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_tmax_100",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c9160236872034b86fb42b67be3a9252088bfa7bdbb450148b0c20ad83e3033a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_tmax_100.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_tri_x_400",
+      "bom-ref": "spektrafilm-profile/kodak_tri_x_400",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_tri_x_400",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a54be071c6a055a9a49acb7072d10bf0b1bcddf9c0a459b0800a9b14bb66b1f1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_tri_x_400.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_ultra_endura",
+      "bom-ref": "spektrafilm-profile/kodak_ultra_endura",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_ultra_endura",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8ea5aa5643c5a27b9c189f81a5a126573484f679d4b6d37dbee1b27485b6de9a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "license from profiles_manifest.json; manifest contentHashSha256 is STALE vs on-disk file; SBOM hash verified on disk"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_ultra_endura.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_ultramax_400",
+      "bom-ref": "spektrafilm-profile/kodak_ultramax_400",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_ultramax_400",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "248b78bdcc4fdbe864e30f193f900059ecd98cbdb276c88ad8f6f5b520137901"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_ultramax_400.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_verita_200d",
+      "bom-ref": "spektrafilm-profile/kodak_verita_200d",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_verita_200d",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5d71a3f544721a71cfa0b0671ce1b5eda6dc1e6a09273810793d4bc821b272fc"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_verita_200d.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_vision3_200t",
+      "bom-ref": "spektrafilm-profile/kodak_vision3_200t",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_vision3_200t",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4a28f049fd6bad67be98efdb058b413c6b3c022e2932b357b346d902c4c393c8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_vision3_200t.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_vision3_250d",
+      "bom-ref": "spektrafilm-profile/kodak_vision3_250d",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_vision3_250d",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "9ab85c8627c0533beb925b747e441e93beabe9e98c2429695b0a53866b56fcc7"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_vision3_250d.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_vision3_500t",
+      "bom-ref": "spektrafilm-profile/kodak_vision3_500t",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_vision3_500t",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d7beca68bf16db88dbb7373fd13a6a1150a57a911a54bb0309a760a6f9883329"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_vision3_500t.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/kodak_vision3_50d",
+      "bom-ref": "spektrafilm-profile/kodak_vision3_50d",
+      "licenses": [
+        {
+          "license": {
+            "id": "CC-BY-SA-4.0"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/kodak_vision3_50d",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fd426abc9de911682080db222020978dee4e8df7ca939bfcd5c9d0f6df249fa1"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "packaged film/paper spectral profile"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "not enumerated in profiles_manifest.json; license read from file metadata; CC BY-SA 4.0 license notice read from file metadata"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles/kodak_vision3_50d.json"
+        }
+      ]
+    },
+    {
+      "type": "dataset",
+      "name": "spektrafilm-profile/scan_direct",
+      "bom-ref": "spektrafilm-profile/scan_direct",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profile/scan_direct",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "manifest entry only (assetPath resources/internal/direct_reversal_scan); no standalone packaged file found"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "listed in profiles_manifest.json papers; file not present in packaged assets"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spektrafilm_constants.bin",
+      "bom-ref": "spektrafilm_constants.bin",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/spektrafilm_constants.bin",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f2c06600606fa169171f58b6639d2669f372a2b39ebe9c72e3edeff5f6d7d31d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "precalculated spectral constants from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/spektrafilm_constants.bin"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "profiles_manifest.json",
+      "bom-ref": "profiles_manifest.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/profiles_manifest.json",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "65285e22ecfe3701538b087718e148fa25e1539b1bd60a0cb5b0010a003f9476"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "engine metadata; contained hashes partially stale (see notices)"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/profiles_manifest.json"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "neutral_print_filters.json",
+      "bom-ref": "neutral_print_filters.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/neutral_print_filters.json",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8bbf8d8db76aecdc9e94bc0b1e31f3329553eeda56d210ab36294fa5e4bf3b13"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "enlargement filtration matrices"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/neutral_print_filters.json"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "print_luts.json",
+      "bom-ref": "print_luts.json",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/print_luts.json",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "292b36e7e4a9a7555032cd565b180d0cf6c0da21c80f2210ccaaf9b77732c1dd"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "print LUT declarations"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/print_luts.json"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "sRGB.icc",
+      "bom-ref": "sRGB.icc",
+      "licenses": [
+        {
+          "license": {
+            "name": "LICENSE_PENDING"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/sRGB.icc",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f869f25625302eef46cd74fe56ec11adbfa7cf20db6f70b8efdddcbeec4323a0"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "sRGB ICC profile embedded in JPEG output"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "no explicit license or rights notice found locally; confirm or replace before RC"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/io/sRGB.icc"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_affine3.spv",
+      "bom-ref": "spk_affine3.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_affine3.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "19cd82ecffeed7aa0f39eb82a9950e5471981ca8e034765b7ae5de3001b486e6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_affine3.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_boost.spv",
+      "bom-ref": "spk_boost.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_boost.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5dbd80559f775a37dd59b1f2c949dcf081c4fe204184893a2a64ec9000499c69"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_boost.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_bw_correct.spv",
+      "bom-ref": "spk_bw_correct.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_bw_correct.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "a0f0fb33225cc9527732d4027eb989af497f3ff84758942cd5c6e0f3519707cb"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_bw_correct.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_cam16ucs_compress.spv",
+      "bom-ref": "spk_cam16ucs_compress.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_cam16ucs_compress.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6e264e3640c0ab63a57cce96ae79e415aff7ee37ec865fd23c573d6616e706c7"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_cam16ucs_compress.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_cctf_decode.spv",
+      "bom-ref": "spk_cctf_decode.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_cctf_decode.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "19526b4e5bb277f6ea1b0cdd84d093c3ffddb7082e1e8e415f6703a49f3840ac"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_cctf_decode.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_cctf_encode_matrix.spv",
+      "bom-ref": "spk_cctf_encode_matrix.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_cctf_encode_matrix.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fcde8bb6079bef7cc5c3ee4f835f3b78b00e7a15db8bc62347c47ffcc22aad59"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_cctf_encode_matrix.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_couplers_correction.spv",
+      "bom-ref": "spk_couplers_correction.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_couplers_correction.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e189b0f4227c04e3564b2bbf6f96bf0b2291e48421b499c5753949d5edf3eeee"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_couplers_correction.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_curves.spv",
+      "bom-ref": "spk_curves.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_curves.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d7136466357d951deaaa06f0553b1d8f262ef5e254e3e4a1b9a385b9700ce1fc"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_curves.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_di_encode.spv",
+      "bom-ref": "spk_di_encode.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_di_encode.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "de5686f8d1d9a66ca5edcc5f00b06ed1823e1c1338f0423b73fe13f5de29d275"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_di_encode.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_di_normalise.spv",
+      "bom-ref": "spk_di_normalise.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_di_normalise.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "17f4c59165618121851bc2c9a1d39b9e1e06fdeb48fed8b1ec495d314744283b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_di_normalise.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_edr.spv",
+      "bom-ref": "spk_edr.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_edr.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0eada6d43c37de9df05cdea4eb25bd57322255fc70a83897ffd9ec384a4e5ed8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_edr.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_geometry_resample_df.spv",
+      "bom-ref": "spk_geometry_resample_df.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_geometry_resample_df.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cd40628d9519592dae301b133034a835472449adba6e7782df847e11613fed3c"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_geometry_resample_df.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_glare_add.spv",
+      "bom-ref": "spk_glare_add.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_glare_add.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "995a70ff189b37955b4378975a1655fe43bda9ed87497f66aa32f40b0179b4a6"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_glare_add.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_grain_layer_one.spv",
+      "bom-ref": "spk_grain_layer_one.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_grain_layer_one.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "73e4b72d83324ed69b1f5567d16368fe38b9a7f4d9112074f0b0894ac08ec4be"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_grain_layer_one.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_grain_layers.spv",
+      "bom-ref": "spk_grain_layers.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_grain_layers.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "80e636dfa561ea3d3bc0c0b6e315bd8633ceb95c07606f1a00d5cd9bd12b2e2f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_grain_layers.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_grain_simple.spv",
+      "bom-ref": "spk_grain_simple.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_grain_simple.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2b02927715bcbab184953c038ea71cab3e28eb4fac44dabcb0a519de32ad5e6f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_grain_simple.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_highlight_headroom.spv",
+      "bom-ref": "spk_highlight_headroom.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_highlight_headroom.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8cd73af8f28c73ff274d124d842cbb5d9eab83ff58173c4f03d0b27a4a1f051e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_highlight_headroom.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_iir_df_acc.spv",
+      "bom-ref": "spk_iir_df_acc.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_iir_df_acc.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "1fd8e09e83c3d8935df8d276b9268a1e9582dbbf5a819effc903872a0c2c4d83"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_iir_df_acc.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_lincomb3.spv",
+      "bom-ref": "spk_lincomb3.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_lincomb3.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "485aea219094935316847c24d8e2e022fd6face4fcb95615898f2b4b1c664741"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_lincomb3.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_log10_guarded.spv",
+      "bom-ref": "spk_log10_guarded.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_log10_guarded.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "440ad4d1113147bc6d258db2d261d0ebcfabe504bb2effbb926eaa5e5b8d7087"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_log10_guarded.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_lognormal_field.spv",
+      "bom-ref": "spk_lognormal_field.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_lognormal_field.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "aa4d5b60d738d9584d9a0231c19fba7e831748bd959709608ca4e6f7397de76f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_lognormal_field.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_lut2d_cubic.spv",
+      "bom-ref": "spk_lut2d_cubic.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_lut2d_cubic.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0516bdc63fd0de4f4e18721db6495c4629ebe29d1a6ce73ae7664a8f0cf458c8"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_lut2d_cubic.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_lut3d_trilinear.spv",
+      "bom-ref": "spk_lut3d_trilinear.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_lut3d_trilinear.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7cc0372e62159637c08bee2914df7452fe474905f0e706a633c5ce1c84e9ec9d"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_lut3d_trilinear.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_math_probe.spv",
+      "bom-ref": "spk_math_probe.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_math_probe.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d9481fcef3ea8c00c83d0e31f047adbe1e2d81f3b00a506e78bd8bb0966deb80"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_math_probe.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_matmul3.spv",
+      "bom-ref": "spk_matmul3.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_matmul3.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "2ea24d2130aa248bc1ec404dd249a0f99f17665fd9d62fbf1354689bede81840"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_matmul3.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_mul.spv",
+      "bom-ref": "spk_mul.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_mul.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "95c51a1d11a935cbad012dcb3d1a6876a99b1f2d242790970b332ede4625bc2e"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_mul.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_overscan_add_mask.spv",
+      "bom-ref": "spk_overscan_add_mask.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_overscan_add_mask.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8d11ca98408c6ca032370338096d9feea53945b5c967e7e31614c88f56051a80"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_overscan_add_mask.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_overscan_canvas.spv",
+      "bom-ref": "spk_overscan_canvas.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_overscan_canvas.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f4cb3864ae1ffe409251b1bf304d89e7acaa1039f8a0f09a96a925dd9fe64096"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_overscan_canvas.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_overscan_film_present.spv",
+      "bom-ref": "spk_overscan_film_present.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_overscan_film_present.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fffe49a2a0d37c8944b92c47a3a8c5cd07a5bb693ab42a3307119a02db179a87"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_overscan_film_present.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_overscan_light.spv",
+      "bom-ref": "spk_overscan_light.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_overscan_light.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7d294808bd9fe7b995730ae3442c11c98b557d6eb5680212d9877126203c2e6b"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_overscan_light.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_print_exposure.spv",
+      "bom-ref": "spk_print_exposure.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_print_exposure.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8d30ed565230a9243a9f304687df5fdc6c32b063267b15839be7891637b0495f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_print_exposure.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_reduce_max.spv",
+      "bom-ref": "spk_reduce_max.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_reduce_max.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "17c98627be69fbe79c79057b009eae5ce3c3118084ced768f0dc8707f51728e7"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_reduce_max.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_rng_probe.spv",
+      "bom-ref": "spk_rng_probe.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_rng_probe.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "fe44e8bb6b767adda4747b3cccb93e900d042c9a573e4face44527295add33be"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_rng_probe.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_scene_latitude.spv",
+      "bom-ref": "spk_scene_latitude.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_scene_latitude.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "56a5b84b1d0667b46b85dc464d4295771e54873bbb727a687da1e1d8ea5aeec5"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_scene_latitude.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_sep_fir_acc.spv",
+      "bom-ref": "spk_sep_fir_acc.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_sep_fir_acc.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0175ccc7893f5c32747527c0e3b8d3bca54ae198152089a9e9e88b0183c4b0b2"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_sep_fir_acc.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_spectral_epilogue.spv",
+      "bom-ref": "spk_spectral_epilogue.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_spectral_epilogue.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6bef59097978decee66a193ba3a11633a5bc05e55322922b1da8a5561eae5efb"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_spectral_epilogue.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_split_probe.spv",
+      "bom-ref": "spk_split_probe.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_split_probe.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cdf4fa912e9edd1aa25b4498883d24f7ad901ddadf4f49446a19190ebca144f3"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_split_probe.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_stride_sample.spv",
+      "bom-ref": "spk_stride_sample.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_stride_sample.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "5102bbde3f914e52f2f33779639c034179bea1c61fb9fb4faeb45ed09791c1ec"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_stride_sample.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_take_rgb.spv",
+      "bom-ref": "spk_take_rgb.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_take_rgb.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ed6664d72efffd2988ef8ab5eef78d604089dcb557ca3781a20a94cab6b9595a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_take_rgb.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_tc_b.spv",
+      "bom-ref": "spk_tc_b.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_tc_b.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "c15b477a16a0e23a1479301ab3930357c93deeb91275065e1c619e897b06f950"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_tc_b.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_to_rgba16.spv",
+      "bom-ref": "spk_to_rgba16.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_to_rgba16.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "cb3234a987443f730011b3ce946aaa15a46eccc6c8dc2059ddacff13217c762a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_to_rgba16.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_view_cam16.spv",
+      "bom-ref": "spk_view_cam16.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_view_cam16.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "f37a1746e1e4274d224afc82a7ea17498b4b0f9a7c4d5bcb53144d47219fe494"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_view_cam16.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_view_geometry.spv",
+      "bom-ref": "spk_view_geometry.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_view_geometry.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "12d15ec096885b680ff8c424d627c9ce3eae6389c823f00baf1c57ed19b991c4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_view_geometry.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_view_grade.spv",
+      "bom-ref": "spk_view_grade.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_view_grade.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "6b0e5549f90da9f3ca770271faf3735ab77ff84b2f856dc1dac383b9d886c1ef"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_view_grade.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_view_grade_di.spv",
+      "bom-ref": "spk_view_grade_di.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_view_grade_di.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "e9c8e212730810b333bfda6bf14ae1c3cf260f7cddd357d60db829fa6b54d19a"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_view_grade_di.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_view_pack.spv",
+      "bom-ref": "spk_view_pack.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_view_pack.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "be842567d18e48c0d22749114118df43063b03f4a448ae75985cdebca58b7640"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_view_pack.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_view_pair.spv",
+      "bom-ref": "spk_view_pair.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_view_pair.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "ee924aa41d23e4d947f02dd5f967c369140bfac84e3d1e5a45f8cfe5e3cfdf45"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_view_pair.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spk_zoom_bilinear_mirror.spv",
+      "bom-ref": "spk_zoom_bilinear_mirror.spv",
+      "licenses": [
+        {
+          "license": {
+            "id": "GPL-3.0-or-later"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/vulkan/spk_zoom_bilinear_mirror.spv",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0b15b21509bb7e03a8c3f10a4fd8416c0b6a01f2309adbe844516b0e481aa8ce"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "compiled Vulkan SPIR-V compute kernel from SpektraLab core"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/resources/vulkan/spk_zoom_bilinear_mirror.spv"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spectral_test_chart.jpg",
+      "bom-ref": "spectral_test_chart.jpg",
+      "licenses": [
+        {
+          "license": {
+            "name": "LICENSE_PENDING"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/test-chart/spectral_test_chart.jpg",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "7bb0a0967ad56b7d0a6353c8289c52903ea7475a1e36174c851f7b2483da78a4"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test chart image asset"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "no source/license metadata in repo; origin must be confirmed before RC"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/test_chart/spectral_test_chart.jpg"
+        }
+      ]
+    },
+    {
+      "type": "file",
+      "name": "spectral_test_chart.png",
+      "bom-ref": "spectral_test_chart.png",
+      "licenses": [
+        {
+          "license": {
+            "name": "LICENSE_PENDING"
+          }
+        }
+      ],
+      "purl": "pkg:generic/spektrashot/test-chart/spectral_test_chart.png",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "723b92def7227bbd2b62310f6b31667f676076ed4ae58ef21be7daf19246fc5f"
+        }
+      ],
+      "properties": [
+        {
+          "name": "spektrashot:role",
+          "value": "test chart image asset"
+        },
+        {
+          "name": "spektrashot:verification",
+          "value": "no source/license metadata in repo; origin must be confirmed before RC"
+        },
+        {
+          "name": "spektrashot:sourcePath",
+          "value": "app/src/main/assets/test_chart/spectral_test_chart.png"
+        }
+      ]
+    }
+  ],
+  "properties": [
+    {
+      "name": "spektrashot:verificationPolicy",
+      "value": "Hashes recorded only where verified on disk via SHA-256; unknown versions explicitly marked; LICENSE_PENDING for unconfirmed rights"
+    },
+    {
+      "name": "spektrashot:licensePendingCount",
+      "value": "4"
+    },
+    {
+      "name": "spektrashot:componentCount",
+      "value": "139"
+    }
+  ]
+}

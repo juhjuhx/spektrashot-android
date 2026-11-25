@@ -11,9 +11,9 @@
 - 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門、手動 ISO／快門／焦距）
 - 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備，JNI Session-Busy-Guard 寶絡鎖 (R97-03)
 - 建置：Gradle + AGP 8.13.2 + Kotlin 2.3.0 + Room 2.8.5 (KAPT)
-- **審查錨點（review anchor）：`f43ab2c38599`** — 這是閘門認證、APK 與對應源碼所依據的產品源碼 SHA。分支 tip 可因文件提交而前進；錨點不動。已驗證 `git diff f43ab2c..HEAD -- app/src/main app/src/main/cpp app/build.gradle.kts gradle/ version.properties app/src/main/assets` 為空，即後續提交只有文件與狀態。
+- **審查錨點（review anchor）：`e54d7ed0f12b406eeee0b2b513af9917e5b5d342`** — 這是閘門認證、APK 與對應源碼所依據的產品源碼 SHA。分支 tip 可因文件提交而前進；錨點不動。已驗證 `git diff e54d7ed..HEAD -- app/src/main app/src/main/cpp app/build.gradle.kts gradle/ version.properties app/src/main/assets` 為空，即後續提交只有文件與狀態。
 - **簽章路徑已實跑**（不只驗證「缺金鑰會拒絕」）：以一次性測試金鑰 `CN=THROWAWAY TEST KEY - NOT PRODUCTION` 對交付包內的未簽章 RC 執行 `sign.sh` → exit 0、`verify.sh` → `SIGNED`、以正式 applicationId `com.spektrashoot.app` 安裝成功並啟動至 `FRAME_RECEIVED`。金鑰與產物已銷毀。詳見 `docs/release/V21_DELIVERY_ACCEPTANCE.md`。生產金鑰仍不存在，`SIGNING_PENDING` 不變。
-- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1123/1123 PASS** / 0 failures / 0 errors / 0 skipped（110 個測試類別）；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols，20,700,752 B）；`assembleDebug` + `assembleRelease` PASS。Gate 收據：`.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`（sourceSha `f43ab2c`）
+- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1124/1124 PASS** / 0 failures / 0 errors / 0 skipped（110 個測試類別）；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols，20,700,752 B）；`assembleDebug` + `assembleRelease` PASS。Gate 收據：`.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`（sourceSha `e54d7ed`）
 - APK 簽章政策：debug APK 必須簽章且驗證通過（INTERNAL_TEST_ONLY）；release APK 目前**未簽章**（`SIGNING_PENDING`，缺生產金鑰），閘門只把它當「非必簽」處理，不會把未簽章的 RC 當成可交付成品
 - Instrumentation（emulator-5554 API 34）：135 tests / 128 PASS / 0 FAILURE / **7 SKIPPED**。7 skipped 全部是 `ProcessDeathRecoveryInstrumentedTest`（6）與 `ProcessDeathWriterInstrumentedTest`（1），需要獨立的 process-death harness。**Skipped 不計為 PASS。**
 - 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
@@ -112,7 +112,7 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 
 Artifacts: \`.agent-state/artifacts/ci-local/\` (ci-receipt, build-receipt, smoke-test-report)
 
-> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is the tracked file `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json` (currently sourceSha `f43ab2c`, JVM 1123/1123). Per-run receipts are gitignored and only a passing run overwrites the record, so a red gate can never replace the last green one.
+> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is the tracked file `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json` (currently sourceSha `e54d7ed`, JVM 1124/1124). Per-run receipts are gitignored and only a passing run overwrites the record, so a red gate can never replace the last green one.
 
 ## V18 Autonomous Release Hardening (2026-11-17)
 
@@ -128,7 +128,7 @@ Recovery-first takeover. Seven defects were found **in the gate script itself**,
 | V18-FIX-06 | gate ran only `assembleDebug` | release APK in the receipt was hours stale |
 | V18-FIX-07 | no cross-check between gate exit codes and published summaries | receipt could claim PASS on unverified evidence |
 
-After hardening, `bash scripts/ci-local.sh` passes with **1123 JVM tests actually executed**, Room schemas genuinely asserted, both APK variants rebuilt in-run, and the debug APK signature-verified (the release APK is unsigned under `SIGNING_PENDING`, so it is verified for presence/size only — the gate never reports an unsigned RC as signature-verified).
+After hardening, `bash scripts/ci-local.sh` passes with **1124 JVM tests actually executed**, Room schemas genuinely asserted, both APK variants rebuilt in-run, and the debug APK signature-verified (the release APK is unsigned under `SIGNING_PENDING`, so it is verified for presence/size only — the gate never reports an unsigned RC as signature-verified).
 
 - **V18-05 / V18-15** — stacked-PR audit: `git cherry` shows **zero** patch-equivalent commits on legacy PRs #21–#30 (19/9/2/17/18/19/35/10 unique commits respectively). They are **not** merged and must **not** be merged mechanically. See `docs/V18/V18_PR_REVIEW_MATRIX.md`.
 - **V18-10** — OpenCodeReview: `ocr` v1.13.10 present, but no LLM endpoint configured (`OCR_LLM_URL`/`OCR_TOKEN`/`OCR_MODEL` unset). Status is **SELF_REVIEW_ONLY**; no CODE_APPROVED issued. See `docs/V18/V18_OPENCODEREVIEW.json`.
@@ -154,7 +154,7 @@ Every fix is backed by an executed reproduction, and the negative-path suite (`s
 
 | Gate | Result |
 |------|--------|
-| JVM | 1123 tests, 0 failed, 0 errors, 0 skipped |
+| JVM | 1124 tests, 0 failed, 0 errors, 0 skipped |
 | Lint | PASS |
 | Native | PASS, 20,700,752 B, 4/4 symbols |
 | debug APK | `10ab09a2…` 90,013,993 B, signature verified |

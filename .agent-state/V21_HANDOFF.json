@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "round": 3,
   "productSourceSha": "e54d7ed0f12b406eeee0b2b513af9917e5b5d342",
-  "branchTip": "aab94daca93788dcbee552c63b5d89ab25b7616a",
+  "branchTip": "ae91b997d092ab7115549626274a3fcaf78597cd",
   "branch": "feat/r9-8-c4-engineering",
   "pullRequest": 34,
   "gateReceiptOfRecord": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
@@ -16,9 +16,10 @@
   },
   "deliveryPackage": {
     "path": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
-    "sha256": "57614d7d296e3a44c611b6b92cba4c0af0d6095bcc3f0907453b313e4dd3bf16",
+    "sha256": "4038d3f360f8157b5a8125b9dd90d69f70b60e67d644c2aa752fd76e2e78cf75",
     "checksumsVerified": "39/39",
-    "tokenFree": true
+    "tokenFree": true,
+    "entries": 39
   },
   "externalGates": {
     "githubActions": "BLOCKED_BILLING",

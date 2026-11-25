@@ -15,11 +15,12 @@
     "classes": 110
   },
   "deliveryPackage": {
-    "path": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
-    "sha256": "4038d3f360f8157b5a8125b9dd90d69f70b60e67d644c2aa752fd76e2e78cf75",
-    "checksumsVerified": "39/39",
-    "tokenFree": true,
-    "entries": 39
+    "zip": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
+    "sha256": "fa236fd544b240bf7597cef208c5c38786a7031474d18703926de7192c031c9d",
+    "entries": 48,
+    "checksumsVerified": "38/38",
+    "reproducible": "python3 scripts/build_delivery.py --check DIR --commit <sha>",
+    "tokenOccurrences": 0
   },
   "externalGates": {
     "githubActions": "BLOCKED_BILLING",
@@ -60,6 +61,24 @@
     "residual": "token remains in git history; only revocation makes it inert",
     "ownerAction": "revoke the credential"
   },
-  "certifiedBuildSha": "485a345ea07ae2259cfa309626da2b900b37b49f",
-  "anchorNote": "productSourceSha is the tree to review: it is the token-free product source. certifiedBuildSha is the commit the gate actually ran on and the one whose SHA is embedded in the APK via BuildConfig.GIT_SHA. git diff between them over app/src/main, app/src/main/cpp, app/build.gradle.kts, gradle/, version.properties and app/src/main/assets is empty, so they describe identical product code."
+  "certifiedBuildSha": "dfb5291f0d8fa363b3c1c3cdd87c62bebb6ef6ce",
+  "anchorNote": "productSourceSha is the tree to review: it is the token-free product source. certifiedBuildSha is the commit the gate actually ran on and the one whose SHA is embedded in the APK via BuildConfig.GIT_SHA. git diff between them over app/src/main, app/src/main/cpp, app/build.gradle.kts, gradle/, version.properties and app/src/main/assets is empty, so they describe identical product code.",
+  "gate": {
+    "receipt": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
+    "exitCode": 0,
+    "jvmTotal": 1124,
+    "jvmExecuted": 1124,
+    "jvmSkipped": 0,
+    "native": "PASS 20,700,752 B 4/4 symbols",
+    "releaseApk": "PASS_UNSIGNED 66,387,981 B sha256 55ca2a86b5c6…",
+    "freshCloneVerified": "ALL GATES PASSED at a2bd4fe (1123/1124 executed; 1 legitimate worktree-only skip)"
+  },
+  "instrumentation": {
+    "total": 135,
+    "passed": 134,
+    "failed": 0,
+    "skipped": 1,
+    "processDeathAcceptance": "PASS — phase 1 killed a lock-holding writer, phase 2 verified OS reclamation (OK (6 tests))",
+    "device": "emulator-5554 API 34"
+  }
 }

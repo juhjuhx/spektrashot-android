@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-25T14:39:35.679374",
+  "timestamp": "2026-11-25T19:12:31.450442",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
   "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "9011294f8f8bdd0a065a7c8d8efdf0a6b9cb6f54",
+  "sourceSha": "f3c9b2bc77998f20be56c7eb5562808427bf376e",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,42 +11,42 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 2
+      "duration": 3
     },
     {
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 1
+      "duration": 2
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 191
+      "duration": 289
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 93
+      "duration": 121
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 212
+      "duration": 273
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 35
+      "duration": 47
     }
   ],
   "jvmSummary": {
     "totalClasses": 110,
-    "totalTests": 1123,
+    "totalTests": 1124,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -81,7 +81,7 @@
       },
       {
         "file": "TEST-com.spektrashoot.app.AssetProvenanceTest.xml",
-        "tests": 4,
+        "tests": 5,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -822,6 +822,7 @@
         "skipped": 0
       }
     ],
+    "executed": 1124,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -837,12 +838,13 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "0e08607d2557c04234a6dce2913e4a879d610fca2f19efce1f277fdd68fc0162",
-    "size": 66387977,
+    "sha256": "6974c9dba72542504efec2880c6020a5195667e89d2e5aedf55b5d190d05a600",
+    "size": 66387981,
     "signature_verified": 0,
     "signaturePolicy": "optional",
+    "signerDn": "",
     "signingState": "SIGNING_PENDING",
-    "overall": "PASS"
+    "overall": "PASS_UNSIGNED"
   },
   "treeStatus": "0 uncommitted files"
 }

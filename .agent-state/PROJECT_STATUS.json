@@ -55,8 +55,8 @@
   "nextExactAction": "V21-P0B-01 delivery ZIP, then V21-P1 engineering report; merge to main still blocked on independent review",
   "delivery": {
     "zip": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
-    "zipSha256": "0113a44a85801bed35eb6fcbb6b6cd44fa2606b96a022103f57fe6f43141f583",
-    "zipSize": 66946128,
+    "zipSha256": "7eca6cdeef61b7ebd107aa7bd81fdea38e5d12c7287165928cab7b1cb2783db0",
+    "zipSize": 66947072,
     "files": 30,
     "sha256sums": "29/29 OK",
     "releaseCandidate": "unsigned 66,387,977 B sha256 90f029e94e09...",
@@ -94,6 +94,7 @@
     "instrumentationFailed": 0,
     "signingPathExecuted": true,
     "deliveryApkInstalled": true,
-    "reviewAnchorIntegrity": "product-path diff f43ab2c..HEAD empty"
+    "reviewAnchorIntegrity": "product-path diff f43ab2c..HEAD empty",
+    "correspondingSourceBuilds": true
   }
 }

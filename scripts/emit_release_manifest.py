@@ -222,12 +222,42 @@ def main() -> int:
         },
     }
 
-    if apk.is_file():
+    # The manifest describes the CERTIFIED build, not whatever is in app/build right
+    # now.
+    #
+    # BuildConfig embeds GIT_SHA, so every rebuild produces different bytes. Taking
+    # the hash from disk therefore guaranteed disagreement with the gate receipt
+    # that certified a different build — the manifest and the receipt are the two
+    # committed artifacts, and they must agree with each other.
+    receipt_data = None
+    if receipt_path:
+        try:
+            receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            receipt_data = None
+
+    certified = (receipt_data or {}).get("apkSummary") or {}
+    if certified.get("sha256") and certified.get("size"):
+        manifest["apk"] = {
+            "path": apk.relative_to(REPO).as_posix() if apk.is_file() else certified.get("path"),
+            "sha256": certified["sha256"],
+            "size": certified["size"],
+            "signing": signing_identity(apk) if apk.is_file() else {
+                "state": certified.get("signingState", "UNKNOWN"),
+                "verified": certified.get("signature_verified") == 1,
+                "certificateDn": certified.get("signerDn") or None,
+                "certificateSha256": None,
+                "verifier": "apksigner",
+            },
+            "source": "gate receipt apkSummary (the certified build)",
+        }
+    elif apk.is_file():
         manifest["apk"] = {
             "path": apk.relative_to(REPO).as_posix(),
             "sha256": sha256(apk),
             "size": apk.stat().st_size,
             "signing": signing_identity(apk),
+            "source": "APK on disk (no gate receipt present)",
         }
     else:
         manifest["apk"] = {"path": None, "reason": "no APK on disk — run assembleRelease first"}

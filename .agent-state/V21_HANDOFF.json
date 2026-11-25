@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "round": 2,
-  "productSourceSha": "f3c9b2bc77998f20be56c7eb5562808427bf376e",
-  "branchTip": "e03a86f5b8a36e626b32f5ac2bd1f92350c21e5c",
+  "round": 3,
+  "productSourceSha": "e54d7ed0f12b406eeee0b2b513af9917e5b5d342",
+  "branchTip": "aab94daca93788dcbee552c63b5d89ab25b7616a",
   "branch": "feat/r9-8-c4-engineering",
   "pullRequest": 34,
   "gateReceiptOfRecord": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
@@ -16,8 +16,9 @@
   },
   "deliveryPackage": {
     "path": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
-    "sha256": "44ea937b938817f6cdb71e74f84025ffd8dd83aecb2c72385c8b9c447ebc4aa7",
-    "checksumsVerified": "32/32"
+    "sha256": "57614d7d296e3a44c611b6b92cba4c0af0d6095bcc3f0907453b313e4dd3bf16",
+    "checksumsVerified": "39/39",
+    "tokenFree": true
   },
   "externalGates": {
     "githubActions": "BLOCKED_BILLING",
@@ -26,7 +27,7 @@
     "productionSigning": "SIGNING_PENDING",
     "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
   },
-  "nextExactAction": "Obtain real independent CODE_APPROVED for f3c9b2bc77998f20be56c7eb5562808427bf376e; then execute docs/release/V20_MERGE_PLAN.md (fast-forward only), re-gate on main, record merge receipt.",
+  "nextExactAction": "Owner must revoke the leaked token and obtain independent review of e54d7ed0f12b406eeee0b2b513af9917e5b5d342; then execute docs/release/V20_MERGE_PLAN.md (fast-forward only), re-gate on main, record merge receipt.",
   "ownerDecisionsPending": [
     "PR #12 (Luna): 7 classes absent by name but docs record selective port INT-01/INT-03 — ported-and-closeable, or a missing behaviour?",
     "PR #26 (DSH harness): 10 tested non-product tooling files — does tooling ship in this GPL repository?"
@@ -37,5 +38,25 @@
     "two LICENSE_PENDING profiles",
     "unmeasured performance",
     "CI never executed"
-  ]
+  ],
+  "workspace": {
+    "root": "D:/666/SpectraShot",
+    "primaryRepo": "D:/666/SpectraShot/repo/spektrashot-android",
+    "worktrees": 13,
+    "consolidated": true,
+    "inventoryOutputs": [
+      "README.md",
+      "INDEX.md",
+      "FOLDER_TREE.txt",
+      "manifests/WORKTREE_MANIFEST_V21.json",
+      "manifests/MIGRATION_LEDGER_V21.json",
+      "rollback/RELOCATION_ROLLBACK.md"
+    ]
+  },
+  "securityIncident": {
+    "what": "a live GitHub token was committed as a test fixture in app/src/test/java/com/spektrashoot/app/ui/UiStateTest.kt",
+    "fixedIn": "e54d7ed",
+    "residual": "token remains in git history; only revocation makes it inert",
+    "ownerAction": "revoke the credential"
+  }
 }

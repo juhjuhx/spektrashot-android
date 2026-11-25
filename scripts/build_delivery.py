@@ -99,9 +99,21 @@ RENAME = {
 # The APK names carry their signing state, because a file called
 # `release-candidate.apk` that is unsigned is how a recipient ends up shipping
 # an unsigned build to a customer.
-APK_NAMES = {
-    "release": "app/release-candidate-UNSIGNED_SIGNING_READY.apk",
-    "debug": "app/internal-qa-INTERNAL_TEST_ONLY.apk",
+# kind -> (package path, build output path, manifest that certifies it)
+# The internal QA artifact is the `internalQa` variant, not the plain debug build:
+# it is built and signed specifically for internal distribution and has its own
+# manifest. Checking the debug APK against that manifest would always disagree.
+APK_SPECS = {
+    "release": (
+        "app/release-candidate-UNSIGNED_SIGNING_READY.apk",
+        "app/build/outputs/apk/release/app-release-unsigned.apk",
+        None,  # certified by the gate receipt's apkSummary
+    ),
+    "internalqa": (
+        "app/internal-qa-INTERNAL_TEST_ONLY.apk",
+        "app/build/outputs/apk/internalQa/app-internalQa.apk",
+        "INTERNAL_QA_MANIFEST.json",
+    ),
 }
 
 
@@ -194,16 +206,24 @@ def source_archive(commit: str, out_path: str) -> None:
             gz.write(p.stdout)
 
 
-def apk_from_receipt(commit: str, receipt: dict, kind: str) -> bytes | None:
-    """The APK the receipt certified, taken from the working tree only when the
-    working tree is still that build. Otherwise the receipt is the authority and
-    the bytes are not available — say so instead of shipping a different APK."""
-    rel = f"app/build/outputs/apk/{'release/app-release-unsigned.apk' if kind == 'release' else 'debug/app-debug.apk'}"
+def certified_apk_sha(commit: str, receipt: dict, kind: str) -> str | None:
+    """What SHA the committed evidence says this artifact must have."""
+    _, _, manifest = APK_SPECS[kind]
+    if manifest is None:
+        return receipt.get("apkSummary", {}).get("sha256")
+    return json.loads(blob_at(commit, manifest)).get("apk", {}).get("sha256")
+
+
+def apk_bytes(commit: str, receipt: dict, kind: str) -> bytes | None:
+    """Take the APK from the working tree only when it is still the certified
+    build. Otherwise the bytes are not available, and shipping a different APK
+    under the same name would be the exact failure this package prevents."""
+    _, rel, _ = APK_SPECS[kind]
     path = os.path.join(repo_root(), rel)
     if not os.path.exists(path):
         return None
     data = open(path, "rb").read()
-    certified = receipt.get("apkSummary", {}).get("sha256")
+    certified = certified_apk_sha(commit, receipt, kind)
     if certified and sha256(data) != certified:
         return None
     return data
@@ -236,12 +256,12 @@ def build(out: str, commit: str) -> None:
             fh.write(blob_at(commit, manifest))
 
     os.makedirs(os.path.join(out, "app"), exist_ok=True)
-    for kind, name in APK_NAMES.items():
-        data = apk_from_receipt(commit, receipt, kind)
+    for kind, (name, _, _) in APK_SPECS.items():
+        data = apk_bytes(commit, receipt, kind)
         if data is None:
             sys.stderr.write(
                 f"WARNING: {kind} APK on disk is not the certified build; "
-                f"the package will be missing {name}. Re-run the gate at {commit[:12]} first.\n"
+                f"the package will be missing {name}. Rebuild that variant first.\n"
             )
             continue
         with open(os.path.join(out, name), "wb") as fh:
@@ -303,13 +323,13 @@ def check(root: str, commit: str) -> int:
                 f"{len(actual - expected)} extra (e.g. {only_exp} / {only_act})"
             )
 
-    for kind, name in APK_NAMES.items():
+    for kind, (name, _, _) in APK_SPECS.items():
         full = os.path.join(root, name)
-        certified = receipt.get("apkSummary", {}).get("sha256")
+        certified = certified_apk_sha(commit, receipt, kind)
         if not os.path.exists(full):
             problems.append(f"missing {name}")
-        elif kind == "release" and certified and sha256(open(full, "rb").read()) != certified:
-            problems.append(f"{name} is not the APK the receipt certified")
+        elif certified and sha256(open(full, "rb").read()) != certified:
+            problems.append(f"{name} is not the APK its manifest certifies")
 
     if problems:
         print(f"DELIVERY CHECK FAILED ({len(problems)} problem(s))")

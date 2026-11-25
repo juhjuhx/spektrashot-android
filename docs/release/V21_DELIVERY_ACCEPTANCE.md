@@ -178,3 +178,25 @@ repository was grepped for `TestOnly123` / `test-throwaway` with no hits.
   throwaway and is now destroyed. A real release still requires the owner's key.
 - **No upgrade-path test.** Installing over a previous production build was not
   exercised, because no previous production build exists.
+
+---
+
+# Corresponding Source provenance
+
+The first assembled package shipped a source archive produced by `git archive HEAD`
+at `9af4fff`, which is one commit past the review anchor `f43ab2c38599`. Product
+code was byte-identical (`git diff f43ab2c..9af4fff -- app/src/main app/src/main/cpp
+app/build.gradle.kts gradle/ version.properties` is empty), but the package README
+claimed the archive was "the exact commit the gate certified", and that sentence was
+not literally true.
+
+Regenerated from the anchor itself:
+
+| Property | Value |
+|---|---|
+| Command | `git archive --format=tar f43ab2c38599 \| gzip -9` |
+| Size | 14,365,867 bytes |
+| SHA-256 | `66081d39dea364225ae74d9aa595c4e9a2fd9a3e4ebe35b33ab106958a62f63f` |
+
+The GPL obligation is to ship the source of the binary, so "nearly the same commit"
+is not good enough when an exact one is available.

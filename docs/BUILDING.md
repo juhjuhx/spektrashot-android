@@ -44,9 +44,23 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 ```
 
 ### `local.properties`（每台機器各建一份，勿提交）
+
 ```properties
-sdk.dir=C:/Users/USER/AppData/Local/Android/Sdk
+sdk.dir=C\:/Users/USER/AppData/Local/Android/Sdk
 ```
+
+Windows 上磁碟機代號的冒號**必須以反斜線轉義**（`C\:`）。寫成未轉義的
+`C:/...` 或使用反斜線路徑分隔符，`./gradlew :app:lintDebug` 會以
+`PropertyEscape` 錯誤中止整個 gate：
+
+```
+local.properties:1: Error: Windows file separators (\) and drive letter separators
+(':') must be escaped (\) in property files; use C\:/Users/... [PropertyEscape]
+```
+
+這個錯誤只在**全新 clone 第一次**執行 lint 時出現；已存在的
+`app/build/intermediates/lint-*` 快取會讓它看起來通過。所以「我的機器上可以」
+不是證據——乾淨的 clone 才是。
 
 ---
 

@@ -1,6 +1,6 @@
 # SpektraShot V21 — Engineering Report
 
-Generated: 2026-11-25 · Product source commit `f43ab2c38599` · versionName `R9.8.0-rc` · versionCode `14`
+Generated: 2026-11-25 · Product source commit `f3c9b2bc77998f20be56c7eb5562808427bf376e` · versionName `R9.8.0-rc` · versionCode `14`
 
 The V21 control pack (`TASK_QUEUE.json`, `REPORT_TEMPLATE.md`,
 `ARCHITECTURE_ROADMAP.md`, `CURRENT_STATUS.md`) was not present anywhere on this
@@ -38,14 +38,14 @@ for a customer release:
 | Item | Status |
 |---|---|
 | Source branch | `feat/r9-8-c4-engineering` |
-| Product source SHA | `f43ab2c38599` |
+| Product source SHA | `f3c9b2bc77998f20be56c7eb5562808427bf376e` |
 | Gate receipt | `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`, exit 0 |
-| JVM tests | 1123 / 1123 (110 classes, 0 failures, 0 errors, 0 skipped) |
+| JVM tests | 1124 / 1124 executed (110 classes, 0 failures, 0 errors, 0 skipped) |
 | Android Lint | PASS |
 | Native | PASS — `libspektrafilm_engine.so`, 20,700,752 B, 4/4 symbols |
 | Debug APK | signed, 86,717,684 B |
 | Internal QA APK | signed, 66,400,277 B, sha256 `da3bafe88e35…` |
-| Release candidate APK | **unsigned**, 66,387,977 B, sha256 `90f029e94e09…` |
+| Release candidate APK | **unsigned**, 66,387,981 B, sha256 `6974c9dba725…` |
 | Delivery package | `SpektraShot-V21-REVIEW_READY.zip`, 66,935,247 B, 28 files, SHA256SUMS 27/27 OK |
 | Merge to `main` | **BLOCKED_EXTERNAL** — needs real independent review |
 | Production signing | **SIGNING_PENDING** — no keystore |
@@ -218,7 +218,7 @@ Backups: 10 tar.gz in `D:/666/SektraShot/backups`, 10/10 SHA-256 verified agains
 **No independent review has been performed.** The agent that wrote this code also
 reviewed it; that is `SELF_REVIEW_ONLY` and it is not a substitute.
 
-What is established by execution: the gate passes at `f43ab2c38599` with 1123 JVM
+What is established by execution: the gate passes at `f3c9b2bc77998f20be56c7eb5562808427bf376e` with 1124 JVM
 tests, lint clean, native symbols present, and both APKs signature-checked against
 their intended policy. The end-to-end customer path was exercised on an emulator
 (launch → camera → capture → develop → export → restart → recover), including one
@@ -231,12 +231,36 @@ whether an external reviewer would accept the design.
 Remaining risks, ranked: (1) emulator-only camera validation, (2) unsigned
 release, (3) two unresolved profile licences, (4) unmeasured performance.
 
+### An adversarial audit did run, and it found 15 defects
+
+An independent read-only audit of commit `9011294` reported 15 findings, of which
+three were P0 — each one a case where the gate reported green while verifying
+nothing:
+
+- a fully-skipped suite counted as PASS, and the manifest-binding suite could skip
+  itself entirely on a tree with no APK;
+- an unsigned APK reported `"overall": "PASS"`, because the release policy set
+  `signing_ok = True` unconditionally;
+- `--check` popped `dirty` before comparing, so a hand-edited `dirty:false` — or
+  deleting the key, since popping a missing key is a no-op on both sides — passed
+  silently.
+
+All 15 are closed. Two further defects were found in my own fixes by testing them
+rather than assuming they worked: a `pipefail`/`SIGPIPE` interaction that made
+every unsigned APK read as INVALID, and a partial gate run that could overwrite
+`RECEIPT_OF_RECORD.json` with a receipt certifying a single gate — which I
+discovered by polluting it myself during a negative test.
+
+This is worth stating plainly because it changes what the gate numbers mean: the
+1124/1124 figure is the count *after* the tests that could silently skip were
+made to fail instead.
+
 ## 13. Handoff
 
 The next agent should:
 
 1. Read `START_HERE.md` in the delivery package — it is written to be read cold.
-2. Treat `f43ab2c38599` as the review anchor. The branch tip may advance with
+2. Treat `f3c9b2bc77998f20be56c7eb5562808427bf376e` as the review anchor. The branch tip may advance with
    docs-only commits; the product SHA does not.
 3. Not merge to `main` without a real `CODE_APPROVED`. The merge plan is written
    and ready (`docs/release/V20_MERGE_PLAN.md`); it is fast-forward-only and

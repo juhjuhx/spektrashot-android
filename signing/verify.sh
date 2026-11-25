@@ -30,10 +30,33 @@ fi
 
 [[ -f "$APK" ]] || { echo "ERROR: APK not found: $APK" >&2; exit 3; }
 
+# F7: three distinct outcomes, not two.
+#
+# "SIGNED" previously covered a debug-signed artifact, so a debug APK produced a
+# receipt saying SIGNED and could be mistaken for a production build. And
+# "UNSIGNED_OR_INVALID" conflated "no signature at all" with "signature present but
+# broken" — different problems needing different fixes.
 if "$APKSIGNER" verify "$APK" >/dev/null 2>&1; then
-  STATE="SIGNED"
+  DN_RAW="$("$APKSIGNER" verify --print-certs "$APK" 2>/dev/null | grep 'certificate DN' | head -1 | cut -d: -f2- | xargs || true)"
+  if [[ "$DN_RAW" == *"CN=Android Debug"* ]]; then
+    STATE="DEBUG_SIGNED"
+  else
+    STATE="SIGNED"
+  fi
 else
-  STATE="UNSIGNED_OR_INVALID"
+  # A zip with no META-INF signature is UNSIGNED; a zip that claims one but fails
+  # verification is INVALID. apksigner says which.
+  #
+  # Capture first, then match. Piping into `grep -q` closes the pipe as soon as it
+  # matches, apksigner then dies of SIGPIPE, and `set -o pipefail` propagates that
+  # as a failed pipeline — so the match was reported as a miss and every unsigned
+  # APK came back INVALID.
+  VERIFY_ERR="$("$APKSIGNER" verify "$APK" 2>&1 || true)"
+  if [[ "$VERIFY_ERR" == *"Missing META-INF"* ]]; then
+    STATE="UNSIGNED"
+  else
+    STATE="INVALID"
+  fi
 fi
 
 SHA256="$(sha256sum "$APK" | awk '{print $1}')"
@@ -43,26 +66,34 @@ echo "APK: $APK"
 echo "SHA-256: $SHA256"
 echo "Size: $SIZE bytes"
 echo "Signature state: $STATE"
-if [[ "$STATE" == "SIGNED" ]]; then
+if [[ "$STATE" == "SIGNED" || "$STATE" == "DEBUG_SIGNED" ]]; then
   "$APKSIGNER" verify --print-certs "$APK"
 fi
 
 if [[ -n "$RECEIPT" ]]; then
-  DN="$([[ "$STATE" == "SIGNED" ]] && "$APKSIGNER" verify --print-certs "$APK" | grep 'certificate DN' | head -1 | cut -d: -f2- | xargs || echo '')"
-  CERT_SHA="$([[ "$STATE" == "SIGNED" ]] && "$APKSIGNER" verify --print-certs "$APK" | grep 'SHA-256 digest' | head -1 | awk '{print $NF}' || echo '')"
-  cat > "$RECEIPT" <<EOF
-{
-  "apkPath": "$APK",
-  "sha256": "$SHA256",
-  "size": $SIZE,
-  "signatureState": "$STATE",
-  "signerDn": "$DN",
-  "signerCertSha256": "$CERT_SHA",
-  "note": "Receipt records identity only. No signing key or password is stored."
+  DN="$([[ "$STATE" == "SIGNED" || "$STATE" == "DEBUG_SIGNED" ]] && "$APKSIGNER" verify --print-certs "$APK" | grep 'certificate DN' | head -1 | cut -d: -f2- | xargs || echo '')"
+  CERT_SHA="$([[ "$STATE" == "SIGNED" || "$STATE" == "DEBUG_SIGNED" ]] && "$APKSIGNER" verify --print-certs "$APK" | grep 'SHA-256 digest' | head -1 | awk '{print $NF}' || echo '')"
+  # F7: emit through python, not a shell heredoc. A Windows backslash path made
+  # `sha256sum` prefix an escape marker (recording "\da3bafe8...") and made the
+  # heredoc produce invalid JSON (Invalid \escape).
+  APK_PATH="$APK" RECEIPT_PATH="$RECEIPT" STATE="$STATE" SHA="$SHA256" \
+  SIZE="$SIZE" DN="$DN" CERT_SHA="$CERT_SHA" python3 - <<'PYEOF'
+import json, os
+doc = {
+    "apkPath": os.environ["APK_PATH"],
+    "sha256": os.environ["SHA"],
+    "size": int(os.environ["SIZE"]),
+    "signatureState": os.environ["STATE"],
+    "signerDn": os.environ["DN"],
+    "signerCertSha256": os.environ["CERT_SHA"],
+    "note": "Receipt records identity only. No signing key or password is stored.",
 }
-EOF
+with open(os.environ["RECEIPT_PATH"], "w", encoding="utf-8", newline="\n") as f:
+    json.dump(doc, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+PYEOF
   echo "Receipt written: $RECEIPT"
 fi
 
-# Exit 0 only for a signed APK; unsigned RC verification still prints its identity.
+# Exit 0 only for a production-signed APK. A debug signature is not that.
 [[ "$STATE" == "SIGNED" ]]

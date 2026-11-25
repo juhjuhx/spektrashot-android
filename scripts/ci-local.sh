@@ -121,13 +121,33 @@ ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
 # nothing). Export every seam a subshell gate reads.
 export ROOT_DIR SCHEMA_DB_DIR GRADLE_CMD TEST_RESULTS_DIR APK_DEBUG_PATH APK_RELEASE_PATH APK_SIGNER
 
+# F5: fail closed on an unknown gate name.
+#
+# Previously a typo ("jvmm") matched nothing, so no gate ran, the script exited 0,
+# printed "ALL GATES PASSED", and wrote a RECEIPT_OF_RECORD with "gates": [] — a
+# receipt that certifies nothing while looking green. Validate every requested name
+# against the known set before anything runs.
+KNOWN_GATES="ndk,room,jvm,lint,native,apk"
+if [[ -n "$ONLY_GATES" ]]; then
+  IFS=',' read -ra _requested <<< "$ONLY_GATES"
+  for _g in "${_requested[@]}"; do
+    _g="${_g// /}"
+    [[ -z "$_g" ]] && continue
+    if [[ ",$KNOWN_GATES," != *",$_g,"* ]]; then
+      echo "ERROR: CI_LOCAL_ONLY_GATES contains unknown gate '$_g'" >&2
+      echo "       known gates: $KNOWN_GATES" >&2
+      exit 2
+    fi
+  done
+fi
+
 gate_selected() {
   [[ -z "$ONLY_GATES" ]] && return 0
   local want
   IFS=',' read -ra want <<< "$ONLY_GATES"
   local w
   for w in "${want[@]}"; do
-    [[ "$w" == "$1" ]] && return 0
+    [[ "${w// /}" == "$1" ]] && return 0
   done
   return 1
 }
@@ -355,8 +375,16 @@ result = {
     "totalErrors": total_errors,
     "totalSkipped": total_skipped,
     "classes": class_results,
-    # V19-05: FAIL when any test failed, errored, or when no test actually ran.
-    "overall": "PASS" if (total_failures == 0 and total_errors == 0 and total_tests > 0) else "FAIL"
+    # V19-05 / F1: FAIL when any test failed, errored, when no test actually ran,
+    # or when every test that "ran" was skipped.
+    #
+    # Skipped is not passed. JUnit reports an assumeTrue() skip as neither a failure
+    # nor an error, so a suite that skips itself entirely (which ReleaseManifestTest
+    # can do on a tree with no APK and no receipt) would otherwise read as PASS.
+    "executed": total_tests - total_skipped,
+    "overall": ("PASS" if (total_failures == 0 and total_errors == 0
+                          and total_tests > 0 and (total_tests - total_skipped) > 0)
+                else "FAIL")
 }
 with open(out_file, "w") as f:
     json.dump(result, f)
@@ -479,7 +507,19 @@ sig_policy = sys.argv[6]  # required | optional
 # V20-06: an unsigned release is a legitimate SIGNING_PENDING RC. A required
 # (debug/QA) APK still fails if unsigned. Non-empty + real SHA is mandatory for
 # both, so a stale/swapped artifact can never pass.
-signing_ok = (sig_verified == 1) if sig_policy == "required" else True
+# F2: an unsigned release must NOT report overall "PASS".
+#
+# Previously sig_policy "optional" made signing_ok True unconditionally, so an
+# unsigned APK reported {"signature_verified": 0, "overall": "PASS"}. A reader
+# scanning the headline field saw PASS for an artifact whose signature was never
+# verified. PASS now means verified, and the unsigned case has its own verdict.
+if sig_verified == 1:
+    verdict = "PASS"
+elif sig_policy == "optional":
+    verdict = "PASS_UNSIGNED"      # file is sound, signature is absent by design
+else:
+    verdict = "FAIL"
+
 result = {
     "path": apk_path,
     "sha256": apk_sha,
@@ -488,7 +528,8 @@ result = {
     "signaturePolicy": sig_policy,
     "signingState": ("SIGNED" if sig_verified else
                      "SIGNING_PENDING" if sig_policy == "optional" else "INVALID"),
-    "overall": "PASS" if (signing_ok and apk_size > 0) else "FAIL"
+    # A zero-byte artifact fails regardless of policy.
+    "overall": verdict if apk_size > 0 else "FAIL"
 }
 with open(out_file, "w") as f:
     json.dump(result, f)

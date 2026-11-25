@@ -200,13 +200,29 @@ def build_srgb_icc() -> bytes:
     header_len = 128
     table_len = 4 + 12 * len(tags)
     offset = header_len + table_len
+
+    def pad4(n: int) -> int:
+        """ICC.1 requires every tag payload to start on a 4-byte boundary."""
+        return (n + 3) & ~3
+
+    # The tag table starts at 128 + table_len; if that is not already 4-aligned the
+    # first payload would be misaligned too, so pad the table region itself.
     entries = b""
     body = b""
+    pad = pad4(offset) - offset
+    if pad:
+        body += bytes(pad)
+        offset += pad
     for tag in tags:
         sig, _, size, payload = tag[:4], tag[4:8], struct.unpack(">I", tag[8:12])[0], tag[12:]
         entries += sig + struct.pack(">I", offset) + struct.pack(">I", size)
         body += payload
         offset += size
+        # Pad this payload out to a 4-byte boundary before the next one begins.
+        nxt = pad4(offset)
+        if nxt != offset:
+            body += bytes(nxt - offset)
+            offset = nxt
 
     total = header_len + table_len + len(body)
     header = bytearray(128)

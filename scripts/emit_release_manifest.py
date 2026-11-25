@@ -144,6 +144,9 @@ def newest_receipt() -> Path | None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--allow-empty", action="store_true", dest="allow_empty",
+                    help="permit --check to pass when no APK/receipt is bound "
+                         "(for bootstrap trees before the first build)")
     ap.add_argument("--apk", default=None, help="explicit APK path (default: pick the built release APK)")
     args = ap.parse_args()
 
@@ -195,10 +198,19 @@ def main() -> int:
             "commit": build_sha,
             "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
             "manifestGeneratedAtCommit": head,
+            # F4: exclude only per-run regenerated files, NOT the whole ci-local
+            # directory. RECEIPT_OF_RECORD.json is a committed artifact and is the
+            # file this manifest trusts for source.commit, so excluding it from the
+            # cleanliness check would hide tampering of its own evidence.
             "dirty": bool(git("status", "--porcelain", "--", ".",
-                                  ":!.agent-state/artifacts/ci-local",
+                                  ":!.agent-state/artifacts/ci-local/ci-receipt-*",
+                                  ":!.agent-state/artifacts/ci-local/gate-results-*",
+                                  ":!.agent-state/artifacts/ci-local/jvm-summary-*",
+                                  ":!.agent-state/artifacts/ci-local/native-summary-*",
+                                  ":!.agent-state/artifacts/ci-local/apk-receipt-*",
                                   ":!.agent-state/logs",
-                                  ":!RELEASE_MANIFEST.json")),
+                                  ":!RELEASE_MANIFEST.json",
+                                  ":!INTERNAL_QA_MANIFEST.json")),
         },
         "apk": None,
         "gateReceipt": None,
@@ -245,16 +257,33 @@ def main() -> int:
         def durable(doc: dict) -> dict:
             """The claims that must not drift.
 
-            `manifestGeneratedAtCommit` and `dirty` describe the moment the file was
-            written, not the artifact, so a later docs commit legitimately changes
-            them. Comparing them would mark the manifest stale on every commit and
-            make --check useless — it would never be able to report OK.
+            `manifestGeneratedAtCommit` describes the moment the file was written,
+            not the artifact, so a later docs commit legitimately changes it.
+            Comparing it would mark the manifest stale on every commit and make
+            --check useless — it would never be able to report OK.
+
+            `dirty` is NOT excluded. F3: popping it meant a hand-edited
+            `dirty:false` — or deleting the key entirely, since popping a missing
+            key is a no-op on both sides — passed --check silently. The field is a
+            claim about how the artifact was built, so it is verified separately
+            below rather than dropped from comparison.
             """
             clone = json.loads(json.dumps(doc))
             src = clone.get("source", {})
             src.pop("manifestGeneratedAtCommit", None)
-            src.pop("dirty", None)
             return clone
+
+        # F6: an empty binding is not a satisfied binding. Without this, --check
+        # returned OK on a tree with no APK and no receipt, i.e. "OK" could mean
+        # "there is nothing to verify".
+        if not args.allow_empty and manifest.get("apk", {}).get("path") is None:
+            print("STALE    --check requires a bound APK; the manifest records none. "
+                  "Run assembleRelease and regenerate, or pass --allow-empty.")
+            return 1
+        if not args.allow_empty and manifest.get("gateReceipt") is None:
+            print("STALE    --check requires a gate receipt; the manifest cites none. "
+                  "Run scripts/ci-local.sh and regenerate, or pass --allow-empty.")
+            return 1
 
         if current == text:
             print(f"OK       RELEASE_MANIFEST.json matches HEAD {manifest['source']['commit'][:12]}")
@@ -273,12 +302,28 @@ def main() -> int:
 
         print("STALE    RELEASE_MANIFEST.json durable claims disagree with the current tree")
         old_d, new_d = durable(old), durable(manifest)
-        for key in sorted(set(old_d) | set(new_d)):
-            if old_d.get(key) != new_d.get(key):
-                print(f"  differs: {key}")
-        old_commit = old.get("source", {}).get("commit", "")[:12]
-        print(f"  manifest source.commit = {old_commit}")
-        print(f"  current  source.commit = {manifest['source']['commit'][:12]}")
+
+        def walk(a, b, prefix=""):
+            """Name the leaf that differs, not just the top-level section.
+
+            Reporting "differs: source" while both sides show the same
+            source.commit is actively misleading — it sends the reader to the
+            wrong field.
+            """
+            if isinstance(a, dict) and isinstance(b, dict):
+                for k in sorted(set(a) | set(b)):
+                    yield from walk(a.get(k), b.get(k), f"{prefix}.{k}" if prefix else k)
+            elif isinstance(a, list) and isinstance(b, list):
+                if len(a) != len(b):
+                    yield f"{prefix} (length {len(a)} vs {len(b)})"
+                else:
+                    for i, (x, y) in enumerate(zip(a, b)):
+                        yield from walk(x, y, f"{prefix}[{i}]")
+            elif a != b:
+                yield f"{prefix}: {a!r} -> {b!r}"
+
+        for line in walk(old_d, new_d):
+            print(f"  differs: {line}")
         return 1
 
     OUT.write_text(text, encoding="utf-8", newline="\n")

@@ -43,7 +43,7 @@ class AssetProvenanceTest {
 
     /** Hash of the generator's committed output, one entry per generated asset. */
     private val expected: Map<String, String> = mapOf(
-        "resources/io/sRGB.icc" to "8ab7f794a1130f30303b2aa4880e076708421b76cfa020debd395df31a24454f",
+        "resources/io/sRGB.icc" to "1d850e5a993b3b41a195964a220c291b9890887cac5cc007ac54017299b9ad8f",
         "test_chart/spectral_test_chart.png" to "cfd7bc03659cea3eef860acf2037603b80ac6e70a3d8355ce09dfaf2c38cb9fa",
         "test_chart/spectral_test_chart.jpg" to "eb846000e597e1ca6566e38b65ccdeac22c674bdc89f4487e9979c2aa401e23f"
     )
@@ -107,6 +107,78 @@ class AssetProvenanceTest {
         assertEquals("PCS must be XYZ", "XYZ ", String(bytes, 20, 4, Charsets.US_ASCII))
         // 'mntr' display class at offset 12
         assertEquals("device class must be mntr", "mntr", String(bytes, 12, 4, Charsets.US_ASCII))
+    }
+
+    @Test
+    fun srgbIccColourTagsAreAlignedAndCarryTheCanonicalMatrix() {
+        // F12: the header check above accepts a profile with a wrong matrix or a
+        // wrong tone curve — exactly the defect class the generator had. Validate
+        // the tag table itself: ICC.1 requires every payload to begin on a 4-byte
+        // boundary, and the colourants must match canonical D50-adapted sRGB.
+        val icc = File(assetsDir(), "resources/io/sRGB.icc")
+        assertTrue("sRGB.icc must ship", icc.isFile)
+        val b = icc.readBytes()
+
+        fun u32(o: Int): Long =
+            ((b[o].toLong() and 0xFF) shl 24) or ((b[o + 1].toLong() and 0xFF) shl 16) or
+                ((b[o + 2].toLong() and 0xFF) shl 8) or (b[o + 3].toLong() and 0xFF)
+
+        val tagCount = u32(128).toInt()
+        assertEquals("sRGB profile must declare 9 tags", 9, tagCount)
+
+        val tags = mutableMapOf<String, Pair<Int, Int>>()
+        for (i in 0 until tagCount) {
+            val e = 132 + i * 12
+            val sig = String(b, e, 4, Charsets.US_ASCII)
+            tags[sig] = u32(e + 4).toInt() to u32(e + 8).toInt()
+        }
+
+        // F10: misaligned payloads are non-conformant even though lcms tolerates them.
+        val misaligned = tags.filterKeys { it.isNotBlank() }.filter { it.value.first % 4 != 0 }
+        assertTrue(
+            "ICC.1 requires 4-byte tag alignment; misaligned: " +
+                misaligned.map { "${it.key}@${it.value.first}" },
+            misaligned.isEmpty()
+        )
+
+        for (required in listOf("rXYZ", "gXYZ", "bXYZ", "rTRC", "gTRC", "bTRC", "wtpt")) {
+            assertTrue("sRGB profile must carry the '$required' tag", tags.containsKey(required))
+        }
+
+        // Canonical D50-adapted sRGB colourant matrix (ICC sRGB v2 / IEC 61966-2-1),
+        // stored as s15Fixed16.
+        val expectedColourants = mapOf(
+            "rXYZ" to listOf(0.4360, 0.2225, 0.0139),
+            "gXYZ" to listOf(0.3851, 0.7169, 0.0971),
+            "bXYZ" to listOf(0.1431, 0.0606, 0.7141)
+        )
+        for ((tag, want) in expectedColourants) {
+            val (off, size) = tags.getValue(tag)
+            assertEquals("$tag must be a single XYZType element", 20, size)
+            assertEquals("$tag must be XYZType", "XYZ ", String(b, off, 4, Charsets.US_ASCII))
+            val got = (0 until 3).map { i ->
+                val raw = u32(off + 8 + i * 4)
+                val signed = if (raw >= 0x80000000L) raw - 0x100000000L else raw
+                signed / 65536.0
+            }
+            for (i in 0 until 3) {
+                assertEquals(
+                    "$tag[$i] must match canonical sRGB (got ${got[i]}, want ${want[i]})",
+                    want[i], got[i], 2.0e-4
+                )
+            }
+        }
+
+        // White point must be exactly D50.
+        val (wtptOff, _) = tags.getValue("wtpt")
+        val wp = (0 until 3).map { i ->
+            val raw = u32(wtptOff + 8 + i * 4)
+            val signed = if (raw >= 0x80000000L) raw - 0x100000000L else raw
+            signed / 65536.0
+        }
+        assertEquals("wtpt X must be D50", 0.9642, wp[0], 1.0e-4)
+        assertEquals("wtpt Y must be D50", 1.0000, wp[1], 1.0e-4)
+        assertEquals("wtpt Z must be D50", 0.8249, wp[2], 1.0e-4)
     }
 
     @Test

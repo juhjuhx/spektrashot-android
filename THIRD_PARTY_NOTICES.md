@@ -274,13 +274,27 @@ fields, and reconciled against the actual files on disk.
 
 ---
 
-## 12. `LICENSE_PENDING` summary (must resolve or exclude from RC)
+## 12. `LICENSE_PENDING` summary — EXCLUDED from packaged assets
 
 1. `fujifilm_neopan_acros_100_ii` profile — data-sheet-derived numeric data;
    referenced `NOTICE.md` absent; redistribution right unconfirmed (§11.1).
 2. `cinestill_800t` profile — a derivation-only stock descriptor that loads
    `kodak_vision3_500t` whole; the rights chain over that composition needs owner
    confirmation before it ships as a first-class stock (§11.1).
+
+**Status: EXCLUDED from the packaged APK as of V21.** The two JSON files remain in
+the source tree with their provenance intact, but `androidResources.ignoreAssetsPattern`
+in `app/build.gradle.kts` keeps them out of every variant, and
+`profiles_manifest.json` records them as `EXCLUDED_LICENSE_PENDING` rather than
+`LOADED_VALID` so diagnostics cannot claim a profile is loadable when it is not.
+
+`ProfileManifestIntegrityTest.licencePendingProfilesAreExcludedFromPackaging`
+enforces both halves of that contract: the status string and the packaging
+exclusion must agree. Removing the exclusion without resolving the rights
+question fails the build, and so does marking a pending profile loadable.
+
+To re-enable one: obtain a verified licence determination, remove its `!<name>.json`
+entry from `ignoreAssetsPattern`, and set `loadStatus` back to `LOADED_VALID`.
 
 Resolved in V21 (RG21 asset integrity) — no longer `LICENSE_PENDING`:
 

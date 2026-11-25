@@ -131,6 +131,53 @@ class ProfileManifestIntegrityTest {
         )
     }
 
+    /**
+     * The notices say a `LICENSE_PENDING` asset "must be excluded from the release
+     * candidate until resolved". Before this test both such profiles were shipping
+     * inside every APK, so the notices described an intention rather than the build.
+     *
+     * The contract has two halves and a build can violate either one:
+     *  - a row whose licence is unconfirmed must be marked EXCLUDED, not LOADED_VALID,
+     *    because diagnostics report this field to a reviewer;
+     *  - and it must actually be named in the packaging exclusion, because a status
+     *    string alone does not stop the file from being bundled.
+     */
+    @Test
+    fun licencePendingProfilesAreExcludedFromPackaging() {
+        val pending = manifestEntries().filter {
+            it.optString("license").startsWith("LICENSE_PENDING")
+        }
+        assertTrue(
+            "expected the two known LICENSE_PENDING profiles to still be enumerated",
+            pending.size >= 2
+        )
+
+        val gradle = listOf(
+            File("app/build.gradle.kts"),
+            File("../app/build.gradle.kts")
+        ).firstOrNull { it.isFile }
+            ?: error("app/build.gradle.kts not found from ${File(".").absolutePath}")
+        val gradleText = gradle.readText()
+
+        val wronglyLoaded = pending
+            .filter { it.optString("loadStatus") != "EXCLUDED_LICENSE_PENDING" }
+            .map { "${it.optString("profileId")}=${it.optString("loadStatus")}" }
+        assertTrue(
+            "a LICENSE_PENDING profile must be marked EXCLUDED_LICENSE_PENDING, " +
+                "otherwise diagnostics claim it is loadable: $wronglyLoaded",
+            wronglyLoaded.isEmpty()
+        )
+
+        val notExcluded = pending
+            .map { File(it.optString("assetPath")).name }
+            .filter { name -> !gradleText.contains("!$name") }
+        assertTrue(
+            "a LICENSE_PENDING profile must be named in androidResources.ignoreAssetsPattern, " +
+                "otherwise it still ships in the APK: $notExcluded",
+            notExcluded.isEmpty()
+        )
+    }
+
     /** The manifest must not silently drop the internal engine target row. */
     @Test
     fun internalEngineTargetRowIsPreserved() {

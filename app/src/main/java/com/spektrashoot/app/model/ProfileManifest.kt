@@ -36,9 +36,9 @@ object ProfileManifestCatalogue {
             contentHashSha256 = "4b5c5771a1d4755cf2f2994bbc0529387d579cc8d9fb6e23fe5d3d856fc13161",
             licence = "LICENSE_PENDING: derived stock descriptor over kodak_vision3_500t; rights chain needs owner confirmation",
             nativeCompatibility = "BOTH",
-            loadStatus = "LOADED_VALID",
+            loadStatus = "EXCLUDED_LICENSE_PENDING",
             classification = ProfileClassification.ARTISTIC_APPROXIMATION,
-            validationResult = "PENDING: derivation-only descriptor, no arrays copied; licence chain unconfirmed"
+            validationResult = "EXCLUDED from packaged assets: redistribution right unconfirmed"
         ),
         ProfileManifestEntry(
             profileId = "fujifilm_c200",
@@ -62,9 +62,9 @@ object ProfileManifestCatalogue {
             contentHashSha256 = "4429b45664a06c7ee8d16687bcc7adf656403e534fba584f83762e160abdc4f9",
             licence = "LICENSE_PENDING: FUJIFILM data sheet AF3-0258E; referenced NOTICE.md absent",
             nativeCompatibility = "BOTH",
-            loadStatus = "LOADED_VALID",
+            loadStatus = "EXCLUDED_LICENSE_PENDING",
             classification = ProfileClassification.VERIFIED_PROFILE,
-            validationResult = "PENDING: datasheet-traced model; licence notice missing"
+            validationResult = "EXCLUDED from packaged assets: redistribution right unconfirmed"
         ),
         ProfileManifestEntry(
             profileId = "fujifilm_pro_400h",

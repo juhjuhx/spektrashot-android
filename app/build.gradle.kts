@@ -226,6 +226,24 @@ android {
         }
     }
 
+    // RG21 licensing: two film profiles are `LICENSE_PENDING` (see
+    // THIRD_PARTY_NOTICES.md §12) — `cinestill_800t` derives from
+    // kodak_vision3_500t without a confirmed rights chain, and
+    // `fujifilm_neopan_acros_100_ii` traces to a FUJIFILM data sheet whose
+    // referenced NOTICE.md is absent. The notices say such assets "must be
+    // excluded from the release candidate until resolved", but both were
+    // shipping inside every APK. Excluded here rather than deleted, so the
+    // assets stay in the tree with their provenance and can be re-enabled by
+    // removing this block once the rights question is settled.
+    //
+    // The native loader reads `resources/profiles/<name>.json` by exact name
+    // (`app/src/main/cpp/spektralab/core/profile.cpp:239`), so an excluded
+    // profile fails cleanly with a missing-file error instead of silently
+    // resolving to some other stock. Neither profile is referenced by any test.
+    androidResources {
+        ignoreAssetsPattern = "!cinestill_800t.json:!fujifilm_neopan_acros_100_ii.json"
+    }
+
     // B-02：MigrationTestHelper 從 androidTest assets 讀取
     // {DB canonicalName}/{version}.json。三個版本集中在官方 app/schemas/：
     //  - 3.json 由 KAPT 依目前 Entity 自動匯出（真實 v3）；

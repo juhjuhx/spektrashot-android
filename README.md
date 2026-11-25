@@ -11,7 +11,9 @@
 - 相機：CameraX + Camera2 Interop + 多鏡頭目錄（RAW/DNG 能力閘門、手動 ISO／快門／焦距）
 - 渲染：SpektraLab C++20 (Vulkan Compute) 與 FAST ColorMatrix 後備，JNI Session-Busy-Guard 寶絡鎖 (R97-03)
 - 建置：Gradle + AGP 8.13.2 + Kotlin 2.3.0 + Room 2.8.5 (KAPT)
-- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1123/1123 PASS** / 0 failures / 0 errors / 0 skipped（110 個測試類別）；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols，20,700,752 B）；`assembleDebug` + `assembleRelease` PASS。Gate 收據：`.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`（sourceSha `cf09d61`）
+- **審查錨點（review anchor）：`f43ab2c38599`** — 這是閘門認證、APK 與對應源碼所依據的產品源碼 SHA。分支 tip 可因文件提交而前進；錨點不動。已驗證 `git diff f43ab2c..HEAD -- app/src/main app/src/main/cpp app/build.gradle.kts gradle/ version.properties app/src/main/assets` 為空，即後續提交只有文件與狀態。
+- **簽章路徑已實跑**（不只驗證「缺金鑰會拒絕」）：以一次性測試金鑰 `CN=THROWAWAY TEST KEY - NOT PRODUCTION` 對交付包內的未簽章 RC 執行 `sign.sh` → exit 0、`verify.sh` → `SIGNED`、以正式 applicationId `com.spektrashoot.app` 安裝成功並啟動至 `FRAME_RECEIVED`。金鑰與產物已銷毀。詳見 `docs/release/V21_DELIVERY_ACCEPTANCE.md`。生產金鑰仍不存在，`SIGNING_PENDING` 不變。
+- 驗證（已實際執行，非 UP-TO-DATE）：JVM **1123/1123 PASS** / 0 failures / 0 errors / 0 skipped（110 個測試類別）；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols，20,700,752 B）；`assembleDebug` + `assembleRelease` PASS。Gate 收據：`.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`（sourceSha `f43ab2c`）
 - APK 簽章政策：debug APK 必須簽章且驗證通過（INTERNAL_TEST_ONLY）；release APK 目前**未簽章**（`SIGNING_PENDING`，缺生產金鑰），閘門只把它當「非必簽」處理，不會把未簽章的 RC 當成可交付成品
 - Instrumentation（emulator-5554 API 34）：135 tests / 128 PASS / 0 FAILURE / **7 SKIPPED**。7 skipped 全部是 `ProcessDeathRecoveryInstrumentedTest`（6）與 `ProcessDeathWriterInstrumentedTest`（1），需要獨立的 process-death harness。**Skipped 不計為 PASS。**
 - 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
@@ -110,7 +112,7 @@ export ANDROID_SDK_ROOT="$HOME/Library/Android/sdk"   # macOS 範例
 
 Artifacts: \`.agent-state/artifacts/ci-local/\` (ci-receipt, build-receipt, smoke-test-report)
 
-> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is the tracked file `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json` (currently sourceSha `cf09d61`, JVM 1123/1123). Per-run receipts are gitignored and only a passing run overwrites the record, so a red gate can never replace the last green one.
+> **Warning — V17 gate receipts are invalid evidence.** V18 recovery found that the `ci-local.sh` used to produce them could not fail correctly. It ran zero JVM tests (Gradle `UP-TO-DATE`), verified zero Room schemas (wrong path and JSON keys), and signed a release APK from a stale build. The "JVM 1066/1066 PASS" above was parsed from stale XML. Keep those receipts as history; do not cite them. The receipt of record is the tracked file `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json` (currently sourceSha `f43ab2c`, JVM 1123/1123). Per-run receipts are gitignored and only a passing run overwrites the record, so a red gate can never replace the last green one.
 
 ## V18 Autonomous Release Hardening (2026-11-17)
 

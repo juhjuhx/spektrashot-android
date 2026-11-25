@@ -193,6 +193,45 @@
         "packageClean": true,
         "notes": "Introduced at 9d67d02 (#24), carried through fcfcee8. Present on the branch, never on main. History still contains it; force-push forbidden, so revocation is the only real remediation."
       }
+    },
+    {
+      "id": "V21-P0A-13",
+      "title": "Rewrite the merge plan against current git facts",
+      "status": "CODE_VERIFIED",
+      "commit": "6eee820",
+      "evidence": {
+        "new": "docs/release/V21_MERGE_PLAN.md",
+        "old": "docs/release/V20_MERGE_PLAN.md marked SUPERSEDED",
+        "why": "the old plan targeted 9d93b42, the tree that ships the live token",
+        "topology": "main 8e019467 is an ancestor; 219 commits between; #33 fully integrated (diff --diff-filter=A empty)",
+        "protection": "403 Upgrade to GitHub Pro — no rule to bypass"
+      }
+    },
+    {
+      "id": "V21-P0A-14",
+      "title": "Close the 7-skipped-tests gap with real process-death acceptance",
+      "status": "CODE_VERIFIED",
+      "commit": "485a345",
+      "evidence": {
+        "script": "scripts/process-death-acceptance.sh",
+        "phase1": "PASS — writer died inside the publish lock",
+        "phase2": "PASS — OK (6 tests), fresh process verified OS lock reclamation",
+        "suiteCount": "135 tests = 134 pass / 1 skip (was reported 128/7)",
+        "logs": "artifacts/test-evidence/process-death-20261125/",
+        "scope": "emulator-5554 API 34 — NOT a physical device"
+      }
+    },
+    {
+      "id": "V21-P0A-15",
+      "title": "Split review anchor from certified build SHA",
+      "status": "CODE_VERIFIED",
+      "commit": "45624d1",
+      "evidence": {
+        "productSourceSha": "e54d7ed0f12b406eeee0b2b513af9917e5b5d342",
+        "certifiedBuildSha": "485a345ea07a",
+        "why": "BuildConfig embeds GIT_SHA, so the APK bytes change when the tip advances; the reviewer needs the product tree, the artifact needs the certified commit",
+        "verified": "git diff over product paths between the two is empty"
+      }
     }
   ],
   "externalGates": {
@@ -257,7 +296,8 @@
   },
   "lastUpdated": "2026-11-25",
   "counts": {
-    "CODE_VERIFIED": 14,
+    "CODE_VERIFIED": 17,
     "BLOCKED_EXTERNAL": 1
-  }
+  },
+  "certifiedBuildSha": "485a345ea07ae2259cfa309626da2b900b37b49f"
 }

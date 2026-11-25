@@ -114,6 +114,10 @@ if [[ -z "$APK_SIGNER" ]]; then
 fi
 # Comma-separated gate selector; empty = run every gate.
 ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
+# A restricted run certifies only the gates it ran, so it may not stand in for the
+# whole-tree evidence record.
+if [[ -n "$ONLY_GATES" ]]; then gates_restricted=1; else gates_restricted=0; fi
+export gates_restricted
 
 # The NDK and Room gates execute inside `bash -c` subshells, which only inherit
 # exported variables. Forgetting this is the same defect class as V18-FIX-05
@@ -488,6 +492,11 @@ process_apk() {
     [[ $SIG_EXIT -eq 0 ]] && SIG_VERIFIED=1
     # Also get certificate info for logging
     SIG_INFO=$("$APK_SIGNER" verify --print-certs "$apk_path" 2>&1 || echo "apksigner failed")
+    # The signer identity is part of the artifact's meaning: a debug-signed APK
+    # labelled "release" is a different defect from an unsigned one, and "signed"
+    # alone cannot tell them apart.
+    SIG_DN="$(printf '%s
+' "$SIG_INFO" | grep 'certificate DN' | head -1 | cut -d: -f2- | xargs || true)"
     
     echo "" | tee -a "$GATE_LOG"
     echo "--- $label RECEIPT ---" | tee -a "$GATE_LOG"
@@ -496,7 +505,7 @@ process_apk() {
     echo "APK size: $APK_SIZE bytes" | tee -a "$GATE_LOG"
     echo "$SIG_INFO" | tee -a "$GATE_LOG"
     
-    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" << 'PYEOF'
+    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" "$SIG_DN" "$label" << 'PYEOF'
 import json, sys
 apk_path = sys.argv[1]
 apk_sha = sys.argv[2]
@@ -504,6 +513,8 @@ apk_size = int(sys.argv[3])
 sig_verified = int(sys.argv[4])
 out_file = sys.argv[5]
 sig_policy = sys.argv[6]  # required | optional
+sig_dn = sys.argv[7] if len(sys.argv) > 7 else ""
+label = sys.argv[8] if len(sys.argv) > 8 else ""
 # V20-06: an unsigned release is a legitimate SIGNING_PENDING RC. A required
 # (debug/QA) APK still fails if unsigned. Non-empty + real SHA is mandatory for
 # both, so a stale/swapped artifact can never pass.
@@ -513,7 +524,15 @@ sig_policy = sys.argv[6]  # required | optional
 # unsigned APK reported {"signature_verified": 0, "overall": "PASS"}. A reader
 # scanning the headline field saw PASS for an artifact whose signature was never
 # verified. PASS now means verified, and the unsigned case has its own verdict.
-if sig_verified == 1:
+# A debug identity on a release-labelled artifact is a mislabelled deliverable:
+# the bytes verify, but they are not the artifact the label claims. "signed" alone
+# could not distinguish this from a production signature.
+debug_identity = "CN=Android Debug" in sig_dn
+release_labelled = label.strip().lower().startswith("release")
+
+if sig_verified == 1 and debug_identity and release_labelled:
+    verdict = "FAIL_DEBUG_IDENTITY_ON_RELEASE"
+elif sig_verified == 1:
     verdict = "PASS"
 elif sig_policy == "optional":
     verdict = "PASS_UNSIGNED"      # file is sound, signature is absent by design
@@ -526,7 +545,9 @@ result = {
     "size": apk_size,
     "signature_verified": sig_verified,
     "signaturePolicy": sig_policy,
-    "signingState": ("SIGNED" if sig_verified else
+    "signerDn": sig_dn,
+    "signingState": ("DEBUG_SIGNED" if (sig_verified and debug_identity) else
+                     "SIGNED" if sig_verified else
                      "SIGNING_PENDING" if sig_policy == "optional" else "INVALID"),
     # A zero-byte artifact fails regardless of policy.
     "overall": verdict if apk_size > 0 else "FAIL"
@@ -559,7 +580,7 @@ fi
 # Cross-check summaries against gates. A gate can exit 0 while its summary says the
 # artifact was never produced (the exact V18-02/V18-03 defect class). Treat that as a
 # failure so the receipt can never claim an overall PASS on unverified evidence.
-if [[ $SKIP_NATIVE -eq 0 ]]; then
+if [[ $SKIP_NATIVE -eq 0 ]] && gate_selected native; then
   NATIVE_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$NATIVE_SUMMARY_FILE" 2>/dev/null || echo MISSING)
   if [[ "$NATIVE_OVERALL" != "PASS" ]]; then
     echo "FAIL: nativeSummary overall=$NATIVE_OVERALL (native gate cannot PASS without a verified library; PARTIAL means at least one required symbol is missing, NOT_BUILT means no .so was found)" | tee -a "$GATE_LOG"
@@ -567,16 +588,28 @@ if [[ $SKIP_NATIVE -eq 0 ]]; then
   fi
 fi
 
-JVM_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$JVM_SUMMARY_FILE" 2>/dev/null || echo MISSING)
-if [[ "$JVM_OVERALL" != "PASS" ]]; then
-  echo "FAIL: jvmSummary overall=$JVM_OVERALL (JVM gate cannot PASS without executed tests)" | tee -a "$GATE_LOG"
-  FAILURES=$((FAILURES + 1))
+# Only cross-check a gate that this run actually executed. Without this guard a
+# restricted run (CI_LOCAL_ONLY_GATES=apk) always failed, because the JVM summary
+# from a previous run was still on disk and was judged as if this run had run it.
+if gate_selected jvm; then
+  JVM_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$JVM_SUMMARY_FILE" 2>/dev/null || echo MISSING)
+  if [[ "$JVM_OVERALL" != "PASS" ]]; then
+    echo "FAIL: jvmSummary overall=$JVM_OVERALL (JVM gate cannot PASS without executed tests)" | tee -a "$GATE_LOG"
+    FAILURES=$((FAILURES + 1))
+  fi
 fi
 
 if [[ $SKIP_APK -eq 0 ]]; then
   for r in "debug:required:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" "release:optional:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
     label="${r%%:*}"; rest="${r#*:}"; sig_policy="${rest%%:*}"; path="${rest#*:}"
     sig=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('signature_verified','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    # The per-APK verdict already accounts for signing identity; a non-PASS verdict
+    # must fail the gate rather than be softened by the policy branch below.
+    apk_overall=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    if [[ "$apk_overall" == FAIL* ]]; then
+      echo "FAIL: ${label} APK overall=$apk_overall (signing identity is not acceptable for this artifact)" | tee -a "$GATE_LOG"
+      FAILURES=$((FAILURES + 1))
+    fi
     # V20-06: debug/QA must be signed; release may legitimately be unsigned
     # (SIGNING_PENDING) when no external production key is supplied. A policy
     # of "optional" only relaxes the signature, NOT the SHA/size checks below.
@@ -652,13 +685,23 @@ print(f"Receipt written: {receipt_file}")
 # Per-run receipts are gitignored (one 25 KB file per run inflates clones), so the
 # evidence chain must survive a fresh clone through a single named file. Only a
 # passing run overwrites it — a red gate must never replace the last green receipt.
-if receipt.get("exitCode") == 0:
+#
+# A PARTIAL run must not overwrite it either. Running `CI_LOCAL_ONLY_GATES=apk` to
+# check one artifact would otherwise replace the full-gate receipt with one that
+# certifies a single gate, and the file still reads as the tree's evidence. I hit
+# exactly that while negative-testing the signing-identity check: the subset run
+# went green and quietly rewrote the record of record.
+gates_restricted = os.environ.get("gates_restricted", "0") == "1"
+if receipt.get("exitCode") == 0 and not gates_restricted:
     record = os.path.join(os.path.dirname(receipt_file), "RECEIPT_OF_RECORD.json")
     with open(record, "w") as f:
         json.dump(receipt, f, indent=2)
     print(f"Receipt of record: {record}")
-else:
+elif receipt.get("exitCode") != 0:
     print(f"Receipt of record NOT updated (exit {receipt.get('exitCode')})")
+else:
+    print("Receipt of record NOT updated (restricted gate selection: this run "
+          "certifies only the gates it ran, not the whole tree)")
 PYEOF
 
 # Rebind RELEASE_MANIFEST.json to the APK bytes this run produced, and to the
@@ -680,7 +723,11 @@ echo "" | tee -a "$GATE_LOG"
 echo "============================================================" | tee -a "$GATE_LOG"
 echo "Finished: $(date '+%Y-%m-%d %H:%M:%S %z')" | tee -a "$GATE_LOG"
 if [[ $FAILURES -eq 0 ]]; then
-  echo "RESULT: ALL GATES PASSED" | tee -a "$GATE_LOG"
+  if [[ "$gates_restricted" == "1" ]]; then
+    echo "RESULT: SELECTED GATES PASSED ($ONLY_GATES) — not a whole-tree certification" | tee -a "$GATE_LOG"
+  else
+    echo "RESULT: ALL GATES PASSED" | tee -a "$GATE_LOG"
+  fi
 else
   echo "RESULT: $FAILURES GATE(S) FAILED" | tee -a "$GATE_LOG"
 fi

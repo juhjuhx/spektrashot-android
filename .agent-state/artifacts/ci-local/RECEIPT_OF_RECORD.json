@@ -1,52 +1,22 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-25T14:39:35.679374",
+  "timestamp": "2026-11-25T17:12:57.486050",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
   "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "9011294f8f8bdd0a065a7c8d8efdf0a6b9cb6f54",
+  "sourceSha": "f659f92a91d445a48e426acdd3292dc3b7d069e6",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
     {
-      "gate": "NDK health check",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 2
-    },
-    {
-      "gate": "Room schema assets",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 1
-    },
-    {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 191
-    },
-    {
-      "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 93
-    },
-    {
-      "gate": "Lint (:app:lintDebug)",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 212
-    },
-    {
-      "gate": "Native build (:app:externalNativeBuildDebug)",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 35
+      "duration": 31
     }
   ],
   "jvmSummary": {
     "totalClasses": 110,
-    "totalTests": 1123,
+    "totalTests": 1124,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -81,7 +51,7 @@
       },
       {
         "file": "TEST-com.spektrashoot.app.AssetProvenanceTest.xml",
-        "tests": 4,
+        "tests": 5,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -822,6 +792,7 @@
         "skipped": 0
       }
     ],
+    "executed": 1124,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -836,13 +807,14 @@
     "overall": "PASS"
   },
   "apkSummary": {
-    "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "0e08607d2557c04234a6dce2913e4a879d610fca2f19efce1f277fdd68fc0162",
-    "size": 66387977,
-    "signature_verified": 0,
+    "path": "D:/Temp/qa.apk",
+    "sha256": "da3bafe88e355e8e06b9612961541a2712a1ec7e0b10577b121af0b8e42a9979",
+    "size": 66400277,
+    "signature_verified": 1,
     "signaturePolicy": "optional",
-    "signingState": "SIGNING_PENDING",
+    "signerDn": "C=US, O=Android, CN=Android Debug",
+    "signingState": "DEBUG_SIGNED",
     "overall": "PASS"
   },
-  "treeStatus": "0 uncommitted files"
+  "treeStatus": "4 uncommitted files"
 }

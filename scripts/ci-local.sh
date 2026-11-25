@@ -285,16 +285,6 @@ run_gate "APK package (:app:assembleDebug :app:assembleRelease)" \
   "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease --no-daemon
 fi
 
-# Rebind the manifest to the APK bytes that now exist. Without this the manifest
-# still describes whatever APK the previous run produced.
-if gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
-  if python3 "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
-    echo "RELEASE_MANIFEST.json regenerated against the APKs built by this run" | tee -a "$GATE_LOG"
-  else
-    echo "WARNING: emit_release_manifest.py failed; ReleaseManifestTest will report the drift" | tee -a "$GATE_LOG"
-  fi
-fi
-
 # JVM unit tests.
 # Gradle marks :app:testDebugUnitTest UP-TO-DATE when inputs are unchanged, so the gate
 # could print PASS while the JVM summary below was parsed from XML left by an older run.
@@ -629,6 +619,21 @@ if receipt.get("exitCode") == 0:
 else:
     print(f"Receipt of record NOT updated (exit {receipt.get('exitCode')})")
 PYEOF
+
+# Rebind RELEASE_MANIFEST.json to the APK bytes this run produced, and to the
+# receipt of record this run just wrote.
+#
+# This must happen AFTER the receipt is written, not after the APK build: the
+# manifest cites the receipt's sourceSha, so rebinding earlier made it cite the
+# PREVIOUS run's receipt and left the two committed artifacts disagreeing. Only a
+# green run rebinds — a red gate must not relabel an artifact it did not certify.
+if [[ $FAILURES -eq 0 ]] && gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
+  if python3 "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
+    echo "RELEASE_MANIFEST.json rebound to this run's APKs and receipt" | tee -a "$GATE_LOG"
+  else
+    echo "WARNING: emit_release_manifest.py failed; manifest may describe an earlier run" | tee -a "$GATE_LOG"
+  fi
+fi
 
 echo "" | tee -a "$GATE_LOG"
 echo "============================================================" | tee -a "$GATE_LOG"

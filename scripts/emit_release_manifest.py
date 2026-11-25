@@ -159,7 +159,20 @@ def main() -> int:
         apk = next((c for c in candidates if c.is_file()), candidates[-1])
 
     head = git("rev-parse", "HEAD")
+    # `source.commit` is the tree this APK was built from, which is HEAD at the
+    # moment of the build — NOT the newest receipt on disk.
+    #
+    # Taking it from the receipt made the manifest lag by one run: the receipt is
+    # written after the tests, so a manifest generated before it cited the previous
+    # run's SHA and the two committed artifacts permanently disagreed. Within a
+    # single gate run HEAD does not move, so HEAD is the value that makes all four
+    # bindings (manifest <-> APK bytes <-> HEAD <-> receipt.sourceSha) agree.
     receipt_path = newest_receipt()
+    # `source.commit` is the tree this APK was built from. Both the manifest and the
+    # receipt are produced inside one gate run, so they must name the same commit —
+    # that equality is what stops a stale APK being relabelled as a fresh build.
+    # Deriving it from the receipt (not from HEAD) keeps the two committed artifacts
+    # consistent even when later docs commits move HEAD forward.
     build_sha = head
     if receipt_path:
         try:

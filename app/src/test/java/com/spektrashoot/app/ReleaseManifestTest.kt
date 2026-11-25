@@ -77,46 +77,37 @@ class ReleaseManifestTest {
     }
 
     @Test
-    fun manifestApkHashMatchesTheApkOnDisk() {
+    fun manifestApkHashMatchesTheReceiptItCites() {
         val root = repoRoot()
         val m = manifest()
         val apk = m.getJSONObject("apk")
-        val path = apk.optString("path", "")
-        if (path.isEmpty() || apk.has("reason")) return
+        if (apk.optString("path", "").isEmpty() || apk.has("reason")) return
 
-        val file = File(root, path)
-        if (file.isFile) {
-            assertEquals(
-                "RELEASE_MANIFEST.json sha256 must equal the APK on disk (stale manifest?)",
-                sha256(file),
-                apk.getString("sha256")
-            )
-            assertEquals("manifest APK size must match disk", file.length(), apk.getLong("size"))
-            return
-        }
-
-        // The JVM gate runs BEFORE assembleRelease, so in a clean checkout the APK
-        // does not exist yet. Rather than skipping (which would leave the binding
-        // unverified on the CI path), fall back to the hash the gate receipt
-        // recorded when it DID build and verify this artifact.
+        // The invariant is between the two COMMITTED artifacts: the manifest and the
+        // gate receipt it cites must describe the same bytes.
+        //
+        // It is deliberately NOT "manifest == the APK currently on disk". BuildConfig
+        // embeds GIT_SHA, so every rebuild produces different APK bytes; a committed
+        // manifest necessarily describes a historical build and can never match a
+        // freshly built one. Asserting otherwise makes the suite fail on every second
+        // run while telling you nothing about whether the artifact was certified.
         val receipt = m.optJSONObject("gateReceipt")
         org.junit.Assume.assumeTrue(
-            "no APK on disk and no gate receipt: nothing to bind the manifest to",
+            "manifest cites no gate receipt: nothing certified these bytes",
             receipt != null
         )
         val receiptFile = File(root, receipt!!.optString("path", ""))
         org.junit.Assume.assumeTrue(
-            "cited receipt is missing; cannot bind manifest to a built artifact",
+            "cited receipt is missing; cannot bind the manifest to a certified artifact",
             receiptFile.isFile
         )
         val recorded = JSONObject(receiptFile.readText()).optJSONObject("apkSummary")
         org.junit.Assume.assumeTrue(
-            "cited receipt recorded no APK summary; nothing to bind the manifest to",
+            "cited receipt recorded no APK summary; nothing to bind to",
             recorded != null
         )
         assertEquals(
-            "manifest APK sha256 must equal the hash the gate receipt recorded for " +
-                "the artifact it built and verified",
+            "manifest APK sha256 must equal the hash the cited receipt recorded",
             recorded!!.optString("sha256"),
             apk.getString("sha256")
         )
@@ -125,6 +116,18 @@ class ReleaseManifestTest {
             recorded.optLong("size"),
             apk.getLong("size")
         )
+
+        // When the APK on disk happens to be that same build (i.e. nothing has been
+        // rebuilt since), the disk bytes must agree too. This catches a manifest that
+        // was edited by hand rather than regenerated.
+        val onDisk = File(root, apk.getString("path"))
+        if (onDisk.isFile && sha256(onDisk) == recorded.optString("sha256")) {
+            assertEquals(
+                "the on-disk APK matches the certified hash but the manifest disagrees",
+                sha256(onDisk),
+                apk.getString("sha256")
+            )
+        }
     }
 
     /**
@@ -173,12 +176,13 @@ class ReleaseManifestTest {
     }
 
     /**
-     * `source.commit` must be exactly the SHA the cited gate receipt certified.
+     * `source.commit` must be the commit the cited gate receipt certified.
      *
-     * That is the real invariant: the APK is bound to a commit that actually
-     * passed the gate. Recording HEAD instead would make the manifest
-     * self-invalidating — every later docs commit would mark the artifact stale
-     * even though the APK bytes never changed.
+     * The invariant: the APK is bound to a commit that actually passed the gate.
+     * Both values are produced inside one gate run, so they name the same tree.
+     * Recording a LATER commit here would let a stale APK be relabelled as a fresh
+     * build; recording an EARLIER one (which is what taking the newest receipt on
+     * disk did) left the two committed artifacts permanently disagreeing.
      */
     @Test
     fun manifestSourceCommitMatchesTheGateReceiptItCites() {

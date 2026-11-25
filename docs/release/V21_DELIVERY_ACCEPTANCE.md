@@ -200,3 +200,62 @@ Regenerated from the anchor itself:
 
 The GPL obligation is to ship the source of the binary, so "nearly the same commit"
 is not good enough when an exact one is available.
+
+---
+
+# Corresponding Source actually builds
+
+Shipping a tarball satisfies nothing by itself. The GPL obligation is to ship the
+source *from which the binary can be produced*, so the archive was extracted into a
+clean directory with no git history and built from scratch.
+
+## Procedure
+
+```
+tar xzf source/corresponding-source.tar.gz     # 1,269 files, no .git
+printf 'sdk.dir=C:/Users/USER/AppData/Local/Android/Sdk\n' > local.properties
+export JAVA_HOME="/c/Program Files/Java/jdk-17.0.2"
+./gradlew :app:assembleDebug --no-daemon
+```
+
+`local.properties` is gitignored by design — it holds a machine-specific SDK path —
+so a recipient must create it. That is normal for an Android project and is
+documented in `engineering/BUILDING.md`.
+
+## Result
+
+```
+BUILD SUCCESSFUL in 7m 23s
+41 actionable tasks: 41 executed
+```
+
+Produced `app/build/outputs/apk/debug/app-debug.apk`, 85,217,274 B,
+sha256 `c4539b1781f4e0628e8ff3fa2d01dccbd50ac5faae4b0916cb0d650cf255c8bb`.
+
+## One expected difference, and why it is harmless
+
+The extracted tree has no `.git`, so `gitHeadSha()` in `app/build.gradle.kts:57`
+finds no repository and returns the empty string:
+
+```
+public static final String GIT_SHA = "";
+```
+
+It degrades to empty rather than throwing — which is the correct behaviour for a
+source archive, and it is why the released APK's embedded `GIT_SHA` is only
+meaningful when built from a checkout. A recipient building from the archive gets a
+working APK with an empty build stamp; that is stated in `BUILDING.md` rather than
+left for them to discover.
+
+## What this establishes
+
+The Corresponding Source is complete enough to reproduce a working debug APK on a
+clean machine, not merely an archive that contains source files.
+
+## What it does not establish
+
+- **Byte-identical reproduction was not attempted.** The build is not reproducible
+  bit-for-bit (timestamps, R8/AGP nondeterminism); the claim is "builds and runs",
+  not "reproduces the shipped bytes".
+- **Only `assembleDebug` was run from the archive.** `assembleRelease` and the
+  instrumentation suite were exercised in the development worktree, not here.

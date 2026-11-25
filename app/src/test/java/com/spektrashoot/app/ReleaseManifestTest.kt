@@ -2,6 +2,7 @@ package com.spektrashoot.app
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -81,7 +82,14 @@ class ReleaseManifestTest {
         val root = repoRoot()
         val m = manifest()
         val apk = m.getJSONObject("apk")
-        if (apk.optString("path", "").isEmpty() || apk.has("reason")) return
+        // F9: this used to `return` when the manifest bound no APK. Both artifacts
+        // under test are committed, so their absence is a failure — returning made
+        // "cannot verify" indistinguishable from "verified".
+        assertFalse(
+            "the committed manifest must bind an APK; found: " +
+                (if (apk.has("reason")) apk.optString("reason") else "path is empty"),
+            apk.optString("path", "").isEmpty() || apk.has("reason")
+        )
 
         // The invariant is between the two COMMITTED artifacts: the manifest and the
         // gate receipt it cites must describe the same bytes.
@@ -92,19 +100,21 @@ class ReleaseManifestTest {
         // freshly built one. Asserting otherwise makes the suite fail on every second
         // run while telling you nothing about whether the artifact was certified.
         val receipt = m.optJSONObject("gateReceipt")
-        org.junit.Assume.assumeTrue(
-            "manifest cites no gate receipt: nothing certified these bytes",
-            receipt != null
+        assertNotNull(
+            "the committed manifest must cite a gate receipt — without one nothing " +
+                "certifies these bytes and the binding is vacuous",
+            receipt
         )
         val receiptFile = File(root, receipt!!.optString("path", ""))
-        org.junit.Assume.assumeTrue(
-            "cited receipt is missing; cannot bind the manifest to a certified artifact",
+        assertTrue(
+            "the cited gate receipt must be committed at ${receipt.optString("path", "")}",
             receiptFile.isFile
         )
         val recorded = JSONObject(receiptFile.readText()).optJSONObject("apkSummary")
-        org.junit.Assume.assumeTrue(
-            "cited receipt recorded no APK summary; nothing to bind to",
-            recorded != null
+        assertNotNull(
+            "the cited gate receipt must record an apkSummary; otherwise there is " +
+                "nothing to bind the manifest to",
+            recorded
         )
         assertEquals(
             "manifest APK sha256 must equal the hash the cited receipt recorded",
@@ -139,7 +149,13 @@ class ReleaseManifestTest {
     fun internalQaManifestIsSeparateFromTheReleaseCandidate() {
         val root = repoRoot()
         val iqaFile = File(root, "INTERNAL_QA_MANIFEST.json")
-        if (!iqaFile.isFile) return
+        // F9: the Internal QA manifest is committed, so its absence is a failure,
+        // not a reason to skip.
+        assertTrue(
+            "INTERNAL_QA_MANIFEST.json must be committed; the Internal QA artifact " +
+                "is a deliverable, not an optional extra",
+            iqaFile.isFile
+        )
 
         val iqa = JSONObject(iqaFile.readText())
         assertEquals(
@@ -257,10 +273,15 @@ class ReleaseManifestTest {
     }
 
     @Test
-    fun manifestRecordsTheExternalGatesHonestly() {
+    fun externalGateConstantsAreUnchangedSinceLastReview() {
         val gates = manifest().getJSONObject("externalGates")
+        // F14: this is a CHANGE DETECTOR over the generator's constants, not a
+        // verification that any gate was actually passed — nothing here consults
+        // GitHub Actions, a device, or a reviewer. It fails only if someone edits
+        // one of the two copies without editing the other. It is named for that.
+        //
         // These are the gates that genuinely have not been passed. If one is later
-        // passed, this test should be updated deliberately — not silently.
+        // passed, update both the generator and this test deliberately.
         assertNotNull(gates)
         assertEquals("BLOCKED_BILLING", gates.getString("githubActions"))
         assertEquals("DEVICE_PENDING", gates.getString("device"))

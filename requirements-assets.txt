@@ -1,0 +1,9 @@
+# Pinned dependencies for scripts/generate_assets.py.
+#
+# F11: the generated PNG/JPEG bytes depend on the Pillow and zlib build, so an
+# unpinned environment can produce different bytes from the same script and break
+# AssetProvenanceTest's hash pins. The test compares file BYTES, so the encoder
+# version is part of the contract.
+#
+# Verified on: Pillow 13.0.0, zlib 1.3.1.zlib-ng (Windows x64).
+Pillow==13.0.0

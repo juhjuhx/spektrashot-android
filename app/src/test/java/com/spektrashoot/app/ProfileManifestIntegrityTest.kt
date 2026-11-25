@@ -2,6 +2,7 @@ package com.spektrashoot.app
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -138,10 +139,15 @@ class ProfileManifestIntegrityTest {
             "expected at least one internal (non-file) row such as scan_direct",
             internal.isNotEmpty()
         )
+        // F13: this used to select on profileId == "scan_direct" and then assert
+        // profileId == "scan_direct", which cannot fail. Assert the property that
+        // actually distinguishes an engine target from a file-backed profile.
+        val scanDirect = internal.firstOrNull { it.optString("profileId") == "scan_direct" }
+        assertNotNull("the scan_direct engine-target row must exist", scanDirect)
         assertEquals(
             "the internal direct-scan row must stay declared as an engine target",
-            "scan_direct",
-            internal.first { it.optString("profileId") == "scan_direct" }.optString("profileId")
+            "INTERNAL_ENGINE_TARGET",
+            scanDirect!!.optString("contentHashSha256")
         )
     }
 

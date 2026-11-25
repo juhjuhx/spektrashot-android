@@ -1,3 +1,8 @@
+> **SUPERSEDED — do not execute this file.** It targets `9d93b42` and expects
+> main to become `15b629d`. The token removal moved the product source; `9d93b42`
+> ships a live credential. Use `docs/release/V21_MERGE_PLAN.md`.
+> Kept for history only.
+
 # SpektraShot V20 — Merge Execution Plan & Review Packet
 
 > Product source SHA for review (immutable APK/CSP source): **9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f**

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-25T09:55:41.275568",
+  "timestamp": "2026-11-25T12:27:14.967180",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
   "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "1a03b18655ac7a66080631318dedc3c337a67c9a",
+  "sourceSha": "d1905b7a747ad428bdc3cf7d0ba32597e87ad48e",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,37 +11,37 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 5
+      "duration": 1
     },
     {
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 5
-    },
-    {
-      "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 115
-    },
-    {
-      "gate": "Lint (:app:lintDebug)",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 223
-    },
-    {
-      "gate": "Native build (:app:externalNativeBuildDebug)",
-      "status": "PASS",
-      "exitCode": 0,
-      "duration": 45
+      "duration": 2
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 227
+      "duration": 71
+    },
+    {
+      "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 116
+    },
+    {
+      "gate": "Lint (:app:lintDebug)",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 161
+    },
+    {
+      "gate": "Native build (:app:externalNativeBuildDebug)",
+      "status": "PASS",
+      "exitCode": 0,
+      "duration": 103
     }
   ],
   "jvmSummary": {
@@ -837,12 +837,12 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "b6c8a01dc5fc3c9701da2f18f65fa5b99d2348e05e21edaa4e898c29f7e2f023",
+    "sha256": "16cde481513d19ae4d4afc2bc7aad27b60c5356a4e9c293f10395c4e6176ea7e",
     "size": 66387977,
     "signature_verified": 0,
     "signaturePolicy": "optional",
     "signingState": "SIGNING_PENDING",
     "overall": "PASS"
   },
-  "treeStatus": "0 uncommitted files"
+  "treeStatus": "3 uncommitted files"
 }

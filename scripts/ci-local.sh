@@ -270,6 +270,31 @@ PYEOF
 '
 fi
 
+# APK package. This runs BEFORE the JVM tests on purpose.
+#
+# ReleaseManifestTest compares RELEASE_MANIFEST.json against the APK that is on
+# disk. BuildConfig embeds GIT_SHA, so every rebuild changes the APK bytes — if the
+# APK were produced after the tests, the test would be checking last run's artifact
+# against a manifest regenerated for this run, and the two could never agree.
+#
+# Both variants are built here: the receipt below reports on the DEBUG and RELEASE
+# artifacts, so a release APK left over from an earlier run would otherwise be
+# signed and hashed as if this run had produced it.
+if gate_selected apk; then
+run_gate "APK package (:app:assembleDebug :app:assembleRelease)" \
+  "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease --no-daemon
+fi
+
+# Rebind the manifest to the APK bytes that now exist. Without this the manifest
+# still describes whatever APK the previous run produced.
+if gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
+  if python3 "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
+    echo "RELEASE_MANIFEST.json regenerated against the APKs built by this run" | tee -a "$GATE_LOG"
+  else
+    echo "WARNING: emit_release_manifest.py failed; ReleaseManifestTest will report the drift" | tee -a "$GATE_LOG"
+  fi
+fi
+
 # JVM unit tests.
 # Gradle marks :app:testDebugUnitTest UP-TO-DATE when inputs are unchanged, so the gate
 # could print PASS while the JVM summary below was parsed from XML left by an older run.
@@ -302,14 +327,6 @@ data.append({"gate": sys.argv[2], "status": sys.argv[3], "exitCode": int(sys.arg
 with open(f, "w") as fp:
     json.dump(data, fp)
 PYEOF
-fi
-
-# APK package. Both variants are built here: the receipt below reports on the DEBUG
-# and RELEASE artifacts, so a release APK left over from an earlier run would otherwise
-# be signed and hashed as if this run had produced it.
-if gate_selected apk; then
-run_gate "APK package (:app:assembleDebug :app:assembleRelease)" \
-  "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease --no-daemon
 fi
 
 # Test result summary from JUnit XML

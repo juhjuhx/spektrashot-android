@@ -59,5 +59,7 @@
     "fixedIn": "e54d7ed",
     "residual": "token remains in git history; only revocation makes it inert",
     "ownerAction": "revoke the credential"
-  }
+  },
+  "certifiedBuildSha": "485a345ea07ae2259cfa309626da2b900b37b49f",
+  "anchorNote": "productSourceSha is the tree to review: it is the token-free product source. certifiedBuildSha is the commit the gate actually ran on and the one whose SHA is embedded in the APK via BuildConfig.GIT_SHA. git diff between them over app/src/main, app/src/main/cpp, app/build.gradle.kts, gradle/, version.properties and app/src/main/assets is empty, so they describe identical product code."
 }

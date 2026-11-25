@@ -64,7 +64,7 @@
     "verdict": "CONDITIONAL_RC / SIGNING_PENDING — never COMMERCIAL_RELEASE_ACCEPTED"
   },
   "phase": "V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
-  "productSourceSha": "f3c9b2bc7799c9a3b4a2e1f5b6c7d8e9f0a1b2c3",
+  "productSourceSha": "f3c9b2bc77998f20be56c7eb5562808427bf376e",
   "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261125-045422.json",
   "jvmTests": 1123,
   "openPullRequests": [

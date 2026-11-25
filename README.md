@@ -15,7 +15,8 @@
 - **簽章路徑已實跑**（不只驗證「缺金鑰會拒絕」）：以一次性測試金鑰 `CN=THROWAWAY TEST KEY - NOT PRODUCTION` 對交付包內的未簽章 RC 執行 `sign.sh` → exit 0、`verify.sh` → `SIGNED`、以正式 applicationId `com.spektrashoot.app` 安裝成功並啟動至 `FRAME_RECEIVED`。金鑰與產物已銷毀。詳見 `docs/release/V21_DELIVERY_ACCEPTANCE.md`。生產金鑰仍不存在，`SIGNING_PENDING` 不變。
 - 驗證（已實際執行，非 UP-TO-DATE）：JVM **1124/1124 PASS** / 0 failures / 0 errors / 0 skipped（110 個測試類別）；Lint PASS；Native CMake BUILD SUCCESSFUL（4/4 symbols，20,700,752 B）；`assembleDebug` + `assembleRelease` PASS。Gate 收據：`.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`（sourceSha `e54d7ed`）
 - APK 簽章政策：debug APK 必須簽章且驗證通過（INTERNAL_TEST_ONLY）；release APK 目前**未簽章**（`SIGNING_PENDING`，缺生產金鑰），閘門只把它當「非必簽」處理，不會把未簽章的 RC 當成可交付成品
-- Instrumentation（emulator-5554 API 34）：135 tests / 128 PASS / 0 FAILURE / **7 SKIPPED**。7 skipped 全部是 `ProcessDeathRecoveryInstrumentedTest`（6）與 `ProcessDeathWriterInstrumentedTest`（1），需要獨立的 process-death harness。**Skipped 不計為 PASS。**
+- Instrumentation（emulator-5554 API 34）：135 tests / **134 PASS / 0 FAILURE / 1 SKIPPED**。剩下的 1 個 skip 是 `ProcessDeathWriterInstrumentedTest#acquirePublishLockThenDieOwningIt`，它在合併套件中必然 skip，因為 phase 1 本身就是要**刻意殺掉進程**；該 phase 以獨立進程執行，見 `scripts/process-death-acceptance.sh`。**Skipped 不計為 PASS。**
+- Process-death 驗收（2026-11-25 實際執行）：phase 1 進程在持有 publish lock 時被殺，phase 2 由**全新進程**驗證 OS 已回收鎖 → `OK (6 tests)`。證據：`artifacts/test-evidence/process-death-20261125/`。這證明的是 emulator 上的 OS 鎖回收行為，**不**證明實機行為。
 - 實機驗收：`DEVICE_PENDING`（需 X200 Pro / MIAD01；Vulkan 效能 `VULKAN=UNMEASURED`；ART OOM `IMPLEMENTED_UNVERIFIED`）
 - 最終狀態：`.agent-state/R95_RUN_STATE.json`；交接文件：`docs/START_HERE.md`
 

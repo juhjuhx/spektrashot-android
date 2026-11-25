@@ -41,12 +41,14 @@ for a customer release:
 | Product source SHA | `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` |
 | Gate receipt | `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`, exit 0 |
 | JVM tests | 1124 / 1124 executed (110 classes, 0 failures, 0 errors, 0 skipped) |
+| Instrumentation | 135 tests / 134 pass / 0 fail / 1 skip (emulator-5554, API 34) |
+| Process-death acceptance | PASS — phase 1 killed a lock-holding writer, phase 2 verified the OS reclaimed it (`OK (6 tests)`) |
 | Android Lint | PASS |
 | Native | PASS — `libspektrafilm_engine.so`, 20,700,752 B, 4/4 symbols |
 | Debug APK | signed, 86,717,684 B |
 | Internal QA APK | signed, 66,400,277 B, sha256 `da3bafe88e35…` |
 | Release candidate APK | **unsigned**, 66,387,981 B, sha256 `3f2e0dd4c7bc…` |
-| Delivery package | `SpektraShot-V21-REVIEW_READY.zip`, 66,935,247 B, 28 files, SHA256SUMS 27/27 OK |
+| Delivery package | `SpektraShot-V21-REVIEW_READY.zip`, 39 entries, sha256 `4038d3f360f8…`, SHA256SUMS **39/39 OK** |
 | Merge to `main` | **BLOCKED_EXTERNAL** — needs real independent review |
 | Production signing | **SIGNING_PENDING** — no keystore |
 | Physical device | **DEVICE_PENDING** — no X200 Pro / MIAD01 |

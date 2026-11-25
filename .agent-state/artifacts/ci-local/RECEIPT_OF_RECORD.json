@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-25T23:50:47.952407",
+  "timestamp": "2026-11-26T02:11:11.920236",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
   "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "485a345ea07ae2259cfa309626da2b900b37b49f",
+  "sourceSha": "02cd300c23ee95fd0b5d18db18844093a8e523c2",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,7 +11,7 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 3
+      "duration": 2
     },
     {
       "gate": "Room schema assets",
@@ -23,25 +23,25 @@
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 191
+      "duration": 196
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 120
+      "duration": 116
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 193
+      "duration": 176
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 31
+      "duration": 44
     }
   ],
   "jvmSummary": {
@@ -838,7 +838,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "78bf9e348b76f9b6c8bbfec036786f32d57033e7b84e5b67ca4446dd1428614d",
+    "sha256": "4f95e396cfd88539cce1d8ce1b26270f6f68913b21b751a9212679154e177d09",
     "size": 66387981,
     "signature_verified": 0,
     "signaturePolicy": "optional",

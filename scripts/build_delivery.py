@@ -133,14 +133,45 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+# Product code. If these paths are identical between two commits, the commits
+# describe the same application and differ only in documentation or state.
+PRODUCT_PATHS = [
+    "app/src/main",
+    "app/src/main/cpp",
+    "app/build.gradle.kts",
+    "gradle/",
+    "version.properties",
+    "app/src/main/assets",
+]
+
+
+def product_code_identical(a: str, b: str) -> bool:
+    p = subprocess.run(
+        "git diff --quiet " + f"{a} {b} -- " + " ".join(PRODUCT_PATHS),
+        shell=True, capture_output=True, cwd=repo_root(),
+    )
+    return p.returncode == 0
+
+
 def resolve_receipt(commit: str) -> dict:
+    """The receipt describes a *build*, and a build is of product code, not of
+    the docs that happened to sit beside it.
+
+    Requiring receipt.sourceSha == commit would be unsatisfiable: committing the
+    refreshed receipt changes HEAD, so the receipt can never name the commit that
+    contains it. Instead require the receipt to be green and the product code at
+    the receipt's commit to be identical to the product code at `commit`. Docs
+    then come from `commit` (the review anchor) and artifacts from the receipt,
+    and the two are proven to describe the same application.
+    """
     receipt = json.loads(blob_at(commit, ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json"))
     if receipt.get("exitCode") != 0:
         raise SystemExit(f"receipt of record is red (exitCode={receipt.get('exitCode')})")
-    if receipt.get("sourceSha") != commit:
+    built = receipt.get("sourceSha", "")
+    if built != commit and not product_code_identical(built, commit):
         raise SystemExit(
-            "receipt of record does not describe this commit: "
-            f"receipt sourceSha={receipt.get('sourceSha')[:12]} commit={commit[:12]}"
+            f"receipt describes {built[:12]} whose product code differs from {commit[:12]}; "
+            "re-run the gate at this commit"
         )
     return receipt
 

@@ -103,10 +103,10 @@
   "deliveryPackage": {
     "tree": "D:/666/SpectraShot/delivery/SpektraShot-V21",
     "zip": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
-    "zipSha256": "1625e8e55e0a4bd57e040d4b41baad49fca4b95d0543393365a3c7008364b22c",
-    "zipSize": 66935247,
-    "files": 28,
-    "sha256sumsVerified": "27/27",
+    "zipSha256": "0113a44a85801bed35eb6fcbb6b6cd44fa2606b96a022103f57fe6f43141f583",
+    "zipSize": 66946128,
+    "files": 30,
+    "sha256sumsVerified": "29/29",
     "releaseCandidateApk": {
       "sha256": "90f029e94e0998434a1da7ec273e653b22f01d5c2c63209e539b76f7f8e252c8",
       "size": 66387977,
@@ -115,7 +115,39 @@
     "internalQaApk": {
       "sha256": "da3bafe88e355e8e...",
       "size": 66400277,
-      "signing": "INTERNAL_TEST_ONLY"
-    }
+      "signing": "INTERNAL_TEST_ONLY",
+      "installVerified": true
+    },
+    "correspondingSource": {
+      "sha256": "66081d39dea364225ae74d9aa595c4e9a2fd9a3e4ebe35b33ab106958a62f63f",
+      "size": 14365867,
+      "fromCommit": "f43ab2c38599"
+    },
+    "signingPathVerified": true
+  },
+  "verification": {
+    "jvm": {
+      "total": 1123,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "classes": 110
+    },
+    "instrumentation": {
+      "total": 135,
+      "passed": 128,
+      "skipped": 7,
+      "failed": 0,
+      "errors": 0,
+      "classes": 22,
+      "device": "emulator-5554 API34"
+    },
+    "native": {
+      "symbols": "4/4",
+      "size": 20700752
+    },
+    "deliveryApkInstalled": true,
+    "signingPathExecuted": true,
+    "reviewAnchorIntegrity": "git diff f43ab2c..HEAD over product paths is EMPTY"
   }
 }

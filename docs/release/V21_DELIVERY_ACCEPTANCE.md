@@ -117,3 +117,64 @@ succeeded from the packaged artifact.
   are recorded because they happened, not as benchmarks.
 - **The release candidate was not installed.** It is unsigned and cannot be
   installed; that is intentional and documented in `START_HERE.md`.
+
+---
+
+# Signing path acceptance
+
+`SIGNING_PENDING` states that no production key exists. It does **not** state that
+the signing path works — and until this run, the happy path had never executed.
+`sign.sh` had only ever been observed taking its `exit 2` branch.
+
+## Procedure
+
+A throwaway RSA-2048 self-signed key was generated **outside the repository**
+(`D:/Temp/sigtest/`), with a DN that cannot be mistaken for production:
+
+```
+CN=THROWAWAY TEST KEY - NOT PRODUCTION, OU=Engineering, O=SpektraShot Test, L=NA, ST=NA, C=TW
+```
+
+Then the documented flow was run verbatim against the **delivery copy** of the
+unsigned release candidate:
+
+```
+export ANDROID_HOME=/c/Users/USER/AppData/Local/Android/Sdk
+export SPEKTRASHOT_SIGNING_PROPERTIES=D:/Temp/sigtest/signing.properties
+bash signing/sign.sh D:/Temp/sigtest/rc-signed.apk
+```
+
+## Results
+
+| Step | Result |
+|---|---|
+| `sign.sh` | exit 0 — `SIGNED: D:/Temp/sigtest/rc-signed.apk` |
+| Unsigned input | 66,387,977 B |
+| Signed output | 66,442,354 B (the signature block adds 54,377 B) |
+| Signed APK SHA-256 | `8d327085275cb3820b887b205a36eb1ff3785151eb1fb9801ec23ca5cd3ac693` |
+| `verify.sh` | exit 0 — `Signature state: SIGNED` |
+| Certificate DN | `CN=THROWAWAY TEST KEY - NOT PRODUCTION, …` |
+| Certificate SHA-256 | `d359344eb0b47091663a32ecebb09cc3cf9b4a62421e4a4269218606317559d2` |
+| Install | `Success` (applicationId `com.spektrashoot.app`, the production package) |
+| Launch | `Status: ok`, TotalTime 3786 ms |
+| Camera | `CAMERA_OPENED` → `FRAME_RECEIVED`, no error state |
+
+This proves three things that were previously asserted rather than shown:
+
+1. `sign.sh` produces a valid, verifiable signature when a key is supplied.
+2. `verify.sh` reports the true signer identity and a certificate fingerprint.
+3. The signed release candidate — as the **production** applicationId — installs
+   and runs, so the artifact is genuinely release-shaped and not merely buildable.
+
+## Cleanup
+
+The throwaway keystore, properties file and both APKs were deleted
+(`/d/Temp/sigtest` no longer exists), the test package was uninstalled, and the
+repository was grepped for `TestOnly123` / `test-throwaway` with no hits.
+
+## What this does not establish
+
+- **No production key exists.** The certificate used here is explicitly labelled a
+  throwaway and is now destroyed. A real release still requires the owner's key.
+- **No upgrade-path test.** Installing over a previous production build was not
+  exercised, because no previous production build exists.

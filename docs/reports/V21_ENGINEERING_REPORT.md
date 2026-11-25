@@ -1,0 +1,248 @@
+# SpektraShot V21 — Engineering Report
+
+Generated: 2026-11-25 · Product source commit `f43ab2c38599` · versionName `R9.8.0-rc` · versionCode `14`
+
+The V21 control pack (`TASK_QUEUE.json`, `REPORT_TEMPLATE.md`,
+`ARCHITECTURE_ROADMAP.md`, `CURRENT_STATUS.md`) was not present anywhere on this
+machine, so this report follows the 13-section structure the owner specified in
+prose. Section headings are mine; the content is derived from commands that ran.
+
+---
+
+## 1. Product Identity
+
+| Field | Value | Source |
+|---|---|---|
+| Product name | SpektraShot | `version.properties:2` |
+| applicationId (production) | `com.spektrashoot.app` | `app/build.gradle.kts` |
+| applicationId (debug) | `com.spektrashoot.app.debug` | `app/build.gradle.kts` |
+| applicationId (internal QA) | `com.spektrashoot.app.internalqa` | `app/build.gradle.kts` |
+| versionName | `R9.8.0-rc` | `version.properties:7` |
+| versionCode | `14` (monotonic) | `version.properties:8` |
+| Channel | `COMMERCIAL_RC` | `version.properties:9` |
+| minSdk / targetSdk / compileSdk | 30 / 36 / 36 | `app/build.gradle.kts` |
+| ABIs | arm64-v8a, armeabi-v7a, x86_64 | `app/build.gradle.kts` |
+| NDK | 29.0.14206865 | `app/build.gradle.kts` |
+
+Signing identities are kept distinct so an internal build can never be mistaken
+for a customer release:
+
+| Variant | applicationId | Signer | State |
+|---|---|---|---|
+| debug | `…app.debug` | Android Debug | `INTERNAL_TEST_ONLY` |
+| internalQa | `…app.internalqa` | Android Debug | `INTERNAL_TEST_ONLY` |
+| release | `…app` | none present | `UNSIGNED_SIGNING_READY` / `SIGNING_PENDING` |
+
+## 2. Delivery Status
+
+| Item | Status |
+|---|---|
+| Source branch | `feat/r9-8-c4-engineering` |
+| Product source SHA | `f43ab2c38599` |
+| Gate receipt | `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`, exit 0 |
+| JVM tests | 1123 / 1123 (110 classes, 0 failures, 0 errors, 0 skipped) |
+| Android Lint | PASS |
+| Native | PASS — `libspektrafilm_engine.so`, 20,700,752 B, 4/4 symbols |
+| Debug APK | signed, 86,717,684 B |
+| Internal QA APK | signed, 66,400,277 B, sha256 `da3bafe88e35…` |
+| Release candidate APK | **unsigned**, 66,387,977 B, sha256 `90f029e94e09…` |
+| Delivery package | `SpektraShot-V21-REVIEW_READY.zip`, 66,935,247 B, 28 files, SHA256SUMS 27/27 OK |
+| Merge to `main` | **BLOCKED_EXTERNAL** — needs real independent review |
+| Production signing | **SIGNING_PENDING** — no keystore |
+| Physical device | **DEVICE_PENDING** — no X200 Pro / MIAD01 |
+| GitHub Actions | **BLOCKED_BILLING** — never ran |
+
+## 3. Architecture
+
+Layered, single-authority per concern. The rule throughout is that exactly one
+component owns each kind of state, so two subsystems cannot disagree.
+
+```
+MainActivity (lifecycle, nav, permissions, intents)
+  └── SpektraShotViewModel ............ UI state owner
+        ├── CameraManager ............. hardware authority (only writer to Camera2/CameraX)
+        ├── FilmRollRepository ........ data authority (only writer to Room)
+        ├── RenderCoordinator ......... render scheduler (only caller into native render)
+        │     └── SpectralSession ───── JniTransactionLock (process-wide, Render→Copy→End)
+        └── BatchDevelopmentCoordinator  WorkManager multi-roll scheduling
+```
+
+- **UI state**: Compose + Material 3, state hoisted to the ViewModel. No composable
+  owns camera or database state.
+- **Data**: Room v4. Originals are never overwritten; publish is hard-link
+  (`Files.createLink`) so a partial write cannot clobber an existing photo.
+- **Render**: `RenderCoordinator` is the only path into the native engine. The
+  native result slot is process-global, so `JniTransactionLock` serialises the
+  whole Render → Copy → End transaction rather than just individual calls.
+- **Memory**: `MemoryBudgetController` admits an export before decoding; an OOM
+  tightens the budget for the next attempt rather than failing the user.
+
+Codebase size at this commit: 118 Kotlin main files (27,737 lines), 109 JVM test
+files, 22 instrumented test files, 63 native engine files (51,762 lines).
+
+## 4. Frontend
+
+Compose with Material 3, including the Expressive surface. Screens: camera
+(preview + manual controls), darkroom (film/print/tone/detail tabs), film roll
+list, contact sheet, settings.
+
+Manual camera UI is driven by capability probing, not by assumptions: the panel
+shows ISO, shutter, EV, focus and zoom only where the bound camera reports
+support, and shows an explicit "not supported by this lens" message otherwise.
+`ShutterSliderScale` maps the slider logarithmically in 1/3-stop steps, because a
+linear map compressed 1/8000–1/60 into 5.5 % of the track.
+
+Verdict states are three-valued — supported, unsupported, **inconclusive** — so an
+unmeasurable control is never displayed as a failure.
+
+## 5. Backend
+
+There is no backend service. Everything is on-device and offline:
+
+- No `INTERNET` permission in the manifest (asserted by `SecurityBoundaryV20Test`).
+- No analytics, no cloud sync, no remote rendering, no login.
+- Export writes to `MediaStore` and to app-scoped directories; sharing goes through
+  a narrowly-scoped `FileProvider` (10 explicit subdirectory roots, no `path="."`).
+- `allowBackup=false` plus `data_extraction_rules.xml` excluding all domains, so
+  photos and the database are not swept into cloud backup or device transfer.
+
+## 6. Module Matrix
+
+| Module | Responsibility | Source Path | State Authority | Test | Device | Known Issues |
+|---|---|---|---|---|---|---|
+| Camera | Camera2/CameraX binding, capability probe | `app/src/main/java/com/spektrashoot/app/camera/` | sole hardware writer | JVM + 5 instrumented (skipped on emulator) | PENDING | OEM extensions unverifiable without hardware |
+| Film Roll | Rolls, frames, photos, atomic commit | `…/library/` | sole Room writer | JVM (incl. concurrency) | — | — |
+| Contact Sheet | Multi-page composition | `…/library/ContactSheetRepository.kt` | page state owner | JVM 20+ | — | — |
+| Render | Preview/export scheduling | `…/render/RenderCoordinator.kt` | sole native caller | JVM + instrumented | PENDING | Vulkan path unmeasured |
+| Native engine | Spectral film simulation | `app/src/main/cpp/spektralab/` | process-global result slot | native build + instrumented | PENDING | perf unmeasured |
+| Export | JPEG/TIFF/DNG write, recovery | `…/finish/` | atomic publish owner | JVM | — | RAW/DNG unverified on hardware |
+| Diagnostics | Build identity, capability report | `…/diagnostics/` | identity reader | JVM | — | — |
+| UI | Compose screens, ViewModel | `…/ui/` | UI state owner | JVM | emulator only | — |
+
+## 7. Integration
+
+Ten pull requests were open at the start of V21. Rather than merge by number,
+each was checked with `git diff --name-status HEAD origin/<branch> --diff-filter=A`:
+
+| PR | Branch | Production files not in HEAD | Verdict |
+|---|---|---|---|
+| #21 | `feat/r9-5-c1-s2-roll-ownership` | 0 | closed, superseded |
+| #22 | `feat/r9-5-c2-a-contact-sheet` | 0 (2 test files) | closed, tests recovered |
+| #23 | `feat/r9-5-c2-b-jni-serialization` | 0 | closed, superseded |
+| #25 | `feat/r9-6-m3-adaptive-ui` | 0 | closed, superseded |
+| #28 | `feat/r9-7-t03-oom-memory-budget` | 0 | closed, superseded |
+| #29 | `feat/r9-7-t05-roll-develop-export` | 0 | closed, superseded |
+| #30 | `feat/r9-7-integration-gate` | 0 (1 test file) | closed, superseded |
+| #31 | `feat/r9-7-integration-recovery` | 0, ancestor of HEAD | closed, integrated |
+| #32 | `feat/r9-8-manual-camera` | 0, ancestor of HEAD | closed, integrated |
+| #33 | `docs/r9-8-c4-upstream` | 0 after integrating 3 docs | closed, integrated |
+
+27 branch-only test files were recovered and are now part of the suite. One file
+(`ContactSheetSourcePolicyTest.kt`) was **deliberately rejected**: it asserts the
+pre-F-03 behaviour (1 page for frames [1,3,5] at 2×2), which would silently revert
+the Contact Sheet truncation fix. `ContactSheetPagingTest` asserts the corrected
+behaviour and is the authority.
+
+Two PRs remain open pending an owner decision, not an engineering one:
+**#12** (R9.1 Luna, CONFLICTING — selective port already recorded in docs) and
+**#26** (DSH builder harness — 10 files of tested non-product tooling; whether
+developer tooling ships in the product repo is a policy question).
+
+## 8. Build and Release
+
+Build gate: `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug`
+plus `scripts/ci-local.sh`, which adds NDK health, Room schema asset verification,
+native symbol verification, per-variant signature policy and a JSON receipt.
+
+Reproducibility: `source/corresponding-source.tar.gz` is a `git archive` of the
+exact certified tree. Requirements: JDK 17, Android SDK platform 36, NDK
+29.0.14206865, CMake. No secrets are needed to build; a production keystore is
+needed only to sign.
+
+The release path is deliberately unsigned by default. `signing/sign.sh` exits 2
+when `SPEKTRASHOT_SIGNING_PROPERTIES` is unset, rather than falling back to the
+debug key.
+
+## 9. Security and Licensing
+
+Security (audited, with the four findings fixed):
+
+- `FileProvider` roots narrowed from whole-tree `.` to 10 explicit subdirectories.
+  The audit caught that the internal-storage fallbacks
+  (`SpektraShot/originals`, `/developed`, `/pending_captures`) had no root at all,
+  so sharing a photo could throw and silently show a toast.
+- `allowBackup=false`, `dataExtractionRules`, `fullBackupContent=false`.
+- No `BROWSABLE` image VIEW intent — the handler it implied never existed, so it
+  was dead untrusted-input surface.
+- `WRITE_MEDIA_IMAGES` removed after confirming the MediaStore path does not need it.
+- No `INTERNET` permission.
+
+Licensing: GPL-3.0-or-later, because the upstreams are GPL (SpektraLab core,
+SpektraLab-Android, darktable-spektrafilm) and the spectral profiles are CC BY-SA
+4.0 (Andrea Volpato). `LICENSES/` carries the verbatim GPL text, a full
+`THIRD_PARTY_NOTICES.md`, and a CycloneDX 1.5 SBOM with 139 components whose
+hashes were computed from the files on disk.
+
+Two profile entries remain `LICENSE_PENDING` (`cinestill_800t`,
+`fujifilm_neopan_acros_100_ii`) pending a rights-chain confirmation. These need an
+owner decision, not more code.
+
+## 10. Local Workspace
+
+`D:/666/SpectraShot` holds 14 worktrees (1 canonical at
+`D:/666/spektrashot-canonical`, 13 linked), 150 MB of verified backups, 1.2 GB of
+build artifacts, and the V21 delivery package.
+
+Three worktrees carry pre-existing uncommitted changes and were left untouched:
+`r97-dsh-harness` (2 files), `r97-h2-dsh-router` (1), `r97-oom-budget` (1). The
+canonical repo has 8, including a modified `.github/workflows/ci.yml` — that is the
+K-03 change that cannot be pushed (no `workflow` token scope), and it is preserved
+rather than reverted.
+
+Backups: 10 tar.gz in `D:/666/SektraShot/backups`, 10/10 SHA-256 verified against
+`ROLLBACK_MAP.md`. No files were moved or deleted in V21.
+
+## 11. Roadmap
+
+| State | Items |
+|---|---|
+| Completed | R9.5 reliability, R9.7 export/recovery, R9.8 manual camera, C4 memory admission, V19 gate hardening, V20 commercial closure, V21 mainline consolidation |
+| Current | V21 delivery package assembled; awaiting independent review |
+| Ready to proceed | R9.9-A/B/C from accepted `main` |
+| Device pending | RAW/DNG capture, OEM extensions, manual ISO/shutter on hardware, Vulkan performance |
+| Blocked external | Merge to `main` (needs review), CI (billing), production signing (needs key) |
+| Deferred | Rust migration (architectural), Linux/cloud backend (out of scope) |
+
+## 12. Independent Verdict
+
+**No independent review has been performed.** The agent that wrote this code also
+reviewed it; that is `SELF_REVIEW_ONLY` and it is not a substitute.
+
+What is established by execution: the gate passes at `f43ab2c38599` with 1123 JVM
+tests, lint clean, native symbols present, and both APKs signature-checked against
+their intended policy. The end-to-end customer path was exercised on an emulator
+(launch → camera → capture → develop → export → restart → recover), including one
+real OOM-pressure export.
+
+What is **not** established: physical-device behaviour, RAW/DNG correctness, OEM
+extension support, Vulkan performance, CI execution, production signature, and
+whether an external reviewer would accept the design.
+
+Remaining risks, ranked: (1) emulator-only camera validation, (2) unsigned
+release, (3) two unresolved profile licences, (4) unmeasured performance.
+
+## 13. Handoff
+
+The next agent should:
+
+1. Read `START_HERE.md` in the delivery package — it is written to be read cold.
+2. Treat `f43ab2c38599` as the review anchor. The branch tip may advance with
+   docs-only commits; the product SHA does not.
+3. Not merge to `main` without a real `CODE_APPROVED`. The merge plan is written
+   and ready (`docs/release/V20_MERGE_PLAN.md`); it is fast-forward-only and
+   should be executed exactly as written.
+4. Resolve the two `LICENSE_PENDING` profiles and obtain a production keystore
+   before describing anything as a commercial release.
+
+Machine-readable state: `.agent-state/V21_TASK_LEDGER.json`,
+`.agent-state/PROJECT_STATUS.json`, `.agent-state/V21_HANDOFF.json`.

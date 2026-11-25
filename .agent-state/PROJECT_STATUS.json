@@ -1,24 +1,26 @@
 {
   "schemaVersion": 1,
-  "mission": "SPEKTRASHOT_COMMERCIAL_RELEASE_CLOSURE",
-  "generatedAt": "2026-11-24T18:45:00+08:00",
+  "mission": "SPEKTRASHOT_V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
+  "generatedAt": "2026-11-25T08:20:00+08:00",
   "repository": "juhjuhx/spektrashot-android",
   "sourceOfTruth": {
     "projectStatus": ".agent-state/PROJECT_STATUS.json",
-    "taskLedger": ".agent-state/V20_TASK_LEDGER.json",
+    "taskLedger": ".agent-state/V21_TASK_LEDGER.json",
     "plan": "docs/superpowers/plans/V20_COMMERCIAL_CLOSURE.md",
     "defects": ".agent-state/REGRESSION_LEDGER.json",
     "merge": "docs/release/V20_MERGE_PLAN.md",
-    "provenance": ".agent-state/V20_PR_PROVENANCE.json"
+    "provenance": ".agent-state/V20_PR_PROVENANCE.json",
+    "report": "docs/reports/V21_ENGINEERING_REPORT.md",
+    "delivery": "D:/666/SpectraShot/delivery/SpektraShot-V21"
   },
   "git": {
     "mainBaseline": "8e019467145844dc226699c2748bb3a4ead34100",
     "candidateBranch": "feat/r9-8-c4-engineering",
-    "candidateHead": "6d5a1c4",
+    "candidateHead": "f43ab2c38599",
     "originSync": "0/0",
-    "topology": "main -> #31 -> #32 -> #34 -> V20 (linear); #33 independent research docs not in candidate",
-    "rcSourceSha": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f",
-    "reviewAnchorSha": "9d93b42abbadebcece92b1a5e55b65c8dd0fdf8f"
+    "topology": "main 8e019467 -> #31 -> #32 -> #34 -> V20 -> V21, all ancestors of feat/r9-8-c4-engineering; #33 research docs integrated at 4c4a76b",
+    "rcSourceSha": "f43ab2c38599",
+    "reviewAnchorSha": "f43ab2c38599"
   },
   "buildIdentity": {
     "productName": "SpektraShot",
@@ -29,7 +31,7 @@
     "signingState": "SIGNING_PENDING (production key not supplied)"
   },
   "gates": {
-    "localCi": "PASS (ci-receipt-20261124-200254.json: JVM 1081/1081, native 4/4, debug signed, release unsigned SIGNING_PENDING, negative 9/9)",
+    "localCi": "PASS (.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json: exit 0, JVM 1123/1123, native 4/4, debug+internalQa signed, release unsigned UNSIGNED_SIGNING_READY, negative 9/9)",
     "githubActions": "BLOCKED_BILLING",
     "device": "DEVICE_PENDING (no X200 Pro / MIAD01; emulator E2E CONDITIONAL_PASS)",
     "independentReview": "SELF_REVIEW_ONLY + OCR_DELEGATION_READY (no CODE_APPROVED; merge held)",
@@ -52,11 +54,14 @@
   },
   "nextExactAction": "V21-P0B-01 delivery ZIP, then V21-P1 engineering report; merge to main still blocked on independent review",
   "delivery": {
-    "packagePath": "D:/666/SpectraShot/delivery/SpektraShot-Commercial-RC",
-    "verdict": "CONDITIONAL_RC / SIGNING_PENDING",
-    "files": 26,
-    "sha256Verified": "26/26",
-    "apkSha256": "6da9acb0235ee347771355c5441f862c91e41afa4d8acc6d2894756357eecabe"
+    "zip": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
+    "zipSha256": "1625e8e55e0a4bd57e040d4b41baad49fca4b95d0543393365a3c7008364b22c",
+    "zipSize": 66935247,
+    "files": 28,
+    "sha256sums": "27/27 OK",
+    "releaseCandidate": "unsigned 66,387,977 B sha256 90f029e94e09...",
+    "internalQa": "debug-signed 66,400,277 B sha256 da3bafe88e35...",
+    "verdict": "CONDITIONAL_RC / SIGNING_PENDING — never COMMERCIAL_RELEASE_ACCEPTED"
   },
   "phase": "V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
   "productSourceSha": "6d2ec31babfe",

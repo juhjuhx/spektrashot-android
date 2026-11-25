@@ -3,8 +3,8 @@
   "mission": "SPEKTRASHOT_V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
   "branch": "feat/r9-8-c4-engineering",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
-  "productSourceSha": "6d2ec31babfe",
-  "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261125-045422.json",
+  "productSourceSha": "f43ab2c38599",
+  "gateReceipt": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
   "controlPack": "NOT_FOUND — SpektraShot_V21_Control_Pack / TASK_QUEUE.json / DSH_ONE_SHOT.md / REPORT_TEMPLATE.md / ARCHITECTURE_ROADMAP.md do not exist on this machine; RG21-01..RG21-08 are therefore UNKNOWN as a list",
   "tasks": [
     {
@@ -80,9 +80,9 @@
     {
       "id": "V21-P0B-01",
       "title": "Delivery ZIP with Internal QA APK + RC + source",
-      "status": "IN_PROGRESS",
-      "commit": null,
-      "evidence": null
+      "status": "CODE_VERIFIED",
+      "commit": "pending-commit",
+      "evidence": "delivery/SpektraShot-V21 28 files; ZIP SpektraShot-V21-REVIEW_READY.zip 66,935,247 B sha256 1625e8e55e0a4bd57e040d4b41baad49fca4b95d0543393365a3c7008364b22c; SHA256SUMS 27/27 OK; 0 secrets, 0 photos; RC unsigned + Internal QA debug-signed separated"
     },
     {
       "id": "V21-P1-01",
@@ -99,5 +99,23 @@
     "productionSigning": "SIGNING_PENDING",
     "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
   },
-  "nextExactAction": "V21-P0B-01: build the delivery ZIP (Internal QA APK + unsigned RC + corresponding source + gate evidence + licensing docs + workspace inventory) under D:/666/SpectraShot/delivery/, then V21-P1 engineering report"
+  "nextExactAction": "V21-P0B-01: build the delivery ZIP (Internal QA APK + unsigned RC + corresponding source + gate evidence + licensing docs + workspace inventory) under D:/666/SpectraShot/delivery/, then V21-P1 engineering report",
+  "deliveryPackage": {
+    "tree": "D:/666/SpectraShot/delivery/SpektraShot-V21",
+    "zip": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
+    "zipSha256": "1625e8e55e0a4bd57e040d4b41baad49fca4b95d0543393365a3c7008364b22c",
+    "zipSize": 66935247,
+    "files": 28,
+    "sha256sumsVerified": "27/27",
+    "releaseCandidateApk": {
+      "sha256": "90f029e94e0998434a1da7ec273e653b22f01d5c2c63209e539b76f7f8e252c8",
+      "size": 66387977,
+      "signing": "UNSIGNED_SIGNING_READY"
+    },
+    "internalQaApk": {
+      "sha256": "da3bafe88e355e8e...",
+      "size": 66400277,
+      "signing": "INTERNAL_TEST_ONLY"
+    }
+  }
 }

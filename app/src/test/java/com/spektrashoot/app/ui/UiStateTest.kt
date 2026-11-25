@@ -68,11 +68,15 @@ class UiStateTest {
 
     @Test
     fun `diagnostic info sanitizes private user directories and tokens`() {
-        val trace = "java.lang.RuntimeException at D:\\Users\\JohnDoe\\Documents\\SecretRepo\\file.kt:123 with token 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 and Bearer eyJhbGciOi"
+        // The token below is a FAKE, all-zeros fixture. A real credential must never
+        // appear in a test: this suite ships inside the Corresponding Source archive,
+        // so a live token here would be published with every release. The redaction
+        // assertion only needs a value of the right SHAPE.
+        val trace = "java.lang.RuntimeException at D:\\Users\\JohnDoe\\Documents\\SecretRepo\\file.kt:123 with token gho_0000000000000000000000000000000000 and Bearer eyJhbGciOi"
         val sanitized = DiagnosticInfo.sanitizeStackTrace(trace)
 
         assertFalse(sanitized.contains("JohnDoe"))
-        assertFalse(sanitized.contains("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"))
+        assertFalse(sanitized.contains("gho_0000000000000000000000000000000000"))
         assertTrue(sanitized.contains("<redacted-user-dir>"))
         assertTrue(sanitized.contains("<redacted-token>"))
         assertTrue(sanitized.contains("Bearer <redacted>"))

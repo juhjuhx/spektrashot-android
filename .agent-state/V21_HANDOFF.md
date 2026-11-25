@@ -11,7 +11,7 @@ Written 2026-11-25. Read this before touching the repository.
 | Repository | `juhjuhx/spektrashot-android` (private) |
 | Branch | `feat/r9-8-c4-engineering` |
 | Worktree | `D:/666/SpectraShot/worktrees/r98-c4-engineering` |
-| **Review anchor (product source)** | **`f43ab2c38599`** |
+| **Review anchor (product source)** | **`e54d7ed0f12b406eeee0b2b513af9917e5b5d342`** |
 | Gate receipt | `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json` — exit 0 |
 | JVM tests | 1123 / 1123, 0 failures, 0 errors, 0 skipped |
 | Delivery ZIP | `D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip` |
@@ -19,7 +19,7 @@ Written 2026-11-25. Read this before touching the repository.
 
 The branch tip may advance with docs-only commits. **The review anchor does not
 move.** When someone asks "what exactly are you asking me to approve", the answer
-is `f43ab2c38599`, not whatever `HEAD` happens to be.
+is `e54d7ed0f12b406eeee0b2b513af9917e5b5d342`, not whatever `HEAD` happens to be.
 
 ## What is actually done
 
@@ -95,7 +95,7 @@ production keystore; everything else is either fixed or waiting on hardware.
 
 ## Next exact action
 
-Obtain a real independent review of `f43ab2c38599`. If the reviewer returns
+Obtain a real independent review of `e54d7ed0f12b406eeee0b2b513af9917e5b5d342`. If the reviewer returns
 `CHANGES_REQUIRED`, fix, re-gate, and publish a new anchor SHA. If `CODE_APPROVED`,
 execute `docs/release/V20_MERGE_PLAN.md` exactly as written (fast-forward only),
 then re-run the gate on `main` and record the merge receipt.

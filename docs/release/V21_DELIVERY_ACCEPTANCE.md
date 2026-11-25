@@ -184,7 +184,7 @@ repository was grepped for `TestOnly123` / `test-throwaway` with no hits.
 # Corresponding Source provenance
 
 The first assembled package shipped a source archive produced by `git archive HEAD`
-at `9af4fff`, which is one commit past the review anchor `f43ab2c38599`. Product
+at `9af4fff`, which is one commit past the review anchor `e54d7ed0f12b406eeee0b2b513af9917e5b5d342`. Product
 code was byte-identical (`git diff f43ab2c..9af4fff -- app/src/main app/src/main/cpp
 app/build.gradle.kts gradle/ version.properties` is empty), but the package README
 claimed the archive was "the exact commit the gate certified", and that sentence was
@@ -194,7 +194,7 @@ Regenerated from the anchor itself:
 
 | Property | Value |
 |---|---|
-| Command | `git archive --format=tar f43ab2c38599 \| gzip -9` |
+| Command | `git archive --format=tar e54d7ed0f12b406eeee0b2b513af9917e5b5d342 \| gzip -9` |
 | Size | 14,365,867 bytes |
 | SHA-256 | `66081d39dea364225ae74d9aa595c4e9a2fd9a3e4ebe35b33ab106958a62f63f` |
 

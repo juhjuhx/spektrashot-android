@@ -48,7 +48,7 @@ for a customer release:
 | Debug APK | signed, 86,717,684 B |
 | Internal QA APK | signed, 66,400,277 B, sha256 `da3bafe88e35…` |
 | Release candidate APK | **unsigned**, 66,387,981 B, sha256 `3f2e0dd4c7bc…` |
-| Delivery package | `SpektraShot-V21-REVIEW_READY.zip`, 39 entries, sha256 `4038d3f360f8…`, SHA256SUMS **39/39 OK** |
+| Delivery package | `SpektraShot-V21-REVIEW_READY.zip`, 48 entries, sha256 `5fc270d61279…`, SHA256SUMS **38/38 OK** (reproducible: `scripts/build_delivery.py --check`) |
 | Merge to `main` | **BLOCKED_EXTERNAL** — needs real independent review |
 | Production signing | **SIGNING_PENDING** — no keystore |
 | Physical device | **DEVICE_PENDING** — no X200 Pro / MIAD01 |

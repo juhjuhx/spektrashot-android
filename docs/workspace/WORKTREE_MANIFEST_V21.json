@@ -1,0 +1,172 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-25",
+  "root": "D:/666/SpectraShot",
+  "primaryRepo": {
+    "path": "D:/666/SpectraShot/repo/spektrashot-android",
+    "head": "4e524df9952f1a37635e0140e5e985a393a4cd59",
+    "branch": "docs/r9-4-final-handoff",
+    "dirty": 8
+  },
+  "worktrees": [
+    {
+      "name": "r95-c1-roll-ownership",
+      "path": "D:/666/SpectraShot/worktrees\\r95-c1-roll-ownership",
+      "branch": "feat/r9-5-c1-s2-roll-ownership",
+      "head": "7a0e0539e0ee16ac896f271e8bc3712c5e22bb39",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r95-c2-a",
+      "path": "D:/666/SpectraShot/worktrees\\r95-c2-a",
+      "branch": "feat/r9-5-c2-a-contact-sheet",
+      "head": "d93697960b687a94392677b48a518c71b3505819",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r95-c2-b",
+      "path": "D:/666/SpectraShot/worktrees\\r95-c2-b",
+      "branch": "feat/r9-5-c2-b-jni-serialization",
+      "head": "ea06d3d7c16bcadab6423db1e926e08af2e52fb5",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r96-m3-adaptive-ui",
+      "path": "D:/666/SpectraShot/worktrees\\r96-m3-adaptive-ui",
+      "branch": "feat/r9-6-m3-adaptive-ui",
+      "head": "0d1478c71a9c836ca049ca423a960625ed1fd567",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r97-dsh-harness",
+      "path": "D:/666/SpectraShot/worktrees\\r97-dsh-harness",
+      "branch": "feat/r97-dsh-builder-harness-contract",
+      "head": "794968610af242a162af404353219052c6d24709",
+      "dirty": 2,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r97-h2-dsh-router",
+      "path": "D:/666/SpectraShot/worktrees\\r97-h2-dsh-router",
+      "branch": "h2/dsh-router-one-shot",
+      "head": "d04665ece7604fb426e70881f0207c61a1fe7b98",
+      "dirty": 1,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r97-integration-gate",
+      "path": "D:/666/SpectraShot/worktrees\\r97-integration-gate",
+      "branch": "feat/r9-7-integration-gate",
+      "head": "9239126b7735c5f561f41197efe25d8db3a730c3",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r97-integration-new",
+      "path": "D:/666/SpectraShot/worktrees\\r97-integration-new",
+      "branch": "feat/r9-7-integration-recovery",
+      "head": "e66db8faad5e3af2700157bf4656a2ae9f8bd0f4",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r97-oom-budget",
+      "path": "D:/666/SpectraShot/worktrees\\r97-oom-budget",
+      "branch": "feat/r9-7-t03-oom-memory-budget",
+      "head": "eff0d56dddaf970c226593d036dab52715417a46",
+      "dirty": 1,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r97-roll-develop-export",
+      "path": "D:/666/SpectraShot/worktrees\\r97-roll-develop-export",
+      "branch": "feat/r9-7-t05-roll-develop-export",
+      "head": "0fe221ad8e46b6f82a3f499e28322e88929ed816",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r98-c3-manual-camera",
+      "path": "D:/666/SpectraShot/worktrees\\r98-c3-manual-camera",
+      "branch": "feat/r9-8-manual-camera",
+      "head": "86dfcffdc6819df8a0c7985c56da497234f0de72",
+      "dirty": 0,
+      "status": "PRESERVED"
+    },
+    {
+      "name": "r98-c4-engineering",
+      "path": "D:/666/SpectraShot/worktrees\\r98-c4-engineering",
+      "branch": "feat/r9-8-c4-engineering",
+      "head": "aab94daca93788dcbee552c63b5d89ab25b7616a",
+      "dirty": 0,
+      "status": "ACTIVE"
+    },
+    {
+      "name": "r98-c4-research",
+      "path": "D:/666/SpectraShot/worktrees\\r98-c4-research",
+      "branch": "docs/r9-8-c4-upstream",
+      "head": "e56b41db4697ae8861681d587b730f806845a75c",
+      "dirty": 0,
+      "status": "PRESERVED"
+    }
+  ],
+  "counts": {
+    "total": 13,
+    "active": 1,
+    "preserved": 12
+  },
+  "backups": {
+    "preRelocation": "backups/pre-relocation-20261125/",
+    "files": [
+      {
+        "name": "canonical-dirty.tar.gz",
+        "sha256": "40c3a7fdcde427a59c2e53081d87d46409481fa497858d1ec0e8d398f02d0cbe"
+      },
+      {
+        "name": "r97-dsh-harness-dirty.tar.gz",
+        "sha256": "530fb8ab2a5a556186207c5aa522b4e2e4e5964ffa9523d3e43823afe96bd0d8"
+      },
+      {
+        "name": "r97-h2-dsh-router-dirty.tar.gz",
+        "sha256": "c084a333ee29852349a56099bacabddd5fc6f626563bac359e05dff3a72b41d5"
+      },
+      {
+        "name": "r97-oom-budget-dirty.tar.gz",
+        "sha256": "6f39767ca02b57bee819194afee434c4424b6fdaa53b7720c86ddbd3313a12e7"
+      },
+      {
+        "name": "git-metadata.tar.gz",
+        "sha256": "cd34db13aa32c7d99b5a72f8bf49d670367608fcf63f6a41d700ca3b211d2514"
+      }
+    ]
+  },
+  "movedThisSession": [
+    {
+      "from": "D:/666/spektrashot-canonical",
+      "to": "D:/666/SpectraShot/repo/spektrashot-android",
+      "method": "same-volume rename",
+      "verified": true
+    },
+    {
+      "from": "D:/666/spektrashot-canonical/dist/*.apk",
+      "to": "D:/666/SpectraShot/artifacts/apk/legacy-builds/",
+      "count": 12,
+      "method": "move"
+    }
+  ],
+  "removed": [
+    {
+      "path": "D:/666/SpectraShot/repos",
+      "reason": "empty placeholder directory"
+    }
+  ],
+  "untouched": [
+    "D:/666/<all other projects>",
+    "user photographs"
+  ],
+  "rollback": "rollback/RELOCATION_ROLLBACK.md"
+}

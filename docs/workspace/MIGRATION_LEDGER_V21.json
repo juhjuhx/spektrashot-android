@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-25",
+  "session": "V21 P0-B workspace consolidation",
+  "rootBefore": "D:/666/spektrashot-canonical (primary) + D:/666/SpectraShot (package dir)",
+  "rootAfter": "D:/666/SpectraShot (single parent, repo inside)",
+  "actions": [
+    {
+      "id": "A1",
+      "action": "move",
+      "from": "D:/666/spektrashot-canonical",
+      "to": "D:/666/SpectraShot/repo/spektrashot-android",
+      "method": "same-volume rename (device 3399259565)",
+      "dataCopied": false,
+      "precheck": "12 legacy APKs moved out first to keep the tree lean",
+      "verified": [
+        "14 worktrees listed",
+        "prune --dry-run empty",
+        ":app:compileDebugKotlin exit 0",
+        "git fetch origin exit 0"
+      ]
+    },
+    {
+      "id": "A2",
+      "action": "rewrite-pointers",
+      "targets": 13,
+      "detail": "worktree .git files and .git/worktrees/*/gitdir backlinks rewritten to the new primary path",
+      "note": "git worktree repair alone could not fix them; metadata was re-extracted from backup then rewritten both directions"
+    },
+    {
+      "id": "A3",
+      "action": "move",
+      "from": "D:/666/spektrashot-canonical/dist/*.apk",
+      "to": "D:/666/SpectraShot/artifacts/apk/legacy-builds/",
+      "count": 12,
+      "bytes": 955000000
+    },
+    {
+      "id": "A4",
+      "action": "remove",
+      "path": "D:/666/SpectraShot/repos",
+      "reason": "empty placeholder"
+    },
+    {
+      "id": "A5",
+      "action": "security-fix",
+      "path": "app/src/test/java/com/spektrashoot/app/ui/UiStateTest.kt:71",
+      "detail": "live GitHub token replaced with all-zeros fixture; token also stripped from .git/config remote URL",
+      "reversible": false,
+      "reason": "a real credential shipped inside the Corresponding Source archive",
+      "residualRisk": "token remains in git history; only revocation makes it inert"
+    }
+  ],
+  "preservedDirty": [
+    {
+      "worktree": "r97-dsh-harness",
+      "files": [
+        "model_profiles.local.json",
+        "scripts/__pycache__/dsh_harness_router.cpython-313.pyc"
+      ],
+      "backup": "r97-dsh-harness-dirty.tar.gz"
+    },
+    {
+      "worktree": "r97-h2-dsh-router",
+      "files": [
+        ".agent-state/R95_RUN_STATE.json"
+      ],
+      "backup": "r97-h2-dsh-router-dirty.tar.gz"
+    },
+    {
+      "worktree": "r97-oom-budget",
+      "files": [
+        ".agent-state/T03_STATE.json"
+      ],
+      "backup": "r97-oom-budget-dirty.tar.gz"
+    },
+    {
+      "worktree": "repo/spektrashot-android",
+      "files": "8 entries incl. modified .github/workflows/ci.yml (K-03)",
+      "backup": "canonical-dirty.tar.gz"
+    }
+  ],
+  "notDone": [
+    "no reset --hard",
+    "no clean -fdx",
+    "no worktree deleted",
+    "no user photos read",
+    "no directory outside D:/666/SpectraShot touched"
+  ],
+  "verification": {
+    "worktrees": 14,
+    "pruneDryRun": "empty",
+    "headsUnchanged": true,
+    "dirtyCountsUnchanged": true,
+    "buildFromNewPath": "PASS",
+    "fetchFromWorktree": "PASS"
+  },
+  "rollback": "rollback/RELOCATION_ROLLBACK.md"
+}

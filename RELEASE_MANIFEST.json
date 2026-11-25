@@ -8,12 +8,12 @@
   "source": {
     "commit": "d1905b7a747ad428bdc3cf7d0ba32597e87ad48e",
     "branch": "feat/r9-8-c4-engineering",
-    "manifestGeneratedAtCommit": "d1905b7a747ad428bdc3cf7d0ba32597e87ad48e",
-    "dirty": true
+    "manifestGeneratedAtCommit": "12779b57ae7320a071c1e411d258fae4e681c212",
+    "dirty": false
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "16cde481513d19ae4d4afc2bc7aad27b60c5356a4e9c293f10395c4e6176ea7e",
+    "sha256": "56f208f9b95e10de43cd0fa6dd055e429167098aea762c447166a18855ac71e9",
     "size": 66387977,
     "signing": {
       "state": "UNSIGNED_SIGNING_READY",

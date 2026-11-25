@@ -1,6 +1,6 @@
 # SpektraShot V21 — Engineering Report
 
-Generated: 2026-11-25 · Product source commit `f3c9b2bc77998f20be56c7eb5562808427bf376e` · versionName `R9.8.0-rc` · versionCode `14`
+Generated: 2026-11-25 · Product source commit `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` · versionName `R9.8.0-rc` · versionCode `14`
 
 The V21 control pack (`TASK_QUEUE.json`, `REPORT_TEMPLATE.md`,
 `ARCHITECTURE_ROADMAP.md`, `CURRENT_STATUS.md`) was not present anywhere on this
@@ -38,14 +38,14 @@ for a customer release:
 | Item | Status |
 |---|---|
 | Source branch | `feat/r9-8-c4-engineering` |
-| Product source SHA | `f3c9b2bc77998f20be56c7eb5562808427bf376e` |
+| Product source SHA | `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` |
 | Gate receipt | `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`, exit 0 |
 | JVM tests | 1124 / 1124 executed (110 classes, 0 failures, 0 errors, 0 skipped) |
 | Android Lint | PASS |
 | Native | PASS — `libspektrafilm_engine.so`, 20,700,752 B, 4/4 symbols |
 | Debug APK | signed, 86,717,684 B |
 | Internal QA APK | signed, 66,400,277 B, sha256 `da3bafe88e35…` |
-| Release candidate APK | **unsigned**, 66,387,981 B, sha256 `6974c9dba725…` |
+| Release candidate APK | **unsigned**, 66,387,981 B, sha256 `3f2e0dd4c7bc…` |
 | Delivery package | `SpektraShot-V21-REVIEW_READY.zip`, 66,935,247 B, 28 files, SHA256SUMS 27/27 OK |
 | Merge to `main` | **BLOCKED_EXTERNAL** — needs real independent review |
 | Production signing | **SIGNING_PENDING** — no keystore |
@@ -218,7 +218,7 @@ Backups: 10 tar.gz in `D:/666/SektraShot/backups`, 10/10 SHA-256 verified agains
 **No independent review has been performed.** The agent that wrote this code also
 reviewed it; that is `SELF_REVIEW_ONLY` and it is not a substitute.
 
-What is established by execution: the gate passes at `f3c9b2bc77998f20be56c7eb5562808427bf376e` with 1124 JVM
+What is established by execution: the gate passes at `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` with 1124 JVM
 tests, lint clean, native symbols present, and both APKs signature-checked against
 their intended policy. The end-to-end customer path was exercised on an emulator
 (launch → camera → capture → develop → export → restart → recover), including one
@@ -230,6 +230,23 @@ whether an external reviewer would accept the design.
 
 Remaining risks, ranked: (1) emulator-only camera validation, (2) unsigned
 release, (3) two unresolved profile licences, (4) unmeasured performance.
+
+### A live credential was shipped in the Corresponding Source
+
+`app/src/test/java/com/spektrashoot/app/ui/UiStateTest.kt:71` used a **real GitHub
+token** as its "should be redacted" fixture. That file ships inside
+`source/corresponding-source.tar.gz`, so every Corresponding Source release would
+have published a working credential. It was introduced at `9d67d02` (#24), carried
+through `fcfcee8`, and never reached `main`.
+
+Removed at `e54d7ed` and replaced with an all-zeros fixture of the same shape; the
+test still passes, because it asserts the pattern rather than the value. The token
+was also stripped from `.git/config`.
+
+**This does not undo the exposure.** It remains in the history of this branch and on
+GitHub. Rewriting history requires a force push, which this project forbids, so the
+only real remediation is revocation — recorded as the owner's highest-priority
+action, above any remaining engineering work.
 
 ### An adversarial audit did run, and it found 15 defects
 
@@ -260,7 +277,7 @@ made to fail instead.
 The next agent should:
 
 1. Read `START_HERE.md` in the delivery package — it is written to be read cold.
-2. Treat `f3c9b2bc77998f20be56c7eb5562808427bf376e` as the review anchor. The branch tip may advance with
+2. Treat `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` as the review anchor. The branch tip may advance with
    docs-only commits; the product SHA does not.
 3. Not merge to `main` without a real `CODE_APPROVED`. The merge plan is written
    and ready (`docs/release/V20_MERGE_PLAN.md`); it is fast-forward-only and

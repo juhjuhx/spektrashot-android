@@ -90,6 +90,42 @@
       "status": "NOT_STARTED",
       "commit": null,
       "evidence": "template missing (control pack not found)"
+    },
+    {
+      "taskId": "V21-P0A-11",
+      "priority": "P0",
+      "title": "Adversarial audit remediation (15 findings)",
+      "targetOutcome": "Close every P0/P1 defect an independent read-only audit found in the gate, signing and asset-provenance tooling.",
+      "status": "CODE_VERIFIED",
+      "evidence": {
+        "auditRevision": "9011294",
+        "findingsTotal": 15,
+        "fixed": [
+          "F1",
+          "F2",
+          "F3",
+          "F4",
+          "F5",
+          "F6",
+          "F7",
+          "F8",
+          "F9",
+          "F10",
+          "F11",
+          "F12",
+          "F13",
+          "F14",
+          "F15"
+        ],
+        "gateReceipt": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
+        "gateSourceSha": "f3c9b2bc7799",
+        "jvm": "1124/1124 executed, 0 skipped"
+      },
+      "notes": [
+        "F1/F2/F3 were P0: a skipped suite read as PASS, an unsigned APK read as PASS, and a hand-edited dirty:false passed --check.",
+        "Two defects in my own fixes were caught by testing: a pipefail/SIGPIPE interaction that made every unsigned APK read INVALID, and a literal NUL byte in generated python source.",
+        "A partial gate run could overwrite RECEIPT_OF_RECORD; found by polluting it myself during a negative test."
+      ]
     }
   ],
   "externalGates": {
@@ -151,5 +187,6 @@
     "reviewAnchorIntegrity": "git diff f43ab2c..HEAD over product paths is EMPTY",
     "correspondingSourceBuilds": true,
     "correspondingSourceBuildEvidence": "BUILD SUCCESSFUL 7m23s, 41/41 tasks, app-debug.apk 85,217,274 B"
-  }
+  },
+  "lastUpdated": "2026-11-25"
 }

@@ -64,7 +64,7 @@
     "verdict": "CONDITIONAL_RC / SIGNING_PENDING — never COMMERCIAL_RELEASE_ACCEPTED"
   },
   "phase": "V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
-  "productSourceSha": "6d2ec31babfe",
+  "productSourceSha": "f3c9b2bc7799c9a3b4a2e1f5b6c7d8e9f0a1b2c3",
   "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261125-045422.json",
   "jvmTests": 1123,
   "openPullRequests": [
@@ -85,7 +85,7 @@
     33
   ],
   "verification": {
-    "jvmTests": 1123,
+    "jvmTests": 1124,
     "jvmFailures": 0,
     "jvmSkipped": 0,
     "instrumentationTests": 135,
@@ -95,6 +95,9 @@
     "signingPathExecuted": true,
     "deliveryApkInstalled": true,
     "reviewAnchorIntegrity": "product-path diff f43ab2c..HEAD empty",
-    "correspondingSourceBuilds": true
-  }
+    "correspondingSourceBuilds": true,
+    "auditFindingsClosed": 15,
+    "gateReceiptOfRecord": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json"
+  },
+  "lastUpdated": "2026-11-25"
 }

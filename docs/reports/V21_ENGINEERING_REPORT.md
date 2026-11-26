@@ -65,8 +65,8 @@ distinction, per the owner's rule:
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged) | `8e019467145844dc226699c2748bb3a4ead34100` |
-| Candidate / review SHA | `3d696fc72293cd60c76a65eb6caf620c7f695eb8` |
-| Build-certified SHA (`receipt.sourceSha`) | `09ddd1fbfacc678694619ae25be0b2bb09ddf7d4` |
+| Candidate / review SHA | `29400be2987629933039c31889400da88c65fe55` |
+| Build-certified SHA (`receipt.sourceSha`) | `959bc870d0a04e455ebae75c0ad1cb0d47e5e582` |
 | Archive SHA | per package `release/SHA256SUMS`, key `source/corresponding-source.tar.gz` (not pinned in prose) |
 | Independent review SHA | none — no `CODE_APPROVED` exists |
 
@@ -74,13 +74,24 @@ Verified this closure (all commands and full outputs in the review request):
 
 | Check | Result (executed) |
 |---|---|
-| Delivery regression | 8/8 PASS (was 1P/7F) — every mutation now rejects |
+| Delivery regression | 9/9 PASS (was 1P/7F) — every mutation now rejects |
 | `ci-local-negative-test.sh` | 12/12 negative cases rejected; 0 fail-open |
-| Gradle test+lint+assemble (JDK17) | BUILD SUCCESSFUL 4m9s; 1125 tests / 0 failures |
+| Gradle test+lint+assemble (JDK17) | BUILD SUCCESSFUL; 1132 tests / 0 failures, lint clean |
 | Full `ci-local.sh` | ALL GATES PASSED; debug PASS signed correct identity+ABI; release PASS_UNSIGNED (SIGNING_PENDING) |
 | FC-06 licensing tests | ProfileManifestIntegrityTest 5/5, AssetProvenanceTest 5/5 |
-| Delivery package build + `--check` | `DELIVERY CHECK OK`, 39 files, SHA256SUMS 0 FAILED |
+| Delivery package build + `--check` | `DELIVERY CHECK OK`, 40 entries, SHA256SUMS 0 FAILED |
+| R9.9-C lifecycle instrumentation | 30-cycle test 1/1 PASS; found+fixed shutdown non-idempotence |
 | Source archive verification | every tar member vs git blob OID/type/exec-bit/symlink; extra/missing/dup/unsafe rejected |
+
+### R9.9 product slice (post-FC, same branch)
+
+| Item | Status | Evidence |
+|---|---|---|
+| R9.9-A CameraScreen | `CODE_DONE` + gate green | CameraScreen + 4 camera-only helpers extracted from MainActivity (2252→1306 lines); behavior-preserving. CameraRoute/Feature state/events remain follow-up (Activity-coupled launchers). |
+| R9.9-B Darkroom latest-wins | `CODE_DONE` + gate green | DarkroomPreviewTracker generation+sourceKey gate; stale callback dropped; RED→GREEN. |
+| R9.9-C lifecycle/memory | instrumented PASS (emulator x86_64) | shutdown() on final clear + idempotence fix; 30-cycle instrumentation 1/1 PASS; thread/heap logged. PSS/Native alloc/CPU need Perfetto on real device — `DEVICE_PENDING`/`PERF_PENDING`. No perf % claimed. |
+| R9.9-D physical device | `DEVICE_PENDING` | No X200 Pro / MIAD01; ARM64 ABI production preserved. |
+| R10 C ABI/Rust | NOT_STARTED (evidence-gated) | No measured bottleneck; no full rewrite of stable Native Engine. |
 
 FC-01/02/03/05 fixed by `2ad4c7e`; FC-04 by `09ddd1f`; FC-05 docs by
 `1024503`; FC-06 by `064d5c2` + `5c97e2b` (48 SPIR-V `.spv` binaries have no

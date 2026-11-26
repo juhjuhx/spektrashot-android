@@ -65,7 +65,8 @@ distinction, per the owner's rule:
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged) | `8e019467145844dc226699c2748bb3a4ead34100` |
-| Candidate / review SHA | `29400be2987629933039c31889400da88c65fe55` |
+| Review target SHA (immutable, build-certified) | `959bc870d0a04e455ebae75c0ad1cb0d47e5e582` |
+| Candidate branch | `feat/r9-8-c4-engineering` (tip advances with evidence-only commits; not self-referenced) |
 | Build-certified SHA (`receipt.sourceSha`) | `959bc870d0a04e455ebae75c0ad1cb0d47e5e582` |
 | Archive SHA | per package `release/SHA256SUMS`, key `source/corresponding-source.tar.gz` (not pinned in prose) |
 | Independent review SHA | none — no `CODE_APPROVED` exists |

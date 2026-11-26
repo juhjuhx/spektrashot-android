@@ -18,3 +18,5 @@ dist/
 # Only exact-provider/model registries built at session start may exist here;
 # keep this untracked path out of every commit (defense in depth).
 /model_profiles.local.json
+__pycache__/
+*.pyc

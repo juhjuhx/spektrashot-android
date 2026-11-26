@@ -77,6 +77,23 @@ discover_apksigner() {
   return 1
 }
 
+discover_aapt() {
+  local sdk="$1" bt
+  # newest build-tools first
+  for bt in $(ls -1 "$sdk/build-tools" 2>/dev/null | sort -Vr); do
+    # On Windows, the extensionless `aapt` is an MSYS shim that Python's
+    # subprocess (native Windows CreateProcess) cannot execute (rc=126).
+    # Prefer the native aapt.exe so aapt parsing is authoritative.
+    if [[ -f "$sdk/build-tools/$bt/aapt.exe" ]]; then
+      printf '%s\n' "$sdk/build-tools/$bt/aapt.exe"; return 0
+    fi
+    if [[ -x "$sdk/build-tools/$bt/aapt" ]]; then
+      printf '%s\n' "$sdk/build-tools/$bt/aapt"; return 0
+    fi
+  done
+  return 1
+}
+
 discover_ndk_llvm_nm() {
   local sdk="$1" ndk
   for ndk in $(ls -1 "$sdk/ndk" 2>/dev/null | sort -Vr); do
@@ -117,7 +134,20 @@ fi
 # signer stub returning 0 must never turn a non-ZIP byte stream into a
 # PASS_UNSIGNED. The checker needs only Python's standard library.
 APK_CHECKER="${CI_LOCAL_APK_CHECKER:-$SCRIPT_DIR/apk_artifact_check.py}"
+# RG-FC04-A/B: explicit defaults (the checker used to read these with Python
+# os.environ.get defaults; bash now consumes them directly under `set -u`).
+CI_LOCAL_EXPECTED_BASE_PACKAGE="${CI_LOCAL_EXPECTED_BASE_PACKAGE:-com.spektrashoot.app}"
+CI_LOCAL_ALLOWED_APP_ID_SUFFIXES="${CI_LOCAL_ALLOWED_APP_ID_SUFFIXES:-debug,internalqa}"
+CI_LOCAL_EXPECTED_ABIS="${CI_LOCAL_EXPECTED_ABIS:-arm64-v8a}"
+# RG-FC04-A/B: authoritative aapt discovery and certificate pinning. A signed
+# APK must be verified against a pinned SHA-256 fingerprint, not a DN substring.
+CI_LOCAL_AAPT="${CI_LOCAL_AAPT:-$(discover_aapt "$ANDROID_SDK_DISCOVERED" || true)}"
+# Default pins: debug/internal-QA use the Android debug cert; production must
+# be supplied by the owner. An unset/placeholder production pin fails closed.
+CI_LOCAL_DEBUG_CERT_SHA256="${CI_LOCAL_DEBUG_CERT_SHA256:-9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487}"
+CI_LOCAL_RELEASE_CERT_SHA256="${CI_LOCAL_RELEASE_CERT_SHA256:-}"
 export APK_CHECKER CI_LOCAL_EXPECTED_BASE_PACKAGE CI_LOCAL_ALLOWED_APP_ID_SUFFIXES CI_LOCAL_EXPECTED_ABIS CI_LOCAL_AAPT
+export CI_LOCAL_DEBUG_CERT_SHA256 CI_LOCAL_RELEASE_CERT_SHA256
 # Comma-separated gate selector; empty = run every gate.
 ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
 # A restricted run certifies only the gates it ran, so it may not stand in for the
@@ -488,26 +518,41 @@ process_apk() {
   # V20-06: "required" (debug/internal-QA must be signed) vs "optional"
   # (release is SIGNING_PENDING and legitimately unsigned without a key).
   local sig_policy="${4:-required}"
-  
+  # RG-FC04-A/B: exact application id and certificate pin for this variant.
+  local expected_pkg="${5:-com.spektrashoot.app}"
+  local expected_cert="${6:-}"
+
   if [[ -f "$apk_path" ]]; then
     APK_SHA=$(sha256sum "$apk_path" | awk '{print $1}')
     APK_SIZE=$(stat -c%s "$apk_path" 2>/dev/null || wc -c < "$apk_path")
 
-    # FC-04: verify that this is a genuine Android artifact BEFORE consulting
-    # the signer. An empty/stub signer can only certify a real APK; a ZIP that
-    # lacks a manifest, dex, resources, has the wrong application id, or has an
-    # unexpected ABI set is rejected here, regardless of the signature verdict.
+    # RG-FC04-A/B: verify genuine artifact structure AND authoritative identity
+    # before consulting the signer. aapt parses the real manifest; malformed
+    # AXML, placeholder dex/resources/so, wrong package, wrong ABI, duplicate or
+    # unsafe ZIP members, v2/v3 damage and wrong certificate fingerprints all
+    # fail closed here regardless of what the signer returns.
     APK_STRUCTURE_JSON="$ARTIFACT_DIR/apk-structure-$label-$$.json"
     APK_STRUCTURE_VALID=0
+    CHECKER_ARGS=("$apk_path" --expected-package "$expected_pkg")
+    CHECKER_ARGS+=(--expected-abis "$CI_LOCAL_EXPECTED_ABIS")
+    CHECKER_ARGS+=(--apksigner "$APK_SIGNER")
+    [[ -n "${CI_LOCAL_AAPT:-}" ]] && CHECKER_ARGS+=(--aapt "$CI_LOCAL_AAPT")
+    if [[ -n "$expected_cert" ]]; then
+      CHECKER_ARGS+=(--expected-cert-sha256 "$expected_cert")
+    fi
+    # A signed variant must never carry the debug certificate (identity swap).
+    if [[ "$expected_pkg" == "com.spektrashoot.app" && "$sig_policy" == "required" ]]; then
+      CHECKER_ARGS+=(--forbidden-cert-sha256 "$CI_LOCAL_DEBUG_CERT_SHA256")
+    fi
     if [[ -f "$APK_CHECKER" ]]; then
-      python3 "$APK_CHECKER" "$apk_path" > "$APK_STRUCTURE_JSON" 2>&1 || true
+      python3 "$APK_CHECKER" "${CHECKER_ARGS[@]}" > "$APK_STRUCTURE_JSON" 2>&1 || true
       APK_STRUCTURE_VALID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('structure_valid',False) and 1 or 0)" "$APK_STRUCTURE_JSON" 2>/dev/null || echo 0)
     else
       echo "FAIL: $label APK checker not found at $APK_CHECKER" | tee -a "$GATE_LOG"
       FAILURES=$((FAILURES + 1))
     fi
     if [[ "$APK_STRUCTURE_VALID" != 1 ]]; then
-      echo "FAIL: $label APK is not a valid Android artifact (structure/package/ABI rejected): $(cat "$APK_STRUCTURE_JSON" 2>/dev/null)" | tee -a "$GATE_LOG"
+      echo "FAIL: $label APK is not a valid Android artifact (structure/package/ABI/cert rejected): $(cat "$APK_STRUCTURE_JSON" 2>/dev/null)" | tee -a "$GATE_LOG"
       FAILURES=$((FAILURES + 1))
     fi
 
@@ -533,8 +578,8 @@ process_apk() {
     echo "APK SHA-256: $APK_SHA" | tee -a "$GATE_LOG"
     echo "APK size: $APK_SIZE bytes" | tee -a "$GATE_LOG"
     echo "$SIG_INFO" | tee -a "$GATE_LOG"
-    
-    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" "$SIG_DN" "$label" "$APK_STRUCTURE_VALID" "$APK_STRUCTURE_JSON" << 'PYEOF'
+
+    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" "$SIG_DN" "$label" "$APK_STRUCTURE_VALID" "$APK_STRUCTURE_JSON" "$expected_pkg" "$expected_cert" << 'PYEOF'
 import json, sys
 apk_path = sys.argv[1]
 apk_sha = sys.argv[2]
@@ -551,6 +596,8 @@ try:
         structure_json = json.load(_f)
 except Exception:
     pass
+expected_pkg = sys.argv[11] if len(sys.argv) > 11 else ""
+expected_cert = sys.argv[12] if len(sys.argv) > 12 else ""
 # V20-06: an unsigned release is a legitimate SIGNING_PENDING RC. A required
 # (debug/QA) APK still fails if unsigned. Non-empty + real SHA is mandatory for
 # both, so a stale/swapped artifact can never pass.
@@ -566,20 +613,30 @@ except Exception:
 debug_identity = "CN=Android Debug" in sig_dn
 release_labelled = label.strip().lower().startswith("release")
 
+sig_state = structure_json.get("signature_state", "")
+cert_match = bool(structure_json.get("cert_match", False))
+checker_cert = structure_json.get("cert_sha256", "")
+actual_pkg = structure_json.get("package_name", "")
+
 has_sig_block = bool(structure_json.get("has_signature_block"))
 if not structure_valid:
     # A byte stream that is not a verifiable Android artifact can never be
     # certified, no matter what the signer claims. This is the FC-04 hole:
     # arbitrary non-ZIP bytes previously became PASS_UNSIGNED.
     verdict = "FAIL_NOT_AN_ANDROID_ARTIFACT"
-elif sig_verified == 1 and debug_identity and release_labelled:
-    verdict = "FAIL_DEBUG_IDENTITY_ON_RELEASE"
+elif actual_pkg and expected_pkg and actual_pkg != expected_pkg:
+    verdict = "FAIL_WRONG_APPLICATION_ID"
+elif sig_policy == "required" and sig_state != "VERIFIED":
+    # A required (debug/QA) APK must be VERIFIED with the pinned cert.
+    verdict = "FAIL_SIGNATURE_NOT_VERIFIED"
+elif sig_policy == "required" and expected_cert and not cert_match:
+    verdict = "FAIL_CERT_MISMATCH"
+elif sig_policy == "optional" and sig_state == "INVALID":
+    verdict = "FAIL_SIGNATURE_INVALID"
+elif sig_policy == "optional" and sig_state == "ABSENT" and not has_sig_block:
+    verdict = "PASS_UNSIGNED"
 elif sig_verified == 1:
     verdict = "PASS"
-elif sig_policy == "optional" and not has_sig_block:
-    # Unsigned is legitimate only for a genuinely unsigned RC. An APK that
-    # carries signing blocks but fails verification is tampered, not pending.
-    verdict = "PASS_UNSIGNED"
 else:
     verdict = "FAIL"
 
@@ -591,12 +648,20 @@ result = {
     "signaturePolicy": sig_policy,
     "signerDn": sig_dn,
     "structureValid": structure_valid,
-    "packageName": structure_json.get("package_name", ""),
+    "packageName": actual_pkg,
+    "expectedPackage": expected_pkg,
     "abis": structure_json.get("abis", []),
     "hasSignatureBlock": has_sig_block,
+    "signatureState": sig_state,
+    "certSha256": checker_cert,
+    "expectedCertSha256": expected_cert,
+    "certMatch": cert_match,
+    "versionCode": structure_json.get("version_code"),
+    "versionName": structure_json.get("version_name", ""),
+    "aaptUsed": bool(structure_json.get("package_source", "").startswith("aapt")),
     "signingState": ("DEBUG_SIGNED" if (sig_verified and debug_identity) else
                      "SIGNED" if sig_verified else
-                     "SIGNING_PENDING" if (sig_policy == "optional" and not has_sig_block) else "INVALID"),
+                     "SIGNING_PENDING" if (sig_policy == "optional" and sig_state == "ABSENT") else "INVALID"),
     # A zero-byte artifact or a rejected structure fails regardless of policy.
     "overall": verdict if (apk_size > 0 and structure_valid) else "FAIL"
 }
@@ -614,8 +679,8 @@ PYEOF
 }
 
 if [[ $SKIP_APK -eq 0 ]]; then
-  process_apk "DEBUG" "$APK_DEBUG_PATH" "$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" required
-  process_apk "RELEASE" "$APK_RELEASE_PATH" "$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json" optional
+  process_apk "DEBUG" "$APK_DEBUG_PATH" "$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" required com.spektrashoot.app.debug "$CI_LOCAL_DEBUG_CERT_SHA256"
+  process_apk "RELEASE" "$APK_RELEASE_PATH" "$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json" optional com.spektrashoot.app "$CI_LOCAL_RELEASE_CERT_SHA256"
   APK_RECEIPT_FILE="$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"
 elif [[ $SKIP_APK -eq 1 ]]; then
   echo "SKIP: APK receipt (--skip-apk)" | tee -a "$GATE_LOG"

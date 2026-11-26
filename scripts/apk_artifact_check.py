@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""FC-04: prove an APK is a genuine Android artifact before it can be certified.
+"""RG-FC04-A/B: prove an APK is a genuine Android artifact and a known identity.
 
-`ci-local.sh` used to accept any non-empty byte stream whose (possibly stubbed)
-signer returned 0 as PASS_UNSIGNED. This checker closes that hole by verifying
-the artifact *structure* independently of the signature:
+The previous FC-04 checker only proved that an APK *looked* like a ZIP with the
+right member names and a UTF-16 package string somewhere in a buffer. The
+independent review (RG-FC04-A/B) showed that is not enough:
 
-  * it is a readable ZIP, with no corrupt members;
-  * it carries AndroidManifest.xml, at least one classes*.dex and resources.arsc;
-  * the binary manifest declares an application id equal to the expected base
-    package or one of the allowed suffixes (debug / internalqa);
-  * the native ABIs present are exactly the expected set (arm64-v8a by default);
-  * signature material presence is reported so the caller can reject an APK
-    that has signing blocks but still failed verification.
+  * a raw UTF-16 dump of a package name is not a parsed AndroidManifest;
+  * placeholder classes.dex / resources.arsc / .so bytes pass name checks;
+  * an aapt parse failure used to fall back to the weak string scan;
+  * only META-INF/*.RSA (v1) was considered, so a v2/v3-only signature looked
+    like a legitimate unsigned artifact;
+  * signature verification accepted any certificate (only the DN was logged),
+    and a missing verifier could fail open.
 
-When `--aapt` points at an Android SDK aapt binary it is used as the
-authoritative source of the package name; otherwise a deterministic scan of the
-AXML string pool is used. Both paths read the artifact read-only.
+This version parses the binary AndroidManifest (AXML) as a real chunked format,
+validates member magic bytes, detects v1 and v2/v3 signing material, and verifies
+the signing certificate by SHA-256 fingerprint when a verifier and a pinned
+fingerprint are supplied. Every ambiguous state fails closed.
 """
 from __future__ import annotations
 
@@ -23,68 +24,252 @@ import argparse
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import zipfile
 
-# A run of ASCII characters encoded as UTF-16LE (the encoding used by the AXML
-# string pool). At least 6 chars so single-letter attribute names are skipped.
-_UTF16_RUN = re.compile(rb"(?:[a-zA-Z0-9_.]\x00){6,}")
-_PACKAGE_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z][a-zA-Z0-9_]*)+$")
 PKG_LINE_RE = re.compile(r"package:\s*name='([^']+)'")
+CERT_DIGEST_RE = re.compile(
+    r"certificate SHA-256 digest:\s*([0-9a-fA-F]{64})", re.IGNORECASE)
+SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+DEX_MAGIC = b"dex\n"
+ARSC_TYPE = 0x0002
+ELF_MAGIC = b"\x7fELF"
+
+RES_STRING_POOL_TYPE = 0x0001
+RES_XML_START_ELEMENT_TYPE = 0x0102
+RES_XML_END_ELEMENT_TYPE = 0x0103
+TYPE_STRING = 0x03
+TYPE_INT_DEC = 0x10
 
 
-def _candidate_strings(manifest: bytes) -> list[str]:
-    out: list[str] = []
-    for match in _UTF16_RUN.finditer(manifest):
-        try:
-            text = match.group().decode("utf-16-le")
-        except UnicodeDecodeError:
-            continue
-        if _PACKAGE_RE.match(text):
-            out.append(text)
-    return out
+# ---------------------------------------------------------------------------
+# Binary AndroidManifest (AXML) parsing — no raw string-pool fallback.
+# ---------------------------------------------------------------------------
+def _u16(data: bytes, off: int) -> int:
+    return struct.unpack_from("<H", data, off)[0]
 
 
-def package_from_pool(manifest: bytes, allowed: set[str]) -> str:
-    """Return the declared application id if it is one of `allowed`."""
-    for candidate in _candidate_strings(manifest):
-        if candidate in allowed:
-            return candidate
-    return ""
+def _u32(data: bytes, off: int) -> int:
+    return struct.unpack_from("<I", data, off)[0]
 
 
-def package_from_aapt(aapt: str, apk_path: str) -> str:
+def _decode_len8(data: bytes, off: int) -> tuple[int, int]:
+    """Decode an AXML UTF-8 length varint; return (value, next_offset)."""
+    first = data[off]
+    if first & 0x80:
+        return ((first & 0x7F) << 8) | data[off + 1], off + 2
+    return first, off + 1
+
+
+def _parse_string_pool(chunk: bytes) -> list[str]:
+    if len(chunk) < 28:
+        raise ValueError("string pool chunk too short")
+    header_size = _u16(chunk, 2)
+    count = _u32(chunk, 8)
+    flags = _u32(chunk, 16)
+    strings_start = _u32(chunk, 20)
+    utf8 = bool(flags & 0x100)
+    strings: list[str] = []
+    for i in range(count):
+        off = strings_start + _u32(chunk, header_size + 4 * i)
+        if off >= len(chunk):
+            raise ValueError("string offset out of range")
+        if utf8:
+            _nchars, p = _decode_len8(chunk, off)
+            nbytes, p = _decode_len8(chunk, p)
+            strings.append(chunk[p:p + nbytes].decode("utf-8", "replace"))
+        else:
+            n = _u16(chunk, off)
+            p = off + 2
+            if n & 0x8000:
+                n = ((n & 0x7FFF) << 16) | _u16(chunk, p)
+                p += 2
+            strings.append(chunk[p:p + n * 2].decode("utf-16-le", "replace"))
+    return strings
+
+
+def parse_axml_manifest(axml: bytes) -> dict:
+    """Parse the binary AndroidManifest and return its root-element attributes.
+
+    Raises ValueError on any malformed chunk so callers fail closed instead of
+    guessing a package name from raw bytes.
+    """
+    if len(axml) < 8 or _u16(axml, 0) != 0x0003:
+        raise ValueError("not a binary XML document (RES_XML_TYPE missing)")
+
+    strings: list[str] = []
+    off = 8
+    while off + 8 <= len(axml):
+        ctype = _u16(axml, off)
+        header_size = _u16(axml, off + 2)
+        chunk_size = _u32(axml, off + 4)
+        if header_size < 8 or chunk_size < header_size:
+            raise ValueError("malformed AXML chunk header")
+        if off + chunk_size > len(axml):
+            raise ValueError("AXML chunk overruns document")
+        if ctype == RES_STRING_POOL_TYPE:
+            if strings:
+                raise ValueError("duplicate string pool")
+            strings = _parse_string_pool(axml[off:off + chunk_size])
+        elif ctype == RES_XML_START_ELEMENT_TYPE:
+            if not strings:
+                raise ValueError("element before string pool")
+            ext = off + header_size
+            if ext + 20 > off + chunk_size:
+                raise ValueError("truncated attrExt")
+            name_idx = _u32(axml, ext + 4)
+            if name_idx >= len(strings):
+                raise ValueError("element name index out of range")
+            element_name = strings[name_idx]
+            attr_start = _u16(axml, ext + 8)
+            attr_size = _u16(axml, ext + 10)
+            attr_count = _u16(axml, ext + 12)
+            if attr_size < 20:
+                raise ValueError("invalid attribute size")
+            base = ext + attr_start
+            attrs: dict[str, object] = {}
+            for j in range(attr_count):
+                ap = base + j * attr_size
+                if ap + 20 > off + chunk_size:
+                    raise ValueError("attribute overruns element")
+                name_i = _u32(axml, ap + 4)
+                raw_i = _u32(axml, ap + 8)
+                data_type = axml[ap + 15]
+                data = _u32(axml, ap + 16)
+                if name_i >= len(strings):
+                    raise ValueError("attribute name index out of range")
+                attr_name = strings[name_i]
+                if data_type == TYPE_STRING:
+                    if data >= len(strings):
+                        raise ValueError("attribute value index out of range")
+                    value: object = strings[data]
+                elif data_type == TYPE_INT_DEC:
+                    value = data
+                elif raw_i != 0xFFFFFFFF and raw_i < len(strings):
+                    value = strings[raw_i]
+                else:
+                    value = str(data)
+                attrs[attr_name] = value
+            if element_name == "manifest":
+                return attrs
+        elif ctype == RES_XML_END_ELEMENT_TYPE:
+            break
+        off += chunk_size
+    raise ValueError("manifest start element not found")
+
+
+# ---------------------------------------------------------------------------
+# Signature material detection.
+# ---------------------------------------------------------------------------
+def has_v2v3_signing_block(path: str) -> bool:
+    """Detect an APK Signing Block (v2/v3) independently of META-INF/*.RSA."""
     try:
-        out = subprocess.run(
-            [aapt, "dump", "badging", apk_path],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            timeout=60, text=True, errors="replace",
-        ).stdout
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    m = PKG_LINE_RE.search(out)
-    return m.group(1) if m else ""
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 65557))
+            tail = f.read()
+    except OSError:
+        return False
+    idx = tail.rfind(b"PK\x05\x06")
+    if idx < 0 or idx + 20 > len(tail):
+        return False
+    cd_offset = _u32(tail, idx + 16)
+    if cd_offset < 24:
+        return False
+    with open(path, "rb") as f:
+        f.seek(cd_offset - 24)
+        footer = f.read(24)
+    return len(footer) == 24 and footer[8:] == SIG_BLOCK_MAGIC
 
 
+def _native_path(p: str) -> str:
+    """Convert an MSYS /c/... path to a Windows C:/... path for native tools."""
+    m = re.match(r"^/([A-Za-z])/(.*)$", p)
+    return f"{m.group(1).upper()}:/{m.group(2)}" if m else p
+
+
+def _tool_argv(tool: str, subargs: list[str], files: list[str]) -> list[str]:
+    """Build an argv that works for both native Windows tools and bash stubs.
+
+    ci-local.sh passes real apksigner.bat/aapt.exe on Windows but the negative
+    suite passes shebang bash stubs. Native binaries need cmd /c plus translated
+    paths; bash stubs accept MSYS paths directly when run through bash.
+    """
+    lower = tool.lower()
+    if lower.endswith((".bat", ".cmd")):
+        return (["cmd", "/c", _native_path(tool)] + subargs +
+                [_native_path(f) for f in files])
+    if lower.endswith(".exe") or os.name != "nt":
+        return [tool] + subargs + files
+    # Shebang shell script (no .exe/.bat suffix) — run through bash.
+    return ["bash", tool] + subargs + files
+
+
+def run_apksigner(apksigner: str, path: str) -> tuple[int, str]:
+    """Run apksigner verify --print-certs; return (rc, combined output).
+
+    rc == 0 means verified; a non-zero rc is distinctly reported so the caller
+    can separate INVALID (verifier ran, rejected) from TOOL_ERROR (no verifier).
+    """
+    if not apksigner:
+        return 127, "no apksigner configured"
+    argv = _tool_argv(apksigner, ["verify", "--print-certs"],
+                      [os.path.abspath(path)])
+    try:
+        proc = subprocess.run(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=120, text=True, errors="replace",
+        )
+        return proc.returncode, proc.stdout or ""
+    except (FileNotFoundError, OSError):
+        return 127, f"apksigner not found or not runnable: {apksigner}"
+    except subprocess.SubprocessError as exc:
+        return 126, f"apksigner error: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# Main check.
+# ---------------------------------------------------------------------------
 def check_apk(
     path: str,
-    expected_base: str,
-    expected_abis: list[str],
-    allowed_suffixes: list[str],
+    expected_package: str | None = None,
+    expected_abis: list[str] | None = None,
+    allowed_suffixes: list[str] | None = None,
+    *,
     aapt: str = "",
+    apksigner: str = "",
+    expected_cert_sha256: str = "",
+    forbidden_cert_sha256: str = "",
+    expected_version_code: int | None = None,
+    expected_version_name: str = "",
+    expected_base: str | None = None,  # backwards-compatible alias
 ) -> dict:
+    if expected_package is None:
+        expected_package = expected_base or "com.spektrashoot.app"
+    expected_abis = list(expected_abis or ["arm64-v8a"])
+    allowed_suffixes = list(allowed_suffixes or [])
+
     result: dict = {
         "path": path,
         "structure_valid": False,
         "package_name": "",
         "package_source": "",
+        "version_code": None,
+        "version_name": "",
         "abis": [],
         "native_lib_count": 0,
-        "has_signature_block": False,
         "has_manifest": False,
         "has_dex": False,
         "has_resources": False,
+        "has_v1_signature": False,
+        "has_v2v3_signature": False,
+        "has_signature_block": False,
+        "signature_state": "ABSENT",
+        "cert_sha256": "",
+        "cert_match": False,
         "errors": [],
     }
     errors: list[str] = result["errors"]
@@ -101,99 +286,195 @@ def check_apk(
             bad = zf.testzip()
             if bad is not None:
                 errors.append(f"corrupt ZIP member: {bad}")
-            names = zf.namelist()
+            infos = zf.infolist()
+            names = [i.filename for i in infos]
     except (zipfile.BadZipFile, OSError) as exc:
         errors.append(f"not a readable ZIP: {exc}")
         return result
 
+    seen: set[str] = set()
+    for name in names:
+        if name in seen:
+            errors.append(f"duplicate ZIP member: {name}")
+        seen.add(name)
+        if name.startswith("/") or name.startswith("\\") or ".." in name.split("/"):
+            errors.append(f"unsafe ZIP member path: {name}")
+
     result["has_manifest"] = "AndroidManifest.xml" in names
-    result["has_dex"] = any(
-        n.startswith("classes") and n.endswith(".dex") for n in names
-    )
+    dex_names = [n for n in names if re.match(r"^classes(\d*)\.dex$", n)]
+    result["has_dex"] = bool(dex_names)
     result["has_resources"] = "resources.arsc" in names
-    result["has_signature_block"] = any(
-        re.match(r"^META-INF/.*\.(RSA|DSA|EC)$", n) for n in names
-    )
-
-    abis = sorted({
-        parts[1]
+    result["has_v1_signature"] = any(
+        re.match(r"^META-INF/.+\.(RSA|DSA|EC)$", n, re.IGNORECASE)
         for n in names
-        if (parts := n.split("/")) and len(parts) >= 3 and parts[0] == "lib"
-        and parts[1]
-    })
-    result["abis"] = abis
-    result["native_lib_count"] = sum(
-        1 for n in names if n.startswith("lib/") and n.endswith(".so")
+    )
+    result["has_v2v3_signature"] = has_v2v3_signing_block(path)
+    result["has_signature_block"] = (
+        result["has_v1_signature"] or result["has_v2v3_signature"]
     )
 
-    if not result["has_manifest"]:
-        errors.append("missing AndroidManifest.xml")
-    if not result["has_dex"]:
-        errors.append("missing classes*.dex")
-    if not result["has_resources"]:
-        errors.append("missing resources.arsc")
+    # Magic-byte proof for the members whose names used to be sufficient.
+    with zipfile.ZipFile(path) as zf:
+        if result["has_dex"]:
+            for dex in dex_names:
+                if zf.read(dex)[:4] != DEX_MAGIC:
+                    errors.append(f"not a real dex file: {dex}")
+        if result["has_resources"]:
+            if _u16(zf.read("resources.arsc")[:4], 0) != ARSC_TYPE:
+                errors.append("resources.arsc has wrong magic")
 
-    allowed = {expected_base} | {
-        f"{expected_base}.{s}" for s in allowed_suffixes if s
-    }
-    package = ""
-    if result["has_manifest"]:
-        if aapt:
-            package = package_from_aapt(aapt, path)
-            if package:
-                result["package_source"] = "aapt"
-        if not package:
-            try:
-                with zipfile.ZipFile(path) as zf:
-                    manifest = zf.read("AndroidManifest.xml")
-                package = package_from_pool(manifest, allowed)
-                if package:
-                    result["package_source"] = "axml-string-pool"
-            except (KeyError, OSError) as exc:
-                errors.append(f"cannot read AndroidManifest.xml: {exc}")
-        result["package_name"] = package
-        if not package:
+        abis = sorted({
+            parts[1] for n in names
+            if (parts := n.split("/")) and len(parts) >= 3
+            and parts[0] == "lib" and parts[1]
+        })
+        result["abis"] = abis
+        if set(abis) != set(expected_abis):
             errors.append(
-                f"application id is not one of {sorted(allowed)}"
+                f"unexpected native ABIs: got {abis or '[]'}, "
+                f"expected {sorted(expected_abis)}"
             )
+        native = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
+        result["native_lib_count"] = len(native)
+        for so in native:
+            if zf.read(so)[:4] != ELF_MAGIC:
+                errors.append(f"not a real ELF shared object: {so}")
 
-    expected = set(expected_abis)
-    if set(abis) != expected:
-        errors.append(
-            f"unexpected native ABIs: got {abis or '[]'}, expected {sorted(expected)}"
-        )
+        # --- application identity: parse the real AXML manifest --------------
+        axml_attrs: dict[str, object] = {}
+        if result["has_manifest"]:
+            try:
+                axml_attrs = parse_axml_manifest(zf.read("AndroidManifest.xml"))
+            except ValueError as exc:
+                errors.append(f"cannot parse binary AndroidManifest: {exc}")
+
+        package = str(axml_attrs.get("package", ""))
+        allowed = {expected_package} | {
+            f"{expected_package}.{s}" for s in allowed_suffixes if s
+        }
+        result["package_name"] = package
+        if package:
+            result["package_source"] = "axml-binary"
+            if package not in allowed:
+                errors.append(
+                    f"application id {package!r} is not one of {sorted(allowed)}"
+                )
+        elif result["has_manifest"] and not errors:
+            errors.append("manifest has no package attribute")
+
+        # --- aapt is authoritative and failures fail closed ------------------
+        if aapt:
+            # aapt dump badging is a different invocation from apksigner verify.
+            try:
+                proc = subprocess.run(
+                    _tool_argv(aapt, ["dump", "badging"],
+                               [os.path.abspath(path)]),
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    timeout=90, text=True, errors="replace",
+                )
+                rc, aapt_out = proc.returncode, proc.stdout or ""
+            except (FileNotFoundError, OSError,
+                    subprocess.SubprocessError) as exc:
+                rc, aapt_out = 127, f"aapt error: {exc}"
+            if rc != 0:
+                errors.append(f"aapt parse failed (rc={rc}): {aapt_out.strip()[:200]}")
+            else:
+                m = PKG_LINE_RE.search(aapt_out)
+                if not m:
+                    errors.append("aapt output has no package line")
+                elif package and m.group(1) != package:
+                    errors.append(
+                        f"aapt package {m.group(1)!r} disagrees with AXML {package!r}"
+                    )
+                result["package_source"] = "aapt+axml"
+
+        if expected_version_code is not None:
+            vc = axml_attrs.get("versionCode")
+            if vc != expected_version_code:
+                errors.append(f"versionCode {vc!r} != expected {expected_version_code}")
+        if expected_version_name:
+            vn = str(axml_attrs.get("versionName", ""))
+            if vn != expected_version_name:
+                errors.append(f"versionName {vn!r} != expected {expected_version_name}")
+        result["version_code"] = axml_attrs.get("versionCode")
+        result["version_name"] = str(axml_attrs.get("versionName", ""))
+
+        # --- signature verification: distinct states, pinned identity --------
+        # ABSENT (no signature material), INVALID (material but verifier rejects),
+        # TOOL_ERROR (material but no usable verifier) and VERIFIED are distinct.
+        sig_material = result["has_signature_block"]
+        if not sig_material:
+            result["signature_state"] = "ABSENT"
+            # An unsigned artifact is legitimate only when no certificate is
+            # pinned for it. If a pin is supplied, the absence of signature
+            # material is a fail-closed identity violation.
+            if expected_cert_sha256:
+                errors.append(
+                    "signature material absent but a certificate fingerprint "
+                    "is pinned for this variant"
+                )
+        elif not apksigner:
+            result["signature_state"] = "TOOL_ERROR"
+            errors.append(
+                "signature material present but no verifier configured "
+                "(cannot certify signature)"
+            )
+        else:
+            rc, sig_out = run_apksigner(apksigner, path)
+            if rc == 0:
+                result["signature_state"] = "VERIFIED"
+                digest_match = CERT_DIGEST_RE.search(sig_out)
+                cert = digest_match.group(1).lower() if digest_match else ""
+                result["cert_sha256"] = cert
+                if expected_cert_sha256:
+                    if not cert:
+                        errors.append("verified APK but no certificate fingerprint reported")
+                    elif cert != expected_cert_sha256.lower():
+                        errors.append(
+                            f"certificate fingerprint {cert} != pinned "
+                            f"{expected_cert_sha256.lower()}"
+                        )
+                    else:
+                        result["cert_match"] = True
+                if forbidden_cert_sha256 and cert == forbidden_cert_sha256.lower():
+                    errors.append(
+                        f"forbidden certificate fingerprint on this variant: {cert}"
+                    )
+            elif rc == 127:
+                result["signature_state"] = "TOOL_ERROR"
+                errors.append(f"signature verifier unavailable: {sig_out[:200]}")
+            else:
+                result["signature_state"] = "INVALID"
+                errors.append(f"signature verification failed (rc={rc})")
 
     result["structure_valid"] = not errors
     return result
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("apk", help="path to the APK artifact")
-    parser.add_argument(
-        "--expected-base",
-        default=os.environ.get("CI_LOCAL_EXPECTED_BASE_PACKAGE", "com.spektrashoot.app"),
-        help="expected application-id base package",
-    )
-    parser.add_argument(
-        "--allowed-suffixes",
-        default=os.environ.get("CI_LOCAL_ALLOWED_APP_ID_SUFFIXES", "debug,internalqa"),
-        help="comma-separated allowed applicationIdSuffix values",
-    )
-    parser.add_argument(
-        "--expected-abis",
-        default=os.environ.get("CI_LOCAL_EXPECTED_ABIS", "arm64-v8a"),
-        help="comma-separated list of expected native ABIs",
-    )
-    parser.add_argument(
-        "--aapt",
-        default=os.environ.get("CI_LOCAL_AAPT", ""),
-        help="optional path to Android SDK aapt for authoritative package id",
-    )
-    args = parser.parse_args(argv)
-    abis = [a.strip() for a in args.expected_abis.split(",") if a.strip()]
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("apk")
+    p.add_argument("--expected-package", default=os.environ.get(
+        "CI_LOCAL_EXPECTED_PACKAGE", "com.spektrashoot.app"))
+    p.add_argument("--allowed-suffixes", default=os.environ.get(
+        "CI_LOCAL_ALLOWED_SUFFIXES", "debug,internalqa"))
+    p.add_argument("--expected-abis", default=os.environ.get(
+        "CI_LOCAL_EXPECTED_ABIS", "arm64-v8a"))
+    p.add_argument("--aapt", default=os.environ.get("CI_LOCAL_AAPT", ""))
+    p.add_argument("--apksigner", default=os.environ.get("CI_LOCAL_APKSIGNER", ""))
+    p.add_argument("--expected-cert-sha256", default=os.environ.get(
+        "CI_LOCAL_EXPECTED_CERT_SHA256", ""))
+    p.add_argument("--forbidden-cert-sha256", default=os.environ.get(
+        "CI_LOCAL_FORBIDDEN_CERT_SHA256", ""))
+    args = p.parse_args(argv)
     suffixes = [s.strip() for s in args.allowed_suffixes.split(",") if s.strip()]
-    result = check_apk(args.apk, args.expected_base, abis, suffixes, args.aapt)
+    abis = [a.strip() for a in args.expected_abis.split(",") if a.strip()]
+    result = check_apk(
+        args.apk, args.expected_package, abis, suffixes,
+        aapt=args.aapt, apksigner=args.apksigner,
+        expected_cert_sha256=args.expected_cert_sha256,
+        forbidden_cert_sha256=args.forbidden_cert_sha256,
+    )
     print(json.dumps(result))
     return 0 if result["structure_valid"] else 1
 

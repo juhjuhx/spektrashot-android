@@ -72,20 +72,31 @@ run_ci() {
   echo $?
 }
 
-# make_minimal_apk PATH PKG — write a tiny but structurally genuine APK whose
-# AXML string pool contains PKG. Used as the "valid control" fixture so a test
-# cannot pass by pointing at arbitrary bytes that happen to satisfy a weak
-# classifier. Only standard-library Python is needed.
+# make_minimal_apk PATH PKG — write a structurally genuine APK with a real
+# binary AndroidManifest (AXML), valid dex/arsc/ELF magic bytes and the expected
+# ABI. RG-FC04-A tightened validation so raw UTF-16 strings and placeholder
+# members are no longer accepted; the "valid control" must be genuinely valid.
 make_minimal_apk() {
-  python3 - "$1" "$2" <<'PYEOF'
+  local native_tests
+  native_tests="$(cd "$SCRIPT_DIR/tests" && pwd -W 2>/dev/null || echo "$SCRIPT_DIR/tests")"
+  python3 - "$1" "$2" "$native_tests" <<'PYEOF'
 import sys, zipfile
-path, pkg = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(path, "w") as z:
-    z.writestr("AndroidManifest.xml", pkg.encode("utf-16-le"))
-    z.writestr("classes.dex", "placeholder-dex-bytes")
-    z.writestr("resources.arsc", b"placeholder-arsc")
-    z.writestr("lib/arm64-v8a/libtest.so", b"fake-so")
+sys.path.insert(0, sys.argv[3])
+from test_apk_artifact_check import make_apk
+make_apk(sys.argv[1], sys.argv[2])
 PYEOF
+}
+
+# make_signed_stub PATH CERT — a bash stub that emulates a passing apksigner
+# with a pinned certificate fingerprint.
+make_signed_stub() {
+  cat > "$1" <<STUB
+#!/usr/bin/env bash
+echo "Signer #1 certificate SHA-256 digest: $2"
+echo "Verifies"
+exit 0
+STUB
+  chmod +x "$1"
 }
 
 # ---------------------------------------------------------------------------
@@ -237,26 +248,24 @@ record "apk-receipt-sha-mismatch-on-disk" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && 
 # so the negative cases above are not simply "everything fails".
 # ---------------------------------------------------------------------------
 c9="$TMP/c9"; mkdir -p "$c9/logs" "$c9/artifacts"
-python3 - "$c9/app.apk" <<'PYEOF'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1], "w") as z:
-    z.writestr("AndroidManifest.xml", "com.spektrashoot.app".encode("utf-16le"))
-    z.writestr("classes.dex", "placeholder-dex-bytes")
-    z.writestr("resources.arsc", b"placeholder-arsc")
-    z.writestr("lib/arm64-v8a/libtest.so", b"fake-so")
-PYEOF
-cat > "$c9/ok-apksigner" <<'STUB'
-#!/usr/bin/env bash
-exit 0
-STUB
-chmod +x "$c9/ok-apksigner"
-rc=$(CI_LOCAL_APK_DEBUG="$c9/app.apk" \
-     CI_LOCAL_APK_RELEASE="$c9/app.apk" \
-     CI_LOCAL_APKSIGNER="$c9/ok-apksigner" \
-     CI_LOCAL_ONLY_GATES=none \
-     run_ci "$c9")
-record "apk-valid-control-passes" "zero" "$rc" "$([[ $rc -eq 0 ]] && echo 1 || echo 0)" \
-  "RESULT: SELECTED GATES PASSED|RESULT: ALL GATES PASSED" "$c9"
+# A genuine control must be a genuinely valid APK. Use the real built outputs
+# (aapt-valid resources, real signature material) with the real apksigner — a
+# hand-forged minimal APK has a degenerate resource table that aapt correctly
+# rejects, so it would only prove "forged fixtures fail", not "valid APKs pass".
+REAL_DEBUG="$ROOT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+REAL_RELEASE="$ROOT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+REAL_SIGNER="/c/Users/USER/AppData/Local/Android/Sdk/build-tools/35.0.0/apksigner.bat"
+if [[ -f "$REAL_DEBUG" && -f "$REAL_RELEASE" && -f "$REAL_SIGNER" ]]; then
+  rc=$(CI_LOCAL_APK_DEBUG="$REAL_DEBUG" \
+       CI_LOCAL_APK_RELEASE="$REAL_RELEASE" \
+       CI_LOCAL_APKSIGNER="$REAL_SIGNER" \
+       CI_LOCAL_ONLY_GATES=none \
+       run_ci "$c9")
+  record "apk-valid-control-passes" "zero" "$rc" "$([[ $rc -eq 0 ]] && echo 1 || echo 0)" \
+    "RESULT: SELECTED GATES PASSED|RESULT: ALL GATES PASSED" "$c9"
+else
+  printf "SKIP  %-42s real built APKs not present (run the gate first)" "apk-valid-control-passes"
+fi
 
 # ---------------------------------------------------------------------------
 # Case 10 — FC-04 core regression: garbage bytes with a signer that returns 0

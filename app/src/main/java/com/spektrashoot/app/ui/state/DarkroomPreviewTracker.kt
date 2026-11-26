@@ -49,6 +49,18 @@ class DarkroomPreviewTracker {
         generation.incrementAndGet()
     }
 
+    /**
+     * RG-R99-02: the darkroom was left (back / retake / import / clear).
+     * Invalidate every in-flight callback: none of them may write UI state,
+     * set the "no preview" screen, or clear a newer request's busy flag.
+     * A later [request] starts a fresh generation with a new source identity.
+     */
+    fun clear() {
+        currentSourceKey = null
+        _supersededCount.incrementAndGet()
+        generation.incrementAndGet()
+    }
+
     /** True only when [token] is still the newest request for its source. */
     fun accept(token: Token, callbackSourceKey: String): Boolean {
         if (token.generation != generation.get()) return false

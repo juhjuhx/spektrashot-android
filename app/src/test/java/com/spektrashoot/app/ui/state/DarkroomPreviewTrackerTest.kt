@@ -54,4 +54,34 @@ class DarkroomPreviewTrackerTest {
         tracker.switchSource("photo-B")
         assertTrue("stale requests should be merged/counted", tracker.supersededCount >= 2L)
     }
+
+    @Test
+    fun clearInvalidatesAllInFlightCallbacks() {
+        // RG-R99-02: back / retake / import / leaving the darkroom must
+        // invalidate any callback still in flight, so it cannot resurrect the
+        // old screen or clear a newer request's busy flag.
+        val tracker = DarkroomPreviewTracker()
+        val t1 = tracker.request("photo-A")
+        tracker.clear()
+        assertFalse("callback after clear must not write UI", tracker.accept(t1, "photo-A"))
+    }
+
+    @Test
+    fun requestAfterClearIsAcceptedAndOldTokenStaysRejected() {
+        val tracker = DarkroomPreviewTracker()
+        val t1 = tracker.request("photo-A")
+        tracker.clear()
+        val t2 = tracker.request("photo-B")
+        assertFalse("pre-clear token must stay rejected", tracker.accept(t1, "photo-A"))
+        assertTrue("post-clear token must be accepted", tracker.accept(t2, "photo-B"))
+    }
+
+    @Test
+    fun clearCountsAsSuperseded() {
+        val tracker = DarkroomPreviewTracker()
+        tracker.request("photo-A")
+        val before = tracker.supersededCount
+        tracker.clear()
+        assertTrue("clear must count superseded callbacks", tracker.supersededCount > before)
+    }
 }

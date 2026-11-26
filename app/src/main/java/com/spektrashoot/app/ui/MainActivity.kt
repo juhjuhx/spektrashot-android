@@ -353,9 +353,9 @@ class MainActivity : ComponentActivity() {
                             viewModel = viewModel,
                             cameraManager = cameraManager,
                             onRetake = {
-                                viewModel.resultPhoto = null
-                                viewModel.previewBitmap = null
-                                viewModel.clearFrameEdit()
+                                // RG-R99-02: 單一入口同時讓舊預覽回呼過期、取消
+                                // 僅預覽任務並清空暗房狀態；持久匯出不受影響。
+                                viewModel.onRetake()
                                 viewModel.renderCoordinator.releaseSession()
                             },
                             onShare = { shareCurrentPhoto() }

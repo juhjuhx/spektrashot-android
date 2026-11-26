@@ -632,7 +632,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val recipe = FilmRecipe.fromJsonString(frozen.recipeSnapshotJson)
             .copy(engineType = targetEngine)
 
+        // RG-R99-02: 執行期來源/generation 驗證，避免 retake/back 後舊回呼
+        //  resurrect 相機畫面或清掉新請求的 isProcessing。
+        val captureToken = darkroomPreviewTracker.request(sourceKey)
         renderCoordinator.renderPreviewFromFile(rawFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
+            if (!darkroomPreviewTracker.accept(captureToken, sourceKey)) return@renderPreviewFromFile
             isProcessing = false
             if (previewBmp != null) {
                 setNativePreview(previewBmp)
@@ -801,7 +805,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val recipe = currentRecipe.copy(engineType = targetEngine)
                 currentRecipe = recipe
 
+                // RG-R99-02: 執行期來源/generation 驗證；import 期間若離開/
+                // 重拍，舊回呼不得覆蓋新狀態。
+                val importToken = darkroomPreviewTracker.request(sourceKey)
                 renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
+                    if (!darkroomPreviewTracker.accept(importToken, sourceKey)) return@renderPreviewFromFile
                     isProcessing = false
                     if (previewBmp != null) setNativePreview(previewBmp)
                     if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
@@ -1038,9 +1046,27 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         null
     }
 
-    /** 離開暗房 / 重拍時清除卷內格編輯標記。 */
+    /**
+     * 離開暗房 / 重拍時清除卷內格編輯標記。
+     * RG-R99-02：同時讓所有在飛行中的預覽回呼過期，避免回到相機後舊回呼
+     * 重新寫 resultPhoto / previewBitmap 或清掉新請求的 isProcessing。
+     */
     fun clearFrameEdit() {
         darkroomFrameRef = null
+        darkroomPreviewTracker.clear()
+    }
+
+    /**
+     * RG-R99-02： centralized「重拍 / 離開暗房」動作。
+     * 先讓在飛行中的預覽回呼過期並取消「僅預覽」任務（renderExport 直接走
+     * renderExecutor、不設 currentTask，因此持久匯出不会被.cancel 影響），
+     * 再清空暗房 UI 狀態。所有來源切換 generations 都集中在 tracker。
+     */
+    fun onRetake() {
+        clearFrameEdit()
+        renderCoordinator.cancel()
+        resultPhoto = null
+        previewBitmap = null
     }
 
     /**

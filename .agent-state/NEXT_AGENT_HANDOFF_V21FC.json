@@ -4,7 +4,7 @@
   "status": "REVIEW_READY_NOT_APPROVED",
   "honestState": "No genuine CODE_APPROVED; no owner token-revocation evidence. DO NOT merge main. Do not self-approve.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
-  "candidateSha": "ba9248ab3963725cecc50948b2119be13af97f8e",
+  "candidateSha": null,
   "buildCertifiedSha": "959bc870d0a04e455ebae75c0ad1cb0d47e5e582",
   "reviewRequest": "artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
   "reviewTarget": "ChatGPT / RepoGuard independent",
@@ -32,5 +32,8 @@
     "R9.9-A CameraScreen extracted (MainActivity 2252->1306)",
     "package DELIVERY CHECK OK SHA256SUMS 0 FAILED"
   ],
-  "nextExactAction": "Send artifacts/reviews/FINAL_FC_3d696fc/ to independent reviewer; obtain CODE_APPROVED on the candidate SHA; obtain owner token-revocation evidence; then re-fetch, verify origin/main ancestor, and ff-only merge APPROVED_SHA in an isolated clean main worktree."
+  "nextExactAction": "Send artifacts/reviews/FINAL_FC_3d696fc/ to independent reviewer; obtain CODE_APPROVED on the candidate SHA; obtain owner token-revocation evidence; then re-fetch, verify origin/main ancestor, and ff-only merge APPROVED_SHA in an isolated clean main worktree.",
+  "reviewTargetSha": "959bc870d0a04e455ebae75c0ad1cb0d47e5e582",
+  "candidateBranch": "feat/r9-8-c4-engineering",
+  "shaDiscipline": "This document does not self-reference its containing commit. The authoritative review target is buildCertifiedSha (immutable build+evidence), not the moving branch tip; branch tip advances with evidence-only commits."
 }

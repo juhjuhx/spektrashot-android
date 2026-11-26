@@ -112,6 +112,43 @@ and no token-revocation evidence. A REVIEW_READY package was produced; the agent
 does not self-approve. PR #34 base is `feat/r9-8-manual-camera`, NOT `main` —
 do not merge that PR.
 
+
+## 2b. R02 Closure Update (authoritative, 2026-11-27)
+
+Formal work order: `03_DSH/ONE_SHOT.md` from `SpektraShot_PMO_R02_20261126.zip`
+(SHA256SUMS verified 8/8). ChatGPT's new static review (SHA `7760447`, no Android
+runtime) produced findings RG-FC04-A/B, RG-FC05, RG-FC08, RG-R99-01/02/03.
+
+| SHA kind | Value |
+|---|---|
+| `main` SHA (unchanged) | `8e019467145844dc226699c2748bb3a4ead34100` |
+| Build-certified anchor (`receipt.sourceSha`) | `717db240d228f02c99d380c70d72eec2bb0a8c91` |
+| Review target SHA (immutable) | `717db240d228f02c99d380c70d72eec2bb0a8c91` |
+| Review-ready ZIP anchor (evidence-only commits) | `30ad5cac8894748106c693d8eb974b466eeab143` |
+| Archive SHA | `fda6657ac56558b873bbbd836a2f1cf5571146096ae192b25959c9e6a47d90de` |
+| Gate receipt digest | `2df1a3a8e7413fe61553812eaeb5547a64cf12603a301d2f62d34f8427799a0f` |
+| Release APK SHA | `46646c0d3fb0192b75a36db0129047a8e2c59af0ce140f14401d016d03ff3077` |
+| Internal QA APK SHA | `4a8bfab22f60dec9af5386a8ee57ca557171877bfee9d67f5f4bb64d04a8f2ee` |
+| Independent review SHA | none — no `CODE_APPROVED` exists |
+
+| Finding | Commit | Fix + evidence |
+|---|---|---|
+| RG-FC04-A strict APK identity/structure | `941c1f3` | Real chunked AXML parse (no raw UTF-16 fallback), dex `dex
+` / arsc `0x0002` / `.so` ELF magic, exact package+ABI, aapt authoritative, dup/unsafe paths rejected. 18 unit tests + 12/12 negative suite fail-closed. Real APKs verified (debug/internalQa VERIFIED pinned cert, release ABSENT). |
+| RG-FC04-B signature fail-closed | `941c1f3` | Distinct ABSENT / INVALID / TOOL_ERROR / VERIFIED states; SHA-256 cert fingerprint pin (not DN), v2/v3 block detection, fail-closed on wrong cert / verifier error. |
+| RG-R99-01 export data ownership | `8b061e1` | Immutable `ExportRequest.freeze()` at submit (photoId/sourceKey/recipe/frameRef/frameNo/output/displayName); async callback reads only snapshot. 4 tests RED→GREEN. |
+| RG-R99-02 stale preview callbacks | `84b6002` | `DarkroomPreviewTracker.clear()` + centralized `onRetake()` + execution-time `accept()` on capture/import/darkroom callbacks; preview cancel only (durable export unaffected). 3 new tests. |
+| RG-R99-03 lifecycle scope | `0b66b70` | Real ViewModelStore.clear() instrumentation (3 tests) + existing 30-cycle test; emulator 4/4. PSS/native/CPU stay PERF_PENDING/DEVICE_PENDING. |
+| RG-FC08 CI signing runner | `717db24` | Proposal: manual workflow_dispatch gated on source SHA + SHA256, artifact download re-verified before key use; Internal QA artifact; pinned action SHAs; least privilege; always cleanup. Patch ready, NOT applied (workflow scope + billing). |
+| RG-FC05 gate identity | `394a902`+`87ffd6b` | One fresh full gate on frozen anchor `717db24`; receipt committed first, manifests regenerated on clean tree with honest `dirty=false`; `emit_release_manifest --check` OK. |
+
+Verified: Gradle full gate BUILD SUCCESSFUL 5m53s (1146 JVM tests/0 failures),
+ci-local ALL GATES PASSED, 12/12 negative fail-closed, 18/18 APK unit tests,
+emulator lifecycle 4/4, delivery check OK from empty extraction (39 SHA256SUMS OK,
+40 ZIP entries, ZIP SHA256 `c5635a2d152a01f96960587b685db1021635d5bf6810da45073d85c9e25fc271`).
+No self-approval; merge still blocked by no CODE_APPROVED + no token-revocation
+evidence. PR #34 base != main — do not merge that PR.
+
 ## 3. Architecture
 
 Layered, single-authority per concern. The rule throughout is that exactly one

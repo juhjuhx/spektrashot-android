@@ -306,6 +306,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /** F-21-03：非同步 detail 回呼的 generation 追蹤器，防止過期結果覆蓋新卷。 */
     private val detailTracker = com.spektrashoot.app.library.CaptureBrowseStatePolicy.Tracker()
 
+    /**
+     * R9.9-B：暗房預覽的 latest-wins 開關。slider 拖動與切換照片都會讓舊的非同步
+     * 回呼過期；只有 token 仍為最新且 sourceKey 相符時才寫入 UI/resultPhoto。
+     */
+    private val darkroomPreviewTracker = com.spektrashoot.app.ui.state.DarkroomPreviewTracker()
+
     // -----------------------------------------------------------------------
     // Recipe persistence
     // -----------------------------------------------------------------------
@@ -860,7 +866,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val recipe = currentRecipe.copy(engineType = targetEngine)
         currentRecipe = recipe
 
+        // R9.9-B：每次重新渲染都拿一枚新 token；只有它仍是最新、且來源相符時
+        // 非同步回呼才能寫 UI / resultPhoto。slider 連動或切換照片會讓舊 token 過期。
+        val token = darkroomPreviewTracker.request(photo.sourceKey)
         renderCoordinator.renderPreviewFromFile(originalFile, photo.sourceKey, recipe) { bmp, usedEngine, elapsedMs, errorMsg, tier, route ->
+            if (!darkroomPreviewTracker.accept(token, photo.sourceKey)) {
+                // 過期回呼：可能来自上一次 slider 位置或已切換的照片，丟棄。
+                return@renderPreviewFromFile
+            }
             isProcessing = false
             if (bmp != null) setNativePreview(bmp)
             lastRenderTier = tier
@@ -985,6 +998,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     recipe.postPrintToneJson
                 )
                 setNativePreview(decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r))))
+                // R9.9-B：切換到不同照片時，讓任何仍在飛行中的舊照片預覽回呼過期。
+                darkroomPreviewTracker.switchSource(
+                    PhotoResult.sourceKeyFor(photo.photoId, r.originalFile)
+                )
                 resultPhoto = PhotoResult(
                     id = photo.photoId,
                     sourceKey = PhotoResult.sourceKeyFor(photo.photoId, r.originalFile),

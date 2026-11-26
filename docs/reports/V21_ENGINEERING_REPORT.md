@@ -88,11 +88,16 @@ Verified this closure (all commands and full outputs in the review request):
 
 | Item | Status | Evidence |
 |---|---|---|
-| R9.9-A CameraScreen | `CODE_DONE` + gate green | CameraScreen + 4 camera-only helpers extracted from MainActivity (2252→1306 lines); behavior-preserving. CameraRoute/Feature state/events remain follow-up (Activity-coupled launchers). |
+| R9.9-A CameraScreen | `CODE_DONE` + gate green | CameraScreen + 4 camera-only helpers extracted from MainActivity (2252→1306 lines); behavior-preserving. Responsive matrix 320/360/393/411/600/840dp × fontScale × orientation added as 7 JVM decision-truth tests (`099c8db`); full suite 1139/0. CameraRoute/Feature state/events remain follow-up (Activity-coupled launchers). Real screenshot/UI golden tests need instrumentation device — `DEVICE_PENDING`. |
 | R9.9-B Darkroom latest-wins | `CODE_DONE` + gate green | DarkroomPreviewTracker generation+sourceKey gate; stale callback dropped; RED→GREEN. |
 | R9.9-C lifecycle/memory | instrumented PASS (emulator x86_64) | shutdown() on final clear + idempotence fix; 30-cycle instrumentation 1/1 PASS; thread/heap logged. PSS/Native alloc/CPU need Perfetto on real device — `DEVICE_PENDING`/`PERF_PENDING`. No perf % claimed. |
 | R9.9-D physical device | `DEVICE_PENDING` | No X200 Pro / MIAD01; ARM64 ABI production preserved. |
-| R10 C ABI/Rust | NOT_STARTED (evidence-gated) | No measured bottleneck; no full rewrite of stable Native Engine. |
+| R10 C ABI/Rust | `ADR-007` Accepted (WATCH_LISTED) | `0980ab8`: no full rewrite, C ABI (33 `spk_*` entry points) unchanged; re-open only with measured Perfetto hotspot + single-module candidate. Native Engine stays C++20/Vulkan. |
+
+Legacy PR closure (2026-11-26, evidence preserved, no code deleted):
+- PR #12 closed as outdated draft — branch head `8ebeb946c2712ba785862b576a01bdf16ab294ef` + CI run 41981138513 kept; 7 unported production files tracked in new issue #35 (post-print tone, durable export, contact-sheet frame policy, diagnostics, capture aspect ratio). NOT declared superseded.
+- PR #26 closed as outdated draft — branch head `794968610af242a162af404353219052c6d24709` kept; harness tools/tests/docs preserved, maintenance continues in issue #27 (H1–H4 gates). NOT declared TEST_PASS.
+- Candidate branch tip at `0980ab8` (evidence-only commits since build-certified `959bc87`); remote branch matches, clean tree, `origin/main` is ancestor. Verified HANDOFF ZIP at anchor `2205acb` passes `build_delivery.py --check` again (DELIVERY CHECK OK, 40 entries, SHA256 `6589690381cb0c2eecccda63cff5b64d5665b9937f6684bd3992b805e83ced89`).
 
 FC-01/02/03/05 fixed by `2ad4c7e`; FC-04 by `09ddd1f`; FC-05 docs by
 `1024503`; FC-06 by `064d5c2` + `5c97e2b` (48 SPIR-V `.spv` binaries have no

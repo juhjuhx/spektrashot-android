@@ -1212,7 +1212,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     override fun onCleared() {
         super.onCleared()
         rollScope.cancel()
-        renderCoordinator.clearCaches()
+        // R9.9-C: onCleared() fires only on final ViewModel destruction (a
+        // configuration change reuses the same instance). clearCaches() alone
+        // only queues session cleanup onto renderExecutor and leaves that
+        // non-daemon thread alive — one leaked thread per destroyed ViewModel.
+        // shutdown() cancels + clears caches + terminates the executor; the
+        // cleanup task queued by clearCaches() still runs before termination.
+        renderCoordinator.shutdown()
         ioExecutor.shutdownNow()
         try {
             filmRollUseCase.close()

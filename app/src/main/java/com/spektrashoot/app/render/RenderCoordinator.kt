@@ -18,6 +18,8 @@ import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -628,10 +630,24 @@ class RenderCoordinator(private val context: Context) {
      * shutdown，確保該執行緒最終結束、不會每卷洩漏一條。
      */
     fun shutdown() {
+        // R9.9-C: ExecutorService.shutdown() is idempotent by contract; make our
+        // composite shutdown idempotent too. A second call otherwise re-runs
+        // clearCaches(), which submits to an already-shutdown executor and throws
+        // RejectedExecutionException (confirmed by 30-cycle instrumentation).
+        if (!shutdownStarted.compareAndSet(false, true)) return
         cancel()
         clearCaches()
         renderExecutor.shutdown()
     }
+
+    private val shutdownStarted = AtomicBoolean(false)
+
+    /** True once shutdown() has begun (executor no longer accepts new work). */
+    fun isShutdown(): Boolean = renderExecutor.isShutdown
+
+    /** Block until the render executor has terminated; for lifecycle verification. */
+    fun awaitTermination(timeoutMs: Long): Boolean =
+        renderExecutor.awaitTermination(timeoutMs, TimeUnit.MILLISECONDS)
 
     /**
      * 清除快取：先撤銷排隊中的渲染，再把 Session 關閉排到 render worker，

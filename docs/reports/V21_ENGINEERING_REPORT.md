@@ -1,11 +1,13 @@
 # SpektraShot V21 — Engineering Report
 
-Generated: 2026-11-25 · Product source commit `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` · versionName `R9.8.0-rc` · versionCode `14`
+Generated: 2026-11-26 · Candidate SHA `3d696fc72293cd60c76a65eb6caf620c7f695eb8` · build-certified SHA `09ddd1fbfacc678694619ae25be0b2bb09ddf7d4` · versionName `R9.8.0-rc` · versionCode `14`
 
-The V21 control pack (`TASK_QUEUE.json`, `REPORT_TEMPLATE.md`,
-`ARCHITECTURE_ROADMAP.md`, `CURRENT_STATUS.md`) was not present anywhere on this
-machine, so this report follows the 13-section structure the owner specified in
-prose. Section headings are mine; the content is derived from commands that ran.
+This report follows the owner's 13-section schema. Several tables below still
+record the **historical** V21 review state (commit `e54d7ed`, 1124 JVM tests,
+an emulator run); those are kept as history. The **current** FC-closure status is
+the authoritative `## 2a. V21-FC Closure Update` block added in section 2. No
+number in that block is claimed without an executed command recorded in the
+review request at `artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json`.
 
 ---
 
@@ -21,7 +23,7 @@ prose. Section headings are mine; the content is derived from commands that ran.
 | versionCode | `14` (monotonic) | `version.properties:8` |
 | Channel | `COMMERCIAL_RC` | `version.properties:9` |
 | minSdk / targetSdk / compileSdk | 30 / 36 / 36 | `app/build.gradle.kts` |
-| ABIs | arm64-v8a, armeabi-v7a, x86_64 | `app/build.gradle.kts` |
+| ABIs | arm64-v8a only (`abiFilters`, at `app/build.gradle.kts:144-145`) | `app/build.gradle.kts` |
 | NDK | 29.0.14206865 | `app/build.gradle.kts` |
 
 Signing identities are kept distinct so an internal build can never be mistaken
@@ -53,6 +55,45 @@ for a customer release:
 | Production signing | **SIGNING_PENDING** — no keystore |
 | Physical device | **DEVICE_PENDING** — no X200 Pro / MIAD01 |
 | GitHub Actions | **BLOCKED_BILLING** — never ran |
+
+## 2a. V21-FC Closure Update (authoritative, 2026-11-26)
+
+The table above is the historical V21 review snapshot. The FC closure re-ran the
+gate on the FC-04 code and rebound all evidence to the certified APKs. Identity
+distinction, per the owner's rule:
+
+| SHA kind | Value |
+|---|---|
+| `main` SHA (unchanged) | `8e019467145844dc226699c2748bb3a4ead34100` |
+| Candidate / review SHA | `3d696fc72293cd60c76a65eb6caf620c7f695eb8` |
+| Build-certified SHA (`receipt.sourceSha`) | `09ddd1fbfacc678694619ae25be0b2bb09ddf7d4` |
+| Archive SHA | per package `release/SHA256SUMS`, key `source/corresponding-source.tar.gz` (not pinned in prose) |
+| Independent review SHA | none — no `CODE_APPROVED` exists |
+
+Verified this closure (all commands and full outputs in the review request):
+
+| Check | Result (executed) |
+|---|---|
+| Delivery regression | 8/8 PASS (was 1P/7F) — every mutation now rejects |
+| `ci-local-negative-test.sh` | 12/12 negative cases rejected; 0 fail-open |
+| Gradle test+lint+assemble (JDK17) | BUILD SUCCESSFUL 4m9s; 1125 tests / 0 failures |
+| Full `ci-local.sh` | ALL GATES PASSED; debug PASS signed correct identity+ABI; release PASS_UNSIGNED (SIGNING_PENDING) |
+| FC-06 licensing tests | ProfileManifestIntegrityTest 5/5, AssetProvenanceTest 5/5 |
+| Delivery package build + `--check` | `DELIVERY CHECK OK`, 39 files, SHA256SUMS 0 FAILED |
+| Source archive verification | every tar member vs git blob OID/type/exec-bit/symlink; extra/missing/dup/unsafe rejected |
+
+FC-01/02/03/05 fixed by `2ad4c7e`; FC-04 by `09ddd1f`; FC-05 docs by
+`1024503`; FC-06 by `064d5c2` + `5c97e2b` (48 SPIR-V `.spv` binaries have no
+GLSL sources in repo/history — provenance honestly marked `SOURCE_PENDING`);
+FC-08 prepared in `46ab3ea` (ready-to-apply patch, **not applied**: no
+`workflow` OAuth scope, Actions billing blocked). FC-07 remains an **owner
+blocker**: the historical token must be revoked; no history rewrite, no token
+output. Tracked files are clean of token patterns.
+
+**Merge is blocked by two independent conditions**: no genuine `CODE_APPROVED`
+and no token-revocation evidence. A REVIEW_READY package was produced; the agent
+does not self-approve. PR #34 base is `feat/r9-8-manual-camera`, NOT `main` —
+do not merge that PR.
 
 ## 3. Architecture
 
@@ -209,7 +250,7 @@ Backups: 10 tar.gz in `D:/666/SektraShot/backups`, 10/10 SHA-256 verified agains
 | State | Items |
 |---|---|
 | Completed | R9.5 reliability, R9.7 export/recovery, R9.8 manual camera, C4 memory admission, V19 gate hardening, V20 commercial closure, V21 mainline consolidation |
-| Current | V21 delivery package assembled; awaiting independent review |
+| Current | V21-FC candidate `3d696fc`: all FC fixes implemented + gate green; awaiting genuine independent review and owner token revocation |
 | Ready to proceed | R9.9-A/B/C from accepted `main` |
 | Device pending | RAW/DNG capture, OEM extensions, manual ISO/shutter on hardware, Vulkan performance |
 | Blocked external | Merge to `main` (needs review), CI (billing), production signing (needs key) |
@@ -218,7 +259,12 @@ Backups: 10 tar.gz in `D:/666/SektraShot/backups`, 10/10 SHA-256 verified agains
 ## 12. Independent Verdict
 
 **No independent review has been performed.** The agent that wrote this code also
-reviewed it; that is `SELF_REVIEW_ONLY` and it is not a substitute.
+reviewed it; that is `SELF_REVIEW_ONLY` and it is not a substitute. For the FC
+closure, a real `ocr delegate` review spec (open-code-review v1.14.4) was
+generated into `artifacts/reviews/FINAL_FC_3d696fc/` for ChatGPT/RepoGuard;
+that is an evidence handoff, **not** an approval. The candidate must not merge
+until a genuine external `CODE_APPROVED` returns on SHA `3d696fc` and the owner
+confirms historical-token revocation.
 
 What is established by execution: the gate passes at `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` with 1124 JVM
 tests, lint clean, native symbols present, and both APKs signature-checked against
@@ -279,8 +325,10 @@ made to fail instead.
 The next agent should:
 
 1. Read `START_HERE.md` in the delivery package — it is written to be read cold.
-2. Treat `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` as the review anchor. The branch tip may advance with
-   docs-only commits; the product SHA does not.
+2. Treat candidate `3d696fc72293cd60c76a65eb6caf620c7f695eb8` as the review
+   anchor and `09ddd1fbfacc678694619ae25be0b2bb09ddf7d4` as the build-certified
+   SHA (bridged by `product_code_identical` over real build inputs). The review
+   request is at `artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json`.
 3. Not merge to `main` without a real `CODE_APPROVED`. The merge plan is written
    and ready (`docs/release/V20_MERGE_PLAN.md`); it is fast-forward-only and
    should be executed exactly as written.

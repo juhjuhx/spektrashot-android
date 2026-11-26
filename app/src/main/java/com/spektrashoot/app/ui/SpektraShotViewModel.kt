@@ -137,6 +137,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     @Volatile private var toneGeneration: Int = 0
     var isProcessing: Boolean by mutableStateOf(false)
     private val captureIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
+    // RG-R99-01: 單調匯出序號，讓每個非同步匯出請求有穩定的 outputId。
+    private val exportIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
     var errorMessage: String? by mutableStateOf(null)
     var vulkanWarningDialog: String? by mutableStateOf(null)
     var showOriginal: Boolean by mutableStateOf(false)
@@ -1098,25 +1100,39 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
+        // RG-R99-01: 在提交瞬間凍結所有會影響輸出身份/命名/合成的資料。
+        // 回呼抵達時不得再讀 currentRecipe / currentRollPhotos /
+        // darkroomFrameRef，否則等待期間切換照片或改配方會把 A 的成片誤標成 B。
+        val exportId = exportIdSequence.incrementAndGet()
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-        val exportFile = File(exportDir, "export_${System.currentTimeMillis()}.jpg")
+        val exportFile = File(exportDir, "export_${exportId}.jpg")
+        val frozenFrameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
+        val request = com.spektrashoot.app.finish.ExportRequest.freeze(
+            photoId = photo.id,
+            sourceKey = photo.sourceKey,
+            originalFile = original,
+            recipe = currentRecipe,
+            frameRef = darkroomFrameRef,
+            frameNo = frozenFrameNo,
+            outputFile = exportFile,
+            outputId = exportId,
+        )
 
         renderCoordinator.renderExport(
-            sourceFile = original,
-            recipe = currentRecipe,
-            outputFile = exportFile
+            sourceFile = request.originalFile,
+            recipe = request.recipe,
+            outputFile = request.outputFile
         ) { success, usedEngine, elapsedMs, err, tier ->
             // 這個回呼在 main thread（RenderCoordinator 用 mainHandler post）。
             // 合成是解碼+重編碼，絕不能在這裡做；交給 saveFileToMediaStore
             // 的 transform 在同一條背景任務內、複製之前完成。
-            if (success && exportFile.exists() && exportFile.length() > 0) {
-                val frameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
-                val displayName = "SpektraShot_${currentRecipe.filmProfileId}_${System.currentTimeMillis()}.jpg"
+            // 整條鏈只用 request 的不可變快照，不再讀任何「目前」狀態。
+            if (success && request.outputFile.exists() && request.outputFile.length() > 0) {
                 saveFileToMediaStore(
                     context = context,
-                    sourceFile = exportFile,
-                    displayName = displayName,
-                    transform = { composeFileInPlace(exportFile, currentRecipe, frameNo) }
+                    sourceFile = request.outputFile,
+                    displayName = request.displayName,
+                    transform = { composeFileInPlace(request.outputFile, request.recipe, request.frameNo) }
                 ) { saved ->
                     isProcessing = false
                     lastRenderTier = tier
@@ -1124,14 +1140,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     lastRenderElapsedMs = elapsedMs
                     lastRenderErrorMsg = err
                     OperationTrace.mark("export", "save", if (saved) "success" else "failure", usedEngine.name)
-                    // R9.1 / P0-03：成片存回原卷（非「儲存原圖」且正在編輯卷內格時）。
-                    val frameRef = darkroomFrameRef
+                    // R9.1 / P0-03：只把「提交時凍結」的卷格成片存回原卷。
+                    val frameRef = request.frameRef
                     if (saved && frameRef != null) {
-                        persistFrameSaveBack(exportFile, frameRef)
+                        persistFrameSaveBack(request.outputFile, frameRef)
                     }
                     cameraManager.logState(
                         if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
-                        message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): $displayName" else "相簿寫入失敗"
+                        message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}" else "相簿寫入失敗"
                     )
                     onDone(saved)
                 }

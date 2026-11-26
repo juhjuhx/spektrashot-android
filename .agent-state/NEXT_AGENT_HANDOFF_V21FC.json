@@ -4,8 +4,8 @@
   "status": "REVIEW_READY_NOT_APPROVED",
   "honestState": "No genuine CODE_APPROVED; no owner token-revocation evidence. DO NOT merge main. Do not self-approve.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
-  "candidateSha": "524681403ce69d794374387e72f7f64c5d8c2478",
-  "buildCertifiedSha": "ee0ebc5aa8504b7a65437df31db57d0c151a8301",
+  "candidateSha": "49a327c99416fe1fd3e72e6366f2c8cd98363e33",
+  "buildCertifiedSha": "40817e7a096f9f6fdfbc9c3f5370b64828e637e4",
   "reviewRequest": "artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
   "reviewTarget": "ChatGPT / RepoGuard independent",
   "blockers": [
@@ -25,9 +25,11 @@
   "verified": [
     "delivery regression 9/9",
     "negative suite 12/12",
-    "gradle test+lint+assemble BUILD SUCCESSFUL 1128 tests",
-    "full ci-local ALL GATES PASSED",
+    "gradle test+lint+assemble BUILD SUCCESSFUL 1132 tests/0 failures",
+    "full ci-local ALL GATES PASSED (release+internalQa rebuilt at 40817e7)",
     "R9.9-C lifecycle shutdown RED->GREEN",
+    "R9.9-B latest-wins darkroom preview queue RED->GREEN",
+    "R9.9-A CameraScreen extracted (MainActivity 2252->1306 lines)",
     "package DELIVERY CHECK OK SHA256SUMS 0 FAILED"
   ],
   "nextExactAction": "Send artifacts/reviews/FINAL_FC_3d696fc/ to independent reviewer; obtain CODE_APPROVED on the candidate SHA; obtain owner token-revocation evidence; then re-fetch, verify origin/main ancestor, and ff-only merge APPROVED_SHA in an isolated clean main worktree."

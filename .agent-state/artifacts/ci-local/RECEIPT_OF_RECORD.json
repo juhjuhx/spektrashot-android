@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-26T16:20:33.201255",
+  "timestamp": "2026-11-27T00:59:23.825066",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
   "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "959bc870d0a04e455ebae75c0ad1cb0d47e5e582",
+  "sourceSha": "717db240d228f02c99d380c70d72eec2bb0a8c91",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,42 +11,42 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 5
+      "duration": 2
     },
     {
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 3
+      "duration": 1
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 71
+      "duration": 49
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 76
+      "duration": 61
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 39
+      "duration": 36
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 30
+      "duration": 34
     }
   ],
   "jvmSummary": {
-    "totalClasses": 112,
-    "totalTests": 1132,
+    "totalClasses": 114,
+    "totalTests": 1146,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -458,6 +458,13 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.finish.ExportRequestPolicyTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.FrameCommitAtomicityTest.xml",
         "tests": 6,
         "failures": 0,
@@ -759,6 +766,13 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.ui.ResponsiveLayoutMatrixTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.ui.state.ApplyManualOutcomeTest.xml",
         "tests": 13,
         "failures": 0,
@@ -767,7 +781,7 @@
       },
       {
         "file": "TEST-com.spektrashoot.app.ui.state.DarkroomPreviewTrackerTest.xml",
-        "tests": 4,
+        "tests": 7,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -836,7 +850,7 @@
         "skipped": 0
       }
     ],
-    "executed": 1132,
+    "executed": 1146,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -852,17 +866,25 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "2a64690b833662979e4b1fa1f98a5735a305d41ec363f8b753877b206e7a5226",
+    "sha256": "46646c0d3fb0192b75a36db0129047a8e2c59af0ce140f14401d016d03ff3077",
     "size": 66387277,
     "signature_verified": 0,
     "signaturePolicy": "optional",
     "signerDn": "",
     "structureValid": true,
     "packageName": "com.spektrashoot.app",
+    "expectedPackage": "com.spektrashoot.app",
     "abis": [
       "arm64-v8a"
     ],
     "hasSignatureBlock": false,
+    "signatureState": "ABSENT",
+    "certSha256": "",
+    "expectedCertSha256": "",
+    "certMatch": false,
+    "versionCode": 14,
+    "versionName": "R9.8.0-rc",
+    "aaptUsed": true,
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },

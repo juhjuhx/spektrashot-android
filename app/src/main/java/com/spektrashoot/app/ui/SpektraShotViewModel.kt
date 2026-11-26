@@ -1115,7 +1115,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         isProcessing = true
 
         if (showOriginal) {
-            saveFileToMediaStore(context, original, "SpektraShot_orig_${System.currentTimeMillis()}.jpg") { success ->
+            // Issue #35 / RollOriginalExportPolicy: derive the real extension + MIME
+            // from the frozen source instead of hardcoding .jpg/image/jpeg. DNG
+            // originals must not be mislabeled as JPEG in the gallery, and private
+            // path fragments must not leak into the display name. Read all inputs
+            // once here (submit time) so an async source switch cannot change them.
+            val frozenFrameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
+            val ext = com.spektrashoot.app.library.RollOriginalExportPolicy.extension(
+                photo.originalUri?.toString() ?: original.absolutePath,
+                null // PhotoResult stores no MIME field; derive from the asset path/extension
+            )
+            val mime = com.spektrashoot.app.library.RollOriginalExportPolicy.mimeType(ext)
+            val displayName = com.spektrashoot.app.library.RollOriginalExportPolicy.displayName(
+                rollId = photo.sourceKey,
+                frameNumber = frozenFrameNo,
+                extension = ext,
+                uniqueSuffix = photo.id,
+            )
+            saveFileToMediaStore(context, original, displayName, mimeType = mime) { success ->
                 isProcessing = false
                 cameraManager.logState(
                     if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
@@ -1200,6 +1217,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         sourceFile: File,
         displayName: String,
         transform: (() -> Unit)? = null,
+        mimeType: String = "image/jpeg",
         onDone: (Boolean) -> Unit
     ) {
         ioExecutor.execute {
@@ -1211,7 +1229,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             val success = try {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.MIME_TYPE, mimeType)
                     put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SpektraShot")
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         put(MediaStore.Images.Media.IS_PENDING, 1)

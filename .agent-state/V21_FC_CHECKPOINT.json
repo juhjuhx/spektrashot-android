@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "mission": "V21-FC Mainline & Delivery Final Closure",
+  "updatedAt": "2026-11-26T13:44:00+08:00",
+  "status": "REVIEW_READY_NOT_APPROVED",
+  "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
+  "candidateSha": "17ea3d6262ce6d350262a6c3350b5bcd6055e5e7",
+  "buildCertifiedSha": "09ddd1fbfacc678694619ae25be0b2bb09ddf7d4",
+  "commits": [
+    "064d5c2 licensing: exclude LICENSE_PENDING profiles",
+    "2ad4c7e FC-01/02/03/05 delivery verification vs git objects",
+    "09ddd1f FC-04 real Android artifact classifier",
+    "1024503 FC-05 remove stale source-archive claims",
+    "5c97e2b FC-06 shader-source provenance SOURCE_PENDING",
+    "46ab3ea FC-08 ABI mismatch fix in ready-to-apply CI proposal",
+    "3d696fc rebind gate evidence to certified APKs",
+    "26385f2 refresh canonical 13-section report",
+    "17ea3d6 NEXT_AGENT_HANDOFF as verified git blob"
+  ],
+  "verification": {
+    "deliveryRegression": "9/9 PASS (271s)",
+    "negativeSuite": "12/12 rejected, 0 fail-open",
+    "gradleGate": "BUILD SUCCESSFUL, 1125 tests/0 failures, lint 0 errors",
+    "fullCiLocal": "ALL GATES PASSED; debug PASS, release PASS_UNSIGNED",
+    "fc06Tests": "ProfileManifestIntegrityTest 5/5, AssetProvenanceTest 5/5",
+    "package": "DELIVERY CHECK OK, 40 files, SHA256SUMS 0 FAILED",
+    "handoffZip": "SpektraShot_8e019467_HANDOFF_REVIEW_READY.zip, 40 entries, integrity OK, sha256 9057bd4e9e546a9e676d5d43d35e8436e29f2ae2422f7bef3f69f61e0c2a4689"
+  },
+  "deliveryZip": "D:/666/SpectraShot/delivery/current/SpektraShot_8e019467_HANDOFF_REVIEW_READY.zip",
+  "reviewRequest": "D:/666/SpectraShot/artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
+  "blockers": [
+    "FC-07 owner must revoke historical GitHub token (EXTERNAL, no evidence yet)",
+    "No genuine CODE_APPROVED from independent reviewer (ChatGPT/RepoGuard)",
+    "FC-08 no workflow OAuth scope + Actions billing blocked (patch ready, not applied)",
+    "Production signing key not supplied (SIGNING_PENDING)",
+    "DEVICE_PENDING: no X200 Pro / MIAD01 physical device"
+  ],
+  "doNot": [
+    "merge PR #34 (base is feat/r9-8-manual-camera, NOT main)",
+    "force push or rewrite git history",
+    "output any token",
+    "self-approve or fabricate PASS/job ID",
+    "reopen closed PRs #31/#32/#33"
+  ],
+  "nextExactAction": "R9.9 product work (R9.9-A CameraRoute/Screen, R9.9-B Darkroom queue, R9.9-C lifecycle/memory). In parallel: await genuine CODE_APPROVED on 17ea3d6 + owner token-revocation evidence, then re-fetch, confirm origin/main ancestor, ff-only merge APPROVED_SHA in isolated clean main worktree.",
+  "openObjectives": [
+    "FC-07 token revocation (owner, external)",
+    "Independent review CODE_APPROVED (external)",
+    "main ff-only merge after approval",
+    "R9.9-A/B/C/D and R10 product work"
+  ]
+}

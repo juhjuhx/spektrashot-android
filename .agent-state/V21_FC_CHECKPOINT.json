@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "mission": "V21-FC Mainline & Delivery Final Closure",
-  "updatedAt": "2026-11-26T15:30:00+08:00",
+  "updatedAt": "2026-11-26T16:22:00+08:00",
   "status": "REVIEW_READY_NOT_APPROVED",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
-  "candidateSha": "172602cfd9610c561ea6f0770e25c0a04077ca50",
-  "buildCertifiedSha": "40817e7a096f9f6fdfbc9c3f5370b64828e637e4",
+  "candidateSha": "ba9248ab3963725cecc50948b2119be13af97f8e",
+  "buildCertifiedSha": "959bc870d0a04e455ebae75c0ad1cb0d47e5e582",
   "commits": [
     "064d5c2 licensing: exclude LICENSE_PENDING profiles",
     "2ad4c7e FC-01/02/03/05 delivery verification vs git objects",
@@ -23,16 +23,19 @@
     "f1f8087 R9.9-B latest-wins darkroom preview",
     "40817e7 R9.9-A CameraScreen extraction",
     "49a327c evidence rebind 40817e7",
-    "172602c handoff repoint"
+    "172602c handoff repoint",
+    "959bc87 R9.9-C shutdown idempotence + lifecycle instrumentation",
+    "ba9248a evidence rebind 959bc87"
   ],
   "verification": {
     "deliveryRegression": "9/9 PASS (393s) at final HEAD",
     "negativeSuite": "12/12 rejected, 0 fail-open",
-    "gradleGate": "BUILD SUCCESSFUL 6m14s, 1132 tests/0 failures, lint clean",
-    "fullCiLocal": "ALL GATES PASSED; release 5a81bf1d, internalQa 3260ef1a rebuilt at 40817e7",
+    "gradleGate": "BUILD SUCCESSFUL 5m21s, 1132 tests/0 failures, lint clean",
+    "fullCiLocal": "ALL GATES PASSED; release 2a64690b, internalQa b3ef8e1d fresh at 959bc87",
     "fc06Tests": "ProfileManifestIntegrityTest 5/5, AssetProvenanceTest 5/5",
-    "package": "DELIVERY CHECK OK at 172602c, 40 entries, SHA256SUMS 0 FAILED",
-    "handoffZip": "SpektraShot_8e019467_HANDOFF_REVIEW_READY.zip sha256 507467e9e2f3f1caf403e172d90205f956e7523191c0f98408df31236f0b4008 (66,998,327 B), 40 entries, integrity OK"
+    "package": "DELIVERY CHECK OK at final anchor, 40 entries, SHA256SUMS 0 FAILED",
+    "handoffZip": "SpektraShot_8e019467_HANDOFF_REVIEW_READY.zip sha256 507467e9e2f3f1caf403e172d90205f956e7523191c0f98408df31236f0b4008 (66,998,327 B), 40 entries, integrity OK",
+    "instrumentation": "R9.9-C 30-cycle lifecycle 1/1 PASS on emulator x86_64 (idempotence bug found+fixed)"
   },
   "deliveryZip": "D:/666/SpectraShot/delivery/current/SpektraShot_8e019467_HANDOFF_REVIEW_READY.zip",
   "reviewRequest": "D:/666/SpectraShot/artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
@@ -50,12 +53,12 @@
     "self-approve or fabricate PASS/job ID",
     "reopen closed PRs #31/#32/#33"
   ],
-  "nextExactAction": "R9.9-D (physical device: DEVICE_PENDING without X200 Pro), R10 (C ABI/Rust eval only with evidence). Meanwhile await genuine CODE_APPROVED on 172602c + token-revocation evidence, then ff-only merge in clean main worktree.",
+  "nextExactAction": "R9.9-D physical device (DEVICE_PENDING, no X200 Pro), R10 C ABI/Rust eval (evidence-gated). Await genuine CODE_APPROVED on candidate + owner token-revocation, then ff-only merge in clean main worktree.",
   "openObjectives": [
     "FC-07 token revocation (owner)",
     "CODE_APPROVED (external)",
     "main ff-only merge",
-    "R9.9-D physical device (DEVICE_PENDING)",
+    "R9.9-D physical device",
     "R10 C ABI/Rust eval"
   ]
 }

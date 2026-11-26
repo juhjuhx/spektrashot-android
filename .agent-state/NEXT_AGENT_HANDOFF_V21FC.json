@@ -6,7 +6,7 @@
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "candidateSha": null,
   "buildCertifiedSha": "717db240d228f02c99d380c70d72eec2bb0a8c91",
-  "reviewRequest": "artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
+  "reviewRequest": "artifacts/reviews/FINAL_R02_30ad5ca/REVIEW_REQUEST.json",
   "reviewTarget": "ChatGPT / RepoGuard independent",
   "blockers": [
     "FC-07 owner token revocation (EXTERNAL)",

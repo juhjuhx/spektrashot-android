@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-26T14:06:25.142494",
+  "timestamp": "2026-11-26T15:14:00.386581",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
   "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "ee0ebc5aa8504b7a65437df31db57d0c151a8301",
+  "sourceSha": "40817e7a096f9f6fdfbc9c3f5370b64828e637e4",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,42 +11,42 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 2
+      "duration": 3
     },
     {
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 1
+      "duration": 2
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 205
+      "duration": 48
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 69
+      "duration": 60
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 36
+      "duration": 41
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 28
+      "duration": 32
     }
   ],
   "jvmSummary": {
-    "totalClasses": 111,
-    "totalTests": 1128,
+    "totalClasses": 112,
+    "totalTests": 1132,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -766,6 +766,13 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.ui.state.DarkroomPreviewTrackerTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.ui.state.InconclusiveIsNotFailureTest.xml",
         "tests": 15,
         "failures": 0,
@@ -829,7 +836,7 @@
         "skipped": 0
       }
     ],
-    "executed": 1128,
+    "executed": 1132,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -845,8 +852,8 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "ba3a92ba21ea2c4bf6b3065d1ab20c9c9e5a5832a0b80f42113e41d6613380d9",
-    "size": 66370893,
+    "sha256": "5a81bf1d6901ee6a9fe97e865af28df36d60d56b1e55eab30876f6924f589d9a",
+    "size": 66387277,
     "signature_verified": 0,
     "signaturePolicy": "optional",
     "signerDn": "",
@@ -859,5 +866,5 @@
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },
-  "treeStatus": "1 uncommitted files"
+  "treeStatus": "0 uncommitted files"
 }

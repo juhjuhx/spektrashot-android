@@ -1,6 +1,6 @@
 --- .github/workflows/ci.yml	2026-11-16 03:28:37.031115400 +0800
-+++ docs/release/ci.yml.ready	2026-11-26 12:50:06.683973000 +0800
-@@ -1,64 +1,146 @@
++++ docs/release/ci.yml.ready	2026-11-27 00:39:55.792395100 +0800
+@@ -1,64 +1,212 @@
 -name: CI
 -
 -on:
@@ -65,24 +65,26 @@
 -        with:
 -          name: spektrashot-debug-apk
 -          path: app/build/outputs/apk/debug/app-debug.apk
-+# SpektraShot V21-FC / FC-08 — READY-TO-APPLY GitHub Actions workflow.
++# SpektraShot V21-FC / RG-FC08 — READY-TO-APPLY GitHub Actions workflow.
 +# PROPOSAL ONLY, not applied: the current gh token scopes are
 +# 'gist', 'read:org', 'repo' — NO 'workflow' scope, so edits to .github/workflows/
 +# cannot be pushed (K-03 blocker). Copy this file over .github/workflows/ci.yml
 +# with a workflow-scoped credential, then verify a REAL Actions run.
 +#
-+# FC-08 fixes over the previous proposal:
-+#  - The production APK is arm64-v8a ONLY (app/build.gradle.kts abiFilters).
-+#    An x86_64 emulator cannot load its native libraries. The x86_64 emulator
-+#    job is REMOVED. Instrumentation instead runs on a self-hosted runner with
-+#    a REAL arm64-v8a device — a genuinely ABI-compatible test environment. On
-+#    GitHub-hosted runners there is no compatible device, so instrumentation
-+#    stays explicitly DEVICE_PENDING; it is never silently claimed as passed.
-+#  - Untrusted PR validation is separated from trusted-main signing. Fork PRs
-+#    run only the no-secrets build job; signing/verification never executes on
-+#    pull_request events or with untrusted code.
-+#  - Signing runs only on a push to main, after the compatible-device job.
-+#  - CI remains evidence ONLY when a real run happens; never claim PASS otherwise.
++# RG-FC08 fixes over the previous proposal:
++#  - Production APK is arm64-v8a ONLY (app/build.gradle.kts abiFilters). No x86_64
++#    emulator. Instrumentation runs only on a REAL arm64-v8a self-hosted device.
++#  - Untrusted PR validation (build job) is separated from trusted-main device
++#    tests and from production signing. Fork PRs never touch devices or secrets.
++#  - SIGNING IS A MANUAL, APPROVAL-GATED JOB (workflow_dispatch with an explicit
++#    expected SHA256 input), never an automatic consequence of a push. It
++#    downloads the exact artifact produced by the build job and RE-VERIFIES its
++#    SHA256 against the published SHA256SUMS before any key is used. A signing
++#    runner in a fresh checkout never signs a file it did not verify.
++#  - All third-party actions are pinned to immutable commit SHAs.
++#  - Least privilege: top-level contents:read; each job gets only what it needs.
++#  - Signing temp dir (keystore / properties) is removed in an always() step.
++#  - CI is evidence ONLY when a real run happens; never claim PASS otherwise.
 +name: CI
 +
 +on:
@@ -90,6 +92,18 @@
 +    branches: [ main ]
 +  pull_request:
 +    branches: [ main ]
++  # Manual, approval-gated production signing. Requires the exact SHA256 of the
++  # unsigned RC from the build job — no implicit "latest artifact" trust.
++  workflow_dispatch:
++    inputs:
++      source_sha:
++        description: 'Full 40-char commit SHA of the verified build'
++        required: true
++        type: string
++      expected_unsigned_sha256:
++        description: 'SHA256 of app-release-unsigned.apk from the build job'
++        required: true
++        type: string
 +
 +permissions:
 +  contents: read
@@ -99,16 +113,16 @@
 +  build:
 +    runs-on: ubuntu-latest
 +    steps:
-+      - uses: actions/checkout@v4
++      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 +
 +      - name: Set up JDK 17
-+        uses: actions/setup-java@v4
++        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
 +        with:
 +          distribution: temurin
 +          java-version: 17
 +
 +      - name: Set up Android SDK
-+        uses: android-actions/setup-android@v3
++        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
 +
 +      - name: Install NDK 29.0.14206865 / CMake 3.22.1
 +        run: sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-36"
@@ -117,7 +131,7 @@
 +        run: chmod +x ./gradlew
 +
 +      - name: Cache Gradle
-+        uses: actions/cache@v4
++        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
 +        with:
 +          path: |
 +            ~/.gradle/caches
@@ -133,38 +147,43 @@
 +      - name: Native CMake build
 +        run: ./gradlew :app:externalNativeBuildDebug --no-daemon
 +
-+      - name: Assemble Debug + unsigned Release RC
-+        run: ./gradlew :app:assembleDebug :app:assembleRelease --no-daemon
++      - name: Assemble Debug, Internal QA and unsigned Release RC
++        run: ./gradlew :app:assembleDebug :app:assembleInternalQa :app:assembleRelease --no-daemon
 +
 +      - name: Build identity + artifact provenance
 +        run: |
-+          sha256sum app/build/outputs/apk/debug/app-debug.apk \
-+                   app/build/outputs/apk/release/app-release-unsigned.apk
-+          echo "HEAD=$(git rev-parse HEAD)"
-+          echo "NOTE: instrumentation is NOT run here. The APK is arm64-v8a only;"
-+          echo "      an x86_64 GitHub-hosted emulator is ABI-incompatible (FC-08)."
++          set -euo pipefail
++          APK_DIR=artifacts-for-signing
++          mkdir -p "$APK_DIR"
++          cp app/build/outputs/apk/debug/app-debug.apk "$APK_DIR/debug.apk"
++          cp app/build/outputs/apk/internalQa/app-internalQa-INTERNAL_TEST_ONLY.apk "$APK_DIR/internal-qa.apk" 2>/dev/null || \
++            cp "$(find app/build/outputs/apk/internalQa -name '*.apk' | head -1)" "$APK_DIR/internal-qa.apk"
++          cp app/build/outputs/apk/release/app-release-unsigned.apk "$APK_DIR/release-unsigned.apk"
++          ( cd "$APK_DIR" && sha256sum debug.apk internal-qa.apk release-unsigned.apk > SHA256SUMS )
++          cat "$APK_DIR/SHA256SUMS"
++          echo "SOURCE_SHA=$(git rev-parse HEAD)"
 +
-+      - name: Upload artifacts
-+        uses: actions/upload-artifact@v4
++      - name: Upload verified artifacts
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
 +        with:
 +          name: spektrashot-apks-${{ github.sha }}
-+          path: |
-+            app/build/outputs/apk/debug/app-debug.apk
-+            app/build/outputs/apk/release/app-release-unsigned.apk
++          path: artifacts-for-signing/
++          if-no-files-found: error
 +
 +  # Truly ABI-compatible instrumentation: a REAL arm64-v8a device attached to a
 +  # self-hosted runner. Trusted main pushes only; fork PRs never reach devices.
 +  device-instrumentation:
-+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
++    if: "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.pull_request.head.repo.fork != true }}"
 +    runs-on: [ self-hosted, linux, ARM64, spektrashot-device ]
 +    steps:
-+      - uses: actions/checkout@v4
-+      - uses: actions/setup-java@v4
++      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
++      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
 +        with:
 +          distribution: temurin
 +          java-version: 17
 +      - name: Verify attached device is arm64-v8a
 +        run: |
++          set -euo pipefail
 +          adb devices -l
 +          ABI=$(adb shell getprop ro.product.cpu.abi | tr -d '\r')
 +          echo "device ABI: $ABI"
@@ -172,25 +191,53 @@
 +      - name: Instrumentation tests on compatible device
 +        run: ./gradlew :app:connectedDebugAndroidTest --no-daemon
 +
-+  # Trusted-main-only signing. Never runs on pull_request or untrusted code.
-+  signing:
-+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-+    needs: [ build, device-instrumentation ]
++  # Manual, approval-gated production signing. Runs ONLY on workflow_dispatch.
++  # It downloads the exact artifact published by a real build and re-verifies
++  # SHA256 before any key material is used. Never triggered by untrusted PRs.
++  production-signing:
++    if: "${{ github.event_name == 'workflow_dispatch' }}"
++    needs: []
 +    runs-on: ubuntu-latest
 +    env:
++      SOURCE_SHA: ${{ inputs.source_sha }}
++      EXPECTED_SHA256: ${{ inputs.expected_unsigned_sha256 }}
 +      SPEKTRASHOT_KEYSTORE_BASE64: ${{ secrets.SPEKTRASHOT_KEYSTORE_BASE64 }}
 +      SPEKTRASHOT_STORE_PASSWORD: ${{ secrets.SPEKTRASHOT_STORE_PASSWORD }}
 +      SPEKTRASHOT_KEY_ALIAS: ${{ secrets.SPEKTRASHOT_KEY_ALIAS }}
 +      SPEKTRASHOT_KEY_PASSWORD: ${{ secrets.SPEKTRASHOT_KEY_PASSWORD }}
 +    steps:
-+      - uses: actions/checkout@v4
-+      - uses: actions/setup-java@v4
++      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
++
++      - name: Validate manual inputs
++        run: |
++          set -euo pipefail
++          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INVALID source_sha"; exit 1; }
++          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "INVALID expected_unsigned_sha256"; exit 1; }
++
++      - name: Set up JDK 17
++        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
 +        with:
 +          distribution: temurin
 +          java-version: 17
++
 +      - name: Set up Android SDK
-+        uses: android-actions/setup-android@v3
-+      - name: Sign and verify Release RC with external key
++        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
++
++      - name: Download artifact for the exact source SHA
++        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
++        with:
++          name: spektrashot-apks-${{ env.SOURCE_SHA }}
++          path: artifacts-for-signing
++
++      - name: Re-verify downloaded unsigned RC SHA256
++        run: |
++          set -euo pipefail
++          ( cd artifacts-for-signing && sha256sum -c SHA256SUMS )
++          ACTUAL=$(sha256sum artifacts-for-signing/release-unsigned.apk | cut -d' ' -f1)
++          echo "actual=$ACTUAL"
++          test "$ACTUAL" = "$EXPECTED_SHA256" || { echo "ARTIFACT_SHA_MISMATCH: refusing to sign"; exit 1; }
++
++      - name: Configure external production key
 +        if: "${{ env.SPEKTRASHOT_KEYSTORE_BASE64 != '' }}"
 +        run: |
 +          set -euo pipefail
@@ -202,12 +249,31 @@
 +          keyAlias=$SPEKTRASHOT_KEY_ALIAS
 +          keyPassword=$SPEKTRASHOT_KEY_PASSWORD
 +          EOF
++
++      - name: Sign and verify Release RC
++        if: "${{ env.SPEKTRASHOT_KEYSTORE_BASE64 != '' }}"
++        run: |
++          set -euo pipefail
 +          export SPEKTRASHOT_SIGNING_PROPERTIES="$RUNNER_TEMP/spektrashot-signing/signing.properties"
-+          bash signing/sign.sh app/build/outputs/apk/release/app-release.apk
-+          bash signing/verify.sh app/build/outputs/apk/release/app-release.apk \
-+            "$RUNNER_TEMP/spektrashot-signing/apk-receipt.json"
-+          rm -rf "$RUNNER_TEMP/spektrashot-signing"
++          bash signing/sign.sh artifacts-for-signing/release-unsigned.apk artifacts-for-signing/release-signed.apk
++          bash signing/verify.sh artifacts-for-signing/release-signed.apk \
++            artifacts-for-signing/release-verify-receipt.json
++
++      - name: Upload signed release + receipt
++        if: "${{ env.SPEKTRASHOT_KEYSTORE_BASE64 != '' }}"
++        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
++        with:
++          name: spektrashot-release-signed-${{ env.SOURCE_SHA }}
++          path: |
++            artifacts-for-signing/release-signed.apk
++            artifacts-for-signing/release-verify-receipt.json
++          if-no-files-found: error
++
 +      - name: No production key configured
 +        if: "${{ env.SPEKTRASHOT_KEYSTORE_BASE64 == '' }}"
 +        run: >-
 +          echo "SIGNING_PENDING: no production key secret configured; artifact stays unsigned RC"
++
++      - name: Cleanup signing material (always)
++        if: "${{ always() }}"
++        run: rm -rf "$RUNNER_TEMP/spektrashot-signing"

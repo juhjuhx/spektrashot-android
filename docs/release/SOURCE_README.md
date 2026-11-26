@@ -1,24 +1,37 @@
 # Corresponding Source
 
-This archive is the complete source code corresponding to the release candidate
-APK shipped in `../app/`.
+This archive is the complete Corresponding Source for the release candidate APK
+shipped in `../app/`. It is produced with `git archive`, so it contains exactly
+the tracked tree of one commit — no untracked build output, no `.git` directory,
+no local secrets.
 
-- **Product source commit**: `e54d7ed0f12b406eeee0b2b513af9917e5b5d342`
-- **Archive**: `corresponding-source.tar.gz`
-- **SHA-256**: `9db0d8c0a6d7ee42b0073e8293dd9a5aa4df26d6bddb723bbe31527768e7d4d5`
-- **Size**: 14,386,388 bytes
-- **Produced by**: `git archive --format=tar e54d7ed | gzip -9`
+## Which commit / which archive
 
-## Why this commit
+The exact build commit is **not pinned in this text** — pinning a hash here is
+how earlier packages drifted out of truth. It is recorded, per package, in:
 
-`e54d7ed` is the exact tree the gate certified — the same commit recorded in
-`../release/RELEASE_MANIFEST.json` as `source.commit` and in
-`../release/GATE_RECEIPT_OF_RECORD.json` as `sourceSha`. The APK and this archive
-therefore describe the same code.
+- `../release/RELEASE_MANIFEST.json` → `source.commit` and
+  `gateReceipt.sourceSha` (the code commit the gate actually certified), and
+- `../release/GATE_RECEIPT_OF_RECORD.json` → `sourceSha`.
 
-This commit is also the first one that does **not** contain a live GitHub token in
-`app/src/test/java/com/spektrashoot/app/ui/UiStateTest.kt`. Earlier archives of
-this package shipped one. See `../engineering/V21_DELIVERY_ACCEPTANCE.md`.
+The archive's SHA-256 and byte size for **this** package are in
+`../release/SHA256SUMS` (key `source/corresponding-source.tar.gz`), which is
+recomputed from the archive bytes at packaging time. Verify with:
+
+```
+sha256sum -c release/SHA256SUMS
+```
+
+The build_delivery packaging step does not trust this README: it re-verifies
+every archive member against the git object database of the commit above,
+including content (git blob OID), type, executable bit and symlink target, and
+rejects any extra, missing, duplicate or unsafe path. A stale claim in prose can
+therefore never certify a different archive.
+
+This code line does **not** contain the historical GitHub token that earlier
+archives shipped in `app/src/test/java/com/spektrashoot/app/ui/UiStateTest.kt`.
+See `../engineering/V21_DELIVERY_ACCEPTANCE.md`. If you find a credential in any
+archive, treat it as revoked and report it — do not reuse it.
 
 ## Building it
 

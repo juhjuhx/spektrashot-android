@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-26T12:30:09.975668",
+  "timestamp": "2026-11-26T14:06:25.142494",
   "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
   "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "09ddd1fbfacc678694619ae25be0b2bb09ddf7d4",
+  "sourceSha": "ee0ebc5aa8504b7a65437df31db57d0c151a8301",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -23,30 +23,30 @@
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 150
+      "duration": 205
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 45
+      "duration": 69
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 28
+      "duration": 36
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 27
+      "duration": 28
     }
   ],
   "jvmSummary": {
-    "totalClasses": 110,
-    "totalTests": 1125,
+    "totalClasses": 111,
+    "totalTests": 1128,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -808,6 +808,13 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.ui.state.ViewModelRenderCoordinatorLifecycleTest.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.ui.UiStateTest.xml",
         "tests": 5,
         "failures": 0,
@@ -822,7 +829,7 @@
         "skipped": 0
       }
     ],
-    "executed": 1125,
+    "executed": 1128,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -838,7 +845,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "24a3561c5619b397a4d8e4ac754e2e4f8f0c115e719f434954ff01f9915c825f",
+    "sha256": "ba3a92ba21ea2c4bf6b3065d1ab20c9c9e5a5832a0b80f42113e41d6613380d9",
     "size": 66370893,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -852,5 +859,5 @@
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },
-  "treeStatus": "5 uncommitted files"
+  "treeStatus": "1 uncommitted files"
 }

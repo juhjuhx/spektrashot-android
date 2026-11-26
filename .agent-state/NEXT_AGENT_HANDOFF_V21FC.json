@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-11-27",
   "status": "REVIEW_READY_NOT_APPROVED",
   "honestState": "No genuine CODE_APPROVED; no owner token-revocation evidence. DO NOT merge main. Do not self-approve.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "candidateSha": null,
-  "buildCertifiedSha": "959bc870d0a04e455ebae75c0ad1cb0d47e5e582",
+  "buildCertifiedSha": "717db240d228f02c99d380c70d72eec2bb0a8c91",
   "reviewRequest": "artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
   "reviewTarget": "ChatGPT / RepoGuard independent",
   "blockers": [
@@ -23,17 +23,18 @@
     "fabricate PASS"
   ],
   "verified": [
-    "delivery regression 9/9 PASS",
-    "negative suite 12/12, 0 fail-open",
-    "gradle test+lint+assemble BUILD SUCCESSFUL 1132 tests/0 failures",
-    "full ci-local ALL GATES PASSED (release+internalQa fresh at 959bc87)",
-    "R9.9-C lifecycle: 30-cycle instrumented 1/1 PASS, shutdown idempotent",
-    "R9.9-B latest-wins darkroom preview queue RED->GREEN",
-    "R9.9-A CameraScreen extracted (MainActivity 2252->1306)",
-    "package DELIVERY CHECK OK SHA256SUMS 0 FAILED"
+    "RG-FC04-A/B strict APK: real AXML parse, dex/arsc/ELF magic, exact pkg/ABI, SHA-256 cert pin; 18 unit + 12/12 negative fail-closed",
+    "RG-R99-01 immutable ExportRequest freeze at submit (4 tests)",
+    "RG-R99-02 centralized stale-preview invalidation + execution-time checks (3 tests)",
+    "RG-R99-03 ViewModelStore.clear lifecycle instrumentation 4/4 on emulator",
+    "RG-FC08 manual SHA-verified signing proposal, pinned actions, patch ready (not applied)",
+    "RG-FC05 fresh full gate on frozen anchor 717db24, receipt+manifests bound dirty=false",
+    "Full Gradle gate BUILD SUCCESSFUL 5m53s, 1146 JVM tests/0 failures",
+    "ci-local ALL GATES PASSED debug VERIFIED pinned cert / release ABSENT ok",
+    "APK SHAs: release 46646c0d3fb0192b75a36db0129047a8e2c59af0ce140f14401d016d03ff3077, internalQA 4a8bfab22f60dec9af5386a8ee57ca557171877bfee9d67f5f4bb64d04a8f2ee"
   ],
-  "nextExactAction": "Send artifacts/reviews/FINAL_FC_3d696fc/ to independent reviewer; obtain CODE_APPROVED on the candidate SHA; obtain owner token-revocation evidence; then re-fetch, verify origin/main ancestor, and ff-only merge APPROVED_SHA in an isolated clean main worktree.",
-  "reviewTargetSha": "959bc870d0a04e455ebae75c0ad1cb0d47e5e582",
+  "nextExactAction": "Send REVIEW_READY ZIP + REVIEW_REQUEST to ChatGPT/RepoGuard; obtain CODE_APPROVED on buildCertifiedSha 717db24; obtain owner token-revocation evidence; then re-fetch, verify origin/main ancestor, ff-only merge APPROVED_SHA in isolated clean main worktree.",
+  "reviewTargetSha": "717db240d228f02c99d380c70d72eec2bb0a8c91",
   "candidateBranch": "feat/r9-8-c4-engineering",
   "shaDiscipline": "This document does not self-reference its containing commit. The authoritative review target is buildCertifiedSha (immutable build+evidence), not the moving branch tip; branch tip advances with evidence-only commits."
 }

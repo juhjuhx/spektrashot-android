@@ -23,7 +23,7 @@ Corresponding Source Package (CSP) must be built and handed to each recipient
 
 | # | Upstream | Source URL | Commit / version | License | What was used | Where in this repo | Corresponding Source delivery |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | SpektraLab (core) | https://github.com/JamesQiu2005/SpektraLab | `445e314e28b9b455d2457471fadaffd28c07270b` | GPL-3.0-or-later | C++20 spectral engine (`spk_engine.h`), core/pipeline/GPU sources, SPIR-V Vulkan kernels, `spektrafilm_constants.bin` | `app/src/main/cpp/spektralab/` (core, gpu, pipeline, io); `app/src/main/assets/resources/spektrafilm_constants.bin`; `app/src/main/assets/resources/vulkan/*.spv` | CSP includes full upstream source at exact commit, all local patches (as diffs or patched tree), CMake files, and shader sources |
+| 1 | SpektraLab (core) | https://github.com/JamesQiu2005/SpektraLab | `445e314e28b9b455d2457471fadaffd28c07270b` | GPL-3.0-or-later | C++20 spectral engine (`spk_engine.h`), core/pipeline/GPU sources, SPIR-V Vulkan kernels, `spektrafilm_constants.bin` | `app/src/main/cpp/spektralab/` (core, gpu, pipeline, io); `app/src/main/assets/resources/spektrafilm_constants.bin`; `app/src/main/assets/resources/vulkan/*.spv` | CSP includes the vendored upstream tree at the exact commit above plus all local patches and CMake files. Note: the 48 SPIR-V `.spv` kernels are shipped as binaries; no GLSL/compute-source files exist in this repository or its git history (verified 2026-11-26). Shader-source provenance is therefore `SOURCE_PENDING`: obtain/confirm the generating sources from upstream before claiming a complete source-for-the-binaries; do not mark resolved without that evidence |
 | 2 | SpektraLab-Android (port + JNI) | https://github.com/SAINTTaiYi/SpektraLab-Android | `43ac34145996574ff5365fe0793a46ff556953b4` | GPL-3.0-or-later | Android Vulkan compatibility patches, JNI C ABI bridge (`spektralab_jni.cpp`), streaming 4:4:4 JPEG encoder | `app/src/main/cpp/spektralab/jni/`, `app/src/main/cpp/spektralab/gpu/`, `app/src/main/cpp/spektralab/io/` | CSP includes port source at exact commit plus local modifications |
 | 3 | spektrafilm (spectral profiles) | https://github.com/andreavolpato/spektrafilm | `3bb2c2d2801ff68b92019cf1dbcbb133d60832bc` | CC BY-SA 4.0 (author Andrea Volpato) | Spectral film and paper measurement profiles, derived data sheets | `app/src/main/assets/resources/profiles/*.json`; manifest `app/src/main/assets/resources/profiles_manifest.json` | CC BY-SA data is not GPL code; ship the profile JSONs plus attribution, project link, license notice, modification notes; upstream source link given so recipients can obtain the same data |
 | 4 | darktable-spektrafilm | https://github.com/darktable-org/darktable-spektrafilm | `b15cfe18fb35ec15084f78c986b0ebc730338e6e` | GPL-3.0-or-later | Reference implementation for darkroom enlargement/filtration matrices — **no code compiled into APK** | Not vendored; referenced only in `THIRD_PARTY_NOTICES.md` §4 | Not part of the compiled work; no CSP obligation for it, but attribution retained |
@@ -62,7 +62,10 @@ espresso, room-testing, org.json) are **not** packaged in the APK.
    - the full vendored `libjpeg-turbo`, `volk`, and `stb` sources with their
      license files,
    - the embedded fonts with their license files,
-   - all profile JSONs, SPIR-V shader sources/binaries and resource data,
+   - all profile JSONs, the 48 SPIR-V `.spv` binaries and resource data, plus
+     any shader-generating sources obtainable from upstream (currently
+     `SOURCE_PENDING` — none exist locally; record this honestly rather than
+     asserting source completeness),
    - the exact upstream commit snapshots (or unified diffs from those commits)
      for SpektraLab and SpektraLab-Android,
    - the build scripts from `docs/release/BUILD_INSTRUCTIONS.md`.

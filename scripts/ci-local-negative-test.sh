@@ -72,6 +72,22 @@ run_ci() {
   echo $?
 }
 
+# make_minimal_apk PATH PKG — write a tiny but structurally genuine APK whose
+# AXML string pool contains PKG. Used as the "valid control" fixture so a test
+# cannot pass by pointing at arbitrary bytes that happen to satisfy a weak
+# classifier. Only standard-library Python is needed.
+make_minimal_apk() {
+  python3 - "$1" "$2" <<'PYEOF'
+import sys, zipfile
+path, pkg = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(path, "w") as z:
+    z.writestr("AndroidManifest.xml", pkg.encode("utf-16-le"))
+    z.writestr("classes.dex", "placeholder-dex-bytes")
+    z.writestr("resources.arsc", b"placeholder-arsc")
+    z.writestr("lib/arm64-v8a/libtest.so", b"fake-so")
+PYEOF
+}
+
 # ---------------------------------------------------------------------------
 # Case 1 — Gradle gate exits non-zero.
 # Stub gradle that fails. The gate must report FAIL and the run must be non-zero.
@@ -176,26 +192,21 @@ record "native-library-absent" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && echo 1 || e
   "native library not found|nativeSummary overall=" "$c6"
 
 # ---------------------------------------------------------------------------
-# Case 7 — DEBUG APK present but signature does not verify.
-# A stub apksigner that always rejects stands in for a tampered unsigned build.
-# V20-06: the DEBUG APK is signature-required; the RELEASE APK is signature-
-# optional (SIGNING_PENDING), so only the DEBUG receipt must fail this case.
+# Case 7 — DEBUG APK is not a genuine Android artifact.
+# Garbage bytes with a rejecting signer must fail. The structure checker now
+# rejects before the signature is even consulted.
 # ---------------------------------------------------------------------------
 c7="$TMP/c7"; mkdir -p "$c7/logs" "$c7/artifacts"
-printf 'not-a-real-apk\n' > "$c7/app.apk"
+printf 'not-a-real-apk
+' > "$c7/app.apk"
 cat > "$c7/fake-apksigner" <<'STUB'
 #!/usr/bin/env bash
 echo "DOES NOT VERIFY"
 exit 1
 STUB
 chmod +x "$c7/fake-apksigner"
-rc=$(CI_LOCAL_APK_DEBUG="$c7/app.apk" \
-     CI_LOCAL_APK_RELEASE="$c7/app.apk" \
-     CI_LOCAL_APKSIGNER="$c7/fake-apksigner" \
-     CI_LOCAL_ONLY_GATES=none \
-     run_ci "$c7")
-record "apk-signature-invalid" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && echo 1 || echo 0)" \
-  "signature_verified=0" "$c7"
+rc=$(CI_LOCAL_APK_DEBUG="$c7/app.apk"      CI_LOCAL_APK_RELEASE="$c7/app.apk"      CI_LOCAL_APKSIGNER="$c7/fake-apksigner"      CI_LOCAL_ONLY_GATES=none      run_ci "$c7")
+record "apk-not-a-real-android-artifact" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && echo 1 || echo 0)"   "not a valid Android artifact" "$c7"
 
 # ---------------------------------------------------------------------------
 # Case 8 — APK receipt names a SHA the file no longer has.
@@ -226,7 +237,14 @@ record "apk-receipt-sha-mismatch-on-disk" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && 
 # so the negative cases above are not simply "everything fails".
 # ---------------------------------------------------------------------------
 c9="$TMP/c9"; mkdir -p "$c9/logs" "$c9/artifacts"
-printf 'a-real-enough-payload\n' > "$c9/app.apk"
+python3 - "$c9/app.apk" <<'PYEOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("AndroidManifest.xml", "com.spektrashoot.app".encode("utf-16le"))
+    z.writestr("classes.dex", "placeholder-dex-bytes")
+    z.writestr("resources.arsc", b"placeholder-arsc")
+    z.writestr("lib/arm64-v8a/libtest.so", b"fake-so")
+PYEOF
 cat > "$c9/ok-apksigner" <<'STUB'
 #!/usr/bin/env bash
 exit 0
@@ -238,7 +256,68 @@ rc=$(CI_LOCAL_APK_DEBUG="$c9/app.apk" \
      CI_LOCAL_ONLY_GATES=none \
      run_ci "$c9")
 record "apk-valid-control-passes" "zero" "$rc" "$([[ $rc -eq 0 ]] && echo 1 || echo 0)" \
-  "RESULT: ALL GATES PASSED" "$c9"
+  "RESULT: SELECTED GATES PASSED|RESULT: ALL GATES PASSED" "$c9"
+
+# ---------------------------------------------------------------------------
+# Case 10 — FC-04 core regression: garbage bytes with a signer that returns 0
+# must NOT become PASS_UNSIGNED. Before FC-04 this was the exact hole that let
+# arbitrary non-APK data be certified as an unsigned release.
+# ---------------------------------------------------------------------------
+c10="$TMP/c10"; mkdir -p "$c10/logs" "$c10/artifacts"
+printf 'not-an-android-artifact
+' > "$c10/app.apk"
+cat > "$c10/ok-apksigner" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$c10/ok-apksigner"
+rc=$(CI_LOCAL_APK_DEBUG="$c10/app.apk"      CI_LOCAL_APK_RELEASE="$c10/app.apk"      CI_LOCAL_APKSIGNER="$c10/ok-apksigner"      CI_LOCAL_ONLY_GATES=none      run_ci "$c10")
+record "garbage-not-certified-as-unsigned" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && echo 1 || echo 0)"   "not a valid Android artifact|FAIL_NOT_AN_ANDROID_ARTIFACT" "$c10"
+
+# ---------------------------------------------------------------------------
+# Case 11 — wrong ABI: a genuine-looking APK built for x86_64 instead of the
+# expected arm64-v8a must be rejected even with a passing signer.
+# ---------------------------------------------------------------------------
+c11="$TMP/c11"; mkdir -p "$c11/logs" "$c11/artifacts"
+python3 - "$c11/app.apk" <<'PYEOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("AndroidManifest.xml", "com.spektrashoot.app".encode("utf-16le"))
+    z.writestr("classes.dex", "placeholder-dex-bytes")
+    z.writestr("resources.arsc", b"placeholder-arsc")
+    z.writestr("lib/x86_64/libtest.so", b"fake-so")
+PYEOF
+cat > "$c11/ok-apksigner" <<'STUB'
+#!/usr/bin/env bash
+exit 0
+STUB
+chmod +x "$c11/ok-apksigner"
+rc=$(CI_LOCAL_APK_DEBUG="$c11/app.apk"      CI_LOCAL_APK_RELEASE="$c11/app.apk"      CI_LOCAL_APKSIGNER="$c11/ok-apksigner"      CI_LOCAL_ONLY_GATES=none      run_ci "$c11")
+record "apk-wrong-abi-rejected" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && echo 1 || echo 0)"   "unexpected native ABIs|not a valid Android artifact" "$c11"
+
+# ---------------------------------------------------------------------------
+# Case 12 — a signed APK whose verification FAILS (wrong cert / tampered) must
+# NOT degrade to PASS_UNSIGNED. The presence of META-INF/*.RSA means signing was
+# attempted; a verifier failure is a defect, not a legitimate SIGNING_PENDING.
+# ---------------------------------------------------------------------------
+c12="$TMP/c12"; mkdir -p "$c12/logs" "$c12/artifacts"
+python3 - "$c12/app.apk" <<'PYEOF'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w") as z:
+    z.writestr("AndroidManifest.xml", "com.spektrashoot.app".encode("utf-16le"))
+    z.writestr("classes.dex", "placeholder-dex-bytes")
+    z.writestr("resources.arsc", b"placeholder-arsc")
+    z.writestr("lib/arm64-v8a/libtest.so", b"fake-so")
+    z.writestr("META-INF/CERT.RSA", b"fake-signature-block")
+PYEOF
+cat > "$c12/fail-apksigner" <<'STUB'
+#!/usr/bin/env bash
+echo "DOES NOT VERIFY"
+exit 1
+STUB
+chmod +x "$c12/fail-apksigner"
+rc=$(CI_LOCAL_APK_DEBUG="$c12/app.apk"      CI_LOCAL_APK_RELEASE="$c12/app.apk"      CI_LOCAL_APKSIGNER="$c12/fail-apksigner"      CI_LOCAL_ONLY_GATES=none      run_ci "$c12")
+record "signed-apk-verify-failure-rejected" "nonzero" "$rc" "$([[ $rc -ne 0 ]] && echo 1 || echo 0)"   "signature_verified=0|APK overall=FAIL" "$c12"
 
 # ---------------------------------------------------------------------------
 # Summary

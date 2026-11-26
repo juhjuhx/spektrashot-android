@@ -112,6 +112,12 @@ APK_SIGNER="${CI_LOCAL_APKSIGNER:-$(discover_apksigner "$ANDROID_SDK_DISCOVERED"
 if [[ -z "$APK_SIGNER" ]]; then
   echo "WARN: apksigner not found under $ANDROID_SDK_DISCOVERED/build-tools — APK signature will be UNVERIFIED" >&2
 fi
+
+# FC-04: the artifact-structure checker runs independently of apksigner. A
+# signer stub returning 0 must never turn a non-ZIP byte stream into a
+# PASS_UNSIGNED. The checker needs only Python's standard library.
+APK_CHECKER="${CI_LOCAL_APK_CHECKER:-$SCRIPT_DIR/apk_artifact_check.py}"
+export APK_CHECKER CI_LOCAL_EXPECTED_BASE_PACKAGE CI_LOCAL_ALLOWED_APP_ID_SUFFIXES CI_LOCAL_EXPECTED_ABIS CI_LOCAL_AAPT
 # Comma-separated gate selector; empty = run every gate.
 ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
 # A restricted run certifies only the gates it ran, so it may not stand in for the
@@ -137,6 +143,11 @@ if [[ -n "$ONLY_GATES" ]]; then
   for _g in "${_requested[@]}"; do
     _g="${_g// /}"
     [[ -z "$_g" ]] && continue
+    # "none" is the explicit sentinel for "select no Gradle gates". It is used
+    # by the negative-path suite to exercise the unconditional APK receipt and
+    # reconciliation paths without launching a real build. gate_selected()
+    # returns false for it, so no gate runs; the run stays "restricted".
+    [[ "$_g" == "none" ]] && continue
     if [[ ",$KNOWN_GATES," != *",$_g,"* ]]; then
       echo "ERROR: CI_LOCAL_ONLY_GATES contains unknown gate '$_g'" >&2
       echo "       known gates: $KNOWN_GATES" >&2
@@ -481,7 +492,25 @@ process_apk() {
   if [[ -f "$apk_path" ]]; then
     APK_SHA=$(sha256sum "$apk_path" | awk '{print $1}')
     APK_SIZE=$(stat -c%s "$apk_path" 2>/dev/null || wc -c < "$apk_path")
-    
+
+    # FC-04: verify that this is a genuine Android artifact BEFORE consulting
+    # the signer. An empty/stub signer can only certify a real APK; a ZIP that
+    # lacks a manifest, dex, resources, has the wrong application id, or has an
+    # unexpected ABI set is rejected here, regardless of the signature verdict.
+    APK_STRUCTURE_JSON="$ARTIFACT_DIR/apk-structure-$label-$$.json"
+    APK_STRUCTURE_VALID=0
+    if [[ -f "$APK_CHECKER" ]]; then
+      python3 "$APK_CHECKER" "$apk_path" > "$APK_STRUCTURE_JSON" 2>&1 || true
+      APK_STRUCTURE_VALID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('structure_valid',False) and 1 or 0)" "$APK_STRUCTURE_JSON" 2>/dev/null || echo 0)
+    else
+      echo "FAIL: $label APK checker not found at $APK_CHECKER" | tee -a "$GATE_LOG"
+      FAILURES=$((FAILURES + 1))
+    fi
+    if [[ "$APK_STRUCTURE_VALID" != 1 ]]; then
+      echo "FAIL: $label APK is not a valid Android artifact (structure/package/ABI rejected): $(cat "$APK_STRUCTURE_JSON" 2>/dev/null)" | tee -a "$GATE_LOG"
+      FAILURES=$((FAILURES + 1))
+    fi
+
     # APK signature verification using apksigner exit code (0 = verified).
     # V19-05: `set -e` aborted the whole script the moment apksigner rejected a
     # signature, so the run exited non-zero WITHOUT writing a receipt or a FAIL
@@ -505,7 +534,7 @@ process_apk() {
     echo "APK size: $APK_SIZE bytes" | tee -a "$GATE_LOG"
     echo "$SIG_INFO" | tee -a "$GATE_LOG"
     
-    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" "$SIG_DN" "$label" << 'PYEOF'
+    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" "$SIG_DN" "$label" "$APK_STRUCTURE_VALID" "$APK_STRUCTURE_JSON" << 'PYEOF'
 import json, sys
 apk_path = sys.argv[1]
 apk_sha = sys.argv[2]
@@ -515,6 +544,13 @@ out_file = sys.argv[5]
 sig_policy = sys.argv[6]  # required | optional
 sig_dn = sys.argv[7] if len(sys.argv) > 7 else ""
 label = sys.argv[8] if len(sys.argv) > 8 else ""
+structure_valid = sys.argv[9] == "1" if len(sys.argv) > 9 else False
+structure_json = {}
+try:
+    with open(sys.argv[10]) as _f:
+        structure_json = json.load(_f)
+except Exception:
+    pass
 # V20-06: an unsigned release is a legitimate SIGNING_PENDING RC. A required
 # (debug/QA) APK still fails if unsigned. Non-empty + real SHA is mandatory for
 # both, so a stale/swapped artifact can never pass.
@@ -530,12 +566,20 @@ label = sys.argv[8] if len(sys.argv) > 8 else ""
 debug_identity = "CN=Android Debug" in sig_dn
 release_labelled = label.strip().lower().startswith("release")
 
-if sig_verified == 1 and debug_identity and release_labelled:
+has_sig_block = bool(structure_json.get("has_signature_block"))
+if not structure_valid:
+    # A byte stream that is not a verifiable Android artifact can never be
+    # certified, no matter what the signer claims. This is the FC-04 hole:
+    # arbitrary non-ZIP bytes previously became PASS_UNSIGNED.
+    verdict = "FAIL_NOT_AN_ANDROID_ARTIFACT"
+elif sig_verified == 1 and debug_identity and release_labelled:
     verdict = "FAIL_DEBUG_IDENTITY_ON_RELEASE"
 elif sig_verified == 1:
     verdict = "PASS"
-elif sig_policy == "optional":
-    verdict = "PASS_UNSIGNED"      # file is sound, signature is absent by design
+elif sig_policy == "optional" and not has_sig_block:
+    # Unsigned is legitimate only for a genuinely unsigned RC. An APK that
+    # carries signing blocks but fails verification is tampered, not pending.
+    verdict = "PASS_UNSIGNED"
 else:
     verdict = "FAIL"
 
@@ -546,11 +590,15 @@ result = {
     "signature_verified": sig_verified,
     "signaturePolicy": sig_policy,
     "signerDn": sig_dn,
+    "structureValid": structure_valid,
+    "packageName": structure_json.get("package_name", ""),
+    "abis": structure_json.get("abis", []),
+    "hasSignatureBlock": has_sig_block,
     "signingState": ("DEBUG_SIGNED" if (sig_verified and debug_identity) else
                      "SIGNED" if sig_verified else
-                     "SIGNING_PENDING" if sig_policy == "optional" else "INVALID"),
-    # A zero-byte artifact fails regardless of policy.
-    "overall": verdict if apk_size > 0 else "FAIL"
+                     "SIGNING_PENDING" if (sig_policy == "optional" and not has_sig_block) else "INVALID"),
+    # A zero-byte artifact or a rejected structure fails regardless of policy.
+    "overall": verdict if (apk_size > 0 and structure_valid) else "FAIL"
 }
 with open(out_file, "w") as f:
     json.dump(result, f)

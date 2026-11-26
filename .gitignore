@@ -14,3 +14,7 @@ dist/
 # DSH Builder Harness runtime: never commit local model routes, context or sessions
 /.agent-state/harness/runtime/
 /.agent-state/harness/model_profiles.local.json
+# H1 (Issue #27): the worktree-root local model profile is also operator-local.
+# Only exact-provider/model registries built at session start may exist here;
+# keep this untracked path out of every commit (defense in depth).
+/model_profiles.local.json

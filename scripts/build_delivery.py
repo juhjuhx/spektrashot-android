@@ -111,6 +111,7 @@ SINGLE_FILES = [
     ("release/GATE_RECEIPT_OF_RECORD.json", ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json"),
     ("release/RELEASE_MANIFEST.json", "RELEASE_MANIFEST.json"),
     ("release/INTERNAL_QA_MANIFEST.json", "INTERNAL_QA_MANIFEST.json"),
+    ("NEXT_AGENT_HANDOFF.json", ".agent-state/NEXT_AGENT_HANDOFF_V21FC.json"),
 ]
 
 SUMS_REL = "release/SHA256SUMS"

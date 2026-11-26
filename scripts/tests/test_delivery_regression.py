@@ -16,7 +16,7 @@ class DeliveryRegression(unittest.TestCase):
         self.root = pathlib.Path(self.temp.name); self.repo = self.root/'repo'; self.repo.mkdir()
         old = pathlib.Path.cwd(); self.addCleanup(os.chdir, old); os.chdir(self.repo)
         self.git('init','-q'); self.git('config','user.name','Fixture'); self.git('config','user.email','fixture@example.invalid')
-        files = {x for xs in m.COPY_MAP.values() for x in xs}|{'docs/release/SOURCE_README.md','docs/release/DELIVERY_START_HERE.md','app/src/main/sample.txt','settings.gradle.kts'}
+        files = {x for xs in m.COPY_MAP.values() for x in xs}|{src for _,src in m.SINGLE_FILES}|{'docs/release/SOURCE_README.md','docs/release/DELIVERY_START_HERE.md','app/src/main/sample.txt','settings.gradle.kts'}
         for n in files: self.put(self.repo/n,('fixture: '+n).encode())
         self.put(self.repo/'RELEASE_MANIFEST.json',b'{}')
         self.put(self.repo/'INTERNAL_QA_MANIFEST.json',json.dumps({'apk':{'sha256':digest(b'qa')}}).encode())
@@ -47,6 +47,8 @@ class DeliveryRegression(unittest.TestCase):
         (self.out/'release/RELEASE_MANIFEST.json').write_text('{"modified":true}'); self.rejects()
     def test_entrypoint_mutation(self):
         (self.out/'START_HERE.md').write_text('modified'); self.rejects()
+    def test_handoff_mutation(self):
+        (self.out/'NEXT_AGENT_HANDOFF.json').write_text('{"tampered":true}'); self.rejects()
     def test_unexpected_file(self):
         (self.out/'unexpected.txt').write_text('extra'); self.rejects()
     def test_missing_qa_build_fails(self):

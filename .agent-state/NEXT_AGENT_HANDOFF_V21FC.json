@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-26",
+  "status": "REVIEW_READY_NOT_APPROVED",
+  "honestState": "No genuine CODE_APPROVED; no owner token-revocation evidence. DO NOT merge main. Do not self-approve.",
+  "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
+  "candidateSha": "26385f297bb5f31839b2ec6714510bee27be61ca",
+  "buildCertifiedSha": "09ddd1fbfacc678694619ae25be0b2bb09ddf7d4",
+  "reviewRequest": "artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
+  "reviewTarget": "ChatGPT / RepoGuard independent",
+  "blockers": [
+    "FC-07 owner token revocation (EXTERNAL)",
+    "FC-08 workflow OAuth scope + Actions billing",
+    "no production signing key",
+    "DEVICE_PENDING physical device",
+    "no CODE_APPROVED"
+  ],
+  "doNot": [
+    "merge PR #34 (base != main)",
+    "force push",
+    "rewrite git history",
+    "output token",
+    "fabricate PASS"
+  ],
+  "verified": [
+    "delivery regression 8/8",
+    "negative suite 12/12",
+    "gradle test+lint+assemble BUILD SUCCESSFUL 1125 tests",
+    "full ci-local ALL GATES PASSED",
+    "package DELIVERY CHECK OK SHA256SUMS 0 FAILED"
+  ],
+  "nextExactAction": "Send artifacts/reviews/FINAL_FC_3d696fc/ to independent reviewer; obtain CODE_APPROVED on the candidate SHA; obtain owner token-revocation evidence; then re-fetch, verify origin/main ancestor, and ff-only merge APPROVED_SHA in an isolated clean main worktree."
+}

@@ -1065,6 +1065,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun onRetake() {
         clearFrameEdit()
         renderCoordinator.cancel()
+        // RG-R99-02 follow-up: a cancelled / token-rejected preview callback
+        // returns early without clearing isProcessing, so reset it here to
+        // avoid a phantom "processing" state on the next darkroom entry.
+        isProcessing = false
+        pendingReprocess?.let { mainHandler.removeCallbacks(it) }
+        pendingReprocess = null
         resultPhoto = null
         previewBitmap = null
     }

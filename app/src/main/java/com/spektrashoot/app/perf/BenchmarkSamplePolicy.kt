@@ -25,6 +25,23 @@ object BenchmarkSamplePolicy {
     fun accepts(sample: String, fixture: RenderBenchmarkFixture.Fixture): Boolean =
         fixtureIdOf(sample) == fixture.id()
 
+    /**
+     * Stamp an explicit benchmark fixture id on a benchmark event only.
+     *
+     * Fixture attribution is opt-in: a caller must first declare the fixture it
+     * is benchmarking, then [decorate] writes that id onto bench_* samples so
+     * [BenchmarkSamplePolicy.accepts] can report them. Ordinary events (e.g.
+     * `process_capture_start`) must never gain the id — they are not timing
+     * samples and must never be attributed to a device/resolution profile.
+     * Passing a null/blank id leaves the sample unlabeled (and therefore
+     * unreportable), which is the safe default.
+     */
+    fun decorate(event: JSONObject, eventName: String, fixtureId: String?) {
+        if (!eventName.startsWith("bench_")) return
+        val id = fixtureId?.trim().orEmpty()
+        if (id.isNotEmpty()) event.put("fixtureId", id)
+    }
+
     /** Strict parse of the leading "<digits>ms" duration in the detail field. */
     fun durationMsOf(detail: String): Long? {
         val msIdx = detail.indexOf("ms")

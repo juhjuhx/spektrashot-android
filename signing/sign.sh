@@ -6,7 +6,12 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROPS="${SPEKTRASHOT_SIGNING_PROPERTIES:-}"
-UNSIGNED="$ROOT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk"
+# R03-02: explicit input/output contract. Usage:
+#   sign.sh <signed-output.apk> [unsigned-input.apk]
+# One-arg calls keep the local canonical input for backwards compatibility; a
+# trusted signing runner passes the exact downloaded + SHA-verified input as $2
+# so it never silently signs a different file in a fresh checkout.
+UNSIGNED="${2:-$ROOT_DIR/app/build/outputs/apk/release/app-release-unsigned.apk}"
 OUT="${1:-$ROOT_DIR/app/build/outputs/apk/release/app-release.apk}"
 
 # F-02 (V20 independent audit): discover apksigner from the Android SDK so this
@@ -62,7 +67,7 @@ if [[ "$(cd "$OUT_DIR" 2>/dev/null && pwd)/$(basename "$OUT")" == \
       "$(cd "$UNSIGNED_DIR" && pwd)/$(basename "$UNSIGNED")" ]]; then
   echo "ERROR: refusing to sign in place — the output path is the unsigned input." >&2
   echo "       OUT = $OUT" >&2
-  echo "       Give a distinct output path: signing/sign.sh <path/to/signed.apk>" >&2
+  echo "       Give a distinct output path: signing/sign.sh <signed.apk> [unsigned.apk]" >&2
   exit 7
 fi
 

@@ -4,6 +4,17 @@
 # cannot be pushed (K-03 blocker). Copy this file over .github/workflows/ci.yml
 # with a workflow-scoped credential, then verify a REAL Actions run.
 #
+# R03-02 fixes over the R02 proposal:
+#  - Production signing downloads from an EXPLICIT successful main run ID, using
+#    actions:read + a masked token; the run's head_sha and conclusion are checked
+#    before the artifact is used. No implicit "current run" download race.
+#  - signing/sign.sh takes an explicit input AND output path; the downloaded,
+#    SHA-verified RC is passed as $2 so a fresh checkout never signs a different
+#    file. The signed certificate must match a pinned SHA256 input.
+#  - Internal QA (debug-signed, installable) is built and uploaded separately in
+#    the untrusted build job; production signing is a distinct manual job. The
+#    pipeline never signs or distributes the QA APK as a production artifact.
+#
 # RG-FC08 fixes over the previous proposal:
 #  - Production APK is arm64-v8a ONLY (app/build.gradle.kts abiFilters). No x86_64
 #    emulator. Instrumentation runs only on a REAL arm64-v8a self-hosted device.
@@ -34,12 +45,25 @@ on:
         required: true
         type: string
       expected_unsigned_sha256:
-        description: 'SHA256 of app-release-unsigned.apk from the build job'
+        description: 'SHA256 of app-release-unsigned.apk from the trusted build run'
+        required: true
+        type: string
+      trusted_run_id:
+        description: 'Successful main build run ID that produced the artifact'
+        required: true
+        type: string
+      github_token:
+        description: 'Token with actions:read for the repository (passed masked)'
+        required: true
+        type: string
+      expected_signed_cert_sha256:
+        description: 'Pinned production certificate SHA256 the signed APK must match'
         required: true
         type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   # Untrusted-safe. Runs for PRs and pushes. No secrets, no signing, no devices.
@@ -134,6 +158,9 @@ jobs:
     env:
       SOURCE_SHA: ${{ inputs.source_sha }}
       EXPECTED_SHA256: ${{ inputs.expected_unsigned_sha256 }}
+      TRUSTED_RUN_ID: ${{ inputs.trusted_run_id }}
+      GH_TOKEN: ${{ inputs.github_token }}
+      EXPECTED_SIGNED_CERT: ${{ inputs.expected_signed_cert_sha256 }}
       SPEKTRASHOT_KEYSTORE_BASE64: ${{ secrets.SPEKTRASHOT_KEYSTORE_BASE64 }}
       SPEKTRASHOT_STORE_PASSWORD: ${{ secrets.SPEKTRASHOT_STORE_PASSWORD }}
       SPEKTRASHOT_KEY_ALIAS: ${{ secrets.SPEKTRASHOT_KEY_ALIAS }}
@@ -146,6 +173,14 @@ jobs:
           set -euo pipefail
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INVALID source_sha"; exit 1; }
           [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "INVALID expected_unsigned_sha256"; exit 1; }
+          [[ "$TRUSTED_RUN_ID" =~ ^[0-9]+$ ]] || { echo "INVALID trusted_run_id"; exit 1; }
+          [[ "$EXPECTED_SIGNED_CERT" =~ ^[0-9a-f]{64}$ ]] || { echo "INVALID expected_signed_cert_sha256"; exit 1; }
+          [[ -n "$GH_TOKEN" ]] || { echo "MISSING github_token (actions:read)"; exit 1; }
+          # The trusted run must be a successful main run at the exact source SHA.
+          RUN_JSON=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${TRUSTED_RUN_ID}" --jq '{status,conclusion,head_sha,event}')
+          echo "trusted run: $RUN_JSON"
+          echo "$RUN_JSON" | grep -q '"conclusion":"success"' || { echo "TRUSTED_RUN_NOT_SUCCESS"; exit 1; }
+          echo "$RUN_JSON" | grep -q "\"head_sha\":\"$SOURCE_SHA\"" || { echo "TRUSTED_RUN_SHA_MISMATCH"; exit 1; }
 
       - name: Set up JDK 17
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
@@ -156,11 +191,19 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
 
-      - name: Download artifact for the exact source SHA
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: spektrashot-apks-${{ env.SOURCE_SHA }}
-          path: artifacts-for-signing
+      - name: Download artifact from the explicit trusted run
+        env:
+          GH_TOKEN: ${{ env.GH_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts-for-signing
+          gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${TRUSTED_RUN_ID}/artifacts" \
+            --jq '.artifacts[] | select(.name=="spektrashot-apks-'"${SOURCE_SHA}"'") | .id' > /tmp/artifact_id
+          ARTIFACT_ID="$(cat /tmp/artifact_id)"
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]] || { echo "TRUSTED_ARTIFACT_NOT_FOUND"; exit 1; }
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${ARTIFACT_ID}/zip" > /tmp/artifact.zip
+          ( cd artifacts-for-signing && python3 -c 'import zipfile,sys; zipfile.ZipFile("/tmp/artifact.zip").extractall(".")' )
+          echo "downloaded artifact id=$ARTIFACT_ID from run=$TRUSTED_RUN_ID"
 
       - name: Re-verify downloaded unsigned RC SHA256
         run: |
@@ -188,9 +231,13 @@ jobs:
         run: |
           set -euo pipefail
           export SPEKTRASHOT_SIGNING_PROPERTIES="$RUNNER_TEMP/spektrashot-signing/signing.properties"
-          bash signing/sign.sh artifacts-for-signing/release-unsigned.apk artifacts-for-signing/release-signed.apk
+          # Explicit input + output: sign the exact downloaded, SHA-verified RC.
+          bash signing/sign.sh artifacts-for-signing/release-signed.apk artifacts-for-signing/release-unsigned.apk
           bash signing/verify.sh artifacts-for-signing/release-signed.apk \
             artifacts-for-signing/release-verify-receipt.json
+          SIGNED_CERT=$(python3 -c 'import json; print(json.load(open("artifacts-for-signing/release-verify-receipt.json")).get("signerCertSha256",""))')
+          test "$SIGNED_CERT" = "$EXPECTED_SIGNED_CERT" || \
+            { echo "SIGNED_CERT_MISMATCH: $SIGNED_CERT != $EXPECTED_SIGNED_CERT"; exit 1; }
 
       - name: Upload signed release + receipt
         if: "${{ env.SPEKTRASHOT_KEYSTORE_BASE64 != '' }}"

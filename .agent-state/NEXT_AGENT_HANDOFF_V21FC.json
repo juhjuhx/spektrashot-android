@@ -5,13 +5,11 @@
   "honestState": "No genuine independent CODE_APPROVED for this candidate; no owner token-revocation statement on file. main has NOT moved. Do not merge on the strength of this document, and do not self-approve.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "mainMoved": false,
-  "candidateSha": "ea60dc6bf7902ea15a6653ed254b5436a42241eb",
-  "candidateTree": "a7a188afaa9180e34c2257954f4b8842470e00e5",
   "candidateBranch": "feat/r06-r99-integration",
   "candidatePullRequest": 36,
-  "buildCertifiedSha": "d9340ef3e6c8f6111ec09b323205ac30998d717e",
-  "buildCertifiedTree": "61f4f30d29054249ab348459659af32d995851dd",
-  "sourceArchiveSha256": "179d2a00717ff5ebfeddb8f0e0493f4c5d20cf4305bfb0cc18f35c140bb4f078",
+  "buildCertifiedSha": "eaa1ac986d196e8c2bbb1052156f0c41b5236aee",
+  "buildCertifiedTree": "1184a8ee75ac358433ec500781d3771d72097bf6",
+  "sourceArchiveSha256": "PENDING_REBUILD",
   "baseIsAncestorOfCandidate": true,
   "commitsAheadOfMain": 298,
   "commitsBehindMain": 0,
@@ -22,7 +20,7 @@
   },
   "reviewRequest": "artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md",
   "reviewTarget": "ChatGPT / RepoGuard independent",
-  "reviewTargetSha": "d9340ef3e6c8f6111ec09b323205ac30998d717e",
+  "reviewTargetSha": "eaa1ac986d196e8c2bbb1052156f0c41b5236aee",
   "blockers": [
     "FC-07: no owner statement that the historically leaked token was revoked. No attestation file exists anywhere in the workspace; the Builder must not author one.",
     "No independent CODE_APPROVED for candidate ea60dc6. GitHub shows PR #34 as COMMENTED because the connector and the PR author share one account; that is not approval and must not be represented as approval.",
@@ -75,6 +73,7 @@
     "currentPointer": "artifacts/reviews/R04_workspace/CURRENT.json"
   },
   "nextExactAction": "Hand the candidate ZIP to ChatGPT/RepoGuard for independent review of ea60dc6. In parallel, obtain the owner's FC-07 token-revocation statement. Only when both exist: as a single executor, merge ea60dc6 into main with a normal (non-force) merge, confirm git ls-remote origin refs/heads/main equals that SHA, then rebuild from the merged main in a clean worktree and produce the FINAL_MAIN ZIP.",
-  "shaDiscipline": "This document does not reference the commit that contains it, and it does not record the digest of any archive it is shipped inside: writing that digest changes the archive and therefore the digest. The authoritative review target is buildCertifiedSha (immutable build + evidence), not the moving branch tip. buildCertifiedSha differs from candidateSha by commits that touch only .agent-state and the two delivery manifests, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. Note: GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit after the build cannot reproduce those APK bytes, which is why the build SHA is the review target.",
-  "candidateZipReceipt": "delivery/current/SpektraShot_R06_INTEGRATION_<candidateSha12>.zip.sha256 (outside the archive; the archive cannot record its own digest)"
+  "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
+  "candidateZipReceipt": "delivery/current/SpektraShot_R06_INTEGRATION_<candidateSha12>.zip.sha256 (outside the archive; the archive cannot record its own digest)",
+  "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it."
 }

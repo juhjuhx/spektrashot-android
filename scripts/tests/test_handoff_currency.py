@@ -39,7 +39,7 @@ def load_receipt():
 class HandoffCurrencyTest(unittest.TestCase):
     def test_handoff_is_valid_json_with_the_required_fields(self):
         d = load_handoff()
-        for key in ("mainSha", "candidateSha", "buildCertifiedSha",
+        for key in ("mainSha", "buildCertifiedSha", "buildCertifiedTree",
                     "candidateBranch", "status", "honestState", "doNot",
                     "blockers", "nextExactAction", "shaDiscipline"):
             self.assertIn(key, d, "handoff is missing required field %r" % key)
@@ -59,17 +59,29 @@ class HandoffCurrencyTest(unittest.TestCase):
 
     def test_shas_are_well_formed(self):
         d = load_handoff()
-        for key in ("mainSha", "candidateSha", "buildCertifiedSha"):
+        for key in ("mainSha", "buildCertifiedSha", "buildCertifiedTree"):
             self.assertRegex(d[key], HEX40, "%s is not a 40-hex SHA" % key)
-        self.assertRegex(d["sourceArchiveSha256"], HEX64)
+        archive = d["sourceArchiveSha256"]
+        if archive != "PENDING_REBUILD":
+            self.assertRegex(archive, HEX64)
 
-    def test_candidate_differs_from_main(self):
+    def test_certified_build_differs_from_main(self):
         """If these ever match, the merge already happened and the handoff's
         'main has NOT moved' framing would be a lie."""
         d = load_handoff()
-        self.assertNotEqual(d["candidateSha"], d["mainSha"],
-                            "candidate equals main: this handoff describes "
+        self.assertNotEqual(d["buildCertifiedSha"], d["mainSha"],
+                            "certified build equals main: this handoff describes "
                             "unmerged work that is in fact already merged")
+
+    def test_handoff_does_not_name_the_moving_branch_tip(self):
+        """Naming the tip of the branch the document is committed to advances the
+        tip, so the named SHA is stale the moment the commit lands. It went stale
+        by one commit every round before this rule existed."""
+        d = load_handoff()
+        for key in ("candidateSha", "candidateTree", "branchTip"):
+            self.assertNotIn(key, d,
+                             "handoff field %r names the moving tip it is "
+                             "committed to; name buildCertifiedSha instead" % key)
 
     def test_no_prohibition_rests_on_a_stale_premise(self):
         """The old 'base != main' prohibition was true once and later false.
@@ -105,7 +117,7 @@ class HandoffCurrencyTest(unittest.TestCase):
         the list while main is still behind, the handoff has lost the reason
         the merge is on hold."""
         d = load_handoff()
-        if d["candidateSha"] == d["mainSha"]:
+        if d["buildCertifiedSha"] == d["mainSha"]:
             self.skipTest("already merged; FC-07 no longer gates this handoff")
         joined = " ".join(d["blockers"]).lower()
         self.assertIn("fc-07", joined,
@@ -113,7 +125,7 @@ class HandoffCurrencyTest(unittest.TestCase):
 
     def test_sha_discipline_states_the_non_self_reference_rule(self):
         d = load_handoff()
-        self.assertIn("does not reference the commit that contains it",
+        self.assertIn("references neither the commit that contains it",
                       d["shaDiscipline"])
 
     def test_handoff_does_not_record_an_archive_digest_it_ships_inside(self):

@@ -61,7 +61,6 @@ class HandoffCurrencyTest(unittest.TestCase):
         d = load_handoff()
         for key in ("mainSha", "candidateSha", "buildCertifiedSha"):
             self.assertRegex(d[key], HEX40, "%s is not a 40-hex SHA" % key)
-        self.assertRegex(d["candidateZipSha256"], HEX64)
         self.assertRegex(d["sourceArchiveSha256"], HEX64)
 
     def test_candidate_differs_from_main(self):
@@ -116,6 +115,21 @@ class HandoffCurrencyTest(unittest.TestCase):
         d = load_handoff()
         self.assertIn("does not reference the commit that contains it",
                       d["shaDiscipline"])
+
+    def test_handoff_does_not_record_an_archive_digest_it_ships_inside(self):
+        """The handoff travels INSIDE the candidate ZIP.
+
+        Recording that ZIP's own SHA256 here changes the ZIP, which changes the
+        digest, so the recorded value is stale the moment it is written. This
+        defect already shipped once (R05 CURRENT.json) and recurred here.
+        """
+        d = load_handoff()
+        for key in d:
+            self.assertNotIn("zipsha", key.lower().replace("_", ""),
+                             "handoff field %r records an archive digest; the "
+                             "document cannot certify the container it is in" % key)
+            self.assertNotIn("zipsize", key.lower().replace("_", ""),
+                             "handoff field %r records an archive size" % key)
 
 
 if __name__ == "__main__":

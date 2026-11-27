@@ -9,7 +9,6 @@
   "candidatePullRequest": 36,
   "buildCertifiedSha": "eaa1ac986d196e8c2bbb1052156f0c41b5236aee",
   "buildCertifiedTree": "1184a8ee75ac358433ec500781d3771d72097bf6",
-  "sourceArchiveSha256": "PENDING_REBUILD",
   "baseIsAncestorOfCandidate": true,
   "commitsAheadOfMain": 298,
   "commitsBehindMain": 0,
@@ -75,5 +74,6 @@
   "nextExactAction": "Hand the candidate ZIP to ChatGPT/RepoGuard for independent review of ea60dc6. In parallel, obtain the owner's FC-07 token-revocation statement. Only when both exist: as a single executor, merge ea60dc6 into main with a normal (non-force) merge, confirm git ls-remote origin refs/heads/main equals that SHA, then rebuild from the merged main in a clean worktree and produce the FINAL_MAIN ZIP.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
   "candidateZipReceipt": "delivery/current/SpektraShot_R06_INTEGRATION_<candidateSha12>.zip.sha256 (outside the archive; the archive cannot record its own digest)",
-  "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it."
+  "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",
+  "sourceArchiveReceipt": "B_source/source-identity.txt and the outer .sha256 receipt. The archive is built from this commit, so this file cannot record its digest: it is inside it."
 }

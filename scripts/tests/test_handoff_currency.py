@@ -61,9 +61,8 @@ class HandoffCurrencyTest(unittest.TestCase):
         d = load_handoff()
         for key in ("mainSha", "buildCertifiedSha", "buildCertifiedTree"):
             self.assertRegex(d[key], HEX40, "%s is not a 40-hex SHA" % key)
-        archive = d["sourceArchiveSha256"]
-        if archive != "PENDING_REBUILD":
-            self.assertRegex(archive, HEX64)
+        # No archive digest may appear here at all: see
+        # test_handoff_does_not_record_an_archive_digest_it_ships_inside.
 
     def test_certified_build_differs_from_main(self):
         """If these ever match, the merge already happened and the handoff's
@@ -128,6 +127,16 @@ class HandoffCurrencyTest(unittest.TestCase):
         self.assertIn("references neither the commit that contains it",
                       d["shaDiscipline"])
 
+    def test_handoff_does_not_record_the_source_archive_digest(self):
+        """The handoff ships INSIDE the corresponding-source archive.
+
+        Same defect as the ZIP digest: recording it changes the archive. Both
+        previously shipped broken, so both are now pinned.
+        """
+        d = load_handoff()
+        self.assertNotIn("sourceArchiveSha256", d,
+                         "handoff records the digest of the archive it is in")
+
     def test_handoff_does_not_record_an_archive_digest_it_ships_inside(self):
         """The handoff travels INSIDE the candidate ZIP.
 
@@ -137,6 +146,9 @@ class HandoffCurrencyTest(unittest.TestCase):
         """
         d = load_handoff()
         for key in d:
+            self.assertNotIn("archivesha", key.lower().replace("_", ""),
+                             "handoff field %r records the source archive digest; "
+                             "the handoff is INSIDE that archive" % key)
             self.assertNotIn("zipsha", key.lower().replace("_", ""),
                              "handoff field %r records an archive digest; the "
                              "document cannot certify the container it is in" % key)

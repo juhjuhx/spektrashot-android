@@ -117,6 +117,9 @@ APK_DEBUG_PATH="${CI_LOCAL_APK_DEBUG:-$ROOT_DIR/app/build/outputs/apk/debug/app-
 # V20-02/06: release is UNSIGNED by default (SIGNING_PENDING). Prefer a
 # production-signed app-release.apk if one was built with an external key,
 # otherwise the unsigned RC that assembleRelease now emits.
+# R03-01/P0-B: the installable Internal QA APK is a first-class gate artifact
+# with its own application id and the same debug-certificate pin.
+APK_INTERNAL_QA_PATH="${CI_LOCAL_APK_INTERNAL_QA:-$ROOT_DIR/app/build/outputs/apk/internalQa/app-internalQa.apk}"
 APK_RELEASE_PATH="${CI_LOCAL_APK_RELEASE:-}"
 if [[ -z "$APK_RELEASE_PATH" ]]; then
   if [[ -f "$ROOT_DIR/app/build/outputs/apk/release/app-release.apk" ]]; then
@@ -146,8 +149,23 @@ CI_LOCAL_AAPT="${CI_LOCAL_AAPT:-$(discover_aapt "$ANDROID_SDK_DISCOVERED" || tru
 # be supplied by the owner. An unset/placeholder production pin fails closed.
 CI_LOCAL_DEBUG_CERT_SHA256="${CI_LOCAL_DEBUG_CERT_SHA256:-9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487}"
 CI_LOCAL_RELEASE_CERT_SHA256="${CI_LOCAL_RELEASE_CERT_SHA256:-}"
+# R03-01: exact version identity comes from version.properties (the same single
+# source of truth app/build.gradle.kts consumes), never from a suffix wildcard.
+read_version_property() {
+  local key="$1" f="$ROOT_DIR/version.properties"
+  if [[ -f "$f" ]]; then
+    sed -n "s/^${key}=//p" "$f" | head -1
+  fi
+}
+CI_LOCAL_EXPECTED_VERSION_NAME="${CI_LOCAL_EXPECTED_VERSION_NAME:-$(read_version_property VERSION_NAME)}"
+CI_LOCAL_EXPECTED_VERSION_CODE="${CI_LOCAL_EXPECTED_VERSION_CODE:-$(read_version_property VERSION_CODE)}"
+CI_LOCAL_REQUIRED_NATIVE_LIBRARIES="${CI_LOCAL_REQUIRED_NATIVE_LIBRARIES:-libspektrafilm_engine.so}"
+# At the delivery gate aapt must parse the real AndroidManifest; an omitted
+# tool must fail closed rather than silently weaken identity to AXML-only.
+CI_LOCAL_REQUIRE_AAPT="${CI_LOCAL_REQUIRE_AAPT:-1}"
 export APK_CHECKER CI_LOCAL_EXPECTED_BASE_PACKAGE CI_LOCAL_ALLOWED_APP_ID_SUFFIXES CI_LOCAL_EXPECTED_ABIS CI_LOCAL_AAPT
 export CI_LOCAL_DEBUG_CERT_SHA256 CI_LOCAL_RELEASE_CERT_SHA256
+export CI_LOCAL_EXPECTED_VERSION_NAME CI_LOCAL_EXPECTED_VERSION_CODE CI_LOCAL_REQUIRED_NATIVE_LIBRARIES CI_LOCAL_REQUIRE_AAPT
 # Comma-separated gate selector; empty = run every gate.
 ONLY_GATES="${CI_LOCAL_ONLY_GATES:-}"
 # A restricted run certifies only the gates it ran, so it may not stand in for the
@@ -159,7 +177,7 @@ export gates_restricted
 # exported variables. Forgetting this is the same defect class as V18-FIX-05
 # (unexported ROOT_DIR made the gate check /app/schemas and "pass" verifying
 # nothing). Export every seam a subshell gate reads.
-export ROOT_DIR SCHEMA_DB_DIR GRADLE_CMD TEST_RESULTS_DIR APK_DEBUG_PATH APK_RELEASE_PATH APK_SIGNER
+export ROOT_DIR SCHEMA_DB_DIR GRADLE_CMD TEST_RESULTS_DIR APK_DEBUG_PATH APK_RELEASE_PATH APK_INTERNAL_QA_PATH APK_SIGNER
 
 # F5: fail closed on an unknown gate name.
 #
@@ -536,6 +554,12 @@ process_apk() {
     CHECKER_ARGS=("$apk_path" --expected-package "$expected_pkg")
     CHECKER_ARGS+=(--expected-abis "$CI_LOCAL_EXPECTED_ABIS")
     CHECKER_ARGS+=(--apksigner "$APK_SIGNER")
+    CHECKER_ARGS+=(--required-native-libraries "$CI_LOCAL_REQUIRED_NATIVE_LIBRARIES")
+    [[ -n "${CI_LOCAL_EXPECTED_VERSION_CODE:-}" ]] && CHECKER_ARGS+=(--expected-version-code "$CI_LOCAL_EXPECTED_VERSION_CODE")
+    [[ -n "${CI_LOCAL_EXPECTED_VERSION_NAME:-}" ]] && CHECKER_ARGS+=(--expected-version-name "$CI_LOCAL_EXPECTED_VERSION_NAME")
+    if [[ "${CI_LOCAL_REQUIRE_AAPT:-1}" == "1" ]]; then
+      CHECKER_ARGS+=(--require-aapt)
+    fi
     [[ -n "${CI_LOCAL_AAPT:-}" ]] && CHECKER_ARGS+=(--aapt "$CI_LOCAL_AAPT")
     if [[ -n "$expected_cert" ]]; then
       CHECKER_ARGS+=(--expected-cert-sha256 "$expected_cert")
@@ -680,6 +704,7 @@ PYEOF
 
 if [[ $SKIP_APK -eq 0 ]]; then
   process_apk "DEBUG" "$APK_DEBUG_PATH" "$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" required com.spektrashoot.app.debug "$CI_LOCAL_DEBUG_CERT_SHA256"
+  process_apk "INTERNAL_QA" "$APK_INTERNAL_QA_PATH" "$ARTIFACT_DIR/apk-receipt-internal-qa-$TIMESTAMP.json" required com.spektrashoot.app.internalqa "$CI_LOCAL_DEBUG_CERT_SHA256"
   process_apk "RELEASE" "$APK_RELEASE_PATH" "$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json" optional com.spektrashoot.app "$CI_LOCAL_RELEASE_CERT_SHA256"
   APK_RECEIPT_FILE="$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"
 elif [[ $SKIP_APK -eq 1 ]]; then

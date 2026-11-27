@@ -36,6 +36,9 @@ SIG_BLOCK_MAGIC = b"APK Sig Block 42"
 DEX_MAGIC = b"dex\n"
 ARSC_TYPE = 0x0002
 ELF_MAGIC = b"\x7fELF"
+ELF_CLASS_64 = 2
+# e_machine values from the ELF ABI; the ABI slot name must match the binary.
+ABI_ELF_MACHINE = {"arm64-v8a": 183, "armeabi-v7a": 40, "x86": 3, "x86_64": 62}
 
 RES_STRING_POOL_TYPE = 0x0001
 RES_XML_START_ELEMENT_TYPE = 0x0102
@@ -245,6 +248,8 @@ def check_apk(
     forbidden_cert_sha256: str = "",
     expected_version_code: int | None = None,
     expected_version_name: str = "",
+    required_native_libraries: list[str] | None = None,
+    require_aapt: bool = False,
     expected_base: str | None = None,  # backwards-compatible alias
 ) -> dict:
     if expected_package is None:
@@ -304,6 +309,14 @@ def check_apk(
     dex_names = [n for n in names if re.match(r"^classes(\d*)\.dex$", n)]
     result["has_dex"] = bool(dex_names)
     result["has_resources"] = "resources.arsc" in names
+    # R03-01: a genuine APK must contain all three mandatory members. Recording
+    # booleans without rejecting their absence let a non-artifact pass the gate.
+    if not result["has_manifest"]:
+        errors.append("missing mandatory member: AndroidManifest.xml")
+    if not result["has_dex"]:
+        errors.append("missing mandatory member: classes*.dex")
+    if not result["has_resources"]:
+        errors.append("missing mandatory member: resources.arsc")
     result["has_v1_signature"] = any(
         re.match(r"^META-INF/.+\.(RSA|DSA|EC)$", n, re.IGNORECASE)
         for n in names
@@ -336,9 +349,30 @@ def check_apk(
             )
         native = [n for n in names if n.startswith("lib/") and n.endswith(".so")]
         result["native_lib_count"] = len(native)
+        if required_native_libraries:
+            present = {n.split("/")[-1] for n in native}
+            for lib in required_native_libraries:
+                if lib not in present:
+                    errors.append(f"required native library missing: {lib}")
         for so in native:
-            if zf.read(so)[:4] != ELF_MAGIC:
+            elf = zf.read(so)
+            if elf[:4] != ELF_MAGIC:
                 errors.append(f"not a real ELF shared object: {so}")
+                continue
+            if len(elf) < 20:
+                errors.append(f"truncated ELF header: {so}")
+                continue
+            elf_class = elf[4]
+            machine = int.from_bytes(elf[18:20], "little")
+            so_abi = so.split("/")[1] if len(so.split("/")) >= 3 else ""
+            expected_machine = ABI_ELF_MACHINE.get(so_abi)
+            if elf_class != ELF_CLASS_64:
+                errors.append(
+                    f"ELF class {elf_class} is not 64-bit for {so} (ABI {so_abi})")
+            if expected_machine is not None and machine != expected_machine:
+                errors.append(
+                    f"ELF machine {machine} does not match ABI {so_abi} "
+                    f"(expected {expected_machine}) for {so}")
 
         # --- application identity: parse the real AXML manifest --------------
         axml_attrs: dict[str, object] = {}
@@ -363,6 +397,8 @@ def check_apk(
             errors.append("manifest has no package attribute")
 
         # --- aapt is authoritative and failures fail closed ------------------
+        if require_aapt and not aapt:
+            errors.append("aapt is required at this gate but no verifier is configured")
         if aapt:
             # aapt dump badging is a different invocation from apksigner verify.
             try:
@@ -466,14 +502,27 @@ def main(argv: list[str] | None = None) -> int:
         "CI_LOCAL_EXPECTED_CERT_SHA256", ""))
     p.add_argument("--forbidden-cert-sha256", default=os.environ.get(
         "CI_LOCAL_FORBIDDEN_CERT_SHA256", ""))
+    p.add_argument("--expected-version-code", type=int,
+                   default=os.environ.get("CI_LOCAL_EXPECTED_VERSION_CODE") or None)
+    p.add_argument("--expected-version-name", default=os.environ.get(
+        "CI_LOCAL_EXPECTED_VERSION_NAME", ""))
+    p.add_argument("--required-native-libraries", default=os.environ.get(
+        "CI_LOCAL_REQUIRED_NATIVE_LIBRARIES", "libspektrafilm_engine.so"))
+    p.add_argument("--require-aapt", action="store_true",
+                   default=os.environ.get("CI_LOCAL_REQUIRE_AAPT", "").lower() in ("1", "true", "yes"))
     args = p.parse_args(argv)
     suffixes = [s.strip() for s in args.allowed_suffixes.split(",") if s.strip()]
     abis = [a.strip() for a in args.expected_abis.split(",") if a.strip()]
+    libs = [x.strip() for x in args.required_native_libraries.split(",") if x.strip()]
     result = check_apk(
         args.apk, args.expected_package, abis, suffixes,
         aapt=args.aapt, apksigner=args.apksigner,
         expected_cert_sha256=args.expected_cert_sha256,
         forbidden_cert_sha256=args.forbidden_cert_sha256,
+        expected_version_code=args.expected_version_code,
+        expected_version_name=args.expected_version_name,
+        required_native_libraries=libs,
+        require_aapt=args.require_aapt,
     )
     print(json.dumps(result))
     return 0 if result["structure_valid"] else 1

@@ -82,16 +82,29 @@ def make_apk(path: str, package: str = "com.spektrashoot.app",
              *, dex_magic: bool = True, arsc_magic: bool = True,
              elf_magic: bool = True, abi: str = "arm64-v8a",
              add_v1: bool = False, add_v2: bool = False,
-             duplicate: bool = False) -> None:
+             duplicate: bool = False,
+             omit_manifest: bool = False, omit_dex: bool = False,
+             omit_resources: bool = False, omit_native: bool = False,
+             elf_class: int = 2, elf_machine: int = 183,
+             library_name: str = "libtest.so") -> None:
     axml = make_axml(package)
     dex = b"dex\n035\x00" + b"\x00" * 64 if dex_magic else b"placeholder-dex-bytes"
     arsc = b"\x02\x00\x0c\x00" + b"\x00" * 32 if arsc_magic else b"placeholder-arsc"
-    elf = b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 32 if elf_magic else b"fake-so"
+    # ELF header: e_ident[16] = magic + class + data + version + osabi + abi + pad;
+    # e_type[2] at 16; e_machine[2] at 18.
+    elf = b"\x7fELF" + bytes([elf_class, 1, 1, 0]) + b"\x00" * 10
+    elf += elf_machine.to_bytes(2, "little") + b"\x00" * 16
+    if not elf_magic:
+        elf = b"fake-so"
     with zipfile.ZipFile(path, "w") as z:
-        z.writestr("AndroidManifest.xml", axml)
-        z.writestr("classes.dex", dex)
-        z.writestr("resources.arsc", arsc)
-        z.writestr(f"lib/{abi}/libtest.so", elf)
+        if not omit_manifest:
+            z.writestr("AndroidManifest.xml", axml)
+        if not omit_dex:
+            z.writestr("classes.dex", dex)
+        if not omit_resources:
+            z.writestr("resources.arsc", arsc)
+        if not omit_native:
+            z.writestr(f"lib/{abi}/{library_name}", elf)
         if add_v1:
             z.writestr("META-INF/CERT.RSA", b"fake-signature-block")
         if duplicate:
@@ -268,6 +281,87 @@ class ApkArtifactCheckTest(unittest.TestCase):
         r = self.check(apksigner=os.path.join(self.tmp, "no-such-signer"))
         self.assertEqual(r["signature_state"], "TOOL_ERROR")
         self.assertFalse(r["structure_valid"])
+
+
+    # ---- R03-01: mandatory members / ELF identity / versions / CLI -------
+    def test_missing_manifest_rejected(self):
+        make_apk(self.apk, omit_manifest=True)
+        r = self.check()
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("AndroidManifest.xml" in e for e in r["errors"]), r["errors"])
+
+    def test_missing_dex_rejected(self):
+        make_apk(self.apk, omit_dex=True)
+        r = self.check()
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("classes" in e and "dex" in e for e in r["errors"]), r["errors"])
+
+    def test_missing_resources_rejected(self):
+        make_apk(self.apk, omit_resources=True)
+        r = self.check()
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("resources.arsc" in e for e in r["errors"]), r["errors"])
+
+    def test_zero_native_libraries_rejected(self):
+        make_apk(self.apk, omit_native=True)
+        r = self.check(required_native_libraries=["libtest.so"])
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("native" in e and "libtest.so" in e for e in r["errors"]), r["errors"])
+
+    def test_wrong_elf_machine_rejected(self):
+        make_apk(self.apk, elf_machine=62)  # x86_64 machine in an arm64 ABI slot
+        r = self.check()
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("ELF machine" in e for e in r["errors"]), r["errors"])
+
+    def test_wrong_elf_class_rejected(self):
+        make_apk(self.apk, elf_class=1)  # 32-bit class in an arm64 ABI slot
+        r = self.check()
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("ELF class" in e for e in r["errors"]), r["errors"])
+
+    def test_required_native_library_name_enforced(self):
+        make_apk(self.apk, library_name="libother.so")
+        r = self.check(required_native_libraries=["libspektrafilm_engine.so"])
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("libspektrafilm_engine.so" in e for e in r["errors"]), r["errors"])
+
+    def test_expected_version_mismatch_rejected(self):
+        make_apk(self.apk)
+        r = self.check(expected_version_code=14, expected_version_name="R9.8.0-rc")
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("versionCode" in e or "versionName" in e for e in r["errors"]), r["errors"])
+
+    def test_require_aapt_missing_tool_rejected(self):
+        make_apk(self.apk)
+        r = self.check(require_aapt=True)
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("aapt" in e and ("required" in e or "configured" in e)
+                            for e in r["errors"]), r["errors"])
+
+    def test_require_aapt_parse_failure_rejected(self):
+        make_apk(self.apk)
+        aapt = os.path.join(self.tmp, "aapt.sh")
+        make_aapt(aapt, "com.spektrashoot.app", fail=True)
+        r = self.check(aapt=aapt, require_aapt=True)
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("aapt parse failed" in e for e in r["errors"]), r["errors"])
+
+    def test_debug_cert_forbidden_on_optional_variant(self):
+        make_apk(self.apk, add_v1=True)
+        signer = os.path.join(self.tmp, "apksigner.sh")
+        make_apksigner(signer, True, self.CERT)
+        r = self.check(apksigner=signer, forbidden_cert_sha256=self.CERT)
+        self.assertFalse(r["structure_valid"])
+        self.assertTrue(any("forbidden certificate" in e for e in r["errors"]), r["errors"])
+
+    def test_cli_wires_version_arguments(self):
+        make_apk(self.apk)
+        rc = m.main([self.apk, "--expected-package", "com.spektrashoot.app",
+                     "--expected-abis", "arm64-v8a",
+                     "--expected-version-code", "14",
+                     "--expected-version-name", "R9.8.0-rc"])
+        self.assertEqual(rc, 1)  # fixture is versionCode 1 / 1.0 -> rejected
 
 
 if __name__ == "__main__":

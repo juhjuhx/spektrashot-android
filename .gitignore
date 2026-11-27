@@ -10,3 +10,9 @@ captures
 .cxx
 *.apk
 dist/
+
+# R03 H2 isolated SDK venv + runtime profile (never commit)
+.venv_h2/
+.h2_dsh_home/
+__pycache__/
+*.pyc

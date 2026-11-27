@@ -297,16 +297,11 @@ class MainActivity : ComponentActivity() {
                             onBack = { openRollList() }
                         )
                     } else if (viewModel.resultPhoto != null) {
-                        DarkroomScreen(
+                        // R9.9-B / R04: Activity-coupled share logic lives in
+                        // DarkroomRoute; MainActivity stays an App Shell.
+                        DarkroomRoute(
                             viewModel = viewModel,
-                            cameraManager = cameraManager,
-                            onRetake = {
-                                // RG-R99-02: 單一入口同時讓舊預覽回呼過期、取消
-                                // 僅預覽任務並清空暗房狀態；持久匯出不受影響。
-                                viewModel.onRetake()
-                                viewModel.renderCoordinator.releaseSession()
-                            },
-                            onShare = { shareCurrentPhoto() }
+                            cameraManager = cameraManager
                         )
                     } else {
                         // R9.9-A / RG-R99: all Activity-coupled launchers and the
@@ -379,42 +374,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         cameraManager.release()
         super.onDestroy()
-    }
-
-    private fun shareCurrentPhoto() {
-        val photo = viewModel.resultPhoto ?: return
-        // 分享目前暗房看到的最新預覽（slider 調整後 processedFile 可能已過時）
-        val preview = viewModel.previewBitmap
-        val file: File? = if (preview != null) {
-            try {
-                val dir = File(cacheDir, "share").apply { mkdirs() }
-                val f = File(dir, "share_${System.currentTimeMillis()}.jpg")
-                java.io.FileOutputStream(f).use { out ->
-                    preview.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                }
-                f
-            } catch (_: Throwable) {
-                photo.processedFile ?: photo.originalFile
-            }
-        } else {
-            photo.processedFile ?: photo.originalFile
-        }
-        if (file == null) {
-            Toast.makeText(this, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            val uri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/jpeg"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                putExtra(Intent.EXTRA_SUBJECT, "SpektraShot 底片相片")
-            }
-            startActivity(Intent.createChooser(intent, "分享相片"))
-        } catch (e: Exception) {
-            Toast.makeText(this, "分享失敗: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
     }
 
     /** R9-11: copy the full diagnostics JSON to clipboard (share path is preserved). */

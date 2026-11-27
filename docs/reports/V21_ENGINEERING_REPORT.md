@@ -200,14 +200,12 @@ anchors that were authoritative when they were written.
 |---|---|
 | `main` SHA (**still unchanged**) | `8e019467145844dc226699c2748bb3a4ead34100` |
 | PR #34 head (still OPEN) | `d89c050a39d073db216853a03ee6bd7dfc2b0e61` |
-| PR #36 head (integration candidate) | `ea60dc6bf7902ea15a6653ed254b5436a42241eb` |
-| Candidate tree | `a7a188afaa9180e34c2257954f4b8842470e00e5` |
-| Build-certified anchor (`receipt.sourceSha`) | `d9340ef3e6c8f6111ec09b323205ac30998d717e` |
-| Build tree | `61f4f30d29054249ab348459659af32d995851dd` |
-| Source archive SHA256 | `179d2a00717ff5ebfeddb8f0e0493f4c5d20cf4305bfb0cc18f35c140bb4f078` |
-| Candidate ZIP SHA256 | `5654916afaf8491ec1e58b54ee637564edc31a457fcf2247ebcb695ec9679894` |
-| Release (unsigned RC) APK SHA | `401379c6e1280e756b24a9b0a4666e13fd279c44845171ac66f2d268223a46f4` |
-| Internal QA APK SHA | `137120a233fb8295431e9bf086f32fee01e35f2deeebaef12cef6e68c91f71bb` |
+| Integration branch | `feat/r06-r99-integration` (tip advances with evidence-only commits — **do not review or merge the tip**) |
+| Build-certified anchor (`receipt.sourceSha`) | `eaa1ac986d196e8c2bbb1052156f0c41b5236aee` |
+| Build tree | `1184a8ee75ac358433ec500781d3771d72097bf6` |
+| Release (unsigned RC) APK SHA | `4adb4234f49374d698683c139b21545a04f28bfa49d7fcd537f645aefd639d2c` |
+| Internal QA APK SHA | `1ecb0357a150e736ae87c94535bbfb6944caad9113d282f0bcf0ddb3c2ba034d` |
+| Debug APK SHA | `970cfe87bd80165a63cd788568fc8dc5969433b27fb5152cc265ab6b42f3c649` |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
 **Hosted CI is disabled by owner decision.** `gh workflow disable 404744943`
@@ -217,9 +215,13 @@ preserved, nothing was re-run, no billing was touched. Last hosted run
 section is Local CI, never hosted SUCCESS.
 
 **`main` has not moved, so the merge is still not done.** PR #34 and PR #36 are
-both OPEN. `8e019467` is an ancestor of `ea60dc6` (298 ahead, 0 behind), so a
-normal merge would be a fast-forward — but it stays on HOLD until the owner's
-FC-07 token-revocation statement and an independent review both exist.
+both OPEN. `8e019467` is an ancestor of the integration branch (298+ ahead, 0
+behind), so a normal merge would be a fast-forward — but it stays on HOLD until
+the owner's FC-07 token-revocation statement and an independent review both
+exist. Archive and container digests are deliberately **not** listed here: this
+report travels inside both the source archive and the delivery ZIP, so writing
+their digests would change them. Those digests live in external `.sha256`
+receipts next to the artifacts.
 
 | Finding | Commit | Fix + evidence |
 |---|---|---|
@@ -227,10 +229,14 @@ FC-07 token-revocation statement and an independent review both exist.
 | R06-R99-02 export busy race | `2133ba1` | The single `isExporting` boolean became an operation identity (`activeExportId: Long`, `@Volatile`, allocated per export). Admission refuses a second export; a completion releases busy only when its id matches the active one, so a stale completion cannot clear a newer export; retake is refused while exporting and the darkroom back button is disabled. 12 tests (6 guard + 4 wiring + 2 retake-reset). |
 | R06-CI-01 gate built only debug+release | `d9340ef` | `ci-local.sh` validated an INTERNAL_QA APK it never assembled, so a clean checkout failed the gate for a reason unrelated to code quality. Fixed by assembling `:app:assembleInternalQa` in the gate — **not** by relaxing the missing-artifact check, which `test_ci_local_apk_gate` pins. |
 | APK verifier fail-open | `d9340ef` | A configured verifier path that does not exist was classified `INVALID` ("verifier ran and rejected") instead of `TOOL_ERROR` ("no verifier"). `_tool_missing()` now fails closed before spawning. |
+| Tooling suites never ran in the gate | `de0fc44` | `ci-local.sh` executed no `scripts/tests` at all, which is how a stale handoff shipped through a green gate: `build_delivery.py` verifies the handoff byte-for-byte against its own blob, so an internally consistent but factually false document always passed. New `tooling` gate (registered in `KNOWN_GATES`, so typos still fail closed) runs the whole suite — 51 tests. |
+| Shipped handoff was factually stale | `eaa1ac9` | It named build `cd6dc5f`, `candidateSha: null`, and forbade merging "PR #34 (base != main)" — a precondition that had since become false, since PR #34's base IS main. A next agent would have refused the correct action. Rewritten, plus `test_handoff_currency.py` checks it against other committed evidence instead of against itself. |
+| Handoff recorded digests of containers it lives inside | `eaa1ac9`, `f237c30` | It named the candidate ZIP's SHA256 and the source archive's SHA256 while shipping inside both; writing either changes the container. Both fields removed, digests moved to external receipts, and two tests now forbid them. The branch-tip field was removed for the same reason — naming the tip advances it. |
+| `test_apk_artifact_check` leaked temp dirs | `de0fc44` | Each test left an `apkcheck-*` directory in the repo root (21 had accumulated), dirtying the tree on every gate run. Now cleaned up per test. |
 | DarkroomRouteBoundaryTest asserted a shared prefix | `a9d24b0` | The old assertion matched MainActivity's two retained JSON shares as well, so it failed for the wrong reason and had stopped guarding the darkroom share. Now asserts the distinguishing payload (`image/jpeg`, `分享相片`, `SpektraShot 底片相片`). |
 
-Verified on the integration branch: full Local CI **ALL GATES PASSED** (6/6 gates,
-receipt `ci-receipt-20261128-053702.json`, `sourceSha d9340ef`, exit 0,
+Verified on the integration branch: full Local CI **ALL GATES PASSED** (7/7 gates,
+receipt `ci-receipt-20261128-064954.json`, `sourceSha eaa1ac9`, exit 0,
 `treeStatus "0 uncommitted files"`), JVM **129 classes / 1207 tests / 0 failures /
 0 errors / 0 skipped**, native `libspektrafilm_engine.so` 20,701,072 B with all
 four required symbols, `emit_release_manifest --check` OK with `dirty=false`, and

@@ -136,6 +136,19 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     private var basePreviewBitmap: Bitmap? = null
     @Volatile private var toneGeneration: Int = 0
     var isProcessing: Boolean by mutableStateOf(false)
+    // R9.9-B: export is persistent and owns the shared busy flag while running.
+    // A slider-driven preview completion must not clear isProcessing underneath
+    // an in-flight export (that would re-enable the save button mid-export).
+    @Volatile private var isExporting: Boolean = false
+
+    /** R9.9-B: a preview completion may clear the shared busy flag only when
+     * no persistent export is in flight. */
+    private fun clearPreviewBusy() {
+        if (com.spektrashoot.app.ui.state.ExportBusyStatePolicy.previewCompletionClearsBusy(isExporting)) {
+            isProcessing = false
+        }
+    }
+
     private val captureIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
     // RG-R99-01: 單調匯出序號，讓每個非同步匯出請求有穩定的 outputId。
     private val exportIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
@@ -458,7 +471,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     fun cancelCurrentRender() {
         renderCoordinator.cancel()
-        isProcessing = false
+        // R9.9-B: never clear the shared busy flag while a persistent export
+        // is still running — the save button must stay disabled until it ends.
+        if (com.spektrashoot.app.ui.state.ExportBusyStatePolicy.previewCancelClearsBusy(isExporting)) {
+            isProcessing = false
+        }
         errorMessage = "渲染已取消"
         darkroomUiState = darkroomUiState.copy(lastRenderEngine = activeEngine)
     }
@@ -637,7 +654,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val captureToken = darkroomPreviewTracker.request(sourceKey)
         renderCoordinator.renderPreviewFromFile(rawFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
             if (!darkroomPreviewTracker.accept(captureToken, sourceKey)) return@renderPreviewFromFile
-            isProcessing = false
+            clearPreviewBusy()
             if (previewBmp != null) {
                 setNativePreview(previewBmp)
                 cameraManager.notifyCaptureCommitted()
@@ -810,7 +827,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val importToken = darkroomPreviewTracker.request(sourceKey)
                 renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
                     if (!darkroomPreviewTracker.accept(importToken, sourceKey)) return@renderPreviewFromFile
-                    isProcessing = false
+                    clearPreviewBusy()
                     if (previewBmp != null) setNativePreview(previewBmp)
                     if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
@@ -884,7 +901,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 // 過期回呼：可能来自上一次 slider 位置或已切換的照片，丟棄。
                 return@renderPreviewFromFile
             }
-            isProcessing = false
+            clearPreviewBusy()
             if (bmp != null) setNativePreview(bmp)
             lastRenderTier = tier
             lastRenderEngine = usedEngine
@@ -1119,9 +1136,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val original = photo.originalFile ?: run { onDone(false); return }
 
         isProcessing = true
+        isExporting = true
 
         if (showOriginal) {
             saveFileToMediaStore(context, original, "SpektraShot_orig_${System.currentTimeMillis()}.jpg") { success ->
+                isExporting = false
                 isProcessing = false
                 cameraManager.logState(
                     if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
@@ -1166,6 +1185,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     displayName = request.displayName,
                     transform = { composeFileInPlace(request.outputFile, request.recipe, request.frameNo) }
                 ) { saved ->
+                    isExporting = false
                     isProcessing = false
                     lastRenderTier = tier
                     lastRenderEngine = usedEngine
@@ -1184,6 +1204,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     onDone(saved)
                 }
             } else {
+                isExporting = false
                 isProcessing = false
                 errorMessage = "成片導出失敗: ${err ?: "未知原因"}"
                 onDone(false)

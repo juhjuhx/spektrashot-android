@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -187,6 +188,10 @@ def make_apksigner(path: str, verified: bool, cert: str = "",
 class ApkArtifactCheckTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="apkcheck-")
+        # Without this the suite left one apkcheck-* directory per test in the repo
+        # root (21 of them accumulated before anyone noticed), so every gate run
+        # dirtied the working tree with untracked scratch files.
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.apk = os.path.join(self.tmp, "app.apk")
 
     def check(self, package="com.spektrashoot.app", **kwargs):

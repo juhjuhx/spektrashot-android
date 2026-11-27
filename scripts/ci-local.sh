@@ -185,7 +185,7 @@ export ROOT_DIR SCHEMA_DB_DIR GRADLE_CMD TEST_RESULTS_DIR APK_DEBUG_PATH APK_REL
 # printed "ALL GATES PASSED", and wrote a RECEIPT_OF_RECORD with "gates": [] — a
 # receipt that certifies nothing while looking green. Validate every requested name
 # against the known set before anything runs.
-KNOWN_GATES="ndk,room,jvm,lint,native,apk"
+KNOWN_GATES="ndk,room,jvm,lint,native,apk,tooling"
 if [[ -n "$ONLY_GATES" ]]; then
   IFS=',' read -ra _requested <<< "$ONLY_GATES"
   for _g in "${_requested[@]}"; do
@@ -386,6 +386,18 @@ fi
 if gate_selected lint; then
 run_gate "Lint (:app:lintDebug)" \
   "$GRADLE_CMD" :app:lintDebug --no-daemon
+fi
+
+# Repository tooling tests (scripts/tests).
+# These never ran in this gate before, which is how a stale NEXT_AGENT_HANDOFF.json
+# (naming a superseded build SHA and forbidding a merge on a precondition that had
+# since become false) shipped inside a package that passed every check: the delivery
+# verifier compares the handoff byte-for-byte against its own git blob, so an
+# internally consistent but factually stale document always passed. These suites
+# check the tooling and the handoff against other committed evidence instead.
+if gate_selected tooling; then
+run_gate "Repository tooling tests (scripts/tests)" \
+  bash -c 'cd "$1" && python3 -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
 fi
 
 # Native build

@@ -1,0 +1,122 @@
+"""Guards that the agent handoff document cannot silently drift from reality.
+
+Why this exists: `build_delivery.py` verifies NEXT_AGENT_HANDOFF.json byte-for-byte
+against its git blob, so a handoff that is *internally consistent with its own
+commit* always passed — even when every fact in it was out of date. That is
+exactly what happened: the R06 package shipped a handoff naming build `cd6dc5f`,
+`candidateSha: null`, and a `doNot` entry reading "merge PR #34 (base != main)"
+at a time when PR #34's base WAS main and the whole prohibition no longer applied.
+
+Byte equality answers "has this file changed?"; it cannot answer "is this file
+still true?". These tests answer the second question for the claims that can be
+checked mechanically against other committed evidence.
+"""
+
+import json
+import os
+import re
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HANDOFF = os.path.join(REPO, ".agent-state", "NEXT_AGENT_HANDOFF_V21FC.json")
+RECEIPT = os.path.join(REPO, ".agent-state", "artifacts", "ci-local",
+                       "RECEIPT_OF_RECORD.json")
+
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def load_handoff():
+    with open(HANDOFF, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def load_receipt():
+    with open(RECEIPT, encoding="utf-8") as f:
+        return json.load(f)
+
+
+class HandoffCurrencyTest(unittest.TestCase):
+    def test_handoff_is_valid_json_with_the_required_fields(self):
+        d = load_handoff()
+        for key in ("mainSha", "candidateSha", "buildCertifiedSha",
+                    "candidateBranch", "status", "honestState", "doNot",
+                    "blockers", "nextExactAction", "shaDiscipline"):
+            self.assertIn(key, d, "handoff is missing required field %r" % key)
+
+    def test_certified_build_matches_the_gate_receipt(self):
+        """The handoff must cite the build the gate actually certified.
+
+        A handoff that names a different SHA than the receipt sends the next
+        agent to evidence that does not describe the artifact it is holding.
+        """
+        d = load_handoff()
+        r = load_receipt()
+        self.assertEqual(d["buildCertifiedSha"], r["sourceSha"],
+                         "handoff buildCertifiedSha disagrees with the gate receipt")
+        self.assertEqual(r["exitCode"], 0,
+                         "the receipt of record is not a passing gate")
+
+    def test_shas_are_well_formed(self):
+        d = load_handoff()
+        for key in ("mainSha", "candidateSha", "buildCertifiedSha"):
+            self.assertRegex(d[key], HEX40, "%s is not a 40-hex SHA" % key)
+        self.assertRegex(d["candidateZipSha256"], HEX64)
+        self.assertRegex(d["sourceArchiveSha256"], HEX64)
+
+    def test_candidate_differs_from_main(self):
+        """If these ever match, the merge already happened and the handoff's
+        'main has NOT moved' framing would be a lie."""
+        d = load_handoff()
+        self.assertNotEqual(d["candidateSha"], d["mainSha"],
+                            "candidate equals main: this handoff describes "
+                            "unmerged work that is in fact already merged")
+
+    def test_no_prohibition_rests_on_a_stale_premise(self):
+        """The old 'base != main' prohibition was true once and later false.
+
+        Leaving a satisfied precondition in `doNot` is worse than omitting it:
+        it forbids the correct next action and reads as authoritative.
+        """
+        d = load_handoff()
+        joined = " ".join(d["doNot"]).lower()
+        self.assertNotIn("base != main", joined,
+                         "doNot still forbids merging on a 'base != main' "
+                         "premise; PR #34's base is main, so this is stale")
+        self.assertNotIn("base is not main", joined)
+
+    def test_review_target_is_the_certified_build_not_a_moving_tip(self):
+        """The review target must be immutable, or every review is against a
+        different tree than the one that was reviewed."""
+        d = load_handoff()
+        self.assertEqual(d["reviewTargetSha"], d["buildCertifiedSha"],
+                         "reviewTargetSha must be the immutable build SHA")
+
+    def test_status_is_not_an_approval_claim(self):
+        """No handoff may present itself as approved; approval is external."""
+        d = load_handoff()
+        blob = json.dumps(d, ensure_ascii=False).lower()
+        for claim in ("code_approved\": true", "approved\": true",
+                      "status\": \"approved"):
+            self.assertNotIn(claim, blob,
+                             "handoff claims an approval the Builder cannot grant")
+
+    def test_blockers_name_fc07_while_main_is_unmerged(self):
+        """FC-07 is the standing blocker for the merge; if it ever drops out of
+        the list while main is still behind, the handoff has lost the reason
+        the merge is on hold."""
+        d = load_handoff()
+        if d["candidateSha"] == d["mainSha"]:
+            self.skipTest("already merged; FC-07 no longer gates this handoff")
+        joined = " ".join(d["blockers"]).lower()
+        self.assertIn("fc-07", joined,
+                      "main is unmerged but no blocker names FC-07")
+
+    def test_sha_discipline_states_the_non_self_reference_rule(self):
+        d = load_handoff()
+        self.assertIn("does not reference the commit that contains it",
+                      d["shaDiscipline"])
+
+
+if __name__ == "__main__":
+    unittest.main()

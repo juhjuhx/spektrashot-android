@@ -4,8 +4,17 @@ Usage: python test_delivery_regression.py /path/to/scripts/build_delivery.py
 Original version is expected to fail. No real APK, remote or user data is touched.
 """
 import hashlib, importlib.util, io, json, os, pathlib, subprocess, sys, tarfile, tempfile, unittest
-BUILDER = pathlib.Path(sys.argv.pop(1)).resolve() if len(sys.argv) > 1 else None
-if not BUILDER or not BUILDER.is_file():
+# Discoverable from `unittest discover` (the ci-local tooling gate) as well as runnable
+# standalone with an explicit builder path. Under discover, sys.argv belongs to unittest,
+# so never pop it: fall back to this repo's own builder.
+_arg = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].endswith(".py") else None
+_default = pathlib.Path(__file__).resolve().parent.parent / "build_delivery.py"
+BUILDER = pathlib.Path(_arg).resolve() if _arg else _default
+if _arg:
+    # Standalone invocation: strip the builder path so unittest.main() below does not
+    # try to interpret it as a test name.
+    sys.argv = sys.argv[:1]
+if not BUILDER.is_file():
     raise SystemExit('Usage: python test_delivery_regression.py /path/to/scripts/build_delivery.py')
 spec = importlib.util.spec_from_file_location('delivery_under_test', BUILDER)
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)

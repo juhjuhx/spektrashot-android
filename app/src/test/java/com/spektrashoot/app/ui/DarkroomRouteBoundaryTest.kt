@@ -31,9 +31,22 @@ class DarkroomRouteBoundaryTest {
     @Test
     fun mainActivityDelegatesDarkroomBranch() {
         assertTrue("MainActivity must call DarkroomRoute", mainActivity.contains("DarkroomRoute("))
+        // The darkroom share is identified by its image payload, not by the
+        // FileProvider/ACTION_SEND prefix: MainActivity legitimately keeps the
+        // diagnostics-JSON and perf-log shares, which share that exact prefix
+        // but send "application/json". Asserting on the prefix alone fails for
+        // the wrong reason and stops testing the stated intent.
         assertFalse(
-            "MainActivity App Shell must not own the darkroom FileProvider share URI",
-            mainActivity.contains("FileProvider.getUriForFile(this, \"\${applicationContext.packageName}.fileprovider\", file)\n            val intent = Intent(Intent.ACTION_SEND)")
+            "MainActivity App Shell must not own the darkroom photo share payload",
+            mainActivity.contains("type = \"image/jpeg\"")
+        )
+        assertFalse(
+            "MainActivity App Shell must not own the darkroom share chooser title",
+            mainActivity.contains("分享相片")
+        )
+        assertFalse(
+            "MainActivity App Shell must not own the darkroom share subject",
+            mainActivity.contains("SpektraShot 底片相片")
         )
     }
 

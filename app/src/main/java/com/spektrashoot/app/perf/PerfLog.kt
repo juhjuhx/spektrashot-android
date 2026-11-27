@@ -97,11 +97,13 @@ object PerfLog {
         val samples = buffer.entries()
             .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
             .filter { it.optString("event", "").startsWith("bench_total") }
-            .mapNotNull { e ->
-                val detail = e.optString("detail", "")
-                val msIdx = detail.indexOf("ms")
-                if (msIdx > 0) detail.substring(0, msIdx).trim().toLongOrNull() else null
+            .filter { e ->
+                // R9.9/R04: only report samples actually stamped with this
+                // fixture's id. Legacy unlabeled marks must never be attributed
+                // to a caller-supplied (possibly real-device) fixture.
+                BenchmarkSamplePolicy.accepts(e.toString(), fixture)
             }
+            .mapNotNull { e -> BenchmarkSamplePolicy.durationMsOf(e.optString("detail", "")) }
         if (samples.isEmpty()) return null
         return RenderBenchmarkFixture.fromSamples(fixture, samples, peakMemBytes(fixture)).toJson()
     }

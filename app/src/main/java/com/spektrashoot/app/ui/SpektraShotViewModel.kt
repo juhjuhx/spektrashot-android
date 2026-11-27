@@ -1277,6 +1277,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     override fun onCleared() {
         super.onCleared()
         rollScope.cancel()
+        // RG-R99 lifecycle: drop the 80 ms debounced reprocess callback before
+        // shutting down renderCoordinator. Otherwise it can fire after the
+        // executor is shut down and throw RejectedExecutionException on main.
+        // Guard the null: removeCallbacks(null) would remove ALL handler messages.
+        pendingReprocess?.let { mainHandler.removeCallbacks(it) }
+        pendingReprocess = null
         // R9.9-C: onCleared() fires only on final ViewModel destruction (a
         // configuration change reuses the same instance). clearCaches() alone
         // only queues session cleanup onto renderExecutor and leaves that

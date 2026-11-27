@@ -731,11 +731,10 @@ class CameraManager(private val context: Context) {
     }
 
     fun cycleFlashMode(): Int {
-        currentFlashMode = when (currentFlashMode) {
-            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
-            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
-            else -> ImageCapture.FLASH_MODE_AUTO
-        }
+        // R99 Feature State: the cycle order now has a single tested authority
+        // (FlashModePolicy) shared with the UI icon/tint mapping, instead of a
+        // duplicated when-branch that could drift from what CameraScreen shows.
+        currentFlashMode = FlashModePolicy.nextCameraXValue(currentFlashMode)
         imageCapture?.flashMode = currentFlashMode
         return currentFlashMode
     }
@@ -859,7 +858,19 @@ class CameraManager(private val context: Context) {
         // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
         requestedEvIndex = idx
         try {
-            camera?.cameraControl?.setExposureCompensationIndex(idx)
+            val future = camera?.cameraControl?.setExposureCompensationIndex(idx)
+            // RG-R99: ExposureState is not a LiveData, so nobody re-reads the
+            // confirmed EV index after a request. Without this the honest-state
+            // UI would show "調整中…" forever. On completion, read the ACTUAL
+            // exposureCompensationIndex back from hardware (never trust the
+            // requested idx) and notify so the label reaches CONFIRMED/FAILED.
+            future?.addListener({
+                val confirmed = try {
+                    camera?.cameraInfo?.exposureState?.exposureCompensationIndex
+                } catch (_: Throwable) { null }
+                if (confirmed != null) evIndex = confirmed
+                mainHandler.post { onStateChanged?.invoke(currentState) }
+            }, { runnable -> runnable.run() })
             logState(currentState, message = "要求曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
@@ -918,6 +929,13 @@ class CameraManager(private val context: Context) {
                     zoomMin = zs.minZoomRatio
                     zoomMax = zs.maxZoomRatio
                     zoomRatio = zs.zoomRatio
+                    // RG-R99: confirmed zoom is a plain @Volatile field, not a
+                    // Compose observable. Without this notification the UI keeps
+                    // showing PENDING ("套用中…") forever after a drag: setZoomRatio
+                    // posts the request (PENDING), but the hardware confirmation
+                    // arriving here never bumps cameraRevision, so no recomposition
+                    // happens and the label never reaches CONFIRMED.
+                    mainHandler.post { onStateChanged?.invoke(currentState) }
                 }
             }
         } catch (e: Throwable) {

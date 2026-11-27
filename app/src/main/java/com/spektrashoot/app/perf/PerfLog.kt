@@ -24,6 +24,20 @@ object PerfLog {
 
     private val buffer = PerfTraceBuffer(MAX_ENTRIES)
 
+    /**
+     * R04 round5 — explicit benchmark attribution gate. Null means no fixture
+     * has been declared, so every bench_* sample stays unlabeled and can never
+     * be reported under a caller-supplied device/resolution. A benchmark harness
+     * declares its real fixture before running; normal app usage never does.
+     */
+    @Volatile
+    private var activeBenchmarkFixtureId: String? = null
+
+    /** Declare the fixture being benchmarked, or pass null to clear attribution. */
+    fun setBenchmarkFixture(fixture: RenderBenchmarkFixture.Fixture?) {
+        activeBenchmarkFixtureId = fixture?.id()
+    }
+
     /** 目前是否啟用（Diagnostics 的使用者開關驅動）。 */
     val enabled: Boolean get() = buffer.enabled
 
@@ -42,6 +56,9 @@ object PerfLog {
         e.put("t", System.currentTimeMillis())
         e.put("event", event)
         if (detail.isNotEmpty()) e.put("detail", detail)
+        // Only bench_* samples may carry a fixture id, and only when a harness
+        // explicitly declared one. Ordinary events stay unlabeled.
+        BenchmarkSamplePolicy.decorate(e, event, activeBenchmarkFixtureId)
         buffer.add(e.toString())
         Log.i(TAG, "$event $detail")
     }
@@ -97,11 +114,13 @@ object PerfLog {
         val samples = buffer.entries()
             .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
             .filter { it.optString("event", "").startsWith("bench_total") }
-            .mapNotNull { e ->
-                val detail = e.optString("detail", "")
-                val msIdx = detail.indexOf("ms")
-                if (msIdx > 0) detail.substring(0, msIdx).trim().toLongOrNull() else null
+            .filter { e ->
+                // R9.9/R04: only report samples actually stamped with this
+                // fixture's id. Legacy unlabeled marks must never be attributed
+                // to a caller-supplied (possibly real-device) fixture.
+                BenchmarkSamplePolicy.accepts(e.toString(), fixture)
             }
+            .mapNotNull { e -> BenchmarkSamplePolicy.durationMsOf(e.optString("detail", "")) }
         if (samples.isEmpty()) return null
         return RenderBenchmarkFixture.fromSamples(fixture, samples, peakMemBytes(fixture)).toJson()
     }

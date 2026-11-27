@@ -12,9 +12,7 @@ import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -63,14 +61,12 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -94,10 +90,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,7 +101,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
-import coil.compose.AsyncImage
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontFamily
@@ -123,11 +115,13 @@ import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.camera.ManualStartValuePolicy
+import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.applyManualOutcome
 import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
+import com.spektrashoot.app.camera.FlashMode
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
@@ -407,15 +401,19 @@ fun CameraScreen(
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    val icon: ImageVector = when (flashMode) {
-                        androidx.camera.core.ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
-                        androidx.camera.core.ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
-                        else -> Icons.Default.FlashOff
+                    // R99 Feature State: icon/tint now derive from the same typed
+                    // FlashMode authority that drives the cycle, so the displayed
+                    // state cannot drift from the hardware state.
+                    val currentMode = FlashMode.from(flashMode)
+                    val icon: ImageVector = when (currentMode) {
+                        FlashMode.ON -> Icons.Default.FlashOn
+                        FlashMode.AUTO -> Icons.Default.FlashAuto
+                        FlashMode.OFF -> Icons.Default.FlashOff
                     }
                     Icon(
                         imageVector = icon,
-                        contentDescription = "閃光燈",
-                        tint = if (flashMode != androidx.camera.core.ImageCapture.FLASH_MODE_OFF) skin.accentColor else skin.secondaryTextColor
+                        contentDescription = "閃光燈 (${com.spektrashoot.app.camera.FlashModePolicy.label(currentMode)})",
+                        tint = if (currentMode != FlashMode.OFF) skin.accentColor else skin.secondaryTextColor
                     )
                 }
 
@@ -777,105 +775,33 @@ fun CameraScreen(
             }  // end of scrollable section
 
             // 快門操作列 —— 固定在控制區底部，永不隨內容滾走。
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // 左側：最近照片縮圖 / 相簿匯入
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(skin.surfaceColor)
-                        .border(1.dp, skin.surfaceHighlightColor, CircleShape)
-                        .clickable { onPickGallery() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    val recentFile = viewModel.recentPhotoFile
-                    if (recentFile != null && recentFile.exists()) {
-                        AsyncImage(
-                            model = recentFile,
-                            contentDescription = "最近照片",
-                            modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.PhotoLibrary,
-                            contentDescription = "匯入照片",
-                            tint = skin.onSurfaceColor,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-
-                // 中央：大型快門按鈕 (78dp)
-                // R9.2-C：按下立即給觸覺 + 變色回饋，不再被 viewModel.isProcessing
-                // （SPECTRAL 顯影）鎖住；連續點擊交給 CameraManager 擷取佇列做
-                // backpressure，超過上限才明確回報，不再默默丟事件。
-                val haptic = LocalHapticFeedback.current
-                Box(
-                    modifier = Modifier
-                        .size(78.dp)
-                        .clip(CircleShape)
-                        .border(3.dp, skin.shutterOuterColor, CircleShape)
-                        .padding(5.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (captureFeedback == CaptureQueuePolicy.Feedback.PRESSED) skin.accentColor
-                            else skin.shutterInnerColor
-                        )
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            // B-04：在 shutter onClick 當下凍結不可變 Capture Context，
-                            // 同一份 context 傳入 onSuccess 回呼；onSuccess 之後
-                            // 不得再讀 activeRollId / captureMode 決定曝光歸屬。
-                            val frozen = viewModel.beginShutterCapture(cameraManager)
-                            // 先記下這次快門，再讓結果回呼比對 —— 順序顛倒會讓
-                            // 極快的失敗回呼找不到對應的 context。
-                            viewModel.latestManualCapture = cameraManager.takePhoto(
-                                onSuccess = { file ->
-                                    viewModel.processCapturedFile(file, context, cameraManager, frozen)
-                                },
-                                onError = { err ->
-                                    viewModel.errorMessage = err
-                                }
-                            )
+            // R9.9/R04：共用 ShutterBar 是快門列的單一規格來源（52/78/52dp、
+            // 觸覺、按下變色、忙碌進度）。此處只提供「按下當下要做什么」——
+            // 凍結不可變 Capture Context 後拍攝；視覺與觸覺交給共用元件。
+            com.spektrashoot.app.ui.components.ShutterBar(
+                recentPhotoFile = viewModel.recentPhotoFile,
+                captureFeedback = captureFeedback,
+                onShutterClick = {
+                    // B-04：在 shutter onClick 當下凍結不可變 Capture Context，
+                    // 同一份 context 傳入 onSuccess 回呼；onSuccess 之後
+                    // 不得再讀 activeRollId / captureMode 決定曝光歸屬。
+                    val frozen = viewModel.beginShutterCapture(cameraManager)
+                    // 先記下這次快門，再讓結果回呼比對 —— 順序顛倒會讓
+                    // 極快的失敗回呼找不到對應的 context。
+                    viewModel.latestManualCapture = cameraManager.takePhoto(
+                        onSuccess = { file ->
+                            viewModel.processCapturedFile(file, context, cameraManager, frozen)
                         },
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (CaptureQueuePolicy.isBusy(captureFeedback)) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(36.dp),
-                            color = skin.backgroundColor,
-                            strokeWidth = 3.dp
-                        )
-                    }
-                }
-
-                // 右側：前後鏡頭切換
-                Box(
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .background(skin.surfaceColor)
-                        .border(1.dp, skin.surfaceHighlightColor, CircleShape)
-                        .clickable {
-                            cameraManager.switchCamera(context as androidx.lifecycle.LifecycleOwner)
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Cameraswitch,
-                        contentDescription = "翻轉鏡頭",
-                        tint = skin.onSurfaceColor,
-                        modifier = Modifier.size(24.dp)
+                        onError = { err ->
+                            viewModel.errorMessage = err
+                        }
                     )
+                },
+                onPickGallery = onPickGallery,
+                onSwitchCamera = {
+                    cameraManager.switchCamera(context as androidx.lifecycle.LifecycleOwner)
                 }
-            }
+            )
         }
     }
 }
@@ -926,11 +852,15 @@ private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin) {
 @Composable
 private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
     val focusStatus = cameraManager.focusStatus
-    val evState = cameraManager.evState
-    val zoomMin = cameraManager.zoomMin
-    val zoomMax = cameraManager.zoomMax
-    val zoomRatio = cameraManager.zoomRatio
-    val zoomUsable = zoomMax > zoomMin
+    // RG-R99: bind to the honest requested/confirmed/status triple derived by
+    // CameraControlStatePolicy, not the raw confirmed-only values. The thumb
+    // follows the user's request; the label reports only hardware-confirmed
+    // facts plus an honest PENDING/FAILED/UNSUPPORTED suffix.
+    val zoomUi = cameraManager.currentZoomState()
+    val evUi = cameraManager.currentEvUiState()
+    val zoomMin = zoomUi.minRatio
+    val zoomMax = zoomUi.maxRatio
+    val zoomUsable = CameraControlDisplayPolicy.zoomUsable(zoomUi)
 
     Column(
         modifier = Modifier
@@ -955,7 +885,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
             )
             if (zoomUsable) {
                 Text(
-                    text = "${CameraControlPolicy.zoomLabel(zoomRatio)} " +
+                    text = "${CameraControlDisplayPolicy.zoomValueText(zoomUi)} " +
                         "(${CameraControlPolicy.zoomLabel(zoomMin)}~${CameraControlPolicy.zoomLabel(zoomMax)})",
                     color = skin.accentColor,
                     style = MaterialTheme.typography.labelSmall,
@@ -963,7 +893,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
                 )
             } else {
                 Text(
-                    text = "變焦：裝置未提供範圍",
+                    text = CameraControlDisplayPolicy.zoomUnavailableText(),
                     color = skin.secondaryTextColor,
                     style = MaterialTheme.typography.labelSmall
                 )
@@ -972,7 +902,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
 
         if (zoomUsable) {
             Slider(
-                value = zoomRatio,
+                value = CameraControlDisplayPolicy.zoomSliderValue(zoomUi),
                 onValueChange = { cameraManager.setZoomRatio(it) },
                 valueRange = zoomMin..zoomMax,
                 colors = SliderDefaults.colors(
@@ -983,26 +913,22 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
             )
         }
 
-        val state = evState
-        if (state != null && CameraControlPolicy.isEvUsable(state)) {
-            val minEv = state.lower * state.step
-            val maxEv = state.upper * state.step
-            val currentEv = CameraControlPolicy.evIndexToOffset(cameraManager.evIndex, state.step)
+        if (CameraControlDisplayPolicy.evUsable(evUi)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "曝光 ${CameraControlPolicy.evLabel(cameraManager.evIndex, state.step)}",
+                    text = "曝光 ${CameraControlDisplayPolicy.evValueText(evUi)}",
                     color = skin.secondaryTextColor,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.width(96.dp)
                 )
                 Slider(
-                    value = currentEv,
+                    value = CameraControlDisplayPolicy.evSliderValue(evUi),
                     onValueChange = { cameraManager.setEvOffset(it) },
-                    valueRange = minEv..maxEv,
+                    valueRange = evUi.minEv..evUi.maxEv,
                     colors = SliderDefaults.colors(
                         thumbColor = skin.accentColor,
                         activeTrackColor = skin.accentColor
@@ -1012,7 +938,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
             }
         } else {
             Text(
-                text = "曝光補償：本鏡頭不支援（AE 自動）",
+                text = CameraControlDisplayPolicy.evUnavailableText(),
                 color = skin.secondaryTextColor,
                 style = MaterialTheme.typography.labelSmall
             )

@@ -149,6 +149,10 @@ class CameraManager(private val context: Context) {
     private var rawProbedFacing: Int? = null
 
     private var lastLifecycleOwner: LifecycleOwner? = null
+    /** R06-R99-01: owner the current preview/capture session is bound to.
+     *  Null means no successful bind yet (or the last bind failed), which
+     *  makes the next startCamera() bind unconditionally. */
+    private var boundOwner: LifecycleOwner? = null
 
     /**
      * 掃描所有鏡頭能力。必須在背景執行緒呼叫（同步阻塞讀 characteristics）。
@@ -453,7 +457,23 @@ class CameraManager(private val context: Context) {
             try {
                 cameraProvider = cameraProviderFuture.get()
                 logState(CameraState.CAMERA_OPENED, message = "CameraProvider 就緒")
-                bindPreviewAndCapture(lifecycleOwner)
+                // R06-R99-01: startCamera is no longer a once-per-Activity call.
+                // CameraRoute runs it from a LaunchedEffect inside a conditional
+                // branch, so camera → darkroom → camera re-enters composition and
+                // would otherwise unbindAll() a perfectly good preview (and drop
+                // any pending capture). Bind only when there is a real reason:
+                // no successful bind yet, a different owner (configuration
+                // change), or an explicit lens/aspect/quality/recovery request.
+                val mustBind = CameraInitPolicy.shouldBind(
+                    providerReady = boundOwner != null,
+                    boundOwnerMatches = boundOwner === lifecycleOwner,
+                    hasPendingBindReason = pendingLensSelection != null
+                )
+                if (mustBind) {
+                    bindPreviewAndCapture(lifecycleOwner)
+                } else {
+                    Log.i(TAG, "startCamera: 已綁定同一 owner，略過重複綁定")
+                }
                 onReady?.invoke()
             } catch (e: Exception) {
                 logState(CameraState.ERROR, errorCode = "PROVIDER_INIT_FAIL", message = e.message)
@@ -652,6 +672,9 @@ class CameraManager(private val context: Context) {
                 preview,
                 imageCapture
             )
+            // R06-R99-01: remember which owner instance holds the binding so a
+            // re-entrant startCamera() can skip the destructive rebind.
+            boundOwner = lifecycleOwner
 
             activeLens = lens
             // 換鏡頭後舊鏡頭的曝光值不代表新鏡頭；留著只會讓手動起始值
@@ -705,6 +728,9 @@ class CameraManager(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
+            // No owner is bound after a failed bind; the next startCamera must
+            // try again rather than skip.
+            boundOwner = null
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
             // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
@@ -1571,6 +1597,7 @@ class CameraManager(private val context: Context) {
             camera = null
             preview = null
             imageCapture = null
+            boundOwner = null
             executor.shutdown()
         } catch (_: Exception) {}
     }

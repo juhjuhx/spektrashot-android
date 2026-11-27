@@ -139,7 +139,20 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // R9.9-B: export is persistent and owns the shared busy flag while running.
     // A slider-driven preview completion must not clear isProcessing underneath
     // an in-flight export (that would re-enable the save button mid-export).
-    @Volatile private var isExporting: Boolean = false
+    //
+    // R06-R99-02: identity, not a boolean. `activeExportId` is the id of the
+    // export currently in flight (0 = none). Admission is refused while one is
+    // active, and only the completion whose id still matches may clear the
+    // shared state — so a late callback from an older export cannot re-enable
+    // the UI mid-export.
+    @Volatile private var activeExportId: Long = 0L
+    private val isExporting: Boolean
+        get() = activeExportId != 0L
+
+    /** R06-R99-02: read-only view of the export guard for the UI (retake is
+     *  unavailable while an export is persistent and still reporting). */
+    val exportInProgress: Boolean
+        get() = isExporting
 
     /** R9.9-B: a preview completion may clear the shared busy flag only when
      * no persistent export is in flight. */
@@ -147,6 +160,20 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         if (com.spektrashoot.app.ui.state.ExportBusyStatePolicy.previewCompletionClearsBusy(isExporting)) {
             isProcessing = false
         }
+    }
+
+    /** R06-R99-02: release the busy state only if this completion still owns
+     * the active export operation. A stale callback is a no-op. */
+    private fun clearExportBusy(completedExportId: Long) {
+        if (!com.spektrashoot.app.ui.state.ExportOperationGuard.completionClearsBusy(
+                completedExportId = completedExportId,
+                activeExportId = activeExportId
+            )
+        ) {
+            return
+        }
+        activeExportId = 0L
+        isProcessing = false
     }
 
     private val captureIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
@@ -1080,6 +1107,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 再清空暗房 UI 狀態。所有來源切換 generations 都集中在 tracker。
      */
     fun onRetake() {
+        // R06-R99-02: an export is persistent and still reporting into the
+        // darkroom state this would tear down; refuse rather than corrupt it.
+        if (!com.spektrashoot.app.ui.state.ExportOperationGuard.canRetake(isExporting)) {
+            return
+        }
         clearFrameEdit()
         renderCoordinator.cancel()
         // RG-R99-02 follow-up: a cancelled / token-rejected preview callback
@@ -1135,8 +1167,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val photo = resultPhoto ?: run { onDone(false); return }
         val original = photo.originalFile ?: run { onDone(false); return }
 
+        // R06-R99-02: refuse a second export while one is in flight. The save
+        // button normally cannot be pressed (isProcessing disables it), but the
+        // retake path resets isProcessing and a preview completion can land at
+        // any moment — admission must not depend on UI state alone.
+        val exportId = exportIdSequence.incrementAndGet()
+        if (!com.spektrashoot.app.ui.state.ExportOperationGuard.canAdmit(activeExportId)) {
+            onDone(false)
+            return
+        }
+        activeExportId = exportId
+
         isProcessing = true
-        isExporting = true
 
         if (showOriginal) {
             // Issue #35 / RollOriginalExportPolicy: derive the real extension + MIME
@@ -1157,8 +1199,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 uniqueSuffix = photo.id,
             )
             saveFileToMediaStore(context, original, displayName, mimeType = mime) { success ->
-                isExporting = false
-                isProcessing = false
+                clearExportBusy(exportId)
                 cameraManager.logState(
                     if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
                     message = if (success) "原始照片已儲存至相簿" else "原始照片儲存失敗"
@@ -1171,7 +1212,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // RG-R99-01: 在提交瞬間凍結所有會影響輸出身份/命名/合成的資料。
         // 回呼抵達時不得再讀 currentRecipe / currentRollPhotos /
         // darkroomFrameRef，否則等待期間切換照片或改配方會把 A 的成片誤標成 B。
-        val exportId = exportIdSequence.incrementAndGet()
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val exportFile = File(exportDir, "export_${exportId}.jpg")
         val frozenFrameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
@@ -1202,8 +1242,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     displayName = request.displayName,
                     transform = { composeFileInPlace(request.outputFile, request.recipe, request.frameNo) }
                 ) { saved ->
-                    isExporting = false
-                    isProcessing = false
+                    clearExportBusy(exportId)
                     lastRenderTier = tier
                     lastRenderEngine = usedEngine
                     lastRenderElapsedMs = elapsedMs
@@ -1221,8 +1260,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     onDone(saved)
                 }
             } else {
-                isExporting = false
-                isProcessing = false
+                clearExportBusy(exportId)
                 errorMessage = "成片導出失敗: ${err ?: "未知原因"}"
                 onDone(false)
             }

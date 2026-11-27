@@ -49,12 +49,28 @@ class ExportBusyViewModelWiringTest {
     }
 
     @Test
-    fun exportCompletionClearsBothFlags() {
-        val occurrences = Regex("isExporting = false").findAll(vmSource).count()
+    fun everyExportCompletionRoutesThroughTheGuard() {
+        // R06-R99-02 replaced the plain `isExporting = false` writes with a
+        // single identity-checked release: a completion may only clear the busy
+        // state when it still owns the active export operation.
+        // Plain substring counting keeps this readable (no regex escaping).
+        val occurrences = vmSource.split("clearExportBusy(exportId)").size - 1
         assertTrue(
-            "the export path must clear isExporting on every completion branch " +
-                "(original save, media-store save, and failure)",
+            "every export completion branch (original save, media-store save, " +
+                "and failure) must release through clearExportBusy(exportId); found $occurrences",
             occurrences >= 3
+        )
+        assertTrue(
+            "clearExportBusy must consult ExportOperationGuard.completionClearsBusy",
+            vmSource.contains("ExportOperationGuard.completionClearsBusy")
+        )
+        assertTrue(
+            "export admission must be refused while another export is in flight",
+            vmSource.contains("ExportOperationGuard.canAdmit")
+        )
+        assertTrue(
+            "retake must be refused while an export is in flight",
+            vmSource.contains("ExportOperationGuard.canRetake")
         )
     }
 }

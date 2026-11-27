@@ -127,8 +127,14 @@ fun DarkroomScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onRetake) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "返回拍攝", tint = skin.onSurfaceColor)
+            // R06-R99-02: an export is persistent and still reporting into the
+            // darkroom state retake would tear down, so it is unavailable then.
+            IconButton(onClick = onRetake, enabled = !viewModel.exportInProgress) {
+                Icon(
+                    Icons.Default.ArrowBack,
+                    contentDescription = "返回拍攝",
+                    tint = if (viewModel.exportInProgress) skin.onSurfaceColor.copy(alpha = 0.38f) else skin.onSurfaceColor
+                )
             }
 
             Text(

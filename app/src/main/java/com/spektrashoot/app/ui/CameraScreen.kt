@@ -128,6 +128,7 @@ import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.applyManualOutcome
 import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
+import com.spektrashoot.app.camera.FlashMode
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
@@ -407,15 +408,19 @@ fun CameraScreen(
                     },
                     modifier = Modifier.size(48.dp)
                 ) {
-                    val icon: ImageVector = when (flashMode) {
-                        androidx.camera.core.ImageCapture.FLASH_MODE_ON -> Icons.Default.FlashOn
-                        androidx.camera.core.ImageCapture.FLASH_MODE_AUTO -> Icons.Default.FlashAuto
-                        else -> Icons.Default.FlashOff
+                    // R99 Feature State: icon/tint now derive from the same typed
+                    // FlashMode authority that drives the cycle, so the displayed
+                    // state cannot drift from the hardware state.
+                    val currentMode = FlashMode.from(flashMode)
+                    val icon: ImageVector = when (currentMode) {
+                        FlashMode.ON -> Icons.Default.FlashOn
+                        FlashMode.AUTO -> Icons.Default.FlashAuto
+                        FlashMode.OFF -> Icons.Default.FlashOff
                     }
                     Icon(
                         imageVector = icon,
-                        contentDescription = "閃光燈",
-                        tint = if (flashMode != androidx.camera.core.ImageCapture.FLASH_MODE_OFF) skin.accentColor else skin.secondaryTextColor
+                        contentDescription = "閃光燈 (${com.spektrashoot.app.camera.FlashModePolicy.label(currentMode)})",
+                        tint = if (currentMode != FlashMode.OFF) skin.accentColor else skin.secondaryTextColor
                     )
                 }
 

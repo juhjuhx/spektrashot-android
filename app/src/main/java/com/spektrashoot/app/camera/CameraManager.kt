@@ -731,11 +731,10 @@ class CameraManager(private val context: Context) {
     }
 
     fun cycleFlashMode(): Int {
-        currentFlashMode = when (currentFlashMode) {
-            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
-            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
-            else -> ImageCapture.FLASH_MODE_AUTO
-        }
+        // R99 Feature State: the cycle order now has a single tested authority
+        // (FlashModePolicy) shared with the UI icon/tint mapping, instead of a
+        // duplicated when-branch that could drift from what CameraScreen shows.
+        currentFlashMode = FlashModePolicy.nextCameraXValue(currentFlashMode)
         imageCapture?.flashMode = currentFlashMode
         return currentFlashMode
     }

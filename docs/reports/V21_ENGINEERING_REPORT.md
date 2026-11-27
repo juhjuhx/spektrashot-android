@@ -149,6 +149,44 @@ emulator lifecycle 4/4, delivery check OK from empty extraction (39 SHA256SUMS O
 No self-approval; merge still blocked by no CODE_APPROVED + no token-revocation
 evidence. PR #34 base != main — do not merge that PR.
 
+## 2c. R03 Final Internal QA Update (authoritative, 2026-11-27)
+
+Formal work order: `03_DSH/ONE_SHOT.md` from `SpektraShot_PMO_R03_20261127.zip`
+(SHA256SUMS verified 8/8, testzip None). ChatGPT re-based PR #34 to `main` and
+posted the R02 incremental review at comment `7215310479`. Owner instruction:
+Builder performs only necessary implementation/test/debug/commit/push/delivery;
+independent verdict belongs to ChatGPT. Do not redo R02 self-review or repeat
+blocked polling.
+
+| SHA kind | Value |
+|---|---|
+| `main` SHA (unchanged) | `8e019467145844dc226699c2748bb3a4ead34100` |
+| Frozen code anchor (R03 start) | `80d58e585aa75927b6185a4bb69d57705e54e0d5` |
+| Build-certified anchor (`receipt.sourceSha`) | `cd6dc5f7ebbf969632ae7ff290576f2a9f484b10` |
+| Review target SHA (immutable) | `cd6dc5f7ebbf969632ae7ff290576f2a9f484b10` |
+| Candidate head (evidence-only commits beyond build) | `1c1536139455a544d61538b07ecdf48bd96b6132` |
+| Archive SHA | `c0f9318f5d44c6bd31c6b35cc2eeaa372addee5cfa21700ec2442aa9c5ba68e4` |
+| Gate receipt digest | `b5f96e7cbc91d515ec37057c3afc5439bc77afea775f019f5cce63e018d82a99` |
+| Release (unsigned RC) APK SHA | `fe854c1e68c502149d352ba6a0d3528107a2a12a411c3008a1c325482528ce1a` |
+| Internal QA APK SHA | `721d6e557fc0549a068f633098ac31227fa4129c6c3ab41c4919c725c0ebb25f` |
+| Independent review SHA | none — no genuine `CODE_APPROVED` exists |
+
+| Finding | Commit | Fix + evidence |
+|---|---|---|
+| R03-01 APK checker P0 | `70215d2` | RED: 12 new focused tests (5 errors + 5 accepting defects). GREEN: 30/30 checker tests + 12/12 negative suite; mandatory `AndroidManifest.xml`/`classes*.dex`/`resources.arsc`, real ELF class/machine (`arm64-v8a`=183) + required lib `libspektrafilm_engine.so`, exact version from `version.properties`, `--require-aapt`, explicit Internal QA gate with pinned debug cert. Real aapt 35.0.0 + apksigner validation: debug/QA VERIFIED, release ABSENT (no debug cert). |
+| R03-02 CI proposal P0 (not activated) | `cd6dc5f` | Trusted-run artifact download (`actions:read` + `trusted_run_id`, conclusion/head_sha verified), explicit `sign.sh <out> <in>` input/output, pinned signed-cert check; QA vs production signing separated. YAML parses (3 jobs), `bash -n` clean, focused sign test passes. Patch at `artifacts/reviews/CI_WORKFLOW_READY.patch` (141 lines). No workflow scope/billing — NOT applied. |
+
+Verified: `product_code_identical(80d58e5..cd6dc5f)=True` (script-only changes);
+full Gradle gate BUILD SUCCESSFUL 7m15s (1146 JVM tests/0 failures, lint, native,
+debug/QA/release assemble); ci-local ALL GATES PASSED with QA receipt VERIFIED
+(`com.spektrashoot.app.internalqa`, debug-cert pin) and release PASS_UNSIGNED;
+delivery check OK from empty extraction (39 SHA256SUMS OK, 40 ZIP entries).
+Review-ready ZIP: `delivery/current/SpektraShot_cd6dc5f_REVIEW_READY.zip`,
+SHA256 `24b6c6476849ba3b16ed643ff225df22ae2fe3ac12050cb31f6b45ac151f1fa0`.
+Workspace inventory: `artifacts/reviews/R03_workspace/{CURRENT.json,FOLDER_TREE.txt,WORKTREE_REGISTRY.txt}`.
+No self-approval; merge blocked by no `CODE_APPROVED`, no token-revocation
+evidence, no valid CI gate, no production signing key / physical device.
+
 ## 3. Architecture
 
 Layered, single-authority per concern. The rule throughout is that exactly one

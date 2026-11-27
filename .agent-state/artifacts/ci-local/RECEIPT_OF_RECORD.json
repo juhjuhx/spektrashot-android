@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-27T18:56:10.524469",
-  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
-  "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
+  "timestamp": "2026-11-28T04:53:33.970780",
+  "worktree": "D:/666/SpectraShot/worktrees/r06-r99-integration",
+  "branch": "feat/r06-r99-integration",
+  "sourceSha": "2133ba1b9b29dc8f4ab91b3355099d8c7d085e10",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,42 +11,42 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 3
+      "duration": 1
     },
     {
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 1
+      "duration": 2
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 48
+      "duration": 185
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 44
+      "duration": 49
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 27
+      "duration": 118
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 23
+      "duration": 17
     }
   ],
   "jvmSummary": {
-    "totalClasses": 114,
-    "totalTests": 1146,
+    "totalClasses": 129,
+    "totalTests": 1207,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -136,8 +136,29 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.camera.CameraInitPolicyTest.xml",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.CameraInitPolicyWiringTest.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.camera.CaptureIdentityTest.xml",
         "tests": 15,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.camera.FlashModePolicyTest.xml",
+        "tests": 4,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -521,6 +542,13 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.library.RollOriginalExportPolicyTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.MaxResolutionCapturePolicyTest.xml",
         "tests": 11,
         "failures": 0,
@@ -593,6 +621,20 @@
       {
         "file": "TEST-com.spektrashoot.app.PendingMetadataPublicationTest.xml",
         "tests": 9,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.perf.BenchmarkAttributionTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.perf.BenchmarkSamplePolicyTest.xml",
+        "tests": 6,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -759,6 +801,20 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.ui.CameraRouteBoundaryTest.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.DarkroomRouteBoundaryTest.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.ui.LabeledValueSliderTest.xml",
         "tests": 3,
         "failures": 0,
@@ -773,6 +829,13 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.ui.SharedShutterBarTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.ui.state.ApplyManualOutcomeTest.xml",
         "tests": 13,
         "failures": 0,
@@ -780,8 +843,36 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.ui.state.CameraControlDisplayPolicyTest.xml",
+        "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.ui.state.DarkroomPreviewTrackerTest.xml",
         "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ExportBusyStatePolicyTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ExportBusyViewModelWiringTest.xml",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ExportOperationGuardTest.xml",
+        "tests": 6,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -829,8 +920,22 @@
         "skipped": 0
       },
       {
+        "file": "TEST-com.spektrashoot.app.ui.state.ViewModelPendingReprocessLifecycleTest.xml",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
         "file": "TEST-com.spektrashoot.app.ui.state.ViewModelRenderCoordinatorLifecycleTest.xml",
         "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.ViewModelRetakeStateResetTest.xml",
+        "tests": 2,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -850,12 +955,12 @@
         "skipped": 0
       }
     ],
-    "executed": 1146,
+    "executed": 1207,
     "overall": "PASS"
   },
   "nativeSummary": {
     "library": "libspektrafilm_engine.so",
-    "size": 20700752,
+    "size": 20701072,
     "symbols": {
       "spk_trim_pool": true,
       "spk_session_release": true,
@@ -865,9 +970,9 @@
     "overall": "PASS"
   },
   "apkSummary": {
-    "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "fe854c1e68c502149d352ba6a0d3528107a2a12a411c3008a1c325482528ce1a",
-    "size": 66387277,
+    "path": "D:/666/SpectraShot/worktrees/r06-r99-integration/app/build/outputs/apk/release/app-release-unsigned.apk",
+    "sha256": "73a38a70f0c3b4baf619c4131cb8e9dcc0f97575eccc49cde6fae03500e148bc",
+    "size": 66403661,
     "signature_verified": 0,
     "signaturePolicy": "optional",
     "signerDn": "",

@@ -1,19 +1,18 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-27",
+  "generatedAt": "2026-11-27T19:02:00+08:00",
   "status": "REVIEW_READY_NOT_APPROVED",
   "honestState": "No genuine CODE_APPROVED; no owner token-revocation evidence. DO NOT merge main. Do not self-approve.",
   "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
   "candidateSha": null,
-  "buildCertifiedSha": "717db240d228f02c99d380c70d72eec2bb0a8c91",
-  "reviewRequest": "artifacts/reviews/FINAL_R02_30ad5ca/REVIEW_REQUEST.json",
+  "buildCertifiedSha": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
+  "reviewRequest": "artifacts/reviews/FINAL_R03_e665b88/REVIEW_REQUEST.json",
   "reviewTarget": "ChatGPT / RepoGuard independent",
   "blockers": [
-    "FC-07 owner token revocation (EXTERNAL)",
-    "FC-08 workflow OAuth scope + Actions billing",
-    "no production signing key",
-    "DEVICE_PENDING physical device",
-    "no CODE_APPROVED"
+    "No genuine CODE_APPROVED from independent reviewer (ChatGPT/RepoGuard)",
+    "FC-07 token revocation evidence not provided by owner",
+    "GitHub Actions billing/scope failure: RG-FC08 CI proposal prepared (cd6dc5f) but not activated",
+    "No production signing key; no physical device: SIGNING_PENDING / DEVICE_PENDING"
   ],
   "doNot": [
     "merge PR #34 (base != main)",
@@ -31,10 +30,13 @@
     "RG-FC05 fresh full gate on frozen anchor 717db24, receipt+manifests bound dirty=false",
     "Full Gradle gate BUILD SUCCESSFUL 5m53s, 1146 JVM tests/0 failures",
     "ci-local ALL GATES PASSED debug VERIFIED pinned cert / release ABSENT ok",
-    "APK SHAs: release 46646c0d3fb0192b75a36db0129047a8e2c59af0ce140f14401d016d03ff3077, internalQA 4a8bfab22f60dec9af5386a8ee57ca557171877bfee9d67f5f4bb64d04a8f2ee"
+    "APK SHAs: release 46646c0d3fb0192b75a36db0129047a8e2c59af0ce140f14401d016d03ff3077, internalQA 4a8bfab22f60dec9af5386a8ee57ca557171877bfee9d67f5f4bb64d04a8f2ee",
+    "R03-01: apk checker 30/30 + negative suite 12/12 + real aapt/apksigner validation (commit 70215d2)",
+    "R03-02: CI proposal trusted-run download + explicit sign.sh input/output (commit cd6dc5f, not activated)",
+    "Full gate at cd6dc5f: BUILD SUCCESSFUL 7m15s, 1146 JVM tests/0, QA VERIFIED debug cert, release PASS_UNSIGNED"
   ],
-  "nextExactAction": "Send REVIEW_READY ZIP + REVIEW_REQUEST to ChatGPT/RepoGuard; obtain CODE_APPROVED on buildCertifiedSha 717db24; obtain owner token-revocation evidence; then re-fetch, verify origin/main ancestor, ff-only merge APPROVED_SHA in isolated clean main worktree.",
-  "reviewTargetSha": "717db240d228f02c99d380c70d72eec2bb0a8c91",
+  "nextExactAction": "Deliver REVIEW_READY ZIP to ChatGPT; upon genuine CODE_APPROVED + token revocation + valid CI, ff-only merge main and rebuild main APK.",
+  "reviewTargetSha": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
   "candidateBranch": "feat/r9-8-c4-engineering",
   "shaDiscipline": "This document does not self-reference its containing commit. The authoritative review target is buildCertifiedSha (immutable build+evidence), not the moving branch tip; branch tip advances with evidence-only commits."
 }

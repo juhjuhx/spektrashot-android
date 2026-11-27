@@ -123,6 +123,7 @@ import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.camera.ManualStartValuePolicy
+import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.applyManualOutcome
@@ -931,11 +932,15 @@ private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin) {
 @Composable
 private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
     val focusStatus = cameraManager.focusStatus
-    val evState = cameraManager.evState
-    val zoomMin = cameraManager.zoomMin
-    val zoomMax = cameraManager.zoomMax
-    val zoomRatio = cameraManager.zoomRatio
-    val zoomUsable = zoomMax > zoomMin
+    // RG-R99: bind to the honest requested/confirmed/status triple derived by
+    // CameraControlStatePolicy, not the raw confirmed-only values. The thumb
+    // follows the user's request; the label reports only hardware-confirmed
+    // facts plus an honest PENDING/FAILED/UNSUPPORTED suffix.
+    val zoomUi = cameraManager.currentZoomState()
+    val evUi = cameraManager.currentEvUiState()
+    val zoomMin = zoomUi.minRatio
+    val zoomMax = zoomUi.maxRatio
+    val zoomUsable = CameraControlDisplayPolicy.zoomUsable(zoomUi)
 
     Column(
         modifier = Modifier
@@ -960,7 +965,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
             )
             if (zoomUsable) {
                 Text(
-                    text = "${CameraControlPolicy.zoomLabel(zoomRatio)} " +
+                    text = "${CameraControlDisplayPolicy.zoomValueText(zoomUi)} " +
                         "(${CameraControlPolicy.zoomLabel(zoomMin)}~${CameraControlPolicy.zoomLabel(zoomMax)})",
                     color = skin.accentColor,
                     style = MaterialTheme.typography.labelSmall,
@@ -968,7 +973,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
                 )
             } else {
                 Text(
-                    text = "變焦：裝置未提供範圍",
+                    text = CameraControlDisplayPolicy.zoomUnavailableText(),
                     color = skin.secondaryTextColor,
                     style = MaterialTheme.typography.labelSmall
                 )
@@ -977,7 +982,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
 
         if (zoomUsable) {
             Slider(
-                value = zoomRatio,
+                value = CameraControlDisplayPolicy.zoomSliderValue(zoomUi),
                 onValueChange = { cameraManager.setZoomRatio(it) },
                 valueRange = zoomMin..zoomMax,
                 colors = SliderDefaults.colors(
@@ -988,26 +993,22 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
             )
         }
 
-        val state = evState
-        if (state != null && CameraControlPolicy.isEvUsable(state)) {
-            val minEv = state.lower * state.step
-            val maxEv = state.upper * state.step
-            val currentEv = CameraControlPolicy.evIndexToOffset(cameraManager.evIndex, state.step)
+        if (CameraControlDisplayPolicy.evUsable(evUi)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "曝光 ${CameraControlPolicy.evLabel(cameraManager.evIndex, state.step)}",
+                    text = "曝光 ${CameraControlDisplayPolicy.evValueText(evUi)}",
                     color = skin.secondaryTextColor,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier.width(96.dp)
                 )
                 Slider(
-                    value = currentEv,
+                    value = CameraControlDisplayPolicy.evSliderValue(evUi),
                     onValueChange = { cameraManager.setEvOffset(it) },
-                    valueRange = minEv..maxEv,
+                    valueRange = evUi.minEv..evUi.maxEv,
                     colors = SliderDefaults.colors(
                         thumbColor = skin.accentColor,
                         activeTrackColor = skin.accentColor
@@ -1017,7 +1018,7 @@ private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
             }
         } else {
             Text(
-                text = "曝光補償：本鏡頭不支援（AE 自動）",
+                text = CameraControlDisplayPolicy.evUnavailableText(),
                 color = skin.secondaryTextColor,
                 style = MaterialTheme.typography.labelSmall
             )

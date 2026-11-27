@@ -22,7 +22,7 @@
   "source": {
     "commit": "d9340ef3e6c8f6111ec09b323205ac30998d717e",
     "branch": "feat/r06-r99-integration",
-    "manifestGeneratedAtCommit": "d9340ef3e6c8f6111ec09b323205ac30998d717e",
-    "dirty": true
+    "manifestGeneratedAtCommit": "040cb8b546052809f3d4b7c2d21fc00c1cc88445",
+    "dirty": false
   }
 }

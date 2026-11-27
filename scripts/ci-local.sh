@@ -360,12 +360,17 @@ fi
 # APK were produced after the tests, the test would be checking last run's artifact
 # against a manifest regenerated for this run, and the two could never agree.
 #
-# Both variants are built here: the receipt below reports on the DEBUG and RELEASE
-# artifacts, so a release APK left over from an earlier run would otherwise be
-# signed and hashed as if this run had produced it.
+# All three variants are built here: the receipt below reports on the DEBUG,
+# INTERNAL_QA and RELEASE artifacts, so an APK left over from an earlier run
+# would otherwise be signed and hashed as if this run had produced it.
+#
+# R06-CI-01: internalQa used to be omitted. process_apk() treats a missing
+# INTERNAL_QA APK as a gate FAILURE (correctly), so a clean checkout failed the
+# gate for the wrong reason and required a manual `:app:assembleInternalQa`
+# beforehand. The fix is to build it here, never to stop checking it.
 if gate_selected apk; then
-run_gate "APK package (:app:assembleDebug :app:assembleRelease)" \
-  "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease --no-daemon
+run_gate "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)" \
+  "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease :app:assembleInternalQa --no-daemon
 fi
 
 # JVM unit tests.

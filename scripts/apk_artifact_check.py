@@ -211,6 +211,21 @@ def _tool_argv(tool: str, subargs: list[str], files: list[str]) -> list[str]:
     return ["bash", tool] + subargs + files
 
 
+def _tool_missing(tool: str) -> bool:
+    """True when `tool` names a path that does not exist.
+
+    A bare command name is left to PATH resolution; only a value that looks
+    like a path is checked. This matters because a suffixless path is routed
+    through `bash` by `_tool_argv`: bash itself starts fine, so a nonexistent
+    verifier script would otherwise surface as a generic non-zero exit and be
+    misclassified as INVALID instead of TOOL_ERROR.
+    """
+    if not tool:
+        return True
+    looks_like_path = os.path.isabs(tool) or ("/" in tool) or ("\\" in tool)
+    return looks_like_path and not os.path.exists(tool)
+
+
 def run_apksigner(apksigner: str, path: str) -> tuple[int, str]:
     """Run apksigner verify --print-certs; return (rc, combined output).
 
@@ -219,6 +234,8 @@ def run_apksigner(apksigner: str, path: str) -> tuple[int, str]:
     """
     if not apksigner:
         return 127, "no apksigner configured"
+    if _tool_missing(apksigner):
+        return 127, f"apksigner not found or not runnable: {apksigner}"
     argv = _tool_argv(apksigner, ["verify", "--print-certs"],
                       [os.path.abspath(path)])
     try:

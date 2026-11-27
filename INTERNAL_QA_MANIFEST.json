@@ -9,7 +9,7 @@
   "applicationId": "com.spektrashoot.app.internalqa",
   "apk": {
     "path": "app/build/outputs/apk/internalQa/app-internalQa.apk",
-    "sha256": "7dc4be2fe2e3fbe2125964b0d4c44c08060f166a353485d0205a006e32090584",
+    "sha256": "137120a233fb8295431e9bf086f32fee01e35f2deeebaef12cef6e68c91f71bb",
     "size": 66415961,
     "signing": {
       "state": "INTERNAL_TEST_ONLY",
@@ -20,9 +20,9 @@
     }
   },
   "source": {
-    "commit": "2133ba1b9b29dc8f4ab91b3355099d8c7d085e10",
+    "commit": "d9340ef3e6c8f6111ec09b323205ac30998d717e",
     "branch": "feat/r06-r99-integration",
-    "manifestGeneratedAtCommit": "a8f6c23e85dca148f5bb5c2430e77c827ad2ba0a",
-    "dirty": false
+    "manifestGeneratedAtCommit": "d9340ef3e6c8f6111ec09b323205ac30998d717e",
+    "dirty": true
   }
 }

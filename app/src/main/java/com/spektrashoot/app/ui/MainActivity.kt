@@ -423,7 +423,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * R9-30：使用者在 Diagnostics 明確切換效能追蹤。寫入偏好並同步 PerfLog。
-     * 關閉時不清除既有紀錄（使用者可能仍想匯出），只是停止新增。
+     * 關閉時清除本次追蹤紀錄，從乾淨狀態開始（與 UI 文字「關閉時清除」一致）。
      */
     private fun setPerfTracing(value: Boolean) {
         perfTracingEnabled = value

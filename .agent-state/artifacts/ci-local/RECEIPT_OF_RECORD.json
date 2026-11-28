@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-27T18:56:10.524469",
-  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
-  "branch": "feat/r9-8-c4-engineering",
-  "sourceSha": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
+  "timestamp": "2026-11-28T19:02:17.578933",
+  "worktree": "D:/666/SpectraShot/worktrees/r06-main-final",
+  "branch": "HEAD",
+  "sourceSha": "7718466893e15aad924087ffada00c6fbd7f8c67",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,7 +11,7 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 3
+      "duration": 5
     },
     {
       "gate": "Room schema assets",
@@ -23,25 +23,25 @@
       "gate": "APK package (:app:assembleDebug :app:assembleRelease)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 48
+      "duration": 71
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 44
+      "duration": 98
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 27
+      "duration": 54
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 23
+      "duration": 50
     }
   ],
   "jvmSummary": {
@@ -855,7 +855,7 @@
   },
   "nativeSummary": {
     "library": "libspektrafilm_engine.so",
-    "size": 20700752,
+    "size": 20699464,
     "symbols": {
       "spk_trim_pool": true,
       "spk_session_release": true,
@@ -865,8 +865,8 @@
     "overall": "PASS"
   },
   "apkSummary": {
-    "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "fe854c1e68c502149d352ba6a0d3528107a2a12a411c3008a1c325482528ce1a",
+    "path": "D:/666/SpectraShot/worktrees/r06-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
+    "sha256": "677db438c6fdbdebef910adafd76d6debfb589d5cfae96e9f50aa2d48d9b2085",
     "size": 66387277,
     "signature_verified": 0,
     "signaturePolicy": "optional",

@@ -680,6 +680,11 @@ class CameraManager(private val context: Context) {
             // 換鏡頭後舊鏡頭的曝光值不代表新鏡頭；留著只會讓手動起始值
             // 來自一顆根本沒在拍的鏡頭。
             aeRecorder.reset()
+            // R07-R99-04: this lens selection has now been applied to the binding,
+            // so the pending request is consumed. Without this, every later
+            // startCamera() re-entry sees pendingLensSelection != null and runs a
+            // destructive unbindAll()/rebind even when nothing changed.
+            pendingLensSelection = null
             // R9.8-C3-03：記錄「這一版要求真的掛上去了」，附上實際相機 id。
             // 快門之後就靠這份狀態判斷能不能拍、拍的時候用哪組鍵。
             boundManualState = BoundManualRequestPolicy.markBindCompleted(

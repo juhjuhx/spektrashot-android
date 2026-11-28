@@ -147,4 +147,16 @@ class CameraInitPolicyWiringTest {
             cameraManager.indexOf("boundOwner = null", releaseAt) > releaseAt
         )
     }
+
+    @Test
+    fun successfulBindClearsPendingLensSelection() {
+        val bindAt = cameraManager.indexOf("provider.bindToLifecycle(")
+        assertTrue("bindToLifecycle must still exist", bindAt >= 0)
+        val clearAfterBind = cameraManager.indexOf("pendingLensSelection = null", bindAt)
+        assertTrue(
+            "pendingLensSelection must be cleared after a successful bind, not "
+            + "only on failure (otherwise every re-entry re-binds destructively)",
+            clearAfterBind > bindAt
+        )
+    }
 }

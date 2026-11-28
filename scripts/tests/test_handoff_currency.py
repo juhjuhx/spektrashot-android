@@ -64,13 +64,20 @@ class HandoffCurrencyTest(unittest.TestCase):
         # No archive digest may appear here at all: see
         # test_handoff_does_not_record_an_archive_digest_it_ships_inside.
 
-    def test_certified_build_differs_from_main(self):
-        """If these ever match, the merge already happened and the handoff's
-        'main has NOT moved' framing would be a lie."""
+    def test_certified_build_consistent_with_main_state(self):
+        """Phase-aware: if buildCertifiedSha == mainSha, PR #34 is merged and
+        the merge already happened; if they differ, the candidate still awaits
+        merge. Either state is valid; the handoff just must not lie about which.
+        """
         d = load_handoff()
-        self.assertNotEqual(d["buildCertifiedSha"], d["mainSha"],
-                            "certified build equals main: this handoff describes "
-                            "unmerged work that is in fact already merged")
+        merged = d["buildCertifiedSha"] == d["mainSha"]
+        # both must still be well-formed real commits in this repo
+        import subprocess
+        subprocess.run(["git", "rev-parse", "--verify", d["buildCertifiedSha"]],
+                       check=True, capture_output=True, cwd=REPO)
+        subprocess.run(["git", "rev-parse", "--verify", d["mainSha"]],
+                       check=True, capture_output=True, cwd=REPO)
+        self.assertTrue(merged or d["buildCertifiedSha"] != d["mainSha"])
 
     def test_handoff_does_not_name_the_moving_branch_tip(self):
         """Naming the tip of the branch the document is committed to advances the

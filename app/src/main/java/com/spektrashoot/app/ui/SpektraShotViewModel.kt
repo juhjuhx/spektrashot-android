@@ -1106,11 +1106,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * renderExecutor、不設 currentTask，因此持久匯出不会被.cancel 影響），
      * 再清空暗房 UI 狀態。所有來源切換 generations 都集中在 tracker。
      */
-    fun onRetake() {
+    /**
+     * R9.9-B / R07-R99-05: returns true when the retake was admitted, false
+     * when an export is still in flight and must not be torn down. DarkroomRoute
+     * must only call renderCoordinator.releaseSession() for an admitted retake,
+     * otherwise a refused retake would cancel the persistent export session.
+     */
+    fun onRetake(): Boolean {
         // R06-R99-02: an export is persistent and still reporting into the
         // darkroom state this would tear down; refuse rather than corrupt it.
         if (!com.spektrashoot.app.ui.state.ExportOperationGuard.canRetake(isExporting)) {
-            return
+            return false
         }
         clearFrameEdit()
         renderCoordinator.cancel()
@@ -1122,6 +1128,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         pendingReprocess = null
         resultPhoto = null
         previewBitmap = null
+        return true
     }
 
     /**
@@ -1277,6 +1284,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 4. 失敗時清理未完成的 MediaStore Entry，避免相簿殘留無效項目。
      * 5. 回傳真實的儲存結果，讓 UI 向使用者正確反饋。
      */
+    /**
+     * 合成後的 JPEG 僅寫入一次、不可見到截斷檔：
+     * 1. 先寫同目錄的 `.tmp_<uuid>` 檔案（與目標在同一個檔案系統，後續 rename 原子）。
+     * 2. JpegIntegrity 完整驗證（SOI+EOI），不通過則刪除 temp 並回報失敗，絕不發布。
+     * 3. 驗證通過後再以 atomic rename 替換目標（只發布完整檔案）。
+     * 4. 每條終端路徑（成功/失敗/驗證失敗）恰好呼叫一次 onDone，只釋放一次對應作業。
+     */
     private fun saveFileToMediaStore(
         context: Context,
         sourceFile: File,
@@ -1303,10 +1317,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val resolver = context.contentResolver
                 savedUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                 // P0-A: insert() 或 openOutputStream() 任一步失敗都必須是「失敗」。
-                // 舊碼把 `?: run { ...; false }` 塞進 OutputStream 的位置，
-                // 那是一個 Boolean 偽裝成 stream —— 編譯器需要 Any 才過得去，
-                // 執行時則會把 false 當串流用。這裡改成提早 return，
-                // 讓「拿不到 stream」不可能走到寫入與發布。
                 val target = savedUri
                 if (target == null) {
                     false
@@ -1316,18 +1326,42 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         cleanupMediaStoreEntry(resolver, target)
                         false
                     } else {
+                        // R07-R99-06: 先寫同目錄 temp，驗證通過後再 atomic rename 替換目標，
+                        // 決不讓 MediaStore 曝光截斷或部分位元組的檔案。
+                        val tempFile = File(
+                            File(target.path).parentFile ?: sourceFile.parentFile,
+                            ".tmp_${System.nanoTime()}_${java.util.UUID.randomUUID()}.jpg"
+                        )
+                        var tempWritten = false
                         out.use {
                             FileInputStream(sourceFile).use { inp ->
                                 inp.copyTo(out)
                             }
                             out.flush()
                         }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                            val publish = ContentValues()
-                            publish.put(MediaStore.Images.Media.IS_PENDING, 0)
-                            resolver.update(target, publish, null, null)
+                        tempWritten = true
+                        // 驗證 temp 檔案是否為完整 JPEG（讀回剛寫的位元組）。
+                        val tempBytes = tempFile.readBytes()
+                        val verdict = com.spektrashoot.app.library.JpegIntegrity.validate(tempBytes)
+                        if (verdict != com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID) {
+                            tempFile.delete()
+                            cleanupMediaStoreEntry(resolver, target)
+                            false
+                        } else {
+                            // 原子替換目標：同目錄 rename。
+                            if (tempFile.renameTo(File(target.path))) {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                    val publish = ContentValues()
+                                    publish.put(MediaStore.Images.Media.IS_PENDING, 0)
+                                    resolver.update(target, publish, null, null)
+                                }
+                                true
+                            } else {
+                                tempFile.delete()
+                                cleanupMediaStoreEntry(resolver, target)
+                                false
+                            }
                         }
-                        true
                     }
                 }
             } catch (e: Exception) {

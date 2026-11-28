@@ -10,7 +10,7 @@
   "buildCertifiedSha": "eaa1ac986d196e8c2bbb1052156f0c41b5236aee",
   "buildCertifiedTree": "1184a8ee75ac358433ec500781d3771d72097bf6",
   "baseIsAncestorOfCandidate": true,
-  "commitsAheadOfMain": 307,
+  "commitsAheadOfMain": 309,
   "commitsBehindMain": 0,
   "mergeWouldBeFastForward": true,
   "supersedes": {
@@ -55,7 +55,8 @@
     "Hosted workflow 404744943 is disabled_manually; YAML and run history preserved; no reruns",
     "Shipped acceptance record re-run against the shipped APK on the API 34 AVD: install, cold launch, CAMERA_OPENED->FRAME_RECEIVED, CAPTURE_SUCCEEDED, SAVE_SUCCEEDED, restart with orphans=0/deleted=0 and the file surviving; the record had certified a different binary before this fix",
     "Signing path re-run against the shipped RC (4adb4234...): sign.sh exit 0, verify.sh SIGNED, throwaway key, install Success, camera to FRAME_RECEIVED",
-    "Corresponding Source re-built from the archive this package ships: BUILD SUCCESSFUL in 6m 5s, 1,333 files, GIT_SHA empty as documented"
+    "Corresponding Source re-built from the archive this package ships: BUILD SUCCESSFUL in 6m 5s, 1,333 files, GIT_SHA empty as documented",
+    "Workspace index regenerated from git: INDEX.md now lists all 18 worktrees with live HEADs and branches, and test_workspace_index.py fails the gate if it drifts"
   ],
   "notVerified": [
     "No independent review of build eaa1ac9",

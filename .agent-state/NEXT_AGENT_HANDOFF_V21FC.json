@@ -1,42 +1,96 @@
 {
-  "schemaVersion": 1,
-  "generatedAt": "2026-11-27T19:02:00+08:00",
-  "status": "REVIEW_READY_NOT_APPROVED",
-  "honestState": "No genuine CODE_APPROVED; no owner token-revocation evidence. DO NOT merge main. Do not self-approve.",
-  "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
-  "candidateSha": null,
-  "buildCertifiedSha": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
-  "reviewRequest": "artifacts/reviews/FINAL_R03_e665b88/REVIEW_REQUEST.json",
-  "reviewTarget": "ChatGPT / RepoGuard independent",
+  "schemaVersion": 2,
+  "status": "FINAL_MAIN_BUILT_AWAITING_INDEPENDENT_REVIEW",
+  "generatedAt": "2026-11-28",
+  "honestState": {
+    "mainMerged": true,
+    "pr34Merged": true,
+    "ownerTokenRevocation": "CONFIRMED_BY_OWNER_2026-11-28 (verbal confirmation in session; no attestation file exists in the workspace)",
+    "independentReviewOfThisBuild": "NOT_OBTAINED — ChatGPT verified the prior transport/APKs; this post-merge main build has not been independently reviewed",
+    "doNotSelfApprove": true
+  },
+  "mainSha": "7718466893e15aad924087ffada00c6fbd7f8c67",
+  "mainTree": "4f7076755aa13cb98303606e6263eeb3677e0066",
+  "mainMergeCommit": "7718466893e15aad924087ffada00c6fbd7f8c67",
+  "mainMergeParents": [
+    "8e019467145844dc226699c2748bb3a4ead34100",
+    "d89c050a39d073db216853a03ee6bd7dfc2b0e61"
+  ],
+  "buildCertifiedSha": "7718466893e15aad924087ffada00c6fbd7f8c67",
+  "buildCertifiedTree": "4f7076755aa13cb98303606e6263eeb3677e0066",
+  "reviewTargetSha": "7718466893e15aad924087ffada00c6fbd7f8c67",
+  "pr34": {
+    "number": 34,
+    "head": "d89c050a39d073db216853a03ee6bd7dfc2b0e61",
+    "state": "MERGED",
+    "mergedAt": "2026-11-28T09:21:55Z"
+  },
+  "pr36": {
+    "number": 36,
+    "branch": "feat/r06-r99-integration",
+    "state": "OPEN",
+    "note": "R9.9 integration candidate; NOT merged; separate from this FINAL_MAIN package"
+  },
+  "evidenceOnlyBranch": "r06-main-evidence",
+  "apks": {
+    "internalQa": {
+      "sha256": "899dbd1cd27858bc79b6a98ced3e1f704d29133d700d912d67eb1c796bf3906a",
+      "size": 66399577,
+      "package": "com.spektrashoot.app.internalqa",
+      "signingState": "INTERNAL_TEST_ONLY",
+      "certSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487"
+    },
+    "releaseRc": {
+      "sha256": "677db438c6fdbdebef910adafd76d6debfb589d5cfae96e9f50aa2d48d9b2085",
+      "size": 66387277,
+      "package": "com.spektrashoot.app",
+      "signingState": "SIGNING_PENDING"
+    }
+  },
+  "gate": {
+    "command": "scripts/ci-local.sh",
+    "result": "ALL GATES PASSED",
+    "gates": 6,
+    "sourceSha": "7718466893e15aad924087ffada00c6fbd7f8c67",
+    "exitCode": 0,
+    "treeStatus": "0 uncommitted files",
+    "jvm": "114 classes / 1146 tests / 0 failures / 0 errors / 0 skipped"
+  },
   "blockers": [
-    "No genuine CODE_APPROVED from independent reviewer (ChatGPT/RepoGuard)",
-    "FC-07 token revocation evidence not provided by owner",
-    "GitHub Actions billing/scope failure: RG-FC08 CI proposal prepared (cd6dc5f) but not activated",
-    "No production signing key; no physical device: SIGNING_PENDING / DEVICE_PENDING"
+    "No independent CODE_APPROVED for build 7718466893e1",
+    "Production signing key not supplied — SIGNING_PENDING",
+    "No physical device attached — DEVICE_PENDING",
+    "48 SPIR-V shaders have no .comp/.glsl sources or generator in the repo — provenance BLOCKED"
   ],
   "doNot": [
-    "merge PR #34 (base != main)",
+    "merge anything without an independent approval of this exact build SHA",
     "force push",
     "rewrite git history",
-    "output token",
-    "fabricate PASS"
+    "read or output any token",
+    "fabricate a PASS or present Local CI as hosted CI",
+    "re-run the disabled hosted workflow",
+    "re-review an unchanged SHA",
+    "reopen the 10 closed legacy PRs or re-merge #31/#32/#33"
+  ],
+  "correctionsToPreviousHandoff": [
+    "The previous handoff said 'merge PR #34 (base != main)'. That prohibition is obsolete: PR #34 was merged into main on 2026-11-28 as 7718466, and main's tree is 4f7076755aa13cb98303606e6263eeb3677e0066.",
+    "The previous handoff named build cd6dc5f as certified. The certified build is now main itself, 7718466893e1.",
+    "The previous handoff said status REVIEW_READY_NOT_APPROVED. main has since been merged; this package is FINAL_MAIN."
   ],
   "verified": [
-    "RG-FC04-A/B strict APK: real AXML parse, dex/arsc/ELF magic, exact pkg/ABI, SHA-256 cert pin; 18 unit + 12/12 negative fail-closed",
-    "RG-R99-01 immutable ExportRequest freeze at submit (4 tests)",
-    "RG-R99-02 centralized stale-preview invalidation + execution-time checks (3 tests)",
-    "RG-R99-03 ViewModelStore.clear lifecycle instrumentation 4/4 on emulator",
-    "RG-FC08 manual SHA-verified signing proposal, pinned actions, patch ready (not applied)",
-    "RG-FC05 fresh full gate on frozen anchor 717db24, receipt+manifests bound dirty=false",
-    "Full Gradle gate BUILD SUCCESSFUL 5m53s, 1146 JVM tests/0 failures",
-    "ci-local ALL GATES PASSED debug VERIFIED pinned cert / release ABSENT ok",
-    "APK SHAs: release 46646c0d3fb0192b75a36db0129047a8e2c59af0ce140f14401d016d03ff3077, internalQA 4a8bfab22f60dec9af5386a8ee57ca557171877bfee9d67f5f4bb64d04a8f2ee",
-    "R03-01: apk checker 30/30 + negative suite 12/12 + real aapt/apksigner validation (commit 70215d2)",
-    "R03-02: CI proposal trusted-run download + explicit sign.sh input/output (commit cd6dc5f, not activated)",
-    "Full gate at cd6dc5f: BUILD SUCCESSFUL 7m15s, 1146 JVM tests/0, QA VERIFIED debug cert, release PASS_UNSIGNED"
+    "main tree equals the expected 4f7076755aa13cb98303606e6263eeb3677e0066",
+    "full Local CI 6/6 gates PASS at 7718466893e1 with exitCode 0 and a clean tree",
+    "JVM 114 classes / 1146 tests / 0 failures",
+    "Internal QA APK is debug-signed with the expected cert and structurally valid",
+    "Release RC is genuinely unsigned (no signature block)",
+    "both APKs are arm64-v8a, versionCode 14, versionName R9.8.0-rc"
   ],
-  "nextExactAction": "Deliver REVIEW_READY ZIP to ChatGPT; upon genuine CODE_APPROVED + token revocation + valid CI, ff-only merge main and rebuild main APK.",
-  "reviewTargetSha": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
-  "candidateBranch": "feat/r9-8-c4-engineering",
-  "shaDiscipline": "This document does not self-reference its containing commit. The authoritative review target is buildCertifiedSha (immutable build+evidence), not the moving branch tip; branch tip advances with evidence-only commits."
+  "notVerified": [
+    "no physical device run — DEVICE_PENDING",
+    "no production signing — SIGNING_PENDING",
+    "no hosted CI — workflow disabled_manually by owner decision",
+    "no independent review of this build"
+  ],
+  "shaDiscipline": "This document records the build SHA, which is immutable. It deliberately does NOT record the digest of the ZIP it ships inside, nor the digest of the source archive it is committed into, nor the name of a moving branch tip: any of those would change the container it describes and invalidate itself. Digests live in release/SHA256SUMS and in an external receipt.",
+  "nextExactAction": "Obtain an independent review of build 7718466893e15aad924087ffada00c6fbd7f8c67, then sign the RC with the production key and run the DEVICE_PENDING acceptance matrix on real hardware."
 }

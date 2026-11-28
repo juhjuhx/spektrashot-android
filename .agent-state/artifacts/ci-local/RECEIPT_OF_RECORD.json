@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-28T07:01:06.947535",
+  "timestamp": "2026-11-28T21:51:16.176166",
   "worktree": "D:/666/SpectraShot/worktrees/r06-r99-integration",
   "branch": "feat/r06-r99-integration",
-  "sourceSha": "eaa1ac986d196e8c2bbb1052156f0c41b5236aee",
+  "sourceSha": "0a7107424492292c0b0126d1e2ae5451474b7b91",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,7 +11,7 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 1
+      "duration": 2
     },
     {
       "gate": "Room schema assets",
@@ -23,31 +23,31 @@
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 147
+      "duration": 194
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 62
+      "duration": 82
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 130
+      "duration": 188
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 255
+      "duration": 359
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 19
+      "duration": 28
     }
   ],
   "jvmSummary": {
@@ -977,7 +977,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r06-r99-integration/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "4adb4234f49374d698683c139b21545a04f28bfa49d7fcd537f645aefd639d2c",
+    "sha256": "2f338c3700ed18ded32e89b230541b7ae5a98b87b8dc2a3d541b45594fa62d21",
     "size": 66403661,
     "signature_verified": 0,
     "signaturePolicy": "optional",

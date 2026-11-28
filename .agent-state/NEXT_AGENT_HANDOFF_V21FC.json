@@ -10,7 +10,7 @@
   "buildCertifiedSha": "eaa1ac986d196e8c2bbb1052156f0c41b5236aee",
   "buildCertifiedTree": "1184a8ee75ac358433ec500781d3771d72097bf6",
   "baseIsAncestorOfCandidate": true,
-  "commitsAheadOfMain": 298,
+  "commitsAheadOfMain": 307,
   "commitsBehindMain": 0,
   "mergeWouldBeFastForward": true,
   "supersedes": {
@@ -52,7 +52,10 @@
     "R06-CI-01: the gate now assembles the internal-QA APK it validates, pinned by test_ci_local_apk_gate",
     "Tooling gate now runs scripts/tests inside ci-local.sh (51 tests) and is registered in KNOWN_GATES so typos still fail closed",
     "emit_release_manifest --check OK with source.dirty=false for both manifests",
-    "Hosted workflow 404744943 is disabled_manually; YAML and run history preserved; no reruns"
+    "Hosted workflow 404744943 is disabled_manually; YAML and run history preserved; no reruns",
+    "Shipped acceptance record re-run against the shipped APK on the API 34 AVD: install, cold launch, CAMERA_OPENED->FRAME_RECEIVED, CAPTURE_SUCCEEDED, SAVE_SUCCEEDED, restart with orphans=0/deleted=0 and the file surviving; the record had certified a different binary before this fix",
+    "Signing path re-run against the shipped RC (4adb4234...): sign.sh exit 0, verify.sh SIGNED, throwaway key, install Success, camera to FRAME_RECEIVED",
+    "Corresponding Source re-built from the archive this package ships: BUILD SUCCESSFUL in 6m 5s, 1,333 files, GIT_SHA empty as documented"
   ],
   "notVerified": [
     "No independent review of build eaa1ac9",
@@ -60,7 +63,8 @@
     "No hosted CI result for this build (workflow intentionally disabled by owner decision)",
     "No physical-device execution: RAW/DNG, Manual HAL, 24/50MP, Vulkan, ART OOM all DEVICE_PENDING",
     "No performance measurement of any kind; no speedup percentage is claimed anywhere",
-    "48 SPIR-V shaders have no .comp/.glsl sources and no generator script in the repo"
+    "48 SPIR-V shaders have no .comp/.glsl sources and no generator script in the repo",
+    "The emulator run depends on ARM translation (ro.enable.native.bridge.exec=1): both APKs are arm64-v8a only and the AVD is x86_64. It does not establish behaviour on real arm64 hardware, nor on an x86_64 device without translation."
   ],
   "workspace": {
     "worktrees": 18,

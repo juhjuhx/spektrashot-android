@@ -69,9 +69,37 @@ class WorkspaceIndexTest(unittest.TestCase):
                          "worktrees listed in INDEX.md but not present on disk")
 
     def test_head_shas_match_git(self):
+        """Every row must name its worktree's real HEAD.
+
+        One row is special: the worktree that CONTAINS this file. Writing the
+        index is itself a commit, so that row can only ever record the commit
+        the index was generated from -- one commit behind the HEAD that exists
+        once the index is committed. Requiring equality there would make the
+        test unsatisfiable by construction (the same self-reference trap that
+        hit the handoff). For that one row we require the recorded HEAD to be
+        the current HEAD or an ancestor of it, which still catches a genuinely
+        stale entry: a HEAD that is not on this worktree's history fails.
+        """
         listed = {r[0].split("/")[-1]: r[1] for r in index_rows()}
         live = {p.split("/")[-1]: h for p, h, _ in live_worktrees()}
+        self_worktree = os.path.basename(REPO_ROOT)
         for name, head in sorted(live.items()):
+            if name == self_worktree:
+                recorded = listed.get(name)
+                self.assertIsNotNone(
+                    recorded, "the worktree holding INDEX.md is not listed")
+                try:
+                    full = git("rev-parse", recorded + "^{commit}").strip()
+                except subprocess.CalledProcessError:
+                    self.fail("recorded HEAD %r for %r is not a commit in this "
+                              "repository" % (recorded, name))
+                ok = subprocess.run(
+                    ["git", "merge-base", "--is-ancestor", full, "HEAD"],
+                    cwd=REPO_ROOT, capture_output=True).returncode == 0
+                self.assertTrue(
+                    ok, "recorded HEAD %s for %r is not on this worktree's "
+                        "history" % (recorded, name))
+                continue
             self.assertEqual(listed.get(name), head,
                              "stale HEAD for worktree %r" % name)
 

@@ -1,0 +1,303 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
+  "branch": "feat/r9-8-c4-engineering",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "productSourceSha": "e54d7ed0f12b406eeee0b2b513af9917e5b5d342",
+  "gateReceipt": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
+  "controlPack": "NOT_FOUND — SpektraShot_V21_Control_Pack / TASK_QUEUE.json / DSH_ONE_SHOT.md / REPORT_TEMPLATE.md / ARCHITECTURE_ROADMAP.md do not exist on this machine; RG21-01..RG21-08 are therefore UNKNOWN as a list",
+  "tasks": [
+    {
+      "id": "V21-P0A-01",
+      "title": "Asset integrity: profile manifest hashes",
+      "status": "CODE_VERIFIED",
+      "commit": "7eb2c3a",
+      "evidence": {
+        "summary": "35 profiles enumerated, all contentHashSha256 recomputed from shipped bytes; ProfileManifestIntegrityTest 4 tests"
+      }
+    },
+    {
+      "id": "V21-P0A-02",
+      "title": "Signing identity: separate Internal QA from RC",
+      "status": "CODE_VERIFIED",
+      "commit": "acd91e0",
+      "evidence": {
+        "summary": "INTERNAL_QA_MANIFEST.json; assembleInternalQa APK sha256 da4ba1919138, apksigner exit 0, DN CN=Android Debug; ReleaseManifestTest 7 tests"
+      }
+    },
+    {
+      "id": "V21-P0A-03",
+      "title": "Source consistency: README gate receipt + counts",
+      "status": "CODE_VERIFIED",
+      "commit": "3b34952",
+      "evidence": {
+        "summary": "README cited stale receipt 20261117-185630/JVM 1068; now cites 20261125-013643 and states per-variant signing policy"
+      }
+    },
+    {
+      "id": "V21-P0A-04",
+      "title": "Licensing closure: deterministic asset generation",
+      "status": "CODE_VERIFIED",
+      "commit": "62dc091",
+      "evidence": {
+        "summary": "scripts/generate_assets.py emits sRGB.icc + test chart; lcms identity verified; AssetProvenanceTest 4 tests; LICENSE_PENDING 3 to 2"
+      }
+    },
+    {
+      "id": "V21-P0A-05",
+      "title": "APK gate: bind artifact to source",
+      "status": "CODE_VERIFIED",
+      "commit": "8ee9484",
+      "evidence": {
+        "summary": "RELEASE_MANIFEST.json from APK bytes; source.commit == receipt.sourceSha; mutation-verified both directions"
+      }
+    },
+    {
+      "id": "V21-P0A-06",
+      "title": "CI portability: no absolute user paths",
+      "status": "CODE_VERIFIED",
+      "commit": "e1c3513",
+      "evidence": {
+        "summary": "discover_android_sdk/apksigner/ndk_llvm_nm; no Users/USER literal remains"
+      }
+    },
+    {
+      "id": "V21-P0A-07",
+      "title": "Integrate #33 research",
+      "status": "CODE_VERIFIED",
+      "commit": "4c4a76b",
+      "evidence": {
+        "summary": "3 research docs; #33 closed with 0 remaining branch-only files"
+      }
+    },
+    {
+      "id": "V21-P0A-08",
+      "title": "Recover orphaned tests from legacy PRs",
+      "status": "CODE_VERIFIED",
+      "commit": "6d2ec31",
+      "evidence": {
+        "summary": "27 tests recovered (UiStateTest 5, LabeledValueSliderTest 3, CropSpecTest 8, RoomV4MigrationTest 4, PendingCapturePolicyTest 7); ContactSheetSourcePolicyTest rejected as pre-F-03"
+      }
+    },
+    {
+      "id": "V21-P0A-09",
+      "title": "Tidy superseded PRs",
+      "status": "CODE_VERIFIED",
+      "commit": null,
+      "evidence": {
+        "summary": "closed #21 #22 #23 #25 #28 #29 #30 (0 production files each), #31 #32 (ancestors of HEAD), #33 (integrated); #12 #26 left open as owner decisions"
+      }
+    },
+    {
+      "id": "V21-P0A-10",
+      "title": "Merge to main after real independent review",
+      "status": "BLOCKED_EXTERNAL",
+      "commit": null,
+      "evidence": {
+        "summary": "requires CODE_APPROVED from Astra/ChatGPT; reviewer not available in this harness; merge NOT performed"
+      }
+    },
+    {
+      "id": "V21-P0B-01",
+      "title": "Delivery ZIP with Internal QA APK + RC + source",
+      "status": "CODE_VERIFIED",
+      "commit": "pending-commit",
+      "evidence": {
+        "summary": "delivery/SpektraShot-V21 28 files; ZIP SpektraShot-V21-REVIEW_READY.zip 66,935,247 B sha256 1625e8e55e0a4bd57e040d4b41baad49fca4b95d0543393365a3c7008364b22c; SHA256SUMS 27/27 OK; 0 secrets, 0 photos; RC unsigned + Internal QA debug-signed separated",
+        "deliveryZip": {
+          "path": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
+          "sha256": "57614d7d296e3a44c611b6b92cba4c0af0d6095bcc3f0907453b313e4dd3bf16",
+          "checksumsVerified": "39/39"
+        }
+      }
+    },
+    {
+      "id": "V21-P1-01",
+      "title": "Engineering report per template",
+      "status": "CODE_VERIFIED",
+      "commit": "4a64343",
+      "evidence": {
+        "report": "docs/reports/V21_ENGINEERING_REPORT.md",
+        "lines": 272,
+        "sections": 13,
+        "templateAvailable": false,
+        "note": "REPORT_TEMPLATE.md was never found on this machine, so the report follows the 13-section structure the owner specified in prose. Sections are named by the agent; content is derived from commands that ran."
+      }
+    },
+    {
+      "title": "Adversarial audit remediation (15 findings)",
+      "status": "CODE_VERIFIED",
+      "evidence": {
+        "auditRevision": "9011294",
+        "findingsTotal": 15,
+        "fixed": [
+          "F1",
+          "F2",
+          "F3",
+          "F4",
+          "F5",
+          "F6",
+          "F7",
+          "F8",
+          "F9",
+          "F10",
+          "F11",
+          "F12",
+          "F13",
+          "F14",
+          "F15"
+        ],
+        "gateReceipt": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
+        "gateSourceSha": "f3c9b2bc77998f20be56c7eb5562808427bf376e",
+        "jvm": "1124/1124 executed, 0 skipped"
+      },
+      "notes": [
+        "F1/F2/F3 were P0: a skipped suite read as PASS, an unsigned APK read as PASS, and a hand-edited dirty:false passed --check.",
+        "Two defects in my own fixes were caught by testing: a pipefail/SIGPIPE interaction that made every unsigned APK read INVALID, and a literal NUL byte in generated python source.",
+        "A partial gate run could overwrite RECEIPT_OF_RECORD; found by polluting it myself during a negative test."
+      ],
+      "id": "V21-P0A-11",
+      "commit": ""
+    },
+    {
+      "id": "V21-P0B-02",
+      "title": "Physical workspace consolidation",
+      "status": "CODE_VERIFIED",
+      "commit": "4a64343",
+      "evidence": {
+        "moved": "D:/666/spektrashot-canonical -> D:/666/SpectraShot/repo/spektrashot-android",
+        "worktrees": 14,
+        "pruneDryRun": "empty",
+        "inventory": [
+          "README.md",
+          "INDEX.md",
+          "FOLDER_TREE.txt",
+          "manifests/WORKTREE_MANIFEST_V21.json",
+          "manifests/MIGRATION_LEDGER_V21.json",
+          "rollback/RELOCATION_ROLLBACK.md"
+        ],
+        "buildFromNewPath": "PASS",
+        "notes": "git worktree repair could not fix the pointers; metadata re-extracted and both directions rewritten by hand. Metadata dir names differ from worktree dir names - mapping read from each gitdir backlink, never guessed."
+      }
+    },
+    {
+      "id": "V21-P0A-12",
+      "title": "Remove a live GitHub token from a tracked test fixture",
+      "status": "CODE_VERIFIED",
+      "commit": "e54d7ed",
+      "evidence": {
+        "file": "app/src/test/java/com/spektrashoot/app/ui/UiStateTest.kt:71",
+        "alsoRemovedFrom": ".git/config remote URL",
+        "sweep": "ghp_/gho_/ghu_/ghs_/ghr_, github_pat_, sk-, AKIA, PEM headers - one hit only",
+        "archiveClean": true,
+        "packageClean": true,
+        "notes": "Introduced at 9d67d02 (#24), carried through fcfcee8. Present on the branch, never on main. History still contains it; force-push forbidden, so revocation is the only real remediation."
+      }
+    },
+    {
+      "id": "V21-P0A-13",
+      "title": "Rewrite the merge plan against current git facts",
+      "status": "CODE_VERIFIED",
+      "commit": "6eee820",
+      "evidence": {
+        "new": "docs/release/V21_MERGE_PLAN.md",
+        "old": "docs/release/V20_MERGE_PLAN.md marked SUPERSEDED",
+        "why": "the old plan targeted 9d93b42, the tree that ships the live token",
+        "topology": "main 8e019467 is an ancestor; 219 commits between; #33 fully integrated (diff --diff-filter=A empty)",
+        "protection": "403 Upgrade to GitHub Pro — no rule to bypass"
+      }
+    },
+    {
+      "id": "V21-P0A-14",
+      "title": "Close the 7-skipped-tests gap with real process-death acceptance",
+      "status": "CODE_VERIFIED",
+      "commit": "485a345",
+      "evidence": {
+        "script": "scripts/process-death-acceptance.sh",
+        "phase1": "PASS — writer died inside the publish lock",
+        "phase2": "PASS — OK (6 tests), fresh process verified OS lock reclamation",
+        "suiteCount": "135 tests = 134 pass / 1 skip (was reported 128/7)",
+        "logs": "artifacts/test-evidence/process-death-20261125/",
+        "scope": "emulator-5554 API 34 — NOT a physical device"
+      }
+    },
+    {
+      "id": "V21-P0A-15",
+      "title": "Split review anchor from certified build SHA",
+      "status": "CODE_VERIFIED",
+      "commit": "45624d1",
+      "evidence": {
+        "productSourceSha": "e54d7ed0f12b406eeee0b2b513af9917e5b5d342",
+        "certifiedBuildSha": "485a345ea07a",
+        "why": "BuildConfig embeds GIT_SHA, so the APK bytes change when the tip advances; the reviewer needs the product tree, the artifact needs the certified commit",
+        "verified": "git diff over product paths between the two is empty"
+      }
+    }
+  ],
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING",
+    "device": "DEVICE_PENDING",
+    "independentReview": "SELF_REVIEW_ONLY",
+    "productionSigning": "SIGNING_PENDING",
+    "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
+  },
+  "nextExactAction": "V21-P0B-01: build the delivery ZIP (Internal QA APK + unsigned RC + corresponding source + gate evidence + licensing docs + workspace inventory) under D:/666/SpectraShot/delivery/, then V21-P1 engineering report",
+  "deliveryPackage": {
+    "tree": "D:/666/SpectraShot/delivery/SpektraShot-V21",
+    "zip": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
+    "zipSha256": "7eca6cdeef61b7ebd107aa7bd81fdea38e5d12c7287165928cab7b1cb2783db0",
+    "zipSize": 66947072,
+    "files": 30,
+    "sha256sumsVerified": "29/29",
+    "releaseCandidateApk": {
+      "sha256": "90f029e94e0998434a1da7ec273e653b22f01d5c2c63209e539b76f7f8e252c8",
+      "size": 66387977,
+      "signing": "UNSIGNED_SIGNING_READY"
+    },
+    "internalQaApk": {
+      "sha256": "da3bafe88e355e8e...",
+      "size": 66400277,
+      "signing": "INTERNAL_TEST_ONLY",
+      "installVerified": true
+    },
+    "correspondingSource": {
+      "sha256": "66081d39dea364225ae74d9aa595c4e9a2fd9a3e4ebe35b33ab106958a62f63f",
+      "size": 14365867,
+      "fromCommit": "f43ab2c38599"
+    },
+    "signingPathVerified": true
+  },
+  "verification": {
+    "jvm": {
+      "total": 1123,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "classes": 110
+    },
+    "instrumentation": {
+      "total": 135,
+      "passed": 128,
+      "skipped": 7,
+      "failed": 0,
+      "errors": 0,
+      "classes": 22,
+      "device": "emulator-5554 API34"
+    },
+    "native": {
+      "symbols": "4/4",
+      "size": 20700752
+    },
+    "deliveryApkInstalled": true,
+    "signingPathExecuted": true,
+    "reviewAnchorIntegrity": "git diff f43ab2c..HEAD over product paths is EMPTY",
+    "correspondingSourceBuilds": true,
+    "correspondingSourceBuildEvidence": "BUILD SUCCESSFUL 7m23s, 41/41 tasks, app-debug.apk 85,217,274 B"
+  },
+  "lastUpdated": "2026-11-25",
+  "counts": {
+    "CODE_VERIFIED": 17,
+    "BLOCKED_EXTERNAL": 1
+  },
+  "certifiedBuildSha": "485a345ea07ae2259cfa309626da2b900b37b49f"
+}

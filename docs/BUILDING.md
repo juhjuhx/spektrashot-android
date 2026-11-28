@@ -18,6 +18,9 @@
 | Gradle | 8.13（Wrapper） | 由 `gradlew` 自動取得，不要用系統 Gradle |
 | Kotlin | 2.3.0 | 由 `libs.versions.toml` 指定 |
 | AGP | 8.13.2 | |
+| CameraX | 1.6.2 | 由 `libs.versions.toml` 指定 |
+| Room | 2.8.5 | KAPT |
+| KSP | 2.3.0-1.0.29 | declared in libs.versions.toml but not used |
 
 Repo **不包含** SDK 絕對路徑。`local.properties` 由各機器自行產生，
 且已被 `.gitignore` 排除。
@@ -41,9 +44,23 @@ export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 ```
 
 ### `local.properties`（每台機器各建一份，勿提交）
+
 ```properties
-sdk.dir=C:/Users/USER/AppData/Local/Android/Sdk
+sdk.dir=C\:/Users/USER/AppData/Local/Android/Sdk
 ```
+
+Windows 上磁碟機代號的冒號**必須以反斜線轉義**（`C\:`）。寫成未轉義的
+`C:/...` 或使用反斜線路徑分隔符，`./gradlew :app:lintDebug` 會以
+`PropertyEscape` 錯誤中止整個 gate：
+
+```
+local.properties:1: Error: Windows file separators (\) and drive letter separators
+(':') must be escaped (\) in property files; use C\:/Users/... [PropertyEscape]
+```
+
+這個錯誤只在**全新 clone 第一次**執行 lint 時出現；已存在的
+`app/build/intermediates/lint-*` 快取會讓它看起來通過。所以「我的機器上可以」
+不是證據——乾淨的 clone 才是。
 
 ---
 
@@ -108,6 +125,42 @@ python scripts/bracecheck.py <files...>
 `kotlin-compiler-embeddable` 加 SDK 的 `android.jar` 驅動編譯器，
 不經過 Gradle。它能抓到真正的型別錯誤（本輪抓到 4 個），
 但無法取代 AGP 的資源合併、manifest 合併與 R 類生成。
+
+### 本機 CI 腳本
+
+```sh
+bash scripts/ci-local.sh
+```
+
+完整驗證閘門：NDK health、Room schema v1-v4（真正斷言 `contact_sheets` 有 `pageUris`/`pageStatuses`/`pageErrors`/`totalPages`）、JVM tests（`cleanTestDebugUnitTest` 強制重跑）、Lint、Native build（NDK `llvm-nm` 驗 4 個符號）、`assembleDebug` + `assembleRelease`（兩者都在本次執行內重建並驗簽章）。輸出 `ci-receipt.json` + 個別摘要。
+
+**JAVA_HOME 必須覆寫**：本機預設的 JRE 1.8 無法執行 AGP 8.13.2，會失敗於
+`Unrecognized option: --add-opens=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED`。
+腳本會自動指向 `jdk-17.0.2`，但手動跑 Gradle 時要自己設：
+
+```sh
+JAVA_HOME='/c/Program Files/Java/jdk-17.0.2' ./gradlew :app:testDebugUnitTest --no-daemon
+```
+
+> **2026-11-17 之前的收據一律作廢。** V18 在腳本本身找到 7 個缺陷，其中最嚴重的是 JVM gate
+> 被 Gradle 判定 `UP-TO-DATE`、**實際執行 0 個測試**，而收據卻寫著 1066/1066 PASS；同時
+> Room schema gate 路徑與 JSON 鍵都錯、永遠通過；release APK 是幾小時前的舊檔。
+> V19 又找到 4 個：缺 native library 仍可 PASS、APK 收據無條件寫 `overall="PASS"`、
+> `set -e` 讓簽章失敗在寫收據前就中止、以及注入用的變數沒有 export 導致 gate 死於
+> `unbound variable`。
+>
+> 現在唯一有效的收據是 `.agent-state/artifacts/ci-local/ci-receipt-20261117-185630.json`（sourceSha `552e3a2`）。
+
+### 負向驗收（證明閘門會紅）
+
+```sh
+bash scripts/ci-local-negative-test.sh
+```
+
+9 個案例各自注入一個壞條件（Gradle 非零退出、JUnit XML 缺失／含 failure、Room schema 版本缺失／
+v4 缺欄位、native library 不存在、APK 簽章無效、收據 SHA 與磁碟不符，外加一個必須通過的控制組）。
+每個案例除了要求非零退出，還要求**因為預期的那個原因**失敗 —— 只斷言非零退出的負向測試，
+會在完全不相關的錯誤上也「通過」。
 
 ---
 

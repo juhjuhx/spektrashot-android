@@ -1,0 +1,140 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V18_AUTONOMOUS_RELEASE_HARDENING",
+  "projectPhase": "R9.8_ENGINEERING_PREVIEW",
+  "mode": "LONG_CYCLE_AUTONOMOUS",
+  "repository": "juhjuhx/spektrashot-android",
+  "workspace": "D:/666/SpectraShot",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "branch": "feat/r9-8-c4-engineering",
+  "baseHead": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+  "currentHead": "44e41baf2846b17ad105abe17617f088bcb415b9",
+  "workingTree": "clean",
+  "updatedAt": "2026-11-16T23:36:00+08:00",
+  "environment": {
+    "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
+    "androidInstrumentation": "EMULATOR_VERIFIED — AVD spektra_r95_test, emulator-5554, API 34; connectedDebugAndroidTest: 142 tests, 135 completed, 7 skipped ProcessDeath, 0 failed/errors",
+    "nativePerformance": "PERF_UNMEASURED",
+    "k03Workflow": "BLOCKED_EXTERNAL — GitHub Actions billing/quota; workflow OAuth scope missing",
+    "chatGptReview": "PENDING — PR #31 FROZEN, #32/#34 OPEN draft MERGEABLE, require ChatGPT CODE APPROVED"
+  },
+  "v18Tasks": {
+    "V18-01": "Repair Broken Checkpoint — fix V17_CHECKPOINT.json JSON syntax (missing comma after pushedAt), verify python3 -m json.tool passes, sync currentHead, lastCommit, completedV17Tasks, activeVersion, nextExactAction; mark V17 ARCHIVED",
+    "V18-02": "Native CI Receipt Integrity — gate-results shows Native PASS but native-summary shows NOT_BUILT (size=0, symbols={}); diagnose scripts/ci-local.sh CMake output path, ABI directory, .so location, nm/llvm-nm execution; fix root cause; acceptance: .so exists, ABI, size>0, SHA-256, symbols, source SHA, exit code",
+    "V18-03": "APK Signature Verification — debug APK receipt shows signature_verified=0 but overall=PASS; use apksigner for verification, separate BUILD_PASS/SIGNATURE_PASS/PACKAGE_ID_PASS/APK_INSTALL_PASS/SMOKE_PASS; confirm Release APK SHA-256 27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0 is INTERNAL_TEST_ONLY (debug keystore)",
+    "V18-04": "Source and Dependency Provenance — Build Receipt shows AGP=8.13.0 Room=2.6.1 but libs.versions.toml has AGP=8.13.2 Room=2.8.5 CameraX=1.6.2 Kotlin=2.3.0; auto-generate from Version Catalog/Gradle Resolution/Android Build Metadata; V17 Release APK source SHA adbd4da but V17 modified GitHeadReader.kt and ci-local.sh after; re-pin product source commit then rebuild APK; prior APK receipts downgraded to HISTORICAL",
+    "V18-05": "Correct Merge Strategy — MERGE_MATRIX.md suggests #21→#22→#23→#25→#26→#28→#29→#30→#31 but #31 already integrated C1/C2; #30 incomplete; #32 base #31; #34 base #32; #33 independent; build PR→Commit→Patch Identity→Actual Integrated File State audit; prioritize existing integration stack (main→#31→#32→#34); source-parity audit for #21~#30; update MERGE_MATRIX.md",
+    "V18-06": "Actual APK Functional Acceptance — V17 only proved install+launch; need Camera Screen accessible, manual controls operable, UNSUPPORTED shown correctly, INCONCLUSIVE not shown as FAILED, Darkroom accessible, export flow works, files readable, originals not overwritten, native runtime loaded; use existing Instrumentation/Compose UI Tests/UIAutomator; record ENVIRONMENT_LIMITATION for emulator HAL/ABI gaps",
+    "V18-07": "D:/666 Physical Consolidation — 14 worktrees (13 linked + 1 canonical), 10 pre-existing backups at SektraShot; re-inventory git worktree list --porcelain; create WORKTREE_MANIFEST.json, MIGRATION_LEDGER.json, RELOCATION_ROLLBACK.md; verify dirty worktrees backed up, common git dir paths, linked worktree targets; safe migration only if build/resume/git push verified after; do not delete unverified dirty worktrees; re-verify 10 SHA-256 backups",
+    "V18-08": "README and Documentation — fix README.md, docs/BUILDING.md, docs/START_HERE.md, docs/ROADMAP.md, docs/CHANGELOG.md, MERGE_MATRIX.md, SOURCE_PROVENANCE_MATRIX.md, OPEN_DEFECTS.md; stats must be machine-generated; separate main merged vs R9.7/R9.8 draft vs APK manifest version vs Source/Build commit vs Local CI vs Instrumentation vs Device Pending vs CI Billing; update user APK verification/install/rollback methods",
+    "V18-09": "Final Source Freeze and Build — confirm working tree, create final source commit with full SHA, run Local CI from that SHA, complete Native/APK verification, install artifact, run smoke, compute APK SHA-256, archive Build Receipt with SOURCE_SHA, SOURCE_TREE_HASH, BUILD_VARIANT, APPLICATION_ID, VERSION_CODE, VERSION_NAME, GRADLE_EXIT_CODE, JVM_RESULTS, NATIVE_RESULTS, INSTRUMENTATION_RESULTS, APK_SHA256, APK_BYTES, APK_SIGNATURE, ANDROID_ABIS, TEST_DEVICE; prior APK receipts HISTORICAL if product code changes",
+    "V18-10": "OpenCodeReview Recursive Repair — run Alibaba OpenCodeReview (ocr CLI or delegate) on V18 diff; SELF_REVIEW_ONLY; scope: V18 diff, Git SHA Identity, CI Script, Native Receipt, APK Signing, Source Provenance, Merge Matrix, Functional Acceptance, Data Safety; iterate FINDING→VERIFY ROOT CAUSE→TARGETED FIX→FOCUSED TEST→RE-REVIEW→COMMIT→NEXT TASK",
+    "V18-11": "Final APK Acceptance — full functional acceptance on emulator with all flows verified; produce V18_APK_ACCEPTANCE.md",
+    "V18-12": "Final Report and Handoff — produce V18_FINAL_ENGINEERING_REPORT.md, V18_APK_BUILD_RECEIPT.json, V18_APK_ACCEPTANCE.md, V18_CI_VALIDATION.json, V18_PR_REVIEW_MATRIX.md, V18_SOURCE_PROVENANCE.md, V18_OPEN_DEFECTS.md, V18_WORKTREE_MANIFEST.json, V18_NEXT_AGENT_HANDOFF.json in D:/666/SpectraShot/artifacts/; report Git HEAD, PR #21~#34 integration state, Source/APK SHA, JVM/Lint/Native/Instrumentation, Tests Passed/Skipped, APK Signature/Size, OpenCodeReview, D:/666 migration, README, unresolved P0/P1, External Gates, Next Exact Action; completion states: R9.8_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING / GITHUB_ACTIONS_BLOCKED_BILLING / INTERNAL_TEST_ONLY / MERGE_HOLD"
+  },
+  "completedV18Tasks": [
+    "V18-01",
+    "V18-02",
+    "V18-03",
+    "V18-04",
+    "V18-05",
+    "V18-06",
+    "V18-07",
+    "V18-08",
+    "V18-09",
+    "V18-10",
+    "V18-11",
+    "V18-12",
+    "V18-13",
+    "V18-14",
+    "V18-15"
+  ],
+  "failedV18Tasks": [],
+  "nextExactAction": "Await independent review of PR #34, OR attach a physical device for Level B acceptance. Do NOT merge, do NOT self-approve.",
+  "lastCommit": "1263e0a",
+  "pushedAt": "2026-11-17T03:10:00+08:00",
+  "externalBlockers": [
+    "CI=BLOCKED_BILLING — GitHub Actions billing exhausted, zero CI steps ever ran",
+    "DEVICE_PENDING — no physical device; emulator verification != device acceptance",
+    "ART_OOM=IMPLEMENTED_UNVERIFIED — protocol implemented but not verified on device",
+    "VULKAN=UNMEASURED — no device to measure",
+    "PR Merge=NOT_AUTHORIZED — all PRs remain open/draft, no self-merge/self-approve"
+  ],
+  "invariants": [
+    "Never merge PR #31 — self-merge forbidden",
+    "Never force push",
+    "Never publish a public release",
+    "Never delete user photographs",
+    "Never reset/clean another worktree",
+    "Never claim an unmeasured performance number",
+    "Never claim CI green when CI has not run",
+    "Never modify ci.yml",
+    "Never self-approve CODE_APPROVED",
+    "Release candidate = INTERNAL_TEST_ONLY (debug keystore), not production"
+  ],
+  "prState": {
+    "#31": {
+      "head": "e66db8fa",
+      "base": "main",
+      "status": "FROZEN/draft/MERGEABLE",
+      "reviewDecision": ""
+    },
+    "#32": {
+      "head": "86dfcffd",
+      "base": "feat/r9-7-integration-recovery",
+      "status": "OPEN/draft/MERGEABLE",
+      "reviewDecision": ""
+    },
+    "#33": {
+      "head": "e56b41db",
+      "base": "feat/r9-7-integration-recovery",
+      "status": "OPEN/draft",
+      "reviewDecision": ""
+    },
+    "#34": {
+      "head": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+      "base": "feat/r9-8-manual-camera",
+      "status": "OPEN/draft/MERGEABLE",
+      "reviewDecision": ""
+    }
+  },
+  "jvmTestsExecuted": 1067,
+  "gateReceiptOfRecord": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json",
+  "gateScriptDefectsFixed": [
+    "V18-FIX-01",
+    "V18-FIX-02",
+    "V18-FIX-03",
+    "V18-FIX-04",
+    "V18-FIX-05",
+    "V18-FIX-06",
+    "V18-FIX-07"
+  ],
+  "invalidPriorReceipts": [
+    ".agent-state/artifacts/ci-local/ci-receipt-20261117-005816.json",
+    "all V17-era ci-receipts"
+  ],
+  "stateFiles": {
+    "V18_RECOVERY_RECEIPT.json": "CREATED",
+    "V18_TASK_LEDGER.json": "CREATED",
+    "V18_HANDOFF.json": "CREATED",
+    "V18_CHECKPOINT.json": "VALID",
+    "R95_RUN_STATE.json": "REWRITTEN",
+    "V17_CHECKPOINT.json": "REPAIRED"
+  },
+  "deliverables": {
+    "engineeringReport": "docs/V18/V18_FINAL_ENGINEERING_REPORT.md",
+    "buildReceipt": "docs/V18/V18_BUILD_RECEIPT.json",
+    "apkAcceptance": "docs/V18/V18_APK_ACCEPTANCE.md",
+    "openCodeReview": "docs/V18/V18_OPENCODEREVIEW.json",
+    "prReviewMatrix": "docs/V18/V18_PR_REVIEW_MATRIX.md",
+    "worktreeManifest": "docs/V18/V18_WORKTREE_MANIFEST.json",
+    "nextAgentHandoff": "docs/V18/V18_NEXT_AGENT_HANDOFF.json"
+  },
+  "productSourceSha": "f22a10694288998dd40f495f563ac284d0df4fbd",
+  "sourceShaNote": "Product source is pinned at f22a10694288998dd40f495f563ac284d0df4fbd (the V18 code+artifact commit). State-only commits after it advance HEAD without changing any product source, so HEAD may be newer than the pinned source SHA by design. Always build from, and cite, the product source SHA, not the tip of the state commits.",
+  "sourceSha": null,
+  "lastVerifiedGate": {
+    "receipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-031519.json",
+    "sourceSha": "44e41baf2846b17ad105abe17617f088bcb415b9"
+  }
+}

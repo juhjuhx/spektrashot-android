@@ -2,8 +2,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- READ_MEDIA_IMAGES: only used by the gallery import launcher
+         (ActivityResultContracts.GetContent -> importPhotoFromGallery). -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.WRITE_MEDIA_IMAGES" />
+    <!-- V20-04 (RG-09): WRITE_MEDIA_IMAGES removed. All writes go to app-specific
+         dirs (getExternalFilesDir / cacheDir) or MediaStore.insert, neither of
+         which requires this broad legacy media-write permission. -->
 
     <uses-feature
         android:name="android.hardware.camera"
@@ -12,8 +16,12 @@
         android:name="android.hardware.camera.autofocus"
         android:required="false" />
 
+    <!-- V20-04 (RG-09): film rolls, originals and settings are private
+         product data; disable backup / data extraction to the cloud/adb. -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -31,15 +39,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:mimeType="image/*" />
-                <data android:mimeType="image/jpeg" />
-                <data android:mimeType="image/png" />
-            </intent-filter>
+            <!-- V20-04 (RG-09): the previous BROWSABLE VIEW image/* filter was
+                 removed. No code in the app ever read intent.getData() — there
+                 was no handler, so it was pure untrusted-input attack surface
+                 (external content URI -> decode). Gallery import remains the
+                 explicit, user-initiated ActivityResultContracts.GetContent(). -->
         </activity>
 
         <provider

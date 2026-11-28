@@ -1,0 +1,64 @@
+{
+  "rules": [
+    {
+      "path": "**/library/FilmRollRepository.kt",
+      "rule": "本檔案是 Film Roll 的唯一寫入者。審查時強制以下規則：\n\n## 資料正確性\n- 匯出來源 MUST 經 `ExportStatePolicy.exportSourceFor(renderStatus, processedAssetUri)` 取得。禁止任何「processed 為空就退回 originalAssetUri」的 fallback —— 那會把 RAW/DNG 位元組寫成 .jpg。\n- 已存在的輸出檔 MUST 先經 `ExportIdentityPolicy.verify(...)` 驗證 rollId、frameNumber、來源 URI、位元組長度、JPEG 結構；`isReusable` 為 false 時禁止覆寫，只能記為失敗並保留使用者檔案。\n- `isOverwritable` 必須永遠回傳 false。任何把它改成可覆寫的修改都是資料遺失風險。\n- 不得在匯出／恢復流程中寫入 `renderStatus` 或 `processedAssetUri`。顯影狀態由顯影流程負責，匯出只讀。\n\n## 交易邊界\n- 檔案 I/O 禁止包在 Room `withTransaction` 內。必須是 Phase 1 讀取交易 → Phase 2 檔案 I/O → Phase 3 寫回交易。\n- 儲存空間不可用時 MUST 在進入交易前就回報失敗，禁止退回到 `context.cacheDir`。\n\n## 併發\n- 暫存檔一律走 `.partial` 命名 + 原子 rename。\n- 同一格不得有兩條路徑同時 publish。\n\n## 錯誤處理\n- 不得吞掉例外後回報成功。`failedFrames` 必須反映真實失敗數。\n- 本檔沒有 `TAG` 常數，日誌須用完整的 `android.util.Log.w(\"FilmRollRepository\", ...)`。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/library/PendingCapturePolicy.kt",
+      "rule": "本檔案負責「拍攝後檔案已落地但 Room 尚未索引」的恢復契約。審查時強制以下規則：\n\n## No-Clobber\n- 已存在的有效 metadata MUST NOT 被覆寫。任何把 `REPLACE_EXISTING` 直接宣稱為 no-clobber 的修改都是錯的。\n- 目標檔為 0 byte 時，只有在超過 `PLACEHOLDER_STALE_AFTER_MS` 才可視為崩潰殘留並接管。0 byte 且未過期代表另一個 writer 正在寫入，必須放棄。\n- 非空但無法解析的 JSON 屬於其他人的資料，禁止刪除。\n\n## 失敗語義\n- 檔案系統不支援所需原語時 MUST fail closed 並保留恢復資料，不得降級成「假裝成功」。\n- 清理只能刪除自己建立的暫存檔。\n\n## 驗證\n- `isValidMetadataFile` 必須經 `MetadataValidation.validate`，型別與範圍都要檢查。僅檢查欄位存在是不夠的。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/library/MetadataValidation.kt",
+      "rule": "本檔案是 pending metadata 的唯一驗證權威。審查時強制以下規則：\n\n- 型別檢查必須嚴格：`kind` 與 `photoId` 必須是 JSON string，`sizeBytes` 必須是 JSON number。禁止用 `optString`/`optLong` 讓錯誤型別靠隱式轉換通過。\n- `sizeBytes` 必須落在 `[0, MAX_SIZE_BYTES]`。負數代表單位或計算錯誤，必須拒絕。\n- 每個拒絕都要回報具體 `Reason`，不得只回傳 boolean —— 恢復流程需要知道為什麼壞。\n- 修改驗證規則時必須同步更新 `MetadataValidationStrictTest`，並確認舊版合法 metadata 仍可通過。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/library/ExportIdentityPolicy.kt",
+      "rule": "本檔案是「這個檔案是不是這一格的成片」的唯一判定權威。審查時強制以下規則：\n\n- 檢查順序不得任意更動：sidecar 缺失 → sidecar 不可解析 → rollId → frameNumber → 來源 URI → 檔案存在與長度 → JPEG 結構。\n- 只有 `VERIFIED` 可被重用。任何讓其他 verdict 也回傳 reusable 的修改都是資料正確性缺陷。\n- `isOverwritable` 必須永遠是 false。\n- v1 sidecar（無 `outputByteLength`）必須仍能驗證，不得因為升級而讓既有成片全部失效。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/library/JpegIntegrity.kt",
+      "rule": "本檔案判定 JPEG 是否完整。審查時強制以下規則：\n\n- 只檢查檔頭 FF D8 FF 是不夠的。斷電、滿盤、process 被殺都會留下檔頭正確但內容截斷的檔案。\n- MUST 同時驗證 SOI 與 EOI。\n- `hasEndOfImage` 必須掃描整個 tail window，不能只看最後兩個 byte —— 尾端可能有 padding。\n- 呼叫端只讀檔頭 3 bytes 與尾端 4KB，禁止為了驗證而把整檔讀進記憶體。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/library/ContactSheetRepository.kt",
+      "rule": "本檔案負責 Contact Sheet 的多頁輸出與狀態持久化。審查時強制以下規則：\n\n## 單一真相來源\n- 回傳給呼叫端的結果 MUST 由 `deriveExportResult(...)` 從「最終合併狀態」計算。禁止用本輪的 `allSuccess`/`anySuccess` 決定 success —— 那會讓「本輪成功但舊頁仍失敗」回報成完全成功。\n- UI 顯示的結果與 Room 持久化的狀態必須一致。\n\n## 頁面狀態\n- `status == \"exported\"` 但 URI 為空時 MUST 降級為 failed。\n- 三份清單（pageUris/pageStatuses/pageErrors）長度不一致時 MUST 對齊，不得讓索引錯位。\n- 頁面檔名必須是確定性的（`ContactSheetOutputNaming.pageFileName`），禁止使用時間戳 —— 否則每次重試都產生新檔，無法對應回頁面。\n\n## 重用\n- 重用既有頁面時必須確認檔案存在且長度大於 0。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/render/**",
+      "rule": "本目錄處理 SpektraLab native session 生命週期與 JNI 交易。審查時強制以下規則：\n\n## 交易完整性\n- Render → Copy → End 必須在同一個 `JniTransactionLock` 交易內完成。任何拆開的修改都會讓 native 的全域結果槽被其他 session 覆蓋。\n- `close()` MUST 在鎖內執行，並在鎖內讀取 `isClosed`。先讀後鎖會讓多執行緒同時判定「尚未關閉」而重複釋放。\n- 檢查 `isClosed` 的參數必須是 lambda 而非已求值的 boolean。\n\n## 記憶體\n- `MemoryBudgetController` 的裝置上限必須由 `initialiseFromContext` 從 ActivityManager 取得，不得對低記憶體裝置套用旗艦機上限。\n- OOM 緊縮必須連續達到 `OOM_TIGHTEN_THRESHOLD` 次才觸發，且成功配置後要重置計數。\n- `computeSafeInSampleSize` 必須先依長邊決定 sample，再依預算檢查。先算預算會讓超大圖回傳 sample=1。\n\n## 測試\n- 併發測試禁止用 `Thread.sleep` 等待狀態。必須用 CountDownLatch 等明確同步原語。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/cpp/**/*.cpp",
+      "rule": "本目錄是 SpektraLab 的 C++ JNI 層。審查時強制以下規則：\n\n## 全域狀態\n- 任何 process-global 的結果槽都必須有 owner session 標記，並在 mutex 保護下賦值。\n- 跨 session 的結果外洩是資料正確性缺陷，不是效能問題。\n\n## 生命週期\n- 每個會改動 session 狀態的 JNI 入口都必須有 RAII guard。\n- 關閉流程必須先標記 CLOSING、等待 busy 呼叫歸零、釋放自己擁有的結果槽，最後才真正釋放 session。\n- 拷貝 ARGB 資料時必須在 mutex 內深拷貝，避免 use-after-free。\n\n## 鎖\n- `std::lock_guard` 無法支援解鎖後再通知的 pattern，需要時必須用 `std::unique_lock`。\n- mutex 必須在使用點之前宣告。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/camera/**",
+      "rule": "本目錄處理 CameraX 控制。審查時強制以下規則：\n\n## 請求 vs 已確認\n- 「使用者要求的值」與「硬體已確認的值」必須是不同欄位。把 request 直接寫進 confirmed 欄位會讓 UI 顯示硬體尚未接受的狀態。\n- confirmed 值只能從 `CameraInfo.zoomState` / `ExposureState` 寫入。\n- 連續縮放必須累積在 requested 值上，不能累積在 confirmed 值上，否則會丟失位移。\n\n## 診斷真實性\n- `boundCameraId` MUST 來自實際綁定的 camera，不得回填使用者要求的 ID。\n- 不得把 OEM 未公開的能力標成已支援。\n\n## 測試\n- 測試檔案的 `package` 必須與目錄一致，否則 `--tests` 過濾會找不到測試。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/finish/**",
+      "rule": "本目錄處理裁切與輸出合成。審查時強制以下規則：\n\n- 裁切幾何 MUST 只有一份權威實作（`AspectRatioPolicy.centerCrop`）。重複實作會因 epsilon 不同而產生不一致結果。\n- 不得為了「看起來更簡潔」而重寫已驗證的幾何計算。\n- 新增比例選項時必須同步更新 `CropSpecAuthorityTest`。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "app/src/test/**/*.kt",
+      "rule": "測試必須證明缺陷存在，而不是描述實作。審查時強制以下規則：\n\n## 測試品質\n- 每個回歸測試 SHOULD 對應一個已知缺陷，並在修復前是 RED。\n- 禁止用 `Thread.sleep` 等待背景執行緒狀態。必須用 CountDownLatch / AtomicBoolean 等明確同步。\n- 併發測試必須是確定性的：把缺陷放回去時它必須失敗。\n\n## 斷言\n- 斷言 SHOULD 針對契約（例如 `!isReusable(verdict)`），而不是把某個特定拒絕原因寫死 —— 除非該順序本身就是契約。\n- 測試檔案的 `package` 必須與目錄一致。",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/build.gradle.kts",
+      "rule": "建置設定變更審查：\n\n- 不得降低 minSdk（目前 30）。\n- 不得移除既有測試依賴。\n- 新增依賴時必須說明用途，且不得引入已知有安全問題的版本。\n- Room schema 目錄設定必須維持在 `app/schemas`（根目錄的 `schemas/` 是過期的，不被使用）。",
+      "merge_system_rule": true
+    }
+  ]
+}

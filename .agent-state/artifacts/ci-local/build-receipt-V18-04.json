@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 2,
+  "timestamp": "2026-11-17T00:25:59+08:00",
+  "task": "V18-04 Source and Dependency Provenance",
+  "variant": "release",
+  "debuggable": false,
+  "signing": "debug.keystore (INTERNAL_TEST_ONLY)",
+  "apk": {
+    "debug": {
+      "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/debug/app-debug.apk",
+      "sha256": "d966f5d1aa0bc3dfad44f68892947c772836366b6ab0374e380a220c1c29fbf5",
+      "size": 90013993
+    },
+    "release": {
+      "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering/app/build/outputs/apk/release/app-release.apk",
+      "sha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0",
+      "size": 66475068
+    }
+  },
+  "git": {
+    "branch": "feat/r9-8-c4-engineering",
+    "sha": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+    "commit_message": "V17 checkpoint final sync \u2014 V17-12 Handoff Commit complete",
+    "tree_status": "67 uncommitted files"
+  },
+  "build": {
+    "java_home": "C:/Program Files/Java/jdk-17.0.2",
+    "android_sdk_root": "C:/Users/USER/AppData/Local/Android/Sdk",
+    "gradle_version": "8.13",
+    "agp_version": "8.13.2",
+    "kotlin_version": "2.3.0",
+    "ksp_version": "2.3.0-1.0.29",
+    "compile_sdk": 36,
+    "min_sdk": 30,
+    "target_sdk": 36,
+    "ndk_version": "29.0.14206865",
+    "version_code": 14,
+    "version_name": "R9.4.0-alpha",
+    "build_config": {
+      "GIT_SHA": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+      "APPLICATION_ID": "com.spektrashoot.app"
+    }
+  },
+  "dependencies": {
+    "androidx": {
+      "camera_core": "1.6.2",
+      "camera_camera2": "1.6.2",
+      "camera_lifecycle": "1.6.2",
+      "camera_view": "1.6.2",
+      "room": "2.8.5",
+      "work_runtime_ktx": "2.10.1",
+      "compose_bom": "2024.10.00",
+      "lifecycle_viewmodel_compose": "2.8.2",
+      "material3": "1.3.0",
+      "fragment": "1.6.2",
+      "activity_compose": "1.9.0",
+      "appcompat": "1.7.1",
+      "core_ktx": "1.13.0",
+      "exifinterface": "1.3.7",
+      "navigation_compose": "2.7.7",
+      "coil": "2.6.0"
+    },
+    "kotlinx": {
+      "coroutines": "1.8.1"
+    }
+  },
+  "native": {
+    "library": "libspektrafilm_engine.so",
+    "abi": "arm64-v8a",
+    "size": 20700752,
+    "symbols_verified": [
+      "spk_trim_pool",
+      "spk_session_release",
+      "nativeTrimPool",
+      "spk_engine_create"
+    ]
+  },
+  "gates": {
+    "jvm_tests": "1066/1066 PASS",
+    "lint": "PASS",
+    "native_build": "PASS",
+    "assemble_debug": "PASS",
+    "assemble_release": "PASS",
+    "apk_signature": "PASS (debug keystore)"
+  },
+  "note": "INTERNAL_TEST_ONLY \u2014 signed with Android debug keystore. NOT for production distribution. Source provenance generated from Version Catalog (libs.versions.toml) and Gradle resolution."
+}

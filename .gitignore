@@ -10,3 +10,26 @@ captures
 .cxx
 *.apk
 dist/
+
+# V20 read-only provenance analysis scratch (evidence captured in .agent-state/V20_PR_PROVENANCE.json)
+/.agent-state/v20-pr-work/
+
+# Python bytecode from the asset/manifest generators
+__pycache__/
+*.pyc
+
+# Per-run APK receipts are redundant with ci-receipt-*.json (which carries the
+# same sha256/size/signature fields). Keep the aggregate receipt of record tracked;
+# do not accumulate one small file per gate run.
+.agent-state/artifacts/ci-local/apk-receipt-*.json
+.agent-state/artifacts/ci-local/apk-structure-*.json
+
+# Older gate receipts are history, not evidence of record. The tracked receipt of
+# record is named explicitly in README.md / RELEASE_MANIFEST.json; keeping one 25 KB
+# JSON per historical run grows the repo without adding verifiable claims.
+.agent-state/artifacts/ci-local/ci-receipt-*.json
+.agent-state/artifacts/ci-local/gate-results-*.json
+.agent-state/artifacts/ci-local/jvm-summary-*.json
+.agent-state/artifacts/ci-local/native-summary-*.json
+.agent-state/artifacts/ci-local/smoke-test-report-*.md
+.agent-state/logs/ci-local-*.log

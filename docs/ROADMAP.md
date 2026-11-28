@@ -1,10 +1,10 @@
 # Roadmap — SpektraShot Android
 
-最後更新：2026-11-04（R8 M0–M5 全部合併 main，CI GREEN）
+最後更新：2026-11-17（V18 完成，R9.8 Engineering Preview）
 
 狀態標記：`CODE_DONE` / `CI_GREEN` / `DEVICE_PENDING` / `NOT_STARTED` / `BLOCKED`
 
-> **權威狀態以 `.agent-state/RUN_STATE.json` 與 `docs/R8_FINAL_REPORT.md` 為準。**
+> **權威狀態以 `.agent-state/R95_RUN_STATE.json`、`V18_CHECKPOINT.json`、`docs/R8_FINAL_REPORT.md` 為準。**
 > 本頁是版本歷程與下一版 Backlog，不是即時執行看板。
 
 ---
@@ -95,16 +95,87 @@ main 最終 HEAD `09ef5d92f00185bdf0317ec5c16e739ad9f6b06d`（PR #6 merge commit
 
 ---
 
-## 下一版 Backlog（R9，未承諾）
+## R9.5 / C1 — Film Roll Reliability (F-01, F-02, F-04) — CODE_DONE / CI_PENDING (PR #21)
+- [x] AtomicFrameCommitter + RoomFrameCommitSink — single frame per exposure, no duplicates, exposedCount consistency
+- [x] Wrong-roll ownership fixed: browsing Roll B doesn't change shooting Roll A
+- [x] Orphan file reconciliation + error recovery
+- [x] Original photos never deleted/overwritten
+- [x] JVM 462/462 PASS (PR #21); ChatGPT CODE APPROVED pending (G1/G2/G3)
 
-- X200 Pro 實機驗收：Vulkan 首幀／預熱／Reprint／Full Export／RAW／多鏡頭綁定（`DEVICE_PENDING`）
-- Android Instrumentation / E2E Test（拍攝→存檔→MediaStore、Roll→Frame→批次顯影）
+## R9.5 / C2-A — Contact Sheet Multi-page (F-03) — CODE_DONE / CI_PENDING (PR #22)
+- [x] Full roll output: 135/36, half/72, 120/12
+- [x] Multi-page Contact Sheet support
+- [x] planPages() fixed: pageCount based on max effective frameNumber, not photo count
+- [x] JVM 353/353 PASS; P1 pageIndex alignment pending PR #21 merge
+
+## R9.5 / C2-B — JNI Transaction Lock (F-05) — CODE_DONE / CI_PENDING (PR #23)
+- [x] JniTransactionLock process-level ReentrantLock
+- [x] g_result static slot → g_owner_session + g_result_mutex ownership
+- [x] nativeCopyArgbRange deep-copy under mutex; nativeRenderEnd releases; nativeReprint assigns
+- [x] JVM 4/4 PASS
+
+## R9.7 / C3 — Manual Camera Controls — CODE_DONE / CI_PENDING (PR #32, #34)
+- [x] C3-01 ManualCameraCapabilities: 34 JVM tests (exposure/focus/zoom/ISO/shutter)
+- [x] C3-02 ManualControlState+Transitions: 21 JVM tests (ControlStatus.INCONCLUSIVE, UNSUPPORTED)
+- [x] C3-03 ManualCapturePlanner+DngCaptureSession: 23 JVM + instrumentation
+- [x] C3-04 ManualControlPanel Material 3 + shutter log-scale + inconclusive-is-not-failure
+- [x] C3-05 Capture Identity + BoundManualRequestPolicy + ManualStartValuePolicy + AeObservationRecorder + PreviewManualPolicy
+- [x] Dead code removal (7a1a4ac)
+- JVM 1032/1032 PASS
+
+## R9.7 / C4 — SpektraLab + Darkroom + Export — CODE_DONE / CI_PENDING (PR #34)
+- [x] C4-01 Native Pool Trim: spk_trim_pool C ABI + JNI + NativePoolTrimPolicy + SpectralEngine.trimIdleMemory
+- [x] C4-01b CopyScratchGuard: session-scoped px_copy/copy_tmp vectors
+- [x] C4-02 ExportSessionPolicy.decide before openSession + MemoryBudgetController.effectiveCeilingBytes
+- [x] ExportRoll/RecoverRoll atomic publish, .partial→rename, sidecar JSON, original never overwritten
+- [x] R97-01 Contact Sheet Retry Atomic Page State: mergePageResults atomic
+- [x] R97-02 Contact Sheet First Export/Retry Consistency: overallStatus calculated before existing-check
+- [x] R97-03 Native Session Lifecycle/JNI Ownership: SessionBusyGuard RAII on 8 mutating JNI entry points
+- [x] R97-04 Room Historical Migration v3→v4: MIGRATION_3_4 adds pageErrors column
+- [x] R97-05 Full Roll Export/Recovery: exportRoll/recoverRoll suspend functions
+- [x] R97-06 Memory Budget + Luna V3: MemoryBudgetControllerTest 8 tests
+- [x] R97-FIX-01: storage check BEFORE DB transaction, removed cacheDir fallback
+- [x] R97-FIX-02 IN PROGRESS: file I/O separated from DB transactions
+
+## R9.8 / V14-V18 — Engineering Preview Hardening — COMPLETE (feat/r9-8-c4-engineering)
+- [x] V14: C3-04c log-shutter, C3-04d inconclusive, C3/C4 integration merge
+- [x] V15: Export memory admission (existingSessionActive), C3-05 lifecycle, Native Pool Trim
+- [x] V16: GitHeadReader worktree fix, local CI gate, instrumentation 142 tests, APK build/install/smoke
+- [x] V17: ci-local.sh hardening, APK Release Candidate, emulator acceptance, OpenCodeReview
+- [x] V18: Native CI Receipt Integrity, APK Signature Verification, Source Provenance, Merge Matrix, APK Functional Acceptance, D:/666 Consolidation, README/Docs Sync
+
+## 最終交付（2026-11-17 V18 完成）
+
+- **已驗證的 product source SHA**：`552e3a220d69b9b4ae93cd8b34b7eed211ba2fc1`（clean worktree 上的 gate 執行點，V19）
+- **分支 tip**：`418b35166ce48653940477e3b92b474f8b80e9bd`（其後僅 state 檔提交，不動產品原始碼）
+- **JVM tests（實際執行）**：**1068** / 0 failures / 0 errors / 0 skipped
+- **Lint**：0 errors
+- **Native build**：CMake arm64-v8a PASS（4/4 symbols）
+- **assembleDebug**：PASS（SHA-256 `10ab09a232c6907702c851ef0327a4e5097c9e21a8deb911b968f17bc485a276`, 90,013,993 bytes, INTERNAL_TEST_ONLY）
+- **assembleRelease**：PASS (SHA-256 `2ecaff992d6073ca902e4caafb76c8f75ab7b006a454b403b8926d6ff8e49866`, 66,431,349 bytes, INTERNAL_TEST_ONLY, 由 Gradle 以 debug keystore 簽章)
+- **Instrumentation**：135 tests (128 PASS, 0 FAILURE, **7 SKIPPED** — ProcessDeathRecovery 6 + ProcessDeathWriter 1，需獨立 process-death harness)
+- **Local CI (ci-local.sh)**：ALL GATES PASSED — 收據 `.agent-state/artifacts/ci-local/ci-receipt-20261117-185630.json`
+- **D:/666 Consolidation**：14 worktrees verified, 10 pre-existing backups SHA-256 verified
+- **Documentation**：README, BUILDING, CHANGELOG, ROADMAP, START_HERE, MERGE_MATRIX, SOURCE_PROVENANCE_MATRIX, OPEN_DEFECTS，加上 `docs/V18/` 七份交付件
+
+> **1066 → 1067 → 1068 與「收據作廢」說明**：最初的 1066/1066 來自 `ci-receipt-20261117-005816.json`，該收據**不成立** — 當時的 JVM gate 被 Gradle 判定 UP-TO-DATE，**實際執行 0 個測試**，數字是從舊 XML 解析出來的。V18 修正 gate 腳本（7 個缺陷）後實際執行 1067 個測試；V19 新增 `BuildConfigGitShaTest` 後為 1068。所有 V17 期收據與 `ci-receipt-20261117-005816.json` 一律視為無效證據。
+>
+> **APK 為何又換了 SHA**：`d966f5d1`→`10ab09a2`（debug）與 `27aa7106`→`2ecaff99`（release）不是改版，是 V19-06 修掉兩個缺陷 —— APK 現在內嵌自己的來源 commit（先前 `GIT_SHA` 是空的），而 release variant 現在由 Gradle 簽章（先前產出的是 `app-release-unsigned.apk`，根本無法安裝）。
+
+---
+
+## 下一版 Backlog（R10，未承諾）
+
+- X200 Pro / MIAD01 實機驗收：Vulkan 首幀／預熱／Reprint／Full Export／RAW／多鏡頭綁定（`DEVICE_PENDING`）
+- Android Instrumentation / E2E Test on physical device（拍攝→存檔→MediaStore、Roll→Frame→批次顯影）
 - 線性 Sensor RAW → 自訂 ISP 接 SpektraLab（需實機 HAL 行為）
 - RAW+JPEG 同步擷取（需 HAL 支援）
 - 50MP 以上來源的 Native Stream/Tiling 分塊輸出
 - `grainScale` Native 對應完成後開放 UI 滑桿
 - `DeviceBenchmark` 去 gson、改 org.json + 診斷 JSON 匯出
 - 局部遮罩 / dodge & burn、配方本地匯入、多卷批次佇列、實體負片掃描模式
+- CI unblock (GitHub billing / workflow scope)
+- PR merge authorization (ChatGPT CODE APPROVED + user authorization)
 
 ---
 

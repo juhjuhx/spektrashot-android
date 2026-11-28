@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "product": "SpektraShot",
+  "versionName": "R9.8.0-rc",
+  "versionCode": 14,
+  "channel": "COMMERCIAL_RC",
+  "artifactClass": "INTERNAL_TEST_ONLY",
+  "distribution": "Internal QA only - NOT a customer release",
+  "applicationId": "com.spektrashoot.app.internalqa",
+  "apk": {
+    "path": "app/build/outputs/apk/internalQa/app-internalQa.apk",
+    "sha256": "721d6e557fc0549a068f633098ac31227fa4129c6c3ab41c4919c725c0ebb25f",
+    "size": 66399577,
+    "signing": {
+      "state": "INTERNAL_TEST_ONLY",
+      "verified": true,
+      "certificateDn": "C=US, O=Android, CN=Android Debug",
+      "certificateSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
+      "verifier": "apksigner"
+    }
+  },
+  "source": {
+    "commit": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
+    "branch": "feat/r9-8-c4-engineering",
+    "manifestGeneratedAtCommit": "a8ddb593bbcf228885109e9f196ae20b4d5db611",
+    "dirty": false
+  }
+}

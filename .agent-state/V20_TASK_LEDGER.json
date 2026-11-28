@@ -1,0 +1,621 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_COMMERCIAL_RELEASE_CLOSURE",
+  "generatedAt": "2026-11-24T16:55:00+08:00",
+  "repository": "juhjuhx/spektrashot-android",
+  "branch": "feat/r9-8-c4-engineering",
+  "startHead": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+  "mainBaseline": "8e019467145844dc226699c2748bb3a4ead34100",
+  "sourceOfTruth": ".agent-state/V20_TASK_LEDGER.json",
+  "plan": "docs/superpowers/plans/V20_COMMERCIAL_CLOSURE.md",
+  "statusVocabulary": [
+    "NOT_STARTED",
+    "IN_PROGRESS",
+    "CODE_DONE",
+    "CODE_VERIFIED",
+    "BLOCKED_EXTERNAL",
+    "SELF_REVIEW_ONLY",
+    "DEVICE_PENDING"
+  ],
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING",
+    "device": "DEVICE_PENDING",
+    "independentReview": "SELF_REVIEW_ONLY",
+    "productionSigning": "SIGNING_PENDING",
+    "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
+  },
+  "invariants": [
+    "never fabricate CODE_APPROVED",
+    "never bypass branch protection",
+    "never mark CI PASS when it never ran",
+    "never use unauthorized production key",
+    "never delete user photos or uncommitted work",
+    "never reset --hard or clean -fdx another worktree",
+    "never claim unmeasured performance",
+    "never edit ci.yml without workflow scope",
+    "no INTERNET/analytics/cloud",
+    "single-writer on build.gradle.kts, manifest, file_paths.xml"
+  ],
+  "tasks": [
+    {
+      "taskId": "V20-00",
+      "priority": "P0",
+      "targetOutcome": "Restore authoritative state + plan/ledger",
+      "dependsOn": [],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "docs/superpowers/plans/V20_COMMERCIAL_CLOSURE.md",
+        ".agent-state/V20_TASK_LEDGER.json"
+      ],
+      "implementation": "Fetch/verify 5 baseline SHAs, main, worktree clean and 0/0 sync; read AGENTS.md and key sources; write plan and ledger; commit.",
+      "acceptanceCriteria": [
+        "HEAD 0e38311 clean 0/0",
+        "main 8e019467",
+        "plan + ledger files exist and JSON validates",
+        "committed"
+      ],
+      "validation": "git rev-parse HEAD; git rev-list --left-right --count HEAD...origin/feat/r9-8-c4-engineering; python3 -m json.tool ledger",
+      "evidenceRefs": [
+        "e522158"
+      ],
+      "nextExactAction": "Commit the plan and ledger, then dispatch V20-01 and the parallel workspace slice V20-11.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-01",
+      "priority": "P0",
+      "targetOutcome": "Product acceptance scope",
+      "dependsOn": [
+        "V20-00"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "docs/release/V20_ACCEPTANCE_SCOPE.md"
+      ],
+      "implementation": "Write must-have/must-not/external-gates from owner sections 6-16 and AGENTS.md.",
+      "acceptanceCriteria": [
+        "Scope doc exists",
+        "lists SIGNING_PENDING/CI_EXTERNAL_BLOCKED/DEVICE_PENDING gates",
+        "no scope expansion"
+      ],
+      "validation": "read doc, cross-check against owner directive section list",
+      "evidenceRefs": [
+        "86ef28c"
+      ],
+      "nextExactAction": "Unlock V20-02/03/04/05.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-02",
+      "priority": "P0",
+      "targetOutcome": "Release signing architecture",
+      "dependsOn": [
+        "V20-01"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L4",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "app/build.gradle.kts",
+        "app/signing/",
+        "scripts/sign-and-verify.sh",
+        "scripts/verify-apk.sh",
+        "docs/release/SIGNING_GUIDE.md",
+        "docs/release/CERT_FINGERPRINT_RECEIPT.json"
+      ],
+      "implementation": "Debug/RC/Production variants; external signing config only; SIGNING_PENDING when no key; scripts + template + verify + fingerprint receipt; prove with throwaway key in /tmp then delete.",
+      "acceptanceCriteria": [
+        "no key/password/token in Git",
+        "missing key => SIGNING_PENDING + unsigned RC",
+        "script signs and verifies a real APK with throwaway key",
+        "no debug signer as production fallback"
+      ],
+      "validation": "run sign-and-verify.sh with throwaway key; grep repo for secret patterns; git status shows no key files",
+      "evidenceRefs": [
+        "7e927db"
+      ],
+      "nextExactAction": "Feed signing identity to V20-03 and V20-10.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-03",
+      "priority": "P0",
+      "targetOutcome": "Version / build identity unification",
+      "dependsOn": [
+        "V20-01"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L3",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "app/build.gradle.kts",
+        "app/src/main/",
+        "docs/release/RELEASE_MANIFEST.json",
+        "app/src/test/"
+      ],
+      "implementation": "Single version source; consistent BuildConfig/filename/manifest/UI About; versionCode monotonic; record VERSION_PENDING_OWNER if bump required.",
+      "acceptanceCriteria": [
+        "versionName no longer hard-coded R9.4.0-alpha",
+        "identity consistent across 4 surfaces",
+        "JVM tests pass"
+      ],
+      "validation": "focused JVM identity test + full local gate at milestone",
+      "evidenceRefs": [
+        "7e927db"
+      ],
+      "nextExactAction": "Provide identity to V20-06 and V20-10.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-04",
+      "priority": "P0",
+      "targetOutcome": "Security boundary RG-08/RG-09",
+      "dependsOn": [
+        "V20-01"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L4",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "app/src/main/res/xml/file_paths.xml",
+        "app/src/main/AndroidManifest.xml",
+        "app/src/main/java/",
+        "app/src/test/"
+      ],
+      "implementation": "Narrow FileProvider paths to actually shared output dirs; allowBackup=false; tighten BROWSABLE VIEW import with size/format limits or remove; no INTERNET permission.",
+      "acceptanceCriteria": [
+        "no '.' path in file_paths.xml",
+        "allowBackup=false",
+        "all FileProvider callers still work",
+        "focused validation tests pass"
+      ],
+      "validation": "grep getUriForFile callers; focused JVM tests; full local gate",
+      "evidenceRefs": [
+        "a007218"
+      ],
+      "nextExactAction": "Feed security notes to V20-10 and Astra handoff.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-05",
+      "priority": "P0",
+      "targetOutcome": "Licensing / SBOM delivery",
+      "dependsOn": [
+        "V20-01"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L3",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "LICENSE",
+        "THIRD_PARTY_NOTICES.md",
+        "SBOM.cdx.json",
+        "docs/release/SOURCE_PROVENANCE.md",
+        "docs/release/CUSTOMER_LICENSE_NOTICE.md",
+        "docs/release/BUILD_INSTRUCTIONS.md"
+      ],
+      "implementation": "GPL-3.0-or-later + CC BY-SA attribution, CycloneDX SBOM of all packaged deps/native/assets, corresponding-source instructions, customer notice; LICENSE_PENDING for unconfirmed assets.",
+      "acceptanceCriteria": [
+        "all 7 existing upstream entries preserved",
+        "SBOM JSON validates",
+        "every packaged native lib/profile/font/asset accounted for or LICENSE_PENDING"
+      ],
+      "validation": "python3 -m json.tool SBOM.cdx.json; compare against libs.versions.toml + asset inventory",
+      "evidenceRefs": [
+        "0cd2f8b"
+      ],
+      "nextExactAction": "Feed licenses to V20-10 package.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-06",
+      "priority": "P0",
+      "targetOutcome": "Local CI / Actions closure",
+      "dependsOn": [
+        "V20-02",
+        "V20-03"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "scripts/ci-local.sh",
+        "scripts/ci-local-negative-test.sh",
+        "CI_WORKFLOW_READY.patch",
+        "docs/release/ci.yml.ready",
+        ".agent-state/artifacts/ci-local/"
+      ],
+      "implementation": "Path probing without hardcoded user paths; identity/signature separation; reject stale APK; unified counts; nonzero exit; workflow patch if scope lacking; no re-run of billing-rejected Actions.",
+      "acceptanceCriteria": [
+        "negative suite still 9/9 fails for expected reason",
+        "gate passes on clean tree",
+        "CI_EXTERNAL_BLOCKED recorded honestly",
+        "workflow patch or real workflow change exists"
+      ],
+      "validation": "bash scripts/ci-local.sh; bash scripts/ci-local-negative-test.sh; gh auth scope check once",
+      "evidenceRefs": [
+        "d80003f",
+        "2f05776",
+        "ci-receipt-20261124-174337.json"
+      ],
+      "nextExactAction": "Unlock V20-09 merge gate.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-07",
+      "priority": "P0",
+      "targetOutcome": "Product flow acceptance",
+      "dependsOn": [
+        "V20-02",
+        "V20-03",
+        "V20-04"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L3",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "app/src/",
+        "D:/666/SpectraShot/artifacts/v20/"
+      ],
+      "implementation": "Emulator customer path Launch-Camera-Capture-Roll-Develop-Darkroom-Export-Restart-Recover; fix only confirmed defects.",
+      "acceptanceCriteria": [
+        "all 9 steps observed in logcat/screenshots or explicit failure recorded",
+        "DEVICE_PENDING kept for RAW/manual/Vulkan"
+      ],
+      "validation": "adb logcat + screenshots + pulled exported JPEG verification",
+      "evidenceRefs": [
+        "ac3d0a7",
+        "docs/release/V20_PRODUCT_ACCEPTANCE.md"
+      ],
+      "nextExactAction": "Feed acceptance evidence to V20-10 and Astra.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-08",
+      "priority": "P0",
+      "targetOutcome": "PR provenance & legacy reconciliation",
+      "dependsOn": [
+        "V20-00"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L3",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        ".agent-state/V20_PR_PROVENANCE.json",
+        "GitHub PR comments/closures"
+      ],
+      "implementation": "Fetch all PR states; categorize #12/#21-#30 by evidence (gh pr view + git cherry + patch-id + changed-file diff); comment Superseded by and close only covered ones.",
+      "acceptanceCriteria": [
+        "every legacy PR categorized with evidence",
+        "no unique-content PR closed",
+        "comments posted"
+      ],
+      "validation": "gh pr view for each; git cherry HEAD origin/<branch>; compare changed files",
+      "evidenceRefs": [
+        "0cd2f8b",
+        ".agent-state/V20_PR_PROVENANCE.json"
+      ],
+      "nextExactAction": "Provide integration graph to V20-09.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-09",
+      "priority": "P0",
+      "targetOutcome": "Integrate PR #31-#34 into main",
+      "dependsOn": [
+        "V20-06",
+        "V20-07",
+        "V20-08"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L4",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "GitHub main branch",
+        "integration candidate branch",
+        ".agent-state/V20_MERGE_RECEIPT.json"
+      ],
+      "implementation": "Shortest traceable strategy preserving #34 ancestry; obtain real independent review on exact SHA; merge only if gates satisfied; never bypass protection.",
+      "acceptanceCriteria": [
+        "candidate contains R9.7+R9.8+C4+V19+V20",
+        "independent review obtained or SELF_REVIEW_ONLY recorded",
+        "merge receipt with expected/actual main SHA",
+        "no bypass of required checks"
+      ],
+      "validation": "git merge-tree/diff candidate vs main; gh pr checks; git ls-remote origin main; tree comparison",
+      "evidenceRefs": [
+        "docs/release/V20_MERGE_PLAN.md",
+        "BLOCKED_EXTERNAL_REVIEW"
+      ],
+      "nextExactAction": "Feed final main SHA to V20-10 and reports.",
+      "status": "BLOCKED_EXTERNAL"
+    },
+    {
+      "taskId": "V20-10",
+      "priority": "P0",
+      "targetOutcome": "Commercial candidate package",
+      "dependsOn": [
+        "V20-05",
+        "V20-09"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "D:/666/SpectraShot/delivery/SpektraShot-Commercial-RC/",
+        "docs/release/"
+      ],
+      "implementation": "Assemble RC tree with correct APK naming, APK_RECEIPT, signing guide/scripts, source package, licenses, SBOM, customer docs, release manifest/notes/gate, SHA256SUMS.",
+      "acceptanceCriteria": [
+        "tree matches owner section 16",
+        "APK name matches actual signature state",
+        "no key/photo/DB in package",
+        "CONDITIONAL_RC/SIGNING_PENDING if gaps"
+      ],
+      "validation": "sha256sum -c SHA256SUMS; grep package for secret patterns; list tree",
+      "evidenceRefs": [
+        "delivery/SpektraShot-Commercial-RC/",
+        "SHA256SUMS 26/26 OK"
+      ],
+      "nextExactAction": "Deliver RC and mark remaining formal-acceptance gaps.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-11",
+      "priority": "P0",
+      "targetOutcome": "D:/666 physical consolidation",
+      "dependsOn": [
+        "V20-00"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L3",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "D:/666/SpectraShot/"
+      ],
+      "implementation": "Inventory all worktrees/dirs/dirty content; preserve with verified backups; git worktree move/repair; target tree adjusted to reality; no force delete; emit 5 manifest files.",
+      "acceptanceCriteria": [
+        "canonical repo usable",
+        "active/preserved worktrees separated",
+        "all dirty content preserved with SHA-256",
+        "no user photos lost",
+        "rollback map valid"
+      ],
+      "validation": "git worktree list --porcelain; sha256sum backups; compare FOLDER_TREE.txt to disk",
+      "evidenceRefs": [
+        "docs/release/V20_WORKSPACE_VERIFICATION.md"
+      ],
+      "nextExactAction": "Unlock V20-12.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-12",
+      "priority": "P0",
+      "targetOutcome": "Post-migration build acceptance",
+      "dependsOn": [
+        "V20-11"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "D:/666/SpectraShot/"
+      ],
+      "implementation": "Re-run local CI from consolidated path; verify scripts no longer depend on old absolute paths; DSH resume check.",
+      "acceptanceCriteria": [
+        "gate passes from new path",
+        "no signing script depends on D:/666/spektrashot-canonical absolute path"
+      ],
+      "validation": "bash scripts/ci-local.sh from new path; grep scripts for old absolute paths",
+      "evidenceRefs": [
+        "docs/release/V20_WORKSPACE_VERIFICATION.md"
+      ],
+      "nextExactAction": "Close P0 set.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-13",
+      "priority": "P1",
+      "targetOutcome": "Product status + architecture single source",
+      "dependsOn": [
+        "V20-09"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        ".agent-state/PROJECT_STATUS.json",
+        "docs/ROADMAP.md",
+        "OPEN_DEFECTS.md",
+        "MERGE_MATRIX.md"
+      ],
+      "implementation": "Make PROJECT_STATUS.json the single machine-readable source; generate other docs from it.",
+      "acceptanceCriteria": [
+        "no hand-written diverging HEAD/test counts across docs",
+        "generator script exists"
+      ],
+      "validation": "run generator twice, diff output identical",
+      "evidenceRefs": [
+        ".agent-state/PROJECT_STATUS.json"
+      ],
+      "nextExactAction": "Unlock V20-14/17.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-14",
+      "priority": "P1",
+      "targetOutcome": "High cohesion / low coupling",
+      "dependsOn": [
+        "V20-09"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L3",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "app/src/main/java/"
+      ],
+      "implementation": "Only confirmed lifecycle/resource ownership issues; no framework or multi-module rewrite.",
+      "acceptanceCriteria": [
+        "confirmed issue fixed with test",
+        "AGENTS.md architecture boundaries preserved"
+      ],
+      "validation": "focused tests + full gate",
+      "evidenceRefs": [
+        "docs/reports/V20_ENGINEERING_REPORT.md",
+        "RenderCoordinator.kt single-writer preserved"
+      ],
+      "nextExactAction": "No cohesion rewrite this cycle — architecture intact, 1081 tests green; defer to Astra architecture review.",
+      "status": "SELF_REVIEW_ONLY"
+    },
+    {
+      "taskId": "V20-15",
+      "priority": "P1",
+      "targetOutcome": "OpenCodeReview final diff",
+      "dependsOn": [
+        "V20-10",
+        "V20-14"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "docs/audit/opencodereview/"
+      ],
+      "implementation": "Check ocr version/help/provider; run real review if provider configured; else save rules + SHA and mark SELF_REVIEW_ONLY; fix findings with focused validation.",
+      "acceptanceCriteria": [
+        "real OCR run or documented SELF_REVIEW_ONLY",
+        "findings either fixed or explicitly deferred"
+      ],
+      "validation": "ocr --version; ocr review output or documented unavailability",
+      "evidenceRefs": [
+        "audit/opencodereview/V20_OCR_DELEGATION.md",
+        "v20_delegate_preview.txt",
+        "v20_delegate_rules.txt"
+      ],
+      "nextExactAction": "Astra runs real review with authorized LLM provider on product source 9d93b42.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-16",
+      "priority": "P1",
+      "targetOutcome": "Claude -> Astra review handoff",
+      "dependsOn": [
+        "V20-15"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "docs/handoff/CLAUDE_TO_ASTRA_V20.md"
+      ],
+      "implementation": "Write complete independent review prompt per owner section 18.",
+      "acceptanceCriteria": [
+        "contains Owner Goal, authorization, SHAs, PR changes, P0 evidence, source refs, conflicts, security findings, CI distinction, APK identity, package contents, workspace evidence, unresolved gates, exact decisions requested"
+      ],
+      "validation": "read doc against owner section 18 checklist",
+      "evidenceRefs": [
+        "docs/handoff/CLAUDE_TO_ASTRA_V20.md"
+      ],
+      "nextExactAction": "Deliver prompt to owner for Astra.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-17",
+      "priority": "P1",
+      "targetOutcome": "Engineering report + delivery index",
+      "dependsOn": [
+        "V20-10",
+        "V20-12",
+        "V20-16"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        "docs/reports/",
+        "docs/architecture/",
+        "INDEX.md"
+      ],
+      "implementation": "Write 13-section engineering report, template, architecture.json/.mmd, delivery index.",
+      "acceptanceCriteria": [
+        "all 13 sections present",
+        "no subjective percentages as completion",
+        "link to evidence"
+      ],
+      "validation": "read report against owner section 17 checklist",
+      "evidenceRefs": [
+        "docs/reports/V20_ENGINEERING_REPORT.md"
+      ],
+      "nextExactAction": "Unlock V20-18.",
+      "status": "CODE_VERIFIED"
+    },
+    {
+      "taskId": "V20-18",
+      "priority": "P1",
+      "targetOutcome": "Next-stage autonomous TODO",
+      "dependsOn": [
+        "V20-17"
+      ],
+      "repository": "juhjuhx/spektrashot-android",
+      "branch": "feat/r9-8-c4-engineering",
+      "baseSha": "0e38311c627d11006a1496cb1c7086f32fb91a16",
+      "riskLevel": "L2",
+      "assignedRole": "Claude Lead",
+      "allowedPaths": [
+        ".agent-state/V21_NEXT_TODO.json"
+      ],
+      "implementation": "Only after P0/17: enumerate genuinely next work within product direction.",
+      "acceptanceCriteria": [
+        "no new scope expansion",
+        "gates carried forward"
+      ],
+      "validation": "read TODO",
+      "evidenceRefs": [
+        ".agent-state/PROJECT_STATUS.json",
+        "docs/reports/V20_ENGINEERING_REPORT.md"
+      ],
+      "nextExactAction": "Post real CODE_APPROVED on product source 9d93b42 -> ff-only main -> re-run gate on main -> supply production key -> device acceptance.",
+      "status": "CODE_VERIFIED"
+    }
+  ]
+}

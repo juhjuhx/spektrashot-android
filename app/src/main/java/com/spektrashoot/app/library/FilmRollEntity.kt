@@ -120,10 +120,21 @@ data class RollFrameEntity(
 )
 
 /**
- * Recipe snapshot stored per roll for historical reference.
+ * R9.5-C1-S2 — 配方快照（歷史參考）。
+ *
+ * 舊版以 `recipeId` 為唯一主鍵 + REPLACE 寫入 → 同一配方跨卷／跨幀使用時
+ * 後寫的列會覆寫前一列，歷史快照失真。改為以 [snapshotId] 為主鍵
+ * （由 (recipeId, rollId, capturedAt) 推導，見 [RecipeSnapshotKeyPolicy]），
+ * 並提供 v2→v3 Migration 保留既有資料；寫入改 ABORT。
  */
-@Entity(tableName = "recipe_snapshots", primaryKeys = ["recipeId"])
+@Entity(
+    tableName = "recipe_snapshots",
+    // R9.5-C1-S2：getRecipeSnapshotsByRoll 以 rollId 查詢；MIGRATION_2_3
+    // 也建立同名 index，fresh install 與 migrated DB 的 schema 必須一致。
+    indices = [Index("rollId")]
+)
 data class RecipeSnapshotEntity(
+    @PrimaryKey val snapshotId: String,
     val recipeId: String,
     val rollId: String?,
     val recipeJson: String,

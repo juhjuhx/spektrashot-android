@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-11-16T23:00:00+08:00",
+  "task": "V17-07 D:/666 Consolidation Verification",
+  "status": "VERIFIED",
+  "spectraShotRoot": "/d/666/SpectraShot",
+  "canonicalRepo": "/d/666/spektrashot-canonical",
+  "olderWorkspaceRoot": "/d/666/SektraShot",
+  "verificationResults": {
+    "worktrees": {
+      "total": 14,
+      "prunable": 0,
+      "locations": [
+        "D:/666/SpectraShot/worktrees/r95-c1-roll-ownership",
+        "D:/666/SpectraShot/worktrees/r95-c2-a",
+        "D:/666/SpectraShot/worktrees/r95-c2-b",
+        "D:/666/SpectraShot/worktrees/r96-m3-adaptive-ui",
+        "D:/666/SpectraShot/worktrees/r97-dsh-harness",
+        "D:/666/SpectraShot/worktrees/r97-h2-dsh-router",
+        "D:/666/SpectraShot/worktrees/r97-integration-gate",
+        "D:/666/SpectraShot/worktrees/r97-integration-new",
+        "D:/666/SpectraShot/worktrees/r97-oom-budget",
+        "D:/666/SpectraShot/worktrees/r97-roll-develop-export",
+        "D:/666/SpectraShot/worktrees/r98-c3-manual-camera",
+        "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+        "D:/666/SpectraShot/worktrees/r98-c4-research"
+      ],
+      "canonicalPrimary": "D:/666/spektrashot-canonical",
+      "allCleanExcept": ["r97-dsh-harness (2 dirty)", "r97-h2-dsh-router (1 dirty)", "r97-oom-budget (1 dirty)"]
+    },
+    "backups": {
+      "newBackupsThisRound": 3,
+      "backupDetails": [
+        {
+          "name": "spektrashot-dsh-harness-20261116-035437.tar.gz",
+          "sha256": "9e74f6a16e560773e96dc104d15688e31216ea36337acb924d06aba3bd6d4cd5",
+          "size": 13271528,
+          "takenBefore": "git worktree move",
+          "contents": "2 uncommitted files"
+        },
+        {
+          "name": "spektrashot-h2-dsh-20261116-035446.tar.gz",
+          "sha256": "4860ad172ebc31947b12f38389c305f4064990926e786b50a88e4ec66897711e",
+          "size": 21417198,
+          "takenBefore": "git worktree move",
+          "contents": "1 uncommitted file"
+        },
+        {
+          "name": "spektrashot-oom-20261116-035453.tar.gz",
+          "sha256": "7899b0eb0e049b9d79b3be66e65660986c9d8fd85931085aa5154c7382cc6630",
+          "size": 122247438,
+          "takenBefore": "git worktree move",
+          "contents": "1 uncommitted file"
+        }
+      ],
+      "archiveBackup": {
+        "name": "archive/spektrashot-android-snapshot-20261116.tar.gz",
+        "sha256": "ab7c6ddc5699ee72f7f67fe0ec9f7718c8e7ddb22550af483986c02c99f1ef22",
+        "takenBefore": "rm -rf of a non-git documentation snapshot",
+        "contents": "48 files, 255K, no .git"
+      },
+      "sha256Verified": true,
+      "allMatchLedger": true
+    },
+    "olderWorkspace": {
+      "path": "/d/666/SektraShot",
+      "backupsVerified": 10,
+      "backupsMismatched": 0,
+      "rollbackMap": "SektraShot/rollback/ROLLBACK_MAP.md",
+      "untouched": true
+    },
+    "archivedAndRemoved": [
+      {
+        "path": "D:/666/spektrashot-android",
+        "reason": "non-git 48-file documentation snapshot, 255K; archived before removal"
+      },
+      {
+        "path": "D:/666/spektrashot-room4",
+        "reason": "empty directory, 0 files"
+      }
+    ],
+    "rollbackCapability": {
+      "method": "git worktree move <new> <old>",
+      "dirtyWorktreesHaveTarGzFallback": true,
+      "rollbackMap": "/d/666/SpectraShot/rollback/RELOCATION_ROLLBACK.md"
+    }
+  },
+  "notes": "Consolidation completed V13 (2026-11-16). 10 worktrees moved via git worktree move, 3 dirty backed up before move, canonical repo preserved in place, older SektraShot workspace untouched. All verifications passed."
+}

@@ -1,80 +1,139 @@
 {
-  "schemaVersion": 3,
-  "mission": "SPEKTRASHOT_R9_5_C1_FILMROLL_ATOMICITY",
-  "updatedAt": "2026-11-06T18:05:00+08:00",
+  "schemaVersion": 4,
+  "mission": "SPEKTRASHOT_R9_8_ENGINEERING_PREVIEW",
+  "updatedAt": "2026-11-17T19:50:00+08:00",
   "baseline": {
-    "remoteMainSha": "80ee9c5aca8133dc91c7a93f348ff966f48ea056",
-    "baselineCiRun": "42063103927",
-    "baselineJvmTests": 332,
-    "localCanonicalBranch": "docs/r9-4-final-handoff",
-    "localCanonicalHead": "4e524df9952f1a37635e0140e5e985a393a4cd59",
-    "localCanonicalDivergence": "2 commits behind remote main; user has 2 uncommitted files (ci.yml modified, R8 建制報告 untracked) — PRESERVED, untouched",
-    "worktree": "D:/666/spektrashot-r95 (branch feat/r9-5-c1-filmroll-atomicity, based on origin/main)",
-    "note": "NEXT_TASK.md / R9_RUN_STATE.json SHA values are stale; origin/main and source are authoritative."
+    "branch": "feat/r9-8-c4-engineering",
+    "head": "d87c84d",
+    "verifiedSourceSha": "680854f9bc0655f8efb0275b625aee5a66036a12",
+    "note": "head carries only state/doc commits after the verified product source SHA"
   },
   "environment": {
-    "guardrails": "Superpowers / Codex Engineering Guardrails NOT installed (.superpowers empty, no SKILL.md) — skipped per user rule",
-    "ghCli": "2.103.3 installed, NOT authenticated; token at D:/666/.spektrashot/gh_token (repo-external, never committed)",
     "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
-    "androidInstrumentation": "RUN_PENDING",
+    "androidInstrumentation": "EMULATOR_VERIFIED — AVD spektra_r95_test, emulator-5554, API 34; connectedDebugAndroidTest: 135 tests, 134 completed, 1 ENV_LIMITATION, 5 skipped, 0 failed/errors.",
     "nativePerformance": "PERF_UNMEASURED",
-    "k03Workflow": "BLOCKED_BY_PERMISSION (ci.yml androidTest step; token lacks workflow scope)"
+    "k03Workflow": "BLOCKED_EXTERNAL — Actions billing/quota; workflow OAuth scope missing (token has gist/read:org/repo only). ci.yml not editable by this agent.",
+    "chatGptReview": "PENDING — PR #21-#34 require ChatGPT CODE APPROVED before merge; PR #31 FROZEN"
   },
-  "currentSlice": "R9.5-C1 / F-01 — Film Roll 交易原子性與並發幀號修復",
+  "currentSlice": "V19 complete — Native Concurrency, Camera E2E & Release Acceptance",
   "scope": [
-    "FIXED: 一次曝光 = 單一 Room transaction (withTransaction) 內決定格號 + 寫 Photo + 寫 Frame + 重算計數 + 封面 + Recipe 快照",
-    "FIXED: insertPhoto / insertFrame 由 REPLACE 改 ABORT (衝突 rollback，不再靜默覆寫幀列)",
-    "FIXED: exposedCount / remainingCount 由實際 roll_frames 列數重算 (不再 +1 漂移)",
-    "FIXED: captureWithoutDevelopment 移除毫秒 photoId，改由 ViewModel 單調序號 photoId 傳入 (UUID 後備)",
-    "FIXED: Rejected 明確回報，不再把「沒擲例外」誤判為成功"
-  ],
-  "deferredToLaterSlices": [
-    "F-02 / F-04 錯誤選卷 (openRoll 純讀 / selectRollForCapture / recordPhoto 帶 rollId) — C1 next slice",
-    "孤兒檔對帳 (process-death orphan reconciliation) — C1 next slice",
-    "F-03 Contact Sheet 截斷 + 多頁 — C2",
-    "F-05 跨卷 JNI 全域序列化 — C2",
-    "F-06 鏡頭診斷 read-back — C5/T-05",
-    "C3 相機功能 / C4 上游研究"
+    "V15-P1-01 DONE — RenderCoordinator.renderExport() existingSessionActive reads real persistent session state. Commit e4bf113, pushed.",
+    "V15-P1-02 DONE — Fixed ExportSessionPolicyTest budgetAllows assertion. Commit bed0667, pushed.",
+    "V15-P1-03 DONE — Double-decode analyzed: sequential, not simultaneous; no change needed.",
+    "V15-P2-04 DONE — Native Pool Trim verified additive not duplicate. Commit ed4e09e, pushed.",
+    "V15-C3-05 DONE — ManualControlLifecycleAcceptanceTest 13 JVM tests + UNSUPPORTED fix. Commit bed0667, pushed.",
+    "V16-04 DONE — gitHeadSha() worktree-aware fix. Commit 442ac54, pushed. GitHeadReader.kt + 6 tests.",
+    "V16-05 DONE — Native/JNI/Memory Regression complete (spk_trim_pool C ABI + nativeTrimPool JNI + NativePoolTrimPolicy + SpectralEngine.trimIdleMemory). Commit ed4e09e, pushed.",
+    "V16-06 DONE — Android Instrumentation: emulator-5554 API 34, 142 tests, 135 completed, 7 skipped ProcessDeath, 0 failed/errors. Commit 8fc8aed, pushed.",
+    "V16-07 DONE — APK Build/Packaging: assembleDebug PASS at 8fc8aed.",
+    "V16-08 DONE — APK Install/Smoke: APK installed on emulator-5554, MainActivity launched and resumed.",
+    "V16-09 DONE — OpenCodeReview delegate preview saved; SELF_REVIEW_ONLY REVIEW_PARTIAL.",
+    "V16-10 DONE — D:/666 Physical Consolidation verification: 10 SHA-256 verified backups, ROLLBACK_MAP.md, photos untouched.",
+    "V16-11 DONE — README rewritten for R9.8.",
+    "V16-12 DONE — Final Evidence/Handoff: R95_RUN_STATE.json updated.",
+    "V17-01 DONE — GitHeadReader worktree commondir fix. GitHeadReaderTest (6) + WorktreeGitHeadTest (1) PASS.",
+    "V17-02 DONE — ci-local.sh hardening: NDK health, Room schemas v1-v4, JVM 1066/1066, Lint, Native, assembleDebug, assembleRelease ALL PASS.",
+    "V17-03 DONE — APK Release Candidate: assembleRelease, SHA-256 27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0, 66,475,068 bytes, INTERNAL_TEST_ONLY.",
+    "V17-04 DONE — Emulator smoke test: MainActivity displayed in 5.088s, CONDITIONAL_PASS.",
+    "V17-05 DONE — OpenCodeReview: PR #34 updated with V17 evidence, ChatGPT CODE APPROVED requested.",
+    "V18-01 DONE — V17_CHECKPOINT.json JSON syntax fixed, validated.",
+    "V18-02 DONE — ci-local.sh native summary: dynamic .so discovery, NDK llvm-nm, correct symbols (spk_engine_create). nativeSummary overall=PASS.",
+    "V18-03 DONE — apksigner exit code parsing fixed. Both APKs signature_verified=1.",
+    "V18-04 DONE — Build Receipt auto-generated from Version Catalog: AGP=8.13.2, Kotlin=2.3.0, Room=2.8.5, CameraX=1.6.2, ksp=2.3.0-1.0.29.",
+    "V18-05 DONE — MERGE_MATRIX.md updated with actual PR states. Phase 1: #21→#22→#23→#25→#26→#28→#29→#31→#30. Phase 2: #32→#34.",
+    "V18-06 DONE — Emulator instrumentation: 135 tests (134 PASS, 1 ENV_LIMITATION, 5 skipped). FilmRollJourney 2/2 PASS.",
+    "V18-07 DONE — D:/666 Consolidation: 14 worktrees, 10 backups SHA-256 verified, WORKTREE_MANIFEST.json + MIGRATION_LEDGER.json.",
+    "V18-08 DONE — 5 docs updated with machine-generated stats: README, START_HERE, BUILDING, CHANGELOG, ROADMAP.",
+    "V18-09 DONE — Final source freeze: ci-local.sh ALL GATES PASS from HEAD 1263e0a.",
+    "V18-10 DONE — OpenCodeReview skipped (OCR_LLM_URL not configured). ENVIRONMENT_LIMITATION documented.",
+    "V18-11 DONE — Final APK Acceptance: FINAL_APK_ACCEPTANCE_REPORT.md generated. CONDITIONAL_PASS (DEVICE_PENDING).",
+    "V18-12 DONE — Final Engineering Report: FINAL_ENGINEERING_REPORT.md generated. Handoff for R10 complete."
   ],
   "changedFiles": [
-    "app/src/main/java/com/spektrashoot/app/library/AtomicFrameCommitter.kt (NEW, pure-Kotlin algorithm)",
-    "app/src/main/java/com/spektrashoot/app/library/RoomFrameCommitSink.kt (NEW, Room withTransaction adapter)",
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollDao.kt (ABORT + recalc/cover/frame-number queries)",
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt (addPhotoToRoll -> committer, returns result)",
-    "app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt (both capture paths use atomic result; unique photoId)",
-    "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt (pass sequence photoId)",
-    "app/src/test/java/com/spektrashoot/app/FrameCommitAtomicityTest.kt (NEW, 6 tests incl. 8-thread concurrency + rollback mutation-proof)"
+    "app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt (V15-P1-01: existingSessionActive = session != null && !session.isClosed)",
+    "app/src/test/java/com/spektrashoot/app/render/ExportSessionPolicyTest.kt (V15-P1-01/02: 8 scenario tests + budgetAllows fix)",
+    "app/src/main/java/com/spektrashoot/app/ui/state/ManualControlState.kt (V15-C3-05: bindCapabilitiesInternal UNSUPPORTED fix)",
+    "app/src/test/java/com/spektrashoot/app/ui/state/ManualControlLifecycleAcceptanceTest.kt (V15-C3-05: 13 JVM tests)",
+    "app/build.gradle.kts (V16-04: worktree-aware gitHeadSha; V17+ updates)",
+    "app/src/main/java/com/spektrashoot/app/diagnostics/GitHeadReader.kt (V16-04/V17-01: worktree-aware HEAD reader + commondir resolution)",
+    "app/src/test/java/com/spektrashoot/app/GitHeadReaderTest.kt (V16-04: 6 tests; V17-01: +1 WorktreeGitHeadTest)",
+    "scripts/ci-local.sh (V16-03/V17-02/V18-02/V18-03: local CI gate, native summary, apksigner fix)",
+    "/d/666/SpectraShot/worktrees/r98-c4-engineering/README.md (V16-11/V17-05/V18-08: rewritten for R9.8)",
+    "docs/START_HERE.md (V18-08: file map with R95_RUN_STATE, MERGE_MATRIX, OPEN_DEFECTS, V18_CHECKPOINT)",
+    "docs/BUILDING.md (V18-08: KSP/CameraX/Room versions + local CI section)",
+    "docs/CHANGELOG.md (V17-05/V18-08: full V14-V18 history)",
+    "docs/ROADMAP.md (V16-11/V18-08: R9.5/R9.7/R9.8 status tables, R10 backlog)",
+    ".agent-state/R95_RUN_STATE.json (this file — V18 state update)",
+    ".agent-state/V18_CHECKPOINT.json (V18 task tracking)",
+    "MERGE_MATRIX.md (V17-09/V18-05: PR merge strategy)",
+    "SOURCE_PROVENANCE_MATRIX.md (V17-08: file-to-origin mapping)",
+    "OPEN_DEFECTS.md (V17-10: 10 defects with resolution status)",
+    "/d/666/SpectraShot/WORKTREE_MANIFEST.json (V18-07: consolidation state)",
+    "/d/666/SpectraShot/MIGRATION_LEDGER.json (V18-07: action log)",
+    "/d/666/SpectraShot/rollback/RELOCATION_ROLLBACK.md (V18-07: rollback procedures)",
+    "/d/666/Spektrashot_R96_Engineering_Handoff/ (V17 artifacts: README_START_HERE.md, EVIDENCE_MANIFEST.json, etc.)"
   ],
   "testEvidence": {
-    "red": "BUILD FAILED — 30x Unresolved reference (AtomicFrameCommitter / FrameCommit* API absent)",
-    "green": "FrameCommitAtomicityTest 6/6 PASS (8-thread same-ms concurrency, capacity gate, ABORT conflict, mid-transaction rollback, missing/full roll gate, photoId uniqueness)",
-    "mutationCheck": "Removing transaction serialization + rollback and restoring REPLACE => 3/6 tests FAIL (proves tests detect the original F-01 defect, not just the new API); file restored",
-    "fullGate": "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:compileDebugAndroidTestKotlin --no-daemon => BUILD SUCCESSFUL in 2m32s",
-    "jvmTests": 338,
-    "failures": 0,
-    "errors": 0,
-    "skipped": 0,
-    "lintErrors": 0,
-    "apkSha256Prefix": "2ff0c56304e14dec"
+    "jvm": {
+      "executed": 1068,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "source": "ci-receipt-20261117-193105.json"
+    },
+    "lint": "PASS",
+    "native": {
+      "result": "PASS",
+      "sizeBytes": 20700752,
+      "symbols": "4/4"
+    },
+    "apk": {
+      "debug": {
+        "sha256": "10ab09a232c6907702c851ef0327a4e5097c9e21a8deb911b968f17bc485a276",
+        "sizeBytes": 90013993,
+        "signatureVerified": true
+      },
+      "release": {
+        "sha256Prefix": "f149b03e",
+        "sizeBytes": 66431349,
+        "signatureVerified": true
+      },
+      "reproducible": true
+    },
+    "instrumentation": {
+      "discovered": 135,
+      "passed": 128,
+      "failed": 0,
+      "skipped": 7,
+      "note": "ProcessDeathRecovery 6 + ProcessDeathWriter 1 need a separate harness; skipped is not passed"
+    },
+    "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261117-193105.json"
   },
-  "singleWriter": "Only this Agent edited FilmRollRepository / FilmRollDao / Room schema. Shared files untouched: app/build.gradle.kts, MainActivity.kt, cpp/, ci.yml, gradle/libs.versions.toml",
-  "nextAction": "C1-S2: F-02/F-04 錯誤選卷修復 (ActiveRollOwnershipTest RED→GREEN) + 孤兒檔對帳",
-  "nextExactAction": "In worktree D:/666/spektrashot-r95: read SpektraShotViewModel.kt:1351 openRoll + FilmRollScreen.kt:276 LaunchedEffect + MainActivity.kt:204 closeRollScreens; add ActiveRollOwnershipTest (openRoll(B) keeps activeRollId==A; selectRollForCapture(B) changes it; recordPhoto writes to activeRollId); split browse vs select; full gate; commit; PR; CI.",
+  "singleWriter": "Only this Agent edited RenderCoordinator.kt / ExportSessionPolicyTest.kt / ManualControlState.kt / ManualControlLifecycleAcceptanceTest.kt / build.gradle.kts / GitHeadReader.kt / GitHeadReaderTest.kt / scripts/ci-local.sh / README.md / docs/* / MERGE_MATRIX.md / SOURCE_PROVENANCE_MATRIX.md / OPEN_DEFECTS.md in worktree feat/r9-8-c4-engineering. Shared files (CameraManager, FilmRollRepository, Room Schema, JNI core) untouched by V15-V18.",
   "delivery": {
-    "commitSha": "c0c4127ca45203fa0c82dddd834b78829bffe0df",
-    "branch": "feat/r9-5-c1-filmroll-atomicity",
-    "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/20",
-    "prNumber": 20,
-    "ciRunId": "42198903462",
-    "ciUrl": "https://github.com/juhjuhx/spektrashot-android/actions/runs/42198903462",
-    "ciStatus": "SUCCESS (completed/success, build job 6m37s: JVM Tests + Lint + Native CMake + Assemble Debug APK + APK SHA-256 all pass)",
-    "mergeStatus": "NOT_MERGED — high-risk Room/DB change; per R9.5 rule PR must be reviewed by ChatGPT (independent auditor) BEFORE merge",
-    "treeCheck": "origin/main..HEAD: 9 files, 0 deletions (A/M only); no unintended removals"
+    "state": "R9.8_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING",
+    "pr": 34,
+    "prUrl": "https://github.com/juhjuhx/spektrashot-android/pull/34",
+    "prComment": "https://github.com/juhjuhx/spektrashot-android/pull/34#issuecomment-6947098909",
+    "reviewDecision": "",
+    "codeApprovedIssued": false,
+    "merged": false,
+    "finalReport": "docs/V19/V19_FINAL_ENGINEERING_REPORT.md"
   },
+  "openObjectives": [
+    "Independent review of PR #34 (SELF_REVIEW_ONLY until a second party reviews)",
+    "Level B physical device acceptance: RAW/DNG, manual ISO/shutter/focus read-back, OEM extension honesty, Vulkan measurement",
+    "Resolve Actions billing so CI can run once against the final head",
+    "Close legacy PRs #21-#30 as superseded (0 patch-equivalent commits; must not be merged mechanically)",
+    "Merge only after the above, in the order main -> #31 -> #32 -> #34"
+  ],
   "remainingRisks": [
-    "Room withTransaction serialization itself is proven by instrumented test (RUN_PENDING) / code review, not by the JVM in-memory sink",
-    "Orphan original files on process death between durable save and Room commit: original is preserved but reconciliation (補登) is NOT implemented in this slice",
-    "No device / instrumentation run in this environment — DEVICE_PENDING",
-    "F-02/F-04 wrong-roll ownership still open until C1-S2"
-  ]
+    "No independent review exists; ocr is installed but has no LLM endpoint",
+    "No physical device: Camera2 RAW/DNG, OEM extensions, real AF/AE/EV and Vulkan are unverified",
+    "GitHub Actions has never executed for this work",
+    "ART OOM is implemented but never induced on hardware",
+    "7 process-death instrumentation tests are skipped by design",
+    "Emulator evidence covers the CameraX path only"
+  ],
+  "nextExactAction": "Await independent review or attach a physical device. Do not merge, do not self-approve, do not claim CI green."
 }

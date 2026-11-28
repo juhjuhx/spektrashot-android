@@ -3,6 +3,8 @@
 > 本文件是 Android／Native／Vulkan／Storage／Camera 資料流的**唯一權威入口**。
 > 取代 `archive/ARCHITECTURE_R6.md`（R6 觀點，仍保留於 archive 供歷史對照）。
 > 所有路徑相對於 `app/src/main/`。設計取捨見 `ADR/`。
+> R10（2026-11-26）：Native Engine 語言/C ABI **維持現狀**（C++20 + 手寫 C ABI，見
+> [ADR-007](ADR/ADR-007-rust-port-evaluation.md)）；無實證瓶頸前不移植 Rust。
 
 ---
 

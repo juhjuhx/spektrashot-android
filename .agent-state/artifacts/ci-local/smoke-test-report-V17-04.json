@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-11-16T22:45:00+08:00",
+  "task": "V17-04 APK Acceptance on Emulator",
+  "apk": {
+    "variant": "release",
+    "path": "app/build/outputs/apk/release/app-release.apk",
+    "sha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0",
+    "size": 66475068,
+    "signature": "Android Debug (INTERNAL_TEST_ONLY)"
+  },
+  "device": {
+    "type": "emulator",
+    "serial": "emulator-5554",
+    "api_level": 36
+  },
+  "launch": {
+    "activity": "com.spektrashoot.app.ui.MainActivity",
+    "process_started": true,
+    "pid": 6616,
+    "displayed_time_ms": 5088,
+    "result": "SUCCESS"
+  },
+  "screenshots": [
+    {
+      "name": "smoke1.png",
+      "path": ".agent-state/artifacts/ci-local/smoke1.png",
+      "size_bytes": 130830,
+      "description": "Initial MainActivity launch"
+    },
+    {
+      "name": "smoke2.png",
+      "path": ".agent-state/artifacts/ci-local/smoke2.png",
+      "size_bytes": 131402,
+      "description": "After darkroom intent attempt"
+    }
+  ],
+  "flows_tested": [
+    {
+      "name": "App launch (MainActivity)",
+      "status": "PASS",
+      "notes": "Process started, UI displayed in 5.088s"
+    },
+    {
+      "name": "Manual camera activity",
+      "status": "NOT_AVAILABLE",
+      "notes": "ManualCameraActivity not in release build manifest"
+    },
+    {
+      "name": "Darkroom navigation",
+      "status": "INTENT_DELIVERED",
+      "notes": "Intent delivered to running MainActivity instance"
+    }
+  ],
+  "system_warnings": [
+    {
+      "type": "SecurityException",
+      "source": "CameraServiceProxy",
+      "message": "Caller with uid 1047 is not android",
+      "impact": "LOW - system camera service warning, not app crash",
+      "count": 4
+    }
+  ],
+  "crashes": [],
+  "anr": [],
+  "overall": "CONDITIONAL_PASS",
+  "notes": "Release APK installs and launches successfully on emulator. MainActivity displays. Manual camera controls not accessible (activity not in manifest). Darkroom navigation intent delivered but UI state not verified. System SecurityException warnings are pre-existing camera service issues, not app defects. Further manual UI interaction needed for complete acceptance."
+}

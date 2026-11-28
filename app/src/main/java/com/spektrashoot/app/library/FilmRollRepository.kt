@@ -1,6 +1,7 @@
 package com.spektrashoot.app.library
 
 import android.content.Context
+import android.os.Environment
 import androidx.room.withTransaction
 import com.spektrashoot.app.model.FilmRecipe
 import kotlinx.coroutines.CoroutineScope
@@ -9,6 +10,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.concurrent.TimeUnit
 
 /**
  * Film Roll repository — R8.1 core.
@@ -20,7 +26,7 @@ import kotlinx.coroutines.withContext
  * "same frame number never gets written twice" guarantee is enforced at the
  * data layer, not just in the UI.
  */
-class FilmRollRepository(private val database: FilmRollDatabase) {
+class FilmRollRepository(private val database: FilmRollDatabase, private val context: Context) {
 
     private val dao = database.filmRollDao()
 
@@ -212,9 +218,21 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         focalLengthMm: Float? = null,
         equivalentFocalLengthMm: Float? = null,
         iso: Int? = null,
-        shutterSpeed: String? = null
+        shutterSpeed: String? = null,
+        /**
+         * T-01：快門當下凍結的完整配方 JSON。非 null 時**優先**使用，
+         * Photo / Frame / RecipeSnapshot 三處一律寫這個不可變字串，
+         * 不再從 live FilmRecipe 重新 toJsonString()（避免回呼後配方被改）。
+         * null 時退回 [recipeSnapshot]（相簿匯入等非快門路徑）。
+         */
+        frozenRecipeJson: String? = null
     ): FrameCommitResult {
-        val recipeJson = recipeSnapshot?.toJsonString()
+        val recipeJson = frozenRecipeJson ?: recipeSnapshot?.toJsonString()
+        // recipeId 也必須來自凍結的 JSON（不可讀 live recipe.recipeId）。
+        val effectiveRecipeId = frozenRecipeJson?.let { json ->
+            try { org.json.JSONObject(json).optString("recipeId", recipeSnapshot?.recipeId ?: "") }
+            catch (_: Throwable) { recipeSnapshot?.recipeId ?: "" }
+        } ?: recipeSnapshot?.recipeId ?: ""
 
         val photo = PhotoEntity(
             photoId = photoId,
@@ -247,11 +265,14 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
             captureTimestamp = captureTimestamp,
             renderStatus = renderStatus
         )
-        val snapshot = recipeSnapshot?.let { recipe ->
+        val snapshot = recipeJson?.let { json ->
             RecipeSnapshotEntity(
-                recipeId = recipe.recipeId,
+                // R9.5-C1-S2：一格曝光一筆快照，以全域唯一 photoId 為鍵。
+                // T-01：recipeJson 直接取凍結的 JSON，不重新序列化 live 物件。
+                snapshotId = RecipeSnapshotKeyPolicy.snapshotId(photoId = photoId),
+                recipeId = effectiveRecipeId,
                 rollId = rollId,
-                recipeJson = recipe.toJsonString(),
+                recipeJson = json,
                 capturedAt = captureTimestamp
             )
         }
@@ -308,6 +329,443 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
         dao.updateRollStatus(rollId, FilmRollStatus.AWAITING_DEVELOPMENT)
     }
 
+    // ========================================================================
+    // R97-05 Full Roll Export / Recovery
+    // exportRoll: all developed frames → exported JPGs + sidecar metadata + export record
+    // recoverRoll: resume interrupted export, reconcile orphan markers back into Room
+    // ========================================================================
+
+    suspend fun exportRoll(rollId: String): RollExportResult {
+        // R97-FIX-01: Storage availability check before any I/O —
+        // getExternalFilesDir(DIRECTORY_PICTURES) may return null on devices without
+        // external storage; never fall back to cacheDir for user photo exports.
+        val externalPictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        if (externalPictures == null) {
+            // R97-C03: 回報誠實的失敗數字，不能把「無法匯出」講成 0 失敗 0 待處理。
+            val roll = dao.getRoll(rollId) ?: error("Roll not found: $rollId")
+            val eligible = dao.getPhotosByRoll(rollId)
+                .count { ExportStatePolicy.isExportEligible(it.renderStatus) }
+            return RollExportResult(
+                rollId = rollId,
+                rollName = roll.rollName,
+                totalDeveloped = eligible,
+                exportedCount = 0,
+                alreadyExportedCount = 0,
+                failedCount = eligible,
+                frames = emptyList()
+            )
+        }
+
+        // R97-C03: Phase 1 — 只讀顯影狀態為終態的格。
+        // 用 DevelopmentStatusPolicy.isTerminalDeveloped，讓 developed_fast（降級
+        // 但可用的成片）也能匯出；舊版寫死 == "developed" 會漏掉 FAST 成片。
+        val (roll, photos) = database.withTransaction {
+            val r = dao.getRoll(rollId)
+                ?: error("Roll not found: $rollId")
+            val ps = dao.getPhotosByRoll(rollId)
+                .filter { ExportStatePolicy.isExportEligible(it.renderStatus) }
+                .sortedBy { it.frameNumber ?: 0 }
+            Pair(r, ps)
+        }
+
+        val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
+        rollOutDir.mkdirs()
+
+        val exported = mutableListOf<ExportedFrame>()
+        var skippedAlreadyExported = 0
+        var failedFrames = 0
+
+        // Phase 2 — file I/O outside any DB transaction.
+        for (photo in photos) {
+            val frameNumber = photo.frameNumber ?: 0
+            val sourceUri = selectExportSource(photo)
+            if (sourceUri.isNullOrEmpty()) {
+                failedFrames++
+                continue
+            }
+
+            val finalOut = File(rollOutDir, ExportStatePolicy.exportFileName(rollId, frameNumber))
+
+            // C3: 已匯出則不重複覆寫（原圖不可刪除或覆寫）
+            // R97-P0-03：不能只問「檔案存在且非空」。檔名是確定性的，使用者
+            // 可能把 r1_frame_3.jpg 換成別的圖；只憑存在就宣告「已匯出」，
+            // 使用者永遠拿不到真正的第 3 格。改用 sidecar 身份驗證。
+            if (finalOut.exists() && finalOut.length() > 0L) {
+                val verdict = verifyExistingExport(rollOutDir, rollId, frameNumber, sourceUri)
+                if (ExportIdentityPolicy.isReusable(verdict)) {
+                    skippedAlreadyExported++
+                    exported.add(
+                        ExportedFrame(
+                            frameNumber,
+                            finalOut.absolutePath,
+                            ExportStatePolicy.STATUS_ALREADY_EXPORTED,
+                            sourceUri
+                        )
+                    )
+                    continue
+                }
+                // 身份不符：既不能當成已匯出，也不能直接覆寫（可能是使用者
+                // 自己的檔案）。fail closed，明確計為失敗並保留現場。
+                android.util.Log.w(
+                    "FilmRollRepository",
+                    "匯出成品身份不符，拒絕覆寫: $rollId 第 $frameNumber 格 ($verdict)"
+                )
+                failedFrames++
+                continue
+            }
+
+            try {
+                // 原子寫入：先寫 .partial，成功後 rename 為最終檔（避免 process death 留下 half-written）
+                val tempOut = File(rollOutDir, ExportStatePolicy.partialFileName(rollId, frameNumber))
+                // R97-P0-01：來源可能是 content:// URI，File(uri) 會得到無意義路徑。
+                // 統一的開啟入口在 openSourceStream()。
+                val sourceStream = openSourceStream(sourceUri)
+                if (sourceStream == null) {
+                    failedFrames++
+                    continue
+                }
+                copyFile(sourceStream, FileOutputStream(tempOut))
+
+                // R97-C02: rename 結果必須檢查；失敗即本次匯出失敗，不留半成品。
+                if (!publishAtomically(tempOut, finalOut)) {
+                    failedFrames++
+                    continue
+                }
+
+                // Sidecar metadata（合法 JSON，經原子發布；寫入失敗不影響成品身份）
+                val sidecar = File(rollOutDir, ExportStatePolicy.sidecarFileName(rollId, frameNumber))
+                writeSidecarAtomically(
+                    sidecar,
+                    buildExportSidecarJson(
+                        rollId = rollId,
+                        frameNumber = frameNumber,
+                        sourceAssetUri = sourceUri,
+                        outputPath = finalOut.absolutePath,
+                        exportedAt = System.currentTimeMillis(),
+                        outputByteLength = finalOut.length()
+                    )
+                )
+
+                // R97-C03: 狀態由磁碟事實決定，不由呼叫端自行宣稱。
+                val status = ExportStatePolicy.resolveStatus(
+                    fileExists = finalOut.exists(),
+                    fileLength = finalOut.length(),
+                    writtenByThisRun = true
+                )
+                if (status == ExportStatePolicy.STATUS_EXPORTED) {
+                    exported.add(ExportedFrame(frameNumber, finalOut.absolutePath, status, sourceUri))
+                } else {
+                    // rename 回報成功但檔案不可用 → 明確記為失敗，不假裝匯出成功。
+                    failedFrames++
+                }
+            } catch (e: Exception) {
+                failedFrames++
+            }
+        }
+
+        // R97-C03: Phase 3 deliberately does NOT write back to Room.
+        //
+        // 匯出是檔案層級的事實，不是顯影狀態。舊版在這裡寫
+        // `updatePhotoDevelopment(..., "exported")`，一次犯了兩個錯：
+        //   1. renderStatus 被改成 "exported"，isTerminalDeveloped() 回傳 false，
+        //      批次顯影會把已完成的格當成待處理而重跑，覆寫使用者成片；
+        //      recoverRoll 的 developed 過濾也再看不到這些格。
+        //   2. processedAssetUri 被匯出路徑覆寫，指向顯影成片的唯一指標永久遺失。
+        //
+        // 匯出成品路徑是確定性的（<rollId>_frame_<n>.jpg），檔案存在且非空
+        // 就是匯出真相，因此這裡不需要、也不應該留下任何資料庫寫入。
+
+        return RollExportResult(
+            rollId = rollId,
+            rollName = roll.rollName,
+            totalDeveloped = photos.size,
+            exportedCount = exported.count { it.status == "exported" },
+            alreadyExportedCount = skippedAlreadyExported,
+            failedCount = failedFrames,
+            frames = exported
+        )
+    }
+
+    /** 全卷恢復：續跑中斷的匯出、比對孤兒標記回寫 Room、標記完成/失敗。 */
+    suspend fun recoverRoll(rollId: String): RollRecoveryResult {
+        // R97-FIX-01: Storage availability check before any I/O.
+        val externalPictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        if (externalPictures == null) {
+            val roll = dao.getRoll(rollId) ?: error("Roll not found: $rollId")
+            val photos = dao.getPhotosByRoll(rollId)
+                .filter { ExportStatePolicy.isExportEligible(it.renderStatus) }
+                .sortedBy { it.frameNumber ?: 0 }
+            return RollRecoveryResult(
+                rollId = rollId,
+                totalDeveloped = photos.size,
+                resumedExports = 0,
+                orphanMarkersCleared = 0,
+                stalePartialsRemoved = 0,
+                stillMissing = photos.size,
+                allComplete = false
+            )
+        }
+
+        // R97-FIX-02: Phase 1 — read roll + export-eligible photos in a short read transaction.
+        // File I/O must NOT happen inside database.withTransaction.
+        // R97-C03: 用 ExportStatePolicy.isExportEligible，讓 developed_fast 也算可匯出。
+        val (roll, photos) = database.withTransaction {
+            val r = dao.getRoll(rollId)
+                ?: error("Roll not found: $rollId")
+            val ps = dao.getPhotosByRoll(rollId)
+                .filter { ExportStatePolicy.isExportEligible(it.renderStatus) }
+                .sortedBy { it.frameNumber ?: 0 }
+            Pair(r, ps)
+        }
+
+        val rollOutDir = File(externalPictures, "SpektraShot/exports/$rollId")
+
+        var resumedExports = 0
+        var orphanMarkersCleared = 0
+        var stalePartialsRemoved = 0
+        var stillMissing = 0
+
+        // Phase 2 — file system checks outside any DB transaction.
+        for (photo in photos) {
+            val frameNumber = photo.frameNumber ?: 0
+            val finalOut = File(rollOutDir, ExportStatePolicy.exportFileName(rollId, frameNumber))
+
+            // R97-P0-03：恢復時同樣要驗身份。只問「檔案存在且非空」會把
+            // 被替換過的檔案當成已完成，使用者以為救回來了、其實拿到錯的圖。
+            val sourceUri = ExportStatePolicy.exportSourceFor(photo.renderStatus, photo.processedAssetUri)
+            val verdict = if (finalOut.exists() && finalOut.length() > 0L) {
+                verifyExistingExport(rollOutDir, rollId, frameNumber, sourceUri)
+            } else {
+                ExportIdentityVerdict.FILE_MISSING
+            }
+
+            if (!ExportIdentityPolicy.isReusable(verdict)) {
+                // R97-C04: process death 可能留下 .partial。它永遠不是成片，
+                // 重跑時必須清掉，否則每次中斷都堆積一個垃圾檔。
+                val stalePartial = File(rollOutDir, ExportStatePolicy.partialFileName(rollId, frameNumber))
+                if (stalePartial.exists()) {
+                    if (stalePartial.delete()) stalePartialsRemoved++
+                }
+                // 僅剩 .partial、完全缺失、或身份不符 → 視為仍需匯出（尚未完成）
+                stillMissing++
+                continue
+            }
+
+            // R97-C03: 匯出真相在磁碟，不在 Room。舊版在這裡把 processedAssetUri
+            // 覆寫成匯出路徑，破壞了顯影成片指標；現在只計數，不寫資料庫欄位。
+            resumedExports++
+
+            // 檢查是否有孤兒標記可清除（該檔已被 Room 參照）
+            orphanMarkersCleared += clearOrphanMarkerFor(finalOut.absolutePath)
+        }
+
+        return RollRecoveryResult(
+            rollId = rollId,
+            totalDeveloped = photos.size,
+            resumedExports = resumedExports,
+            orphanMarkersCleared = orphanMarkersCleared,
+            stalePartialsRemoved = stalePartialsRemoved,
+            stillMissing = stillMissing,
+            allComplete = stillMissing == 0
+        )
+    }
+
+    private fun clearOrphanMarkerFor(absolutePath: String): Int {
+        // 由 OrphanAssetPolicy 處理：該路徑若被 Room 參照，則移除其 .orphan.json 標記
+        // 這裡僅回傳 0（實際標記管理由 OrphanAssetReconciler 執行），避免重複建立 DB 寫入路徑。
+        return 0
+    }
+
+    /**
+     * R97-P1-02 — 檢查檔尾時讀取的位元組數。
+     *
+     * 4KB 足以涵蓋 EOI 前的任何段尾與編碼器補位元組，同時讓每次身份驗證
+     * 的 I/O 維持在固定小額度，可以放進熱路徑。
+     */
+    private val TAIL_PROBE_BYTES = 4096
+
+    /**
+     * R97-P0-03 — 驗證既有匯出成品的身份。
+     *
+     * 讀 sidecar、讀成品檔頭 3 bytes，交給 [ExportIdentityPolicy] 判定。
+     * 任何讀取失敗都回傳對應的否定判定（fail closed），不猜測。
+     */
+    private fun verifyExistingExport(
+        rollOutDir: File,
+        rollId: String,
+        frameNumber: Int,
+        expectedSourceUri: String?
+    ): ExportIdentityVerdict {
+        val finalOut = File(rollOutDir, ExportStatePolicy.exportFileName(rollId, frameNumber))
+        val sidecar = File(rollOutDir, ExportStatePolicy.sidecarFileName(rollId, frameNumber))
+
+        val sidecarJson = try {
+            if (sidecar.exists() && sidecar.length() > 0L) sidecar.readText(Charsets.UTF_8) else null
+        } catch (e: Exception) {
+            null
+        }
+
+        // R97-P1-02：只看魔數擋不住截斷。寫入途中斷電會留下開頭正確、
+        // 內容殘缺的檔案；它通過魔數檢查就被當成「已匯出」，使用者開起來
+        // 是灰畫面，而且系統永遠不會重試。改為同時檢查 SOI 與 EOI。
+        val integrity = try {
+            FileInputStream(finalOut).use { input ->
+                val header = ByteArray(3)
+                if (input.read(header) != 3) {
+                    JpegIntegrity.Verdict.TOO_SHORT
+                } else {
+                    val length = finalOut.length()
+                    val tailSize = minOf(TAIL_PROBE_BYTES.toLong(), length).toInt()
+                    val tail = ByteArray(tailSize)
+                    input.channel.position((length - tailSize).coerceAtLeast(0L))
+                    val read = input.read(tail)
+                    if (read <= 0) {
+                        JpegIntegrity.Verdict.TRUNCATED
+                    } else {
+                        JpegIntegrity.validateHeaderAndTail(header, tail, length)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            JpegIntegrity.Verdict.TRUNCATED
+        }
+
+        return ExportIdentityPolicy.verify(
+            expectedRollId = rollId,
+            expectedFrameNumber = frameNumber,
+            expectedSourceUri = expectedSourceUri,
+            sidecarJson = sidecarJson,
+            fileExists = finalOut.exists(),
+            fileLength = finalOut.length(),
+            jpegMagicOk = integrity == JpegIntegrity.Verdict.VALID
+        )
+    }
+
+    /**
+     * R97-P0-01 — 統一的來源開啟入口，同時支援檔案路徑與 `content://` URI。
+     *
+     * 舊實作直接 `File(sourceUri)`，遇到 MediaStore 的 content:// URI 會得到
+     * 一個不存在的路徑，匯出因此永遠失敗（而且是靜默失敗）。
+     *
+     * @return 可讀的 InputStream，或 null（呼叫端必須計為失敗，不得假裝成功）。
+     */
+    private fun openSourceStream(sourceUri: String): InputStream? {
+        return try {
+            if (sourceUri.startsWith("content://", ignoreCase = true)) {
+                val uri = android.net.Uri.parse(sourceUri)
+                context.contentResolver.openInputStream(uri)
+            } else {
+                FileInputStream(File(sourceUri))
+            }
+        } catch (e: Exception) {
+            android.util.Log.w(
+                "FilmRollRepository",
+                "開啟匯出來源失敗: $sourceUri (${e.javaClass.simpleName}: ${e.message})"
+            )
+            null
+        }
+    }
+
+    private fun copyFile(input: InputStream, output: FileOutputStream) {
+        input.use { source ->
+            output.use { sink ->
+                val buffer = ByteArray(8192)
+                var read: Int
+                while (source.read(buffer).also { read = it } != -1) {
+                    sink.write(buffer, 0, read)
+                }
+                // R97-C02: flush + sync so a power loss cannot publish a torn file.
+                sink.flush()
+                try {
+                    sink.fd.sync()
+                } catch (_: Exception) {
+                    // Some filesystems reject fd.sync on non-file streams; the
+                    // subsequent rename still gives us all-or-nothing visibility.
+                }
+            }
+        }
+    }
+
+    /**
+     * R97-C02：原子發布暫存檔到最終路徑。
+     *
+     * 只有 rename 真正成功才算發布成功；失敗時清掉暫存檔，絕不留半成品讓它
+     * 之後被誤認為完整成片。既有成品不會被覆寫（no-clobber）。
+     *
+     * @return true 表示最終檔案已由本次呼叫發布。
+     */
+    private fun publishAtomically(tempOut: File, finalOut: File): Boolean {
+        if (finalOut.exists() && finalOut.length() > 0L) {
+            // 已存在的成品不覆寫；清掉本次暫存檔。
+            tempOut.delete()
+            return false
+        }
+        if (!tempOut.exists() || tempOut.length() <= 0L) {
+            tempOut.delete()
+            return false
+        }
+        val renamed = tempOut.renameTo(finalOut)
+        if (!renamed) {
+            // rename 失敗（跨檔案系統、權限、既有檔案競爭）：清掉暫存檔。
+            tempOut.delete()
+            return false
+        }
+        return finalOut.exists() && finalOut.length() > 0L
+    }
+
+    /**
+     * R97-C02：寫入 sidecar metadata（合法 JSON，經原子發布）。
+     * sidecar 寫入失敗不影響成品本身，但不會被誤判為已成功寫入。
+     */
+    private fun writeSidecarAtomically(sidecar: File, content: String): Boolean {
+        val temp = File(sidecar.parentFile, sidecar.name + ".partial")
+        return try {
+            FileOutputStream(temp).use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+                try {
+                    out.fd.sync()
+                } catch (_: Exception) {
+                }
+            }
+            val renamed = temp.renameTo(sidecar)
+            if (!renamed) temp.delete()
+            renamed
+        } catch (e: Exception) {
+            temp.delete()
+            false
+        }
+    }
+
+    /** 全卷匯出結果：每幀的匯出狀態。 */
+    data class ExportedFrame(
+        val frameNumber: Int,
+        val outputPath: String,
+        val status: String, // "exported" | "already_exported"
+        val sourceAssetUri: String? // the URI of the source file that was exported (processedAssetUri preferred)
+    )
+
+    data class RollExportResult(
+        val rollId: String,
+        val rollName: String,
+        val totalDeveloped: Int,
+        val exportedCount: Int,
+        val alreadyExportedCount: Int,
+        val failedCount: Int,
+        val frames: List<ExportedFrame>
+    )
+
+    data class RollRecoveryResult(
+        val rollId: String,
+        val totalDeveloped: Int,
+        val resumedExports: Int,
+        val orphanMarkersCleared: Int,
+        /** R97-C04: 本次清掉的陳舊 .partial 檔數（process death 遺留）。 */
+        val stalePartialsRemoved: Int = 0,
+        val stillMissing: Int,
+        val allComplete: Boolean
+    )
+
     // ---- Main-thread safe wrappers ----
     //
     // 這些是給 UI 直接呼叫的。`withContext` 是 suspend 函式，不能出現在
@@ -361,4 +819,74 @@ class FilmRollRepository(private val database: FilmRollDatabase) {
     fun close() {
         scope.cancel()
     }
+}
+
+/**
+ * R97-C01：成片來源選擇。
+ *
+ * 對於 renderStatus == "developed" 的照片，必須優先匯出 processedAssetUri（已顯影成片 JPG）。
+ * 原圖 (originalAssetUri) 只作為最後備援，且不能作為已顯影照片的替代來源。
+ * 如果兩者皆缺失，回傳 null 讓 caller 做明確失敗處理，不得靜默以原圖冒充顯影成片。
+ */
+internal fun selectExportSource(photo: PhotoEntity): String? {
+    // R97-P0-01：不得退回 originalAssetUri。舊實作在成片缺失時回傳原圖，
+    // 導致 DNG/RAW 位元組被寫成 `.jpg` 檔名 —— 產生名為 JPEG、實際是 RAW
+    // 的錯誤檔案。來源選擇與格式判斷全部收斂到 ExportStatePolicy。
+    return ExportStatePolicy.exportSourceFor(photo.renderStatus, photo.processedAssetUri)
+}
+
+/**
+ * R97-C02：把字串轉成合法的 JSON 字串內容（不含外層引號）。
+ *
+ * Sidecar 先前用字串拼接產生，路徑只要含引號、反斜線、換行或控制字元就會產生
+ * 無法解析的 JSON，metadata 永遠讀不回來。這裡做完整轉義。
+ */
+internal fun escapeJsonString(value: String): String {
+    val sb = StringBuilder(value.length + 8)
+    for (ch in value) {
+        when (ch) {
+            '"' -> sb.append("\\\"")
+            '\\' -> sb.append("\\\\")
+            '\n' -> sb.append("\\n")
+            '\r' -> sb.append("\\r")
+            '\t' -> sb.append("\\t")
+            '\b' -> sb.append("\\b")
+            '\u000C' -> sb.append("\\f")
+            else -> {
+                if (ch < ' ') {
+                    sb.append("\\u")
+                    sb.append(String.format("%04x", ch.code))
+                } else {
+                    sb.append(ch)
+                }
+            }
+        }
+    }
+    return sb.toString()
+}
+
+/**
+ * R97-C02：產生匯出成品的 sidecar metadata（合法 JSON）。
+ *
+ * 這是唯一產生 sidecar 的地方；任何呼叫端都不得自行拼接 JSON 字串。
+ */
+internal fun buildExportSidecarJson(
+    rollId: String,
+    frameNumber: Int,
+    sourceAssetUri: String,
+    outputPath: String,
+    exportedAt: Long,
+    outputByteLength: Long = 0L
+): String = buildString {
+    // R97-P0-03：v2 起記錄成品位元組數，讓身份驗證可以偵測「檔案被換掉」。
+    // v1 沒有這個欄位；讀取端必須容忍缺失（見 ExportIdentityPolicy.verify）。
+    append("{\"sidecarVersion\":2,")
+    append("\"rollId\":\"").append(escapeJsonString(rollId)).append("\",")
+    append("\"frameNumber\":").append(frameNumber).append(",")
+    append("\"sourceAssetUri\":\"").append(escapeJsonString(sourceAssetUri)).append("\",")
+    append("\"outputPath\":\"").append(escapeJsonString(outputPath)).append("\",")
+    append("\"outputByteLength\":").append(outputByteLength).append(",")
+    append("\"renderStatus\":\"exported\",")
+    append("\"exportedAt\":").append(exportedAt)
+    append("}")
 }

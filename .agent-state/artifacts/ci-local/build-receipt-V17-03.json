@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "timestamp": "2026-11-16T22:30:00+08:00",
+  "task": "V17-03 APK Release Candidate",
+  "variant": "release",
+  "debuggable": false,
+  "signing": "debug.keystore (INTERNAL_TEST_ONLY)",
+  "apk": {
+    "path": "app/build/outputs/apk/release/app-release.apk",
+    "sha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0",
+    "size": 66475068,
+    "signature": {
+      "verified": true,
+      "certificate_dn": "C=US, O=Android, CN=Android Debug",
+      "certificate_sha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487"
+    }
+  },
+  "git": {
+    "branch": "feat/r9-8-c4-engineering",
+    "sha": "adbd4da3c4a2ada5eba71cbc9c71b2659d5f703d",
+    "commit_message": "V16 completion — instrumentation, consolidation, README, R95_RUN_STATE",
+    "tree_status": "clean"
+  },
+  "build": {
+    "java_home": "/c/Program Files/Java/jdk-17.0.2",
+    "android_sdk_root": "/c/Users/USER/AppData/Local/Android/Sdk",
+    "ndk_version": "29.0.14206865",
+    "agp_version": "8.13.0",
+    "kotlin_version": "2.3.0",
+    "compile_sdk": 36,
+    "min_sdk": 30,
+    "target_sdk": 36,
+    "version_code": 14,
+    "version_name": "R9.4.0-alpha",
+    "build_config": {
+      "GIT_SHA": "adbd4da3c4a2ada5eba71cbc9c71b2659d5f703d",
+      "APPLICATION_ID": "com.spektrashoot.app"
+    }
+  },
+  "dependencies": {
+    "androidx": {
+      "camera_core": "1.4.1",
+      "camera_camera2": "1.4.1",
+      "camera_view": "1.4.1",
+      "room": "2.6.1",
+      "work_runtime_ktx": "2.9.0",
+      "compose_bom": "2025.05.00",
+      "lifecycle_viewmodel_compose": "2.8.7"
+    },
+    "kotlinx": {
+      "coroutines": "1.10.2",
+      "serialization": "1.7.3"
+    },
+    "other": {
+      "okhttp": "4.12.0",
+      "glide": "4.16.0"
+    }
+  },
+  "native": {
+    "library": "libspektrafilm_engine.so",
+    "abi": "arm64-v8a",
+    "symbols_verified": ["spk_trim_pool", "nativeTrimPool", "spk_session_release", "spk_engine_open"]
+  },
+  "gates": {
+    "jvm_tests": "1066/1066 PASS",
+    "lint": "PASS",
+    "native_build": "PASS",
+    "assemble_debug": "PASS",
+    "assemble_release": "PASS",
+    "apk_signature": "PASS (debug keystore)"
+  },
+  "note": "INTERNAL_TEST_ONLY — signed with Android debug keystore. NOT for production distribution."
+}

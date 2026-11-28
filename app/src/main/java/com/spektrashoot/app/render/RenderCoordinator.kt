@@ -18,6 +18,8 @@ import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -175,11 +177,42 @@ class RenderCoordinator(private val context: Context) {
             sample *= 2
             longEdge /= 2
         }
+        // T03: Memory budget admission gate — if heap headroom is too low,
+        // increase inSampleSize to stay within budget.
+        val safeSample = MemoryBudgetController.computeSafeInSampleSize(
+            bounds.outWidth, bounds.outHeight, maxLongEdge
+        )
+        if (safeSample > sample) {
+            Log.i(TAG, "T03 OOM gate: preview sample $sample → $safeSample (heap pressure)")
+            sample = safeSample
+        }
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        return BitmapFactory.decodeFile(file.absolutePath, opts)
+        return try {
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (bmp == null) {
+                MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("preview decode returned null"))
+            }
+            bmp
+        } catch (t: OutOfMemoryError) {
+            MemoryBudgetController.onOutOfMemoryError(t)
+            Log.w(TAG, "T03 OOM: preview decode OOM, sample=$sample — retry with 2x downscale")
+            val retryOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample * 2
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            try {
+                val retry = BitmapFactory.decodeFile(file.absolutePath, retryOpts)
+                if (retry != null) MemoryBudgetController.resetOomTightening()
+                retry
+            } catch (t2: OutOfMemoryError) {
+                MemoryBudgetController.onOutOfMemoryError(t2)
+                Log.w(TAG, "T03 OOM: retry also OOM, sample=${sample * 2} → give up")
+                null
+            }
+        }
     }
 
     /**
@@ -232,12 +265,42 @@ class RenderCoordinator(private val context: Context) {
             }
         }
 
+        // T03: Memory budget admission gate — if heap headroom is too low,
+        // increase inSampleSize to stay within budget.
+        val safeSample = MemoryBudgetController.computeSafeInSampleSize(
+            bounds.outWidth, bounds.outHeight, policy.previewMaxLongEdge
+        )
+        if (safeSample > sample) {
+            Log.i(TAG, "T03 OOM gate: export sample $sample → $safeSample (heap pressure)")
+            sample = safeSample
+        }
+
         val opts = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
         return try {
-            BitmapFactory.decodeFile(file.absolutePath, opts)
+            val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+            if (bmp == null) {
+                MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("export decode returned null"))
+            }
+            bmp
+        } catch (t: OutOfMemoryError) {
+            MemoryBudgetController.onOutOfMemoryError(t)
+            Log.w(TAG, "T03 OOM: export decode OOM, sample=$sample — retry with 2x downscale")
+            val retryOpts = BitmapFactory.Options().apply {
+                inSampleSize = sample * 2
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            try {
+                val retry = BitmapFactory.decodeFile(file.absolutePath, retryOpts)
+                if (retry != null) MemoryBudgetController.resetOomTightening()
+                retry
+            } catch (t2: OutOfMemoryError) {
+                MemoryBudgetController.onOutOfMemoryError(t2)
+                Log.w(TAG, "T03 OOM: export retry also OOM, sample=${sample * 2} → give up")
+                null
+            }
         } catch (t: Throwable) {
             Log.w(TAG, "decodeForExport 失敗 (sample=$sample): ${t.message}")
             null
@@ -567,10 +630,24 @@ class RenderCoordinator(private val context: Context) {
      * shutdown，確保該執行緒最終結束、不會每卷洩漏一條。
      */
     fun shutdown() {
+        // R9.9-C: ExecutorService.shutdown() is idempotent by contract; make our
+        // composite shutdown idempotent too. A second call otherwise re-runs
+        // clearCaches(), which submits to an already-shutdown executor and throws
+        // RejectedExecutionException (confirmed by 30-cycle instrumentation).
+        if (!shutdownStarted.compareAndSet(false, true)) return
         cancel()
         clearCaches()
         renderExecutor.shutdown()
     }
+
+    private val shutdownStarted = AtomicBoolean(false)
+
+    /** True once shutdown() has begun (executor no longer accepts new work). */
+    fun isShutdown(): Boolean = renderExecutor.isShutdown
+
+    /** Block until the render executor has terminated; for lifecycle verification. */
+    fun awaitTermination(timeoutMs: Long): Boolean =
+        renderExecutor.awaitTermination(timeoutMs, TimeUnit.MILLISECONDS)
 
     /**
      * 清除快取：先撤銷排隊中的渲染，再把 Session 關閉排到 render worker，
@@ -623,6 +700,10 @@ class RenderCoordinator(private val context: Context) {
             } else {
                 RenderTier.FAST
             }
+            // R9.8-C4-02：記憶體准入若拒絕，記下原因供 trace 使用。
+            // 降級本身已由 usedTier/usedEngine 傳給呼叫端；這裡補「為什麼」，
+            // 否則事後只看到 FAST，不知緣由。
+            var exportAdmissionReason: String? = null
 
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
@@ -632,7 +713,34 @@ class RenderCoordinator(private val context: Context) {
                         timedPhase("decode") { decodedExport = decodeForExport(sourceFile) }
                         val bitmap = decodedExport
                         if (bitmap != null) {
-                            val fullSession = SpectralEngine.openSession(bitmap)
+                            // R9.8-C4-02 (V13)：開原生會話前先問記憶體。
+                            // V15-P1-01：用持久 session 的真實狀態，而非硬編碼 false。
+                            val session = persistentSession
+                            val existingSessionActive = session != null && !session.isClosed
+                            val exportAdmission = ExportSessionPolicy.decide(
+                                width = bitmap.width,
+                                height = bitmap.height,
+                                budgetAllows = { bytes ->
+                                    MemoryBudgetController.canAllocateNativeBuffer(bytes)
+                                },
+                                ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
+                                engineAvailable = SpectralEngine.isVulkanAvailable,
+                                existingSessionActive = existingSessionActive
+                            )
+                            val fullSession = when (exportAdmission) {
+                                is ExportSessionPolicy.Verdict.ProceedFull ->
+                                    SpectralEngine.openSession(bitmap)
+                                is ExportSessionPolicy.Verdict.UseFast -> {
+                                    val note = ExportSessionPolicy.degradationNote(exportAdmission)
+                                    Log.w(
+                                        TAG,
+                                        "匯出記憶體准入拒絕，改走 FAST: $note " +
+                                            "(${bitmap.width}x${bitmap.height})"
+                                    )
+                                    exportAdmissionReason = note
+                                    null
+                                }
+                            }
                             if (fullSession != null) {
                                 fullSession.use { s ->
                                     s.applyRecipe(recipe)
@@ -701,10 +809,43 @@ class RenderCoordinator(private val context: Context) {
                 }
             }
 
+            // R9.8-C4-01: 匯出結束後把用不到的裝置記憶體還回去。
+            //
+            // 匯出是這個 App 唯一會把整個 arena 撐到最大的地方（Full tier，
+            // 12MP 就要 96MB），而使用者匯出完通常就離開畫面了。等到
+            // spk_engine_destroy 才清等於整段使用期間都握著它。
+            //
+            // 決策交給 NativePoolTrimPolicy：此刻這個協調器自己沒有開著的
+            // session（session 在上面的 try/finally 裡已經關掉），所以
+            // NORMAL 壓力下就是 IDLE_AFTER_USE。若系統已經在報壓力，
+            // 政策會給 0（全清）或 32MB（留一份）。
+            val trimDecision = NativePoolTrimPolicy.decide(
+                pressure = if (MemoryBudgetController.isOomTighteningActive()) {
+                    NativePoolTrimPolicy.Pressure.WARN
+                } else {
+                    NativePoolTrimPolicy.Pressure.NORMAL
+                },
+                activeSessions = 0,
+                activeQueries = 0
+            )
+            val trimmedBytes = when (trimDecision) {
+                is NativePoolTrimPolicy.Decision.Trim ->
+                    SpectralEngine.trimIdleMemory(trimDecision.keepBytes)
+                is NativePoolTrimPolicy.Decision.Skip -> {
+                    Log.d(TAG, "跳過池回收: ${trimDecision.reason}")
+                    0L
+                }
+            }
+
             val elapsed = System.currentTimeMillis() - t0
             if (PerfLog.enabled) {
                 PerfLog.mark("bench_encode", "${elapsed}ms total")
-                PerfLog.mark("bench_total", "${elapsed}ms tier=${usedTier.name} success=$success")
+                PerfLog.mark(
+                    "bench_total",
+                    "${elapsed}ms tier=${usedTier.name} success=$success" +
+                        (exportAdmissionReason?.let { " admission=$it" } ?: "") +
+                        (if (trimmedBytes > 0L) " trimmed=${trimmedBytes}B" else "")
+                )
             }
             mainHandler.post {
                 onComplete(success, usedEngine, elapsed, errorMsg, usedTier)

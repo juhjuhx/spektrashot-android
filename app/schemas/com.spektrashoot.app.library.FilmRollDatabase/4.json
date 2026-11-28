@@ -1,0 +1,522 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 4,
+    "identityHash": "072c6bf9e1a9d63f3bf1e78e8ad2d8ff",
+    "entities": [
+      {
+        "tableName": "film_rolls",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rollId` TEXT NOT NULL, `rollName` TEXT NOT NULL, `filmStock` TEXT NOT NULL, `iso` INTEGER NOT NULL, `filmFormat` TEXT NOT NULL, `recipeId` TEXT, `createdAt` INTEGER NOT NULL, `capacity` INTEGER NOT NULL, `exposedCount` INTEGER NOT NULL, `remainingCount` INTEGER NOT NULL, `coverImageUri` TEXT, `status` TEXT NOT NULL, `loadedAt` INTEGER, `finishedAt` INTEGER, `developedAt` INTEGER, `developmentRecipeId` TEXT, `cameraId` TEXT, `lensId` TEXT, PRIMARY KEY(`rollId`))",
+        "fields": [
+          {
+            "fieldPath": "rollId",
+            "columnName": "rollId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rollName",
+            "columnName": "rollName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "filmStock",
+            "columnName": "filmStock",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "iso",
+            "columnName": "iso",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "filmFormat",
+            "columnName": "filmFormat",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipeId",
+            "columnName": "recipeId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "capacity",
+            "columnName": "capacity",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "exposedCount",
+            "columnName": "exposedCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "remainingCount",
+            "columnName": "remainingCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coverImageUri",
+            "columnName": "coverImageUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "loadedAt",
+            "columnName": "loadedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "finishedAt",
+            "columnName": "finishedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "developedAt",
+            "columnName": "developedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "developmentRecipeId",
+            "columnName": "developmentRecipeId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cameraId",
+            "columnName": "cameraId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lensId",
+            "columnName": "lensId",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "rollId"
+          ]
+        }
+      },
+      {
+        "tableName": "photos",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`photoId` TEXT NOT NULL, `rollId` TEXT, `frameNumber` INTEGER NOT NULL, `originalAssetUri` TEXT, `processedAssetUri` TEXT, `recipeSnapshotJson` TEXT, `captureTimestamp` INTEGER NOT NULL, `renderStatus` TEXT NOT NULL, `width` INTEGER NOT NULL, `height` INTEGER NOT NULL, `mimeType` TEXT NOT NULL, `fileSize` INTEGER NOT NULL, `sha256` TEXT, `cameraId` TEXT, `lensId` TEXT, `focalLengthMm` REAL, `equivalentFocalLengthMm` REAL, `iso` INTEGER, `shutterSpeed` TEXT, PRIMARY KEY(`photoId`), FOREIGN KEY(`rollId`) REFERENCES `film_rolls`(`rollId`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+        "fields": [
+          {
+            "fieldPath": "photoId",
+            "columnName": "photoId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rollId",
+            "columnName": "rollId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "frameNumber",
+            "columnName": "frameNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originalAssetUri",
+            "columnName": "originalAssetUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "processedAssetUri",
+            "columnName": "processedAssetUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "recipeSnapshotJson",
+            "columnName": "recipeSnapshotJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "captureTimestamp",
+            "columnName": "captureTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "renderStatus",
+            "columnName": "renderStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "width",
+            "columnName": "width",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "height",
+            "columnName": "height",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mimeType",
+            "columnName": "mimeType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fileSize",
+            "columnName": "fileSize",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sha256",
+            "columnName": "sha256",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "cameraId",
+            "columnName": "cameraId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lensId",
+            "columnName": "lensId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "focalLengthMm",
+            "columnName": "focalLengthMm",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "equivalentFocalLengthMm",
+            "columnName": "equivalentFocalLengthMm",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "iso",
+            "columnName": "iso",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "shutterSpeed",
+            "columnName": "shutterSpeed",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "photoId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_photos_rollId",
+            "unique": false,
+            "columnNames": [
+              "rollId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_photos_rollId` ON `${TABLE_NAME}` (`rollId`)"
+          },
+          {
+            "name": "index_photos_captureTimestamp",
+            "unique": false,
+            "columnNames": [
+              "captureTimestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_photos_captureTimestamp` ON `${TABLE_NAME}` (`captureTimestamp`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "film_rolls",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "rollId"
+            ],
+            "referencedColumns": [
+              "rollId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "roll_frames",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`rollId` TEXT NOT NULL, `frameNumber` INTEGER NOT NULL, `photoId` TEXT, `originalAssetReference` TEXT, `processedAssetReference` TEXT, `recipeSnapshotJson` TEXT, `captureTimestamp` INTEGER NOT NULL, `renderStatus` TEXT NOT NULL, PRIMARY KEY(`rollId`, `frameNumber`), FOREIGN KEY(`rollId`) REFERENCES `film_rolls`(`rollId`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`photoId`) REFERENCES `photos`(`photoId`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+        "fields": [
+          {
+            "fieldPath": "rollId",
+            "columnName": "rollId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "frameNumber",
+            "columnName": "frameNumber",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "photoId",
+            "columnName": "photoId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "originalAssetReference",
+            "columnName": "originalAssetReference",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "processedAssetReference",
+            "columnName": "processedAssetReference",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "recipeSnapshotJson",
+            "columnName": "recipeSnapshotJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "captureTimestamp",
+            "columnName": "captureTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "renderStatus",
+            "columnName": "renderStatus",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "rollId",
+            "frameNumber"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_roll_frames_rollId",
+            "unique": false,
+            "columnNames": [
+              "rollId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_roll_frames_rollId` ON `${TABLE_NAME}` (`rollId`)"
+          },
+          {
+            "name": "index_roll_frames_photoId",
+            "unique": false,
+            "columnNames": [
+              "photoId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_roll_frames_photoId` ON `${TABLE_NAME}` (`photoId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "film_rolls",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "rollId"
+            ],
+            "referencedColumns": [
+              "rollId"
+            ]
+          },
+          {
+            "table": "photos",
+            "onDelete": "SET NULL",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "photoId"
+            ],
+            "referencedColumns": [
+              "photoId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "recipe_snapshots",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`snapshotId` TEXT NOT NULL, `recipeId` TEXT NOT NULL, `rollId` TEXT, `recipeJson` TEXT NOT NULL, `capturedAt` INTEGER NOT NULL, PRIMARY KEY(`snapshotId`))",
+        "fields": [
+          {
+            "fieldPath": "snapshotId",
+            "columnName": "snapshotId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "recipeId",
+            "columnName": "recipeId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rollId",
+            "columnName": "rollId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "recipeJson",
+            "columnName": "recipeJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "capturedAt",
+            "columnName": "capturedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "snapshotId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_recipe_snapshots_rollId",
+            "unique": false,
+            "columnNames": [
+              "rollId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_recipe_snapshots_rollId` ON `${TABLE_NAME}` (`rollId`)"
+          }
+        ]
+      },
+      {
+        "tableName": "contact_sheets",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sheetId` TEXT NOT NULL, `rollId` TEXT NOT NULL, `sheetName` TEXT NOT NULL, `columns` INTEGER NOT NULL, `rows` INTEGER NOT NULL, `thumbnailSizePx` INTEGER NOT NULL, `outputUri` TEXT, `createdAt` INTEGER NOT NULL, `status` TEXT NOT NULL, `pageUris` TEXT, `pageStatuses` TEXT, `pageErrors` TEXT, `totalPages` INTEGER, PRIMARY KEY(`sheetId`))",
+        "fields": [
+          {
+            "fieldPath": "sheetId",
+            "columnName": "sheetId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rollId",
+            "columnName": "rollId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sheetName",
+            "columnName": "sheetName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "columns",
+            "columnName": "columns",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rows",
+            "columnName": "rows",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "thumbnailSizePx",
+            "columnName": "thumbnailSizePx",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outputUri",
+            "columnName": "outputUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "status",
+            "columnName": "status",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pageUris",
+            "columnName": "pageUris",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pageStatuses",
+            "columnName": "pageStatuses",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "pageErrors",
+            "columnName": "pageErrors",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "totalPages",
+            "columnName": "totalPages",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sheetId"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_contact_sheets_rollId",
+            "unique": false,
+            "columnNames": [
+              "rollId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_contact_sheets_rollId` ON `${TABLE_NAME}` (`rollId`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '072c6bf9e1a9d63f3bf1e78e8ad2d8ff')"
+    ]
+  }
+}

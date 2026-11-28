@@ -1,0 +1,15 @@
+# SpektraShot production signing configuration — TEMPLATE ONLY.
+#
+# NEVER commit a filled-in copy of this file. NEVER put a real key, password,
+# alias, or token in Git or in a receipt. Copy this file OUTSIDE the repository,
+# fill in the values there, and point the environment variable at it:
+#
+#   export SPEKTRASHOT_SIGNING_PROPERTIES=/secure/path/signing.properties
+#
+# app/build.gradle.kts reads these four keys at configure time. If any is
+# missing/blank, release stays UNSIGNED and SIGNING_STATE=SIGNING_PENDING.
+
+storeFile=/absolute/path/outside/repo/spektrashot-release.jks
+storePassword=REPLACE_WITH_STORE_PASSWORD
+keyAlias=REPLACE_WITH_KEY_ALIAS
+keyPassword=REPLACE_WITH_KEY_PASSWORD

@@ -216,6 +216,30 @@ object SpectralEngine {
         }
     }
 
+    /**
+     * R9.8-C4-01: 把用不到的裝置記憶體還回去。
+     *
+     * 決策由 [NativePoolTrimPolicy] 做；這裡只負責在引擎存在時執行它。
+     * 回傳實際釋放的位元組數，0 是合法答案（池子本來就是空的、或後端
+     * 沒有池子），呼叫端不得當成失敗。
+     *
+     * 不碰任何 session 或渲染狀態 —— 原生端保證不會釋放 refs > 0 的
+     * 緩衝，所以渲染中呼叫也是安全的。這正是「為什麼不是等到
+     * spk_engine_destroy 才清」的答案：這個 App 整個使用期間只開一次
+     * 引擎，等到關閉才清等於整段時間都握著 arena。
+     */
+    fun trimIdleMemory(keepBytes: Long): Long {
+        val eng = engine ?: return 0L
+        return try {
+            eng.trimPool(keepBytes)
+        } catch (t: Throwable) {
+            // 引擎已關閉（IllegalStateException）或其他原因都不該讓呼叫端
+            // 崩掉：回收是盡力而為，不是必須成功。
+            Log.w(TAG, "trimPool 失敗: ${t.message}")
+            0L
+        }
+    }
+
     fun ensureResourcesExtracted(context: Context): File {
         val targetDir = File(context.filesDir, "spektralab_resources")
         val marker = File(targetDir, ".bundle_version")

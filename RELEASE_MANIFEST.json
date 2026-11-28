@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "product": "SpektraShot",
+  "versionName": "R9.8.0-rc",
+  "versionCode": 14,
+  "channel": "COMMERCIAL_RC",
+  "applicationId": "com.spektrashoot.app",
+  "source": {
+    "commit": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
+    "branch": "feat/r9-8-c4-engineering",
+    "manifestGeneratedAtCommit": "a8ddb593bbcf228885109e9f196ae20b4d5db611",
+    "dirty": false
+  },
+  "apk": {
+    "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
+    "sha256": "fe854c1e68c502149d352ba6a0d3528107a2a12a411c3008a1c325482528ce1a",
+    "size": 66387277,
+    "signing": {
+      "state": "UNSIGNED_SIGNING_READY",
+      "verified": false,
+      "certificateDn": null,
+      "certificateSha256": null,
+      "verifier": "apksigner"
+    },
+    "source": "gate receipt apkSummary (the certified build)"
+  },
+  "gateReceipt": {
+    "path": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
+    "exitCode": 0,
+    "sourceSha": "cd6dc5f7ebbf969632ae7ff290576f2a9f484b10",
+    "jvmTests": 1146,
+    "jvmFailures": 0
+  },
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING",
+    "device": "DEVICE_PENDING",
+    "independentReview": "SELF_REVIEW_ONLY",
+    "productionSigning": "SIGNING_PENDING"
+  }
+}

@@ -1,0 +1,103 @@
+{
+  "generatedAt": "2026-11-16T23:30:00+08:00",
+  "branch": "feat/r9-8-c4-engineering",
+  "head": "b7ed2aa8660a843c728e8e6867413b384782c390",
+  "v17EngineeringPreview": {
+    "V17-01_GitHeadReaderWorktreeFix": {
+      "description": "GitHeadReader reads commondir file and resolves parent .git directory for linked worktrees",
+      "tests": ["GitHeadReaderTest (6)", "WorktreeGitHeadTest (1)"],
+      "result": "PASS",
+      "artifact": ".agent-state/artifacts/ci-local/jvm-summary-20261116-221456.json"
+    },
+    "V17-02_CiLocalShHardening": {
+      "description": "Local CI gate reproducing full CI: NDK health, Room schema v1-v4, JUnit XML parser, native symbols, APK receipt",
+      "gates": {
+        "ndk": "PASS",
+        "roomSchemas": "PASS",
+        "jvmTests": "1066/1066 PASS",
+        "lint": "PASS",
+        "nativeBuild": "PASS",
+        "assembleDebug": "PASS",
+        "assembleRelease": "PASS"
+      },
+      "artifact": ".agent-state/artifacts/ci-local/ci-receipt-20261116-221456.json"
+    },
+    "V17-03_ApkReleaseCandidate": {
+      "description": "assembleRelease (debuggable=false), debug keystore signed (INTERNAL_TEST_ONLY), full Build Receipt",
+      "apk": {
+        "path": "app/build/outputs/apk/release/app-release.apk",
+        "sha256": "27aa7106f2f19bb13de07823a295323a20e12279859bc8c691b0570105aab3a0",
+        "sizeBytes": 66475068,
+        "signature": "C=US, O=Android, CN=Android Debug",
+        "variant": "release"
+      },
+      "artifact": ".agent-state/artifacts/ci-local/build-receipt-V17-03.json"
+    },
+    "V17-04_ApkAcceptanceEmulator": {
+      "description": "Emulator smoke test on emulator-5554 (API 36)",
+      "results": {
+        "install": "SUCCESS",
+        "launch": "MainActivity displayed in 5.088s",
+        "screenshots": ["smoke1.png", "smoke2.png"],
+        "verdict": "CONDITIONAL_PASS"
+      },
+      "notes": "ManualCameraActivity not in release manifest; SecurityException warnings are pre-existing camera service issues",
+      "artifact": ".agent-state/artifacts/ci-local/smoke-test-report-V17-04.json"
+    },
+    "V17-05_OpenCodeReview": {
+      "description": "PR #34 updated with V17 evidence, ChatGPT CODE APPROVED review requested",
+      "pr": 34,
+      "base": "feat/r9-8-manual-camera",
+      "head": "b7ed2aa"
+    },
+    "V17-06_DocumentationSync": {
+      "description": "README.md and docs/CHANGELOG.md updated to R9.8 Engineering Preview",
+      "files": ["README.md", "docs/CHANGELOG.md"]
+    },
+    "V17-07_D666Consolidation": {
+      "description": "Verified D:/666/SpectraShot structure: 14 worktrees, 3 backed up, rollback map, 10 pre-existing backups verified",
+      "artifact": ".agent-state/artifacts/ci-local/consolidation-verification-V17-07.json"
+    },
+    "V17-08_SourceProvenanceMatrix": {
+      "description": "Maps every significant file/module to origin (R7/R8, R9.5-C1, R9.7-C2, C3, C4, V14-V17) with PR numbers and commit SHAs",
+      "files": ["SOURCE_PROVENANCE_MATRIX.md"]
+    },
+    "V17-09_MergeMatrix": {
+      "description": "Documents PR merge order dependencies, conflict resolution strategy, post-merge verification gates",
+      "files": ["MERGE_MATRIX.md"],
+      "phase1": ["#21", "#22", "#23", "#25", "#26", "#28", "#29", "#30", "#31"],
+      "phase2": ["#32", "#34"]
+    },
+    "V17-10_OpenDefects": {
+      "description": "Enumerates 10 defects from REGRESSION_LEDGER with V17 resolution status",
+      "files": ["OPEN_DEFECTS.md"],
+      "summary": {
+        "P0": 3,
+        "P1": 5,
+        "P2": 1,
+        "BLOCK": 1
+      }
+    },
+    "V17-11_FinalEvidence": {
+      "description": "This EVIDENCE_MANIFEST.json compiling all V17 artifacts",
+      "files": ["EVIDENCE_MANIFEST.json"]
+    }
+  },
+  "externalGates": {
+    "CI": "BLOCKED_BILLING",
+    "DEVICE": "DEVICE_PENDING",
+    "ART_OOM": "IMPLEMENTED_UNVERIFIED",
+    "VULKAN": "UNMEASURED",
+    "PR_MERGE": "NOT_AUTHORIZED"
+  },
+  "nextSteps": [
+    "V17-12 Handoff Commit — commit all V17 artifacts, update R95_RUN_STATE.json, push feat/r9-8-c4-engineering",
+    "Await ChatGPT CODE APPROVED on PR #21→#34 sequence",
+    "Phase 1 merge order: #21→#22→#23→#25→#26→#28→#29→#30→#31",
+    "Phase 2 merge order: #32→#34",
+    "Final main merge",
+    "Device validation (X200 Pro / MIAD01)",
+    "D:/666 re-verification",
+    "R9.8_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING"
+  ]
+}

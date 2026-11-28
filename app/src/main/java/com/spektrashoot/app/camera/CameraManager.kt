@@ -74,6 +74,44 @@ class CameraManager(private val context: Context) {
 
     /** 目前綁定的鏡頭（來自查目錄或退階結果）。 */
     var activeLens: LensDescriptor? = null
+
+    /**
+     * R9.8-C3-03: 目前生效的手動擷取要求。
+     *
+     * 由 UI 經 [setManualCaptureRequest] 寫入，由 [captureRawDng] 讀取。
+     * 只影響下一次快門，不會持續改變預覽 —— 預覽的手動值需要一個
+     * 常駐的 Camera2 session，那是另一個切片，不是這裡能假裝做到的。
+     */
+    @Volatile
+    private var manualCaptureRequest: ManualCaptureRequest = ManualCaptureRequest.NONE
+
+    /**
+     * R9.8-C3-03 (V13)：目前真正掛在 ImageCapture 上的手動請求。
+     *
+     * 舊的 `appliedManualOptions` 只記「鍵」，不記「這是哪一版的要求」，
+     * 於是快門無法判斷手上這個 ImageCapture 是不是使用者最後要求的那個。
+     * 加上 requested/applied 兩個 revision 之後，快門可以誠實地回答
+     * 「現在拍會用到哪一組值」。
+     */
+    @Volatile
+    private var boundManualState: BoundManualRequestPolicy.State =
+        BoundManualRequestPolicy.State()
+
+    /** 目前綁定的手動鍵（給 log 與診斷用）。 */
+    private val appliedManualOptions: ManualJpegRequestPolicy.RequestOptions
+        get() = boundManualState.options
+
+    /**
+     * R9.8-C3-04 (V13)：最近一次收斂後的自動曝光值。
+     *
+     * 切到手動模式時，起始值應該用這個 —— 相機在當前光線下自己算出來的
+     * 答案 —— 而不是硬體下限（那是最短曝光，幾乎必然全黑）。
+     */
+    private val aeRecorder = AeObservationRecorder()
+
+    /** 最近一次讀到的手動能力；null 表示尚未探測。 */
+    @Volatile
+    var manualCapabilities: ManualCameraCapabilities? = null
         private set
 
     /** 使用者要求的品質模式。 */
@@ -255,6 +293,37 @@ class CameraManager(private val context: Context) {
     val stateHistory = mutableListOf<CameraStateRecord>()
     var onStateChanged: ((CameraState) -> Unit)? = null
 
+    /**
+     * R9.8-C3-04: 手動控制結果回報。
+     *
+     * 只有在這次快門帶了手動要求時才會呼叫。`confirmed` 為 null 表示
+     * HAL 沒有回報必要欄位（Inconclusive），不是「套用失敗」—— 兩者
+     * 在 UI 上必須分開顯示，否則使用者會重試一個其實已經生效的設定。
+     */
+    /**
+     * R9.8-C3-01 (V13)：回報時同時帶回快門時凍結的 context。
+     *
+     * 舊的 `onManualCaptureResult` 只帶結論，於是 MainActivity 只能拿「當下」
+     * 的 generation 與 requestedIso 去比對 —— 中間只要改過一次 ISO，
+     * 舊結果就會被確認到新值上。帶上 context 之後，呼叫端不需要（也不該）
+     * 去讀自己的當下狀態。
+     */
+    var onManualCaptureReport: ((ManualCaptureReport) -> Unit)? = null
+
+    @Deprecated("Use onManualCaptureReport; this one cannot prove which capture a result belongs to")
+    var onManualCaptureResult: ((ManualCaptureOutcome) -> Unit)? = null
+
+    /** 目前最新一次快門的 context；沒有等待中的快門時為 null。 */
+    @Volatile
+    private var latestCaptureContext: CaptureContext? = null
+
+    /**
+     * 手動狀態世代。由 UI 在 bindCapabilities / invalidate 時同步過來，
+     * 讓每次快門的 context 記得住「這是哪一代的設定」。
+     */
+    @Volatile
+    var manualGeneration: Long = 0L
+
     private var frameReceivedEmitted = false
 
     // R9.2-C：以「待處理擷取數」做 backpressure，取代會默默丟掉連續點擊的 600ms debounce。
@@ -295,11 +364,32 @@ class CameraManager(private val context: Context) {
         private set
     @Volatile var zoomMax: Float = 1.0f
         private set
+
+    /**
+     * R97-07：**硬體確認**的變焦倍率，只由 `CameraInfo.zoomState` 回寫。
+     *
+     * 過去這裡是 `zoomRatio = clamped`（要求值），於是 UI 顯示的倍率
+     * 不代表硬體真的套用了。現在要求值另存 [requestedZoomRatio]，
+     * 這個欄位只信硬體回報。
+     */
     @Volatile var zoomRatio: Float = 1.0f
+        private set
+
+    /** R97-07：使用者要求的變焦倍率（已夾在真實 min/max），不是確認值。 */
+    @Volatile var requestedZoomRatio: Float = 1.0f
         private set
     @Volatile var evState: CameraControlPolicy.EvState? = null
         private set
+
+    /**
+     * R97-07：**硬體確認**的曝光補償 index，只由
+     * `ExposureState.exposureCompensationIndex` 回寫。
+     */
     @Volatile var evIndex: Int = 0
+        private set
+
+    /** R97-07：使用者要求的曝光補償 index，不是確認值。 */
+    @Volatile var requestedEvIndex: Int = 0
         private set
 
     init {
@@ -414,6 +504,10 @@ class CameraManager(private val context: Context) {
         )
     }
 
+    // R9.8-C3-04 (V13)：這裡用 Camera2Interop 掛 AE 觀測回呼。
+    // androidx lint 的 UnsafeOptInUsageError 不認 Kotlin 的 @OptIn
+    // （同 buildCameraSelector 已記錄過同樣現象），必須用 @SuppressLint。
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
     private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner, retryAfterFallback: Boolean = true) {
         val provider = cameraProvider ?: return
         try {
@@ -431,7 +525,71 @@ class CameraManager(private val context: Context) {
             } catch (_: Throwable) { null }
             lastSupportedOutputFormats = advertisedFormats
 
-            preview = Preview.Builder().build().also {
+            // R9.8-C3-04 (V13)：把每一幀預覽的 TotalCaptureResult 接進
+            // AeObservationRecorder，手動模式的起始值才有真實來源。
+            //
+            // 掛在 Preview 而不是 ImageCapture：預覽是持續的，AE 會一直在
+            // 收斂；ImageCapture 只在按快門時才有一幀，那時才記就來不及了。
+            val previewBuilder = Preview.Builder()
+            // R9.8-C3-05 (V13)：預覽要不要跟著手動值走。
+            //
+            // 到 C3-04 為止手動只影響下一次拍照 —— 使用者看的是自動曝光
+            // 的預覽，按快門卻得到手動曝光的成片。這裡把可套用的鍵掛上
+            // 預覽，並記下「哪一項沒套、為什麼」，讓 UI 能誠實說明。
+            val previewPlan = PreviewManualPolicy.plan(
+                ManualCapturePlanner.plan(
+                    manualCapabilities,
+                    manualCaptureRequest,
+                    requestedFrameDurationNs = null
+                )
+            )
+            previewManualPlan = previewPlan
+            try {
+                @Suppress("UNCHECKED_CAST")
+                val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
+                    as androidx.camera.camera2.interop.Camera2Interop.Extender<Preview>
+                extender.setSessionCaptureCallback(aeRecorder.previewCallback())
+                if (previewPlan.applyExposure) {
+                    previewPlan.iso?.let {
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY, it
+                        )
+                    }
+                    previewPlan.exposureTimeNs?.let {
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME, it
+                        )
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.SENSOR_FRAME_DURATION, it
+                        )
+                    }
+                    extender.setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE,
+                        ManualCapturePlanner.AE_MODE_OFF
+                    )
+                }
+                if (previewPlan.applyFocus) {
+                    previewPlan.focusDiopters?.let {
+                        extender.setCaptureRequestOption(
+                            android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE, it
+                        )
+                    }
+                    extender.setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE,
+                        ManualCapturePlanner.AF_MODE_OFF
+                    )
+                }
+                Log.i(
+                    TAG,
+                    "預覽手動: exposure=${previewPlan.applyExposure} focus=${previewPlan.applyFocus} " +
+                        "reason=${previewPlan.reason ?: "none"}"
+                )
+            } catch (e: Exception) {
+                // 預覽掛不上只會讓畫面維持自動 —— 相機本身仍要能用。
+                previewManualPlan = PreviewManualPolicy.plan(null)
+                Log.w(TAG, "無法掛上預覽手動鍵: ${e.message}")
+            }
+            preview = previewBuilder.build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
@@ -472,6 +630,20 @@ class CameraManager(private val context: Context) {
             if (nativeAspect != null) {
                 captureBuilder.setTargetAspectRatio(nativeAspect)
             }
+            // R9.8-C3-05：把目前的手動要求掛到 ImageCapture.Builder 上。
+            // 這是 CameraX 唯一支援的途徑 —— ImageCapture 沒有 per-shot 的
+            // CaptureRequestOptions 重載。因此手動值變更時必須重新綁定。
+            val boundManualPlan = ManualCapturePlanner.plan(
+                manualCapabilities,
+                manualCaptureRequest,
+                requestedFrameDurationNs = null
+            )
+            val boundManualOptions = ManualJpegRequestPolicy.options(boundManualPlan, manualCaptureRequest)
+            val boundRevision = boundManualState.requestedRevision
+            if (ManualJpegRequestPolicy.requiresCamera2Interop(boundManualOptions)) {
+                applyManualOptionsToCaptureBuilder(captureBuilder, boundManualOptions)
+                Log.i(TAG, "手動鍵已掛上 ImageCapture.Builder: ${boundManualOptions.note}")
+            }
             imageCapture = captureBuilder.build()
 
             camera = provider.bindToLifecycle(
@@ -482,6 +654,22 @@ class CameraManager(private val context: Context) {
             )
 
             activeLens = lens
+            // 換鏡頭後舊鏡頭的曝光值不代表新鏡頭；留著只會讓手動起始值
+            // 來自一顆根本沒在拍的鏡頭。
+            aeRecorder.reset()
+            // R9.8-C3-03：記錄「這一版要求真的掛上去了」，附上實際相機 id。
+            // 快門之後就靠這份狀態判斷能不能拍、拍的時候用哪組鍵。
+            boundManualState = BoundManualRequestPolicy.markBindCompleted(
+                boundManualState,
+                appliedRevision = boundRevision,
+                options = boundManualOptions,
+                cameraId = readBoundCameraId(camera) ?: lens?.cameraId
+            )
+            Log.i(
+                TAG,
+                "手動綁定完成: revision=$boundRevision camera=${boundManualState.boundCameraId} " +
+                    "note=${boundManualOptions.note}"
+            )
             // R9.4-B：讀回真正綁到的 Camera ID（不是使用者按的那顆）。
             // 退階時 selectionFellBack=true，UI 就不會保留錯誤鏡頭名稱。
             val pending = pendingLensSelection
@@ -643,17 +831,20 @@ class CameraManager(private val context: Context) {
      */
     fun setZoomRatio(requested: Float) {
         val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
+        // R97-07：只記錄要求值；確認值等 CameraInfo.zoomState 回寫。
+        requestedZoomRatio = clamped
         try {
             camera?.cameraControl?.setZoomRatio(clamped)
-            zoomRatio = clamped
-            logState(currentState, message = "變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
+            logState(currentState, message = "要求變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
         } catch (e: Throwable) {
             Log.w(TAG, "變焦失敗: ${e.message}")
         }
     }
 
     fun applyPinchZoom(scale: Float) {
-        val next = CameraControlPolicy.pinchZoom(zoomRatio, scale, zoomMin, zoomMax)
+        // R97-07：pinch 以「要求值」為基準累積，不以確認值，
+        // 否則連續 pinch 會被尚未回寫的確認值吃掉位移。
+        val next = CameraControlPolicy.pinchZoom(requestedZoomRatio, scale, zoomMin, zoomMax)
         setZoomRatio(next)
     }
 
@@ -665,10 +856,11 @@ class CameraManager(private val context: Context) {
         val state = evState ?: return
         if (!CameraControlPolicy.isEvUsable(state)) return
         val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
+        // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
+        requestedEvIndex = idx
         try {
             camera?.cameraControl?.setExposureCompensationIndex(idx)
-            evIndex = idx
-            logState(currentState, message = "曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
+            logState(currentState, message = "要求曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
         }
@@ -683,6 +875,7 @@ class CameraManager(private val context: Context) {
                 zoomMin = zs.minZoomRatio
                 zoomMax = zs.maxZoomRatio
                 zoomRatio = zs.zoomRatio
+                requestedZoomRatio = zs.zoomRatio
             }
         } catch (e: Throwable) {
             Log.w(TAG, "ZoomState 讀取失敗: ${e.message}")
@@ -698,10 +891,67 @@ class CameraManager(private val context: Context) {
                 supported = es.isExposureCompensationSupported
             )
             evIndex = es.exposureCompensationIndex
+            requestedEvIndex = es.exposureCompensationIndex
         } catch (e: Throwable) {
             evState = null
             Log.w(TAG, "ExposureState 讀取失敗: ${e.message}")
         }
+        observeConfirmedControls(info)
+    }
+
+    /**
+     * R97-07 — 訂閱硬體確認值。
+     *
+     * 這是本次修復的核心：過去 `setZoomRatio()` / `setEvOffset()` 直接把
+     * **要求值**寫進 `zoomRatio` / `evIndex`，UI 因此宣稱硬體已達成
+     * 實際上未必套用的狀態。現在確認值只由 CameraX 的 LiveData 回寫：
+     *  - `CameraInfo.zoomState` 在硬體真正改變倍率時更新；
+     *  - `CameraInfo.exposureState` 在硬體真正套用補償時更新。
+     *
+     * 觀察者綁在 [lastLifecycleOwner] 上，隨相機綁定一起釋放，避免洩漏。
+     */
+    private fun observeConfirmedControls(info: CameraInfo) {
+        val owner = lastLifecycleOwner ?: return
+        try {
+            info.zoomState.observe(owner) { zs ->
+                if (zs != null) {
+                    zoomMin = zs.minZoomRatio
+                    zoomMax = zs.maxZoomRatio
+                    zoomRatio = zs.zoomRatio
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "ZoomState 觀察失敗: ${e.message}")
+        }
+        // CameraX 的 ExposureState 不是 LiveData（只有 zoomState 是），
+        // 因此 EV 確認值在每次要求後與綁定時主動回讀，不訂閱。
+        // 這樣仍滿足「確認值只來自硬體」：回讀的是
+        // ExposureState.exposureCompensationIndex，不是我們送出的 index。
+    }
+
+    /**
+     * R97-07 — 由確認值推導 UI 狀態（requested/confirmed/status 三件套）。
+     *
+     * 供 UI 顯示「套用中… / 已確認 / 不支援」，不再用要求值冒充結果。
+     */
+    fun currentZoomState(): com.spektrashoot.app.ui.state.ZoomState =
+        CameraControlStatePolicy.zoomState(
+            requestedRatio = requestedZoomRatio,
+            confirmedRatio = zoomRatio,
+            minRatio = zoomMin,
+            maxRatio = zoomMax
+        )
+
+    fun currentEvUiState(): com.spektrashoot.app.ui.state.EvState {
+        val state = evState
+        return CameraControlStatePolicy.evState(
+            requestedIndex = requestedEvIndex,
+            confirmedIndex = evIndex,
+            step = state?.step ?: 0f,
+            lowerIndex = state?.lower ?: 0,
+            upperIndex = state?.upper ?: 0,
+            supported = state?.supported ?: false
+        )
     }
 
     fun getExposureCompensationRange(): android.util.Range<Int>? {
@@ -710,17 +960,23 @@ class CameraManager(private val context: Context) {
         } catch (_: Exception) { null }
     }
 
+    /**
+     * 觸發一次快門。
+     *
+     * @return 這次快門凍結的 [CaptureContext]；被佇列拒絕或相機未就緒時回 null。
+     *   呼叫端要用它來追蹤「哪一次快門還在等結果」，不要自己重建。
+     */
     fun takePhoto(
         onSuccess: (File) -> Unit,
         onError: (String) -> Unit
-    ) {
+    ): CaptureContext? {
         // R9.2-C：明確的佇列 backpressure，不再以時間 debounce 默默丟事件。
         val pendingBefore = synchronized(captureLock) { pendingCaptures }
         val admission = CaptureQueuePolicy.admit(pendingBefore)
         if (!admission.accepted) {
             OperationTrace.mark("camera", "shutter_press", "rejected", "CAPTURE_QUEUE_FULL")
             onError("快門過於頻繁：同時最多 ${CaptureQueuePolicy.MAX_PENDING} 張正在存檔，請稍候再按")
-            return
+            return null
         }
         synchronized(captureLock) { pendingCaptures = admission.pendingAfter }
         OperationTrace.mark("camera", "shutter_press", "admitted", "pending=${admission.pendingAfter}")
@@ -733,10 +989,45 @@ class CameraManager(private val context: Context) {
             val msg = "相機尚未就緒"
             logState(CameraState.ERROR, errorCode = "CAPTURE_NOT_READY", message = msg)
             onError(msg)
-            return
+            return null
         }
 
         logState(CameraState.CAPTURE_STARTED, message = "快門觸發")
+
+        // ── R9.8-C3-01 (V13)：快門被接受時凍結本次的輸入 ──
+        //
+        // 凍結必須發生在「這裡」，也就是所有前置檢查都通過之後、真正分派
+        // 到 JPEG／DNG 之前。早一步會在相機未就緒時留下假的等待；晚一步
+        // 則可能凍結到使用者已經改過的值。
+        val capturePlanForContext = ManualCapturePlanner.plan(
+            manualCapabilities,
+            manualCaptureRequest,
+            requestedFrameDurationNs = null
+        )
+        val frozenContext = CaptureContext(
+            captureId = CaptureContext.nextId(),
+            requestGeneration = manualGeneration,
+            // 用「實際綁定後讀回的 ID」，不是使用者要求的 ID。要求與實際
+            // 在 R9.4-B 就已分開；拿要求當身分會讓換鏡頭後舊結果誤判成相符。
+            cameraId = boundCameraFacts.boundCameraId
+                ?: boundCameraFacts.requestedCameraId
+                ?: (if (currentLensFacing == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"),
+            requestedIso = manualCaptureRequest.iso,
+            requestedExposureTimeNs = manualCaptureRequest.exposureTimeNs,
+            requestedFocusDiopters = manualCaptureRequest.focusDiopters,
+            plannedIso = capturePlanForContext.iso,
+            plannedExposureTimeNs = capturePlanForContext.exposureTimeNs,
+            plannedFocusDiopters = capturePlanForContext.focusDiopters,
+            route = if (qualityDecision?.requiresDngPath == true) CaptureRoute.DNG else CaptureRoute.JPEG
+        )
+        latestCaptureContext = frozenContext
+        Log.i(
+            TAG,
+            "快門 #${frozenContext.captureId} 凍結: camera=${frozenContext.cameraId} " +
+                "route=${frozenContext.route} gen=${frozenContext.requestGeneration} " +
+                "reqIso=${frozenContext.requestedIso} planIso=${frozenContext.plannedIso} " +
+                "reqNs=${frozenContext.requestedExposureTimeNs} planNs=${frozenContext.plannedExposureTimeNs}"
+        )
 
         // M4-C：品質決策要求真 DNG 時，絕不呼叫 CameraX takePicture（那只會
         // 產 JPEG）。改走 Camera2 + DngCreator 的 RAW_SENSOR 路徑。
@@ -751,9 +1042,10 @@ class CameraManager(private val context: Context) {
                     setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
                     releaseCaptureSlot()
                     onError(e)
-                }
+                },
+                captureContext = frozenContext
             )
-            return
+            return frozenContext
         }
 
         val targetDir = File(context.cacheDir, "camera_captures")
@@ -768,6 +1060,59 @@ class CameraManager(private val context: Context) {
         )
         val outputOptions = ImageCapture.OutputFileOptions.Builder(outputFile).build()
 
+        // R9.8-C3-05：把 planner 的結論轉成實際的 Camera2 請求鍵。
+        //
+        // 在此之前，手動值只進得了 RAW 路徑；預設的快門路徑是 CameraX JPEG，
+        // 那裡一個手動鍵都沒套，UI 卻顯示手動 —— 那是在對使用者說謊。
+        val manualPlan = ManualCapturePlanner.plan(
+            manualCapabilities,
+            manualCaptureRequest,
+            requestedFrameDurationNs = null
+        )
+        // R9.8-C3-03 (V13)：用「已綁定」的鍵，不是「剛要求」的鍵。
+        //
+        // 舊版在這裡算 ManualJpegRequestPolicy.options(plan, manualCaptureRequest)，
+        // 也就是使用者最後一次要求的值。但真正拍照的 ImageCapture 可能
+        // 還綁著上一版 —— 滑杆一動、重綁還在 mainHandler 佇列裡時按快門，
+        // 照片是舊值，log 與回報卻寫新值。
+        val bindAdmission = BoundManualRequestPolicy.admit(
+            boundManualState,
+            shutterCameraId = boundManualState.boundCameraId
+                ?: boundCameraFacts.boundCameraId
+                ?: ""
+        )
+        if (bindAdmission is BoundManualRequestPolicy.Admission.Queue) {
+            // 綁定落後：不拍。已經佔用的 capture slot 要還回去，
+            // 否則使用者看到「拍攝中」卡住卻什麼都沒發生。
+            releaseCaptureSlot()
+            setCaptureFeedback(CaptureQueuePolicy.Feedback.IDLE)
+            val msg = "手動設定正在套用，請稍候再按快門"
+            Log.i(TAG, "快門暫停: ${bindAdmission.reason}")
+            onError(msg)
+            return null
+        }
+        val boundOptions = when (bindAdmission) {
+            is BoundManualRequestPolicy.Admission.Proceed -> bindAdmission.options
+            is BoundManualRequestPolicy.Admission.ProceedWithStaleBind -> {
+                // 重綁失敗或逾時：照拍，但回報必須說實話。
+                Log.w(TAG, "手動鍵使用舊綁定: ${bindAdmission.reason}")
+                bindAdmission.options
+            }
+            is BoundManualRequestPolicy.Admission.Queue -> appliedManualOptions
+        }
+        val jpegManualOptions = boundOptions
+        if (jpegManualOptions.note != "manual=none") {
+            Log.i(TAG, "JPEG 手動套用: ${jpegManualOptions.note} " +
+                "iso=${jpegManualOptions.sensitivity} " +
+                "exp=${jpegManualOptions.exposureTimeNs}ns " +
+                "focus=${jpegManualOptions.focusDistanceDiopters}")
+        }
+        if (ManualJpegRequestPolicy.shouldReportDowngrade(manualPlan)) {
+            Log.w(TAG, "手動要求被降級: ${manualPlan.downgradeReason}")
+        }
+        // CameraX 1.6.2 的 takePicture 沒有 CaptureRequestOptions 重載（四參數
+        // 版本是兩個 OutputFileOptions）。手動鍵在 bind 時就已掛在
+        // ImageCapture.Builder 上，這裡只負責記錄實際生效的是哪一組。
         capture.takePicture(
             outputOptions,
             executor,
@@ -778,8 +1123,22 @@ class CameraManager(private val context: Context) {
                         releaseCaptureSlot()
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
-                            message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)"
+                            message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)" +
+                                if (jpegManualOptions.isEmpty) "" else " [${jpegManualOptions.note}]"
                         )
+                        // JPEG 路徑沒有 TotalCaptureResult 可讀（CameraX 不吐），
+                        // 所以誠實的結論是 requested 而不是 confirmed。
+                        if (!jpegManualOptions.isEmpty) {
+                            val outcome = ManualCaptureOutcome(
+                                applied = true,
+                                note = "manual=inconclusive(CameraX 不提供 CaptureResult)"
+                            )
+                            onManualCaptureReport?.invoke(
+                                ManualCaptureReport(frozenContext, outcome)
+                            )
+                            @Suppress("DEPRECATION")
+                            onManualCaptureResult?.invoke(outcome)
+                        }
                         onSuccess(outputFile)
                     }
                 }
@@ -799,6 +1158,7 @@ class CameraManager(private val context: Context) {
                 }
             }
         )
+        return frozenContext
     }
 
     /**
@@ -821,7 +1181,185 @@ class CameraManager(private val context: Context) {
      *    解析器的裝置端邊界不應讓快門失效。真正的「消費端邊界」在
      *    BatchDevelopmentCoordinator（避免把 DNG 當線性 RAW 送進 SpektraLab）。
      */
-    fun captureRawDng(onSuccess: (File) -> Unit, onError: (String) -> Unit) {
+    /**
+     * R9.8-C3-03: 設定下一次快門要用的手動值。
+     *
+     * 傳 [ManualCaptureRequest.NONE] 即回到全自動。這裡不驗證值 ——
+     * 驗證發生在 [ManualCapturePlanner.plan]，那裡才有能力資訊。
+     */
+    /**
+     * R9.8-C3-05：把純 Kotlin 的手動決策轉成 Camera2 請求鍵並掛到 Builder。
+     *
+     * 這裡是「決策」與「套用」的分界。決策在 [ManualJpegRequestPolicy]，
+     * 可以在 JVM 測試裡斷言；套用只能在有 Android 執行期的地方做，所以留在
+     * 這裡。這樣「手動值到底有沒有送進硬體」就只有一個地方會答錯。
+     *
+     * 為什麼是 Builder 而不是 per-shot：CameraX 1.6.2 的 takePicture 沒有
+     * CaptureRequestOptions 重載（四參數版本是兩個 OutputFileOptions）。
+     * Camera2Interop.Extender 掛上的鍵屬於 use case 設定，因此手動值變更
+     * 必須重新綁定 —— 見 setManualCaptureRequest。
+     */
+    // androidx lint 的 UnsafeOptInUsageError 不認 Kotlin 的 @OptIn（同一專案在
+    // buildCameraSelector 已記錄過同樣現象），所以這裡需要針對性 suppression。
+    // 呼叫端以能力探測結果為閘門，不支援的鏡頭根本不會走到這個方法。
+    @OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    @SuppressLint("UnsafeOptInUsageError")
+    private fun applyManualOptionsToCaptureBuilder(
+        builder: ImageCapture.Builder,
+        options: ManualJpegRequestPolicy.RequestOptions
+    ) {
+        val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(builder)
+        options.aeMode?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE, it
+            )
+        }
+        options.sensitivity?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY, it
+            )
+        }
+        options.exposureTimeNs?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME, it
+            )
+        }
+        options.frameDurationNs?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.SENSOR_FRAME_DURATION, it
+            )
+        }
+        options.afMode?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE, it
+            )
+        }
+        options.focusDistanceDiopters?.let {
+            extender.setCaptureRequestOption(
+                android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE, it
+            )
+        }
+    }
+
+    fun setManualCaptureRequest(request: ManualCaptureRequest) {
+        manualCaptureRequest = request
+        Log.i(TAG, "手動擷取要求已設定: iso=${request.iso} exp=${request.exposureTimeNs}ns " +
+            "focus=${request.focusDiopters}")
+
+        // 手動鍵只能掛在 ImageCapture.Builder 上（CameraX 1.6.2 的 takePicture
+        // 沒有 CaptureRequestOptions 重載），所以要求真的變了就得重綁。
+        val nextPlan = ManualCapturePlanner.plan(
+            manualCapabilities, request, requestedFrameDurationNs = null
+        )
+        val nextOptions = ManualJpegRequestPolicy.options(nextPlan, request)
+        // 拖滑杆時值一直在動，夾限之後卻可能完全相同 —— 那種情況重綁只是
+        // 讓預覽閃一下，不需要做。
+        if (nextOptions == appliedManualOptions &&
+            boundManualState.bindStatus == BoundManualRequestPolicy.BindStatus.IDLE
+        ) {
+            return
+        }
+        if (qualityDecision?.requiresDngPath == true) return  // RAW 路徑自行處理
+
+        // R9.8-C3-05 (V13)：預覽也要跟著改。若只有拍照的鍵變了但預覽
+        // 沒變，使用者看到的畫面就與成片不一致。
+        val nextPreviewPlan = PreviewManualPolicy.plan(nextPlan)
+
+        val owner = lastLifecycleOwner ?: return
+
+        // R9.8-C3-03 (V13)：先登記新 revision，再排重綁。順序不能顛倒 ——
+        // 若先排再登記，mainHandler 可能在登記前就執行完並回寫 applied，
+        // 造成 applied 停在舊值。
+        boundManualState = BoundManualRequestPolicy.requestChange(boundManualState)
+        val targetRevision = boundManualState.requestedRevision
+
+        mainHandler.post {
+            // 滑杆拖了 20 格時，這裡會被排 20 次；只有最後一次該真的綁。
+            if (!BoundManualRequestPolicy.shouldBind(boundManualState, targetRevision)) {
+                Log.i(TAG, "手動鍵重綁跳過: revision=$targetRevision 已被更新的要求取代")
+                return@post
+            }
+            boundManualState = BoundManualRequestPolicy.markBindScheduled(boundManualState)
+            try {
+                bindPreviewAndCapture(owner)
+                Log.i(
+                    TAG,
+                    "手動鍵變更 → 已重綁: ${nextOptions.note} (revision=$targetRevision) " +
+                        "previewExposure=${nextPreviewPlan.applyExposure} " +
+                        "previewFocus=${nextPreviewPlan.applyFocus}"
+                )
+            } catch (e: Exception) {
+                boundManualState = BoundManualRequestPolicy.markBindFailed(boundManualState)
+                Log.w(TAG, "手動鍵重綁失敗: ${e.message} (revision=$targetRevision)")
+            }
+        }
+    }
+
+    /**
+     * R9.8-C3-04 (V13)：最近一次收斂後的自動曝光值，用來當手動模式起點。
+     *
+     * 回 null 表示還沒有可信的觀測 —— 呼叫端必須用
+     * [ManualStartValuePolicy] 的 DEFAULT，不能自己猜一個數字。
+     */
+    fun lastTrustedAutoExposure(): ManualStartValuePolicy.AeObservation? = aeRecorder.trusted()
+
+    /**
+     * R9.8-C3-05 (V13)：目前預覽實際套用了哪些手動鍵。
+     *
+     * 與「拍照會套用什麼」是兩件事：預覽吃不下長曝光時這裡的
+     * applyExposure 是 false，而快門那邊仍然是手動。UI 必須分別呈現，
+     * 否則使用者會以為看到的畫面就是成片。
+     */
+    @Volatile
+    var previewManualPlan: PreviewManualPolicy.Plan = PreviewManualPolicy.plan(null)
+        private set
+
+    /** 目前生效的手動要求（給 UI 顯示「下次快門會用什麼」）。 */
+    fun currentManualCaptureRequest(): ManualCaptureRequest = manualCaptureRequest
+
+    /**
+     * R9.8-C3-03: 探測目前鏡頭的手動能力。
+     *
+     * 走 Camera2 `getCameraCharacteristics`，不經過 CameraX —— CameraX
+     * 沒有公開手動感測器範圍的 API。結果快取在 [manualCapabilities]。
+     */
+    fun probeManualCapabilities(onResult: (ManualCameraCapabilities?) -> Unit) {
+        val preferredId = activeLens?.cameraId
+        val facing = currentLensFacing
+        executor.execute {
+            val caps = try {
+                val manager = context.getSystemService(Context.CAMERA_SERVICE)
+                    as? android.hardware.camera2.CameraManager
+                val id = preferredId ?: manager?.cameraIdList?.firstOrNull { candidate ->
+                    try {
+                        manager.getCameraCharacteristics(candidate)
+                            .get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) == facing
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                if (manager == null || id == null) {
+                    null
+                } else {
+                    ManualCameraCapabilityReader.read(
+                        id, manager.getCameraCharacteristics(id)
+                    )
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "手動能力探測失敗: ${e.message}")
+                null
+            }
+            manualCapabilities = caps
+            Log.i(TAG, "手動能力: ${caps?.diagnostic ?: "UNAVAILABLE"}")
+            mainHandler.post { onResult(caps) }
+        }
+    }
+
+    fun captureRawDng(
+        onSuccess: (File) -> Unit,
+        onError: (String) -> Unit,
+        captureContext: CaptureContext? = null
+    ) {
         val owner = lastLifecycleOwner
         val facing = currentLensFacing
         val preferredId = activeLens?.cameraId
@@ -873,41 +1411,101 @@ class CameraManager(private val context: Context) {
             )
 
             // ── 4. 背景執行真正的 Camera2 + DngCreator 擷取（阻塞，最長 15s）──
+            // R9.8-C3-03: 手動計畫。能力可能在探測後才變（換鏡頭），
+            // 所以這裡重新讀一次而不是信任快取的 manualCapabilities。
+            val request = manualCaptureRequest
+            val plan = if (request.isEmpty) {
+                null
+            } else {
+                val liveCaps = manualCapabilities ?: try {
+                    val manager = context.getSystemService(Context.CAMERA_SERVICE)
+                        as? android.hardware.camera2.CameraManager
+                    val id = preferredId ?: manager?.cameraIdList?.firstOrNull { candidate ->
+                        try {
+                            manager.getCameraCharacteristics(candidate).get(
+                                android.hardware.camera2.CameraCharacteristics.LENS_FACING
+                            ) == facing
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    }
+                    if (manager != null && id != null) {
+                        ManualCameraCapabilityReader.read(id, manager.getCameraCharacteristics(id))
+                    } else null
+                } catch (_: Throwable) {
+                    null
+                }
+                ManualCapturePlanner.plan(liveCaps, request).also { p ->
+                    p.downgradeReason?.let { Log.w(TAG, "手動要求降級: $it") }
+                }
+            }
+
             val outcome = try {
                 DngCaptureSession(context).capture(
                     outFile, facing, preferredId,
                     requestMaximumResolution = qualityDecision?.requiresMaxResolution == true,
-                    maxResRawSize = qualityDecision?.maxResRawSize
+                    maxResRawSize = qualityDecision?.maxResRawSize,
+                    manualPlan = plan
                 )
             } catch (e: Throwable) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")
             }
 
+            val successOutcome = outcome as? DngCaptureOutcome.Success
+            val manualNote = successOutcome?.manualControlNote ?: "manual=unknown"
+            val perControl = successOutcome?.perControl
+
             // ── 5. 誠實驗證 + pipeline stage 診斷 ──
-            var deliverFile: File? = null
-            var errorMessage: String? = null
-            when (outcome) {
-                is DngCaptureOutcome.Success -> {
-                    val probe = RawInputModule.probe(outcome.file)
-                    val stage = RawInputModule.describePipelineStage(probe)
-                    if (probe is RawInputModule.ProbeResult.ValidDng) {
+            //
+            // R9.8-C3-05：判斷搬到 ManualCaptureResultPolicy，因為「0 byte 算不算
+            // 成功」「probe 說不是 DNG 要不要丟掉」這些會影響使用者拿到什麼的
+            // 規則原本混在 handler 與 log 之間，JVM 測試碰不到。
+            var probeVerdict: ManualCaptureResultPolicy.RawProbeVerdict? = null
+            if (outcome is DngCaptureOutcome.Success) {
+                val probe = RawInputModule.probe(outcome.file)
+                val stage = RawInputModule.describePipelineStage(probe)
+                probeVerdict = when (probe) {
+                    is RawInputModule.ProbeResult.ValidDng -> {
                         Log.i(
                             TAG,
                             "RAW DNG 通過邊界檢查: ${outcome.width}x${outcome.height} " +
                                 "bitDepth=${probe.bitDepth} stage=$stage bytes=${outcome.bytes}"
                         )
-                    } else {
+                        ManualCaptureResultPolicy.RawProbeVerdict.VALID_DNG
+                    }
+                    is RawInputModule.ProbeResult.NotDng -> {
                         // DngCaptureSession 已保證 RAW_SENSOR 來源；此處僅記錄差異，
                         // 不因解析器對 DNG IFD 的裝置端差異而讓快門失效。
                         Log.w(TAG, "RAW DNG 邊界檢查未達 ValidDng: $probe / stage=$stage（仍交付 RAW_SENSOR 產物）")
+                        ManualCaptureResultPolicy.RawProbeVerdict.NOT_DNG
                     }
-                    deliverFile = outcome.file
-                }
-                is DngCaptureOutcome.Failure -> {
-                    errorMessage = "RAW_CAPTURE_FAILED: ${outcome.reason} / DEVICE_PENDING"
-                    outFile.delete()
+                    is RawInputModule.ProbeResult.Unreadable -> {
+                        Log.w(TAG, "RAW DNG 邊界檢查不可讀: $probe / stage=$stage（仍交付 RAW_SENSOR 產物）")
+                        ManualCaptureResultPolicy.RawProbeVerdict.UNREADABLE
+                    }
                 }
             }
+
+            val verdict = ManualCaptureResultPolicy.decide(
+                ManualCaptureResultPolicy.Facts(
+                    engineReportedSuccess = outcome is DngCaptureOutcome.Success,
+                    fileExists = outFile.exists(),
+                    fileLengthBytes = if (outFile.exists()) outFile.length() else 0L,
+                    manualControlNote = manualNote,
+                    engineFailureReason = (outcome as? DngCaptureOutcome.Failure)?.reason,
+                    rawProbeVerdict = probeVerdict,
+                    perControl = perControl
+                )
+            )
+
+            // 只有策略說要刪才刪，且刪不掉要留下痕跡 —— 半成品留在相簿裡
+            // 比一次可見的刪除失敗更難查。
+            if (verdict.deleteOutput && !outFile.delete() && outFile.exists()) {
+                Log.w(TAG, "RAW 半成品刪除失敗，殘留 ${outFile.absolutePath} (${outFile.length()} bytes)")
+            }
+
+            val deliverFile: File? = if (verdict.deliverFile) outFile else null
+            val errorMessage: String? = verdict.errorMessage
 
             // ── 6. 一律還原預覽，然後回報結果（callback 在主執行緒）──
             mainHandler.post {
@@ -918,14 +1516,27 @@ class CameraManager(private val context: Context) {
                         Log.w(TAG, "RAW: preview rebind failed: ${e.message}")
                     }
                 }
+                // R9.8-C3-04：把 CaptureResult 的實測結論回報給 UI。
+                // 沒有手動要求時不呼叫，避免把自動模式的結果誤報成手動確認。
+                if (plan != null) {
+                    val ctx = captureContext ?: latestCaptureContext
+                    if (ctx != null) {
+                        onManualCaptureReport?.invoke(
+                            ManualCaptureReport(ctx, verdict.manualOutcome)
+                        )
+                    }
+                    @Suppress("DEPRECATION")
+                    onManualCaptureResult?.invoke(verdict.manualOutcome)
+                }
                 if (deliverFile != null) {
+                    val maxResNote =
+                        if (qualityDecision?.requiresMaxResolution == true)
+                            ", SENSOR_PIXEL_MODE=MAXIMUM_RESOLUTION(verified)" else ""
                     logState(
                         CameraState.CAPTURE_SUCCEEDED,
                         cameraId = preferredId,
                         message = "RAW_SENSOR → DNG 成功: ${deliverFile.name} (${deliverFile.length()} bytes, " +
-                            "線性 RAW ISP 為 DEVICE_PENDING" +
-                                (if (deliverFile != null && qualityDecision?.requiresMaxResolution == true)
-                                    ", SENSOR_PIXEL_MODE=MAXIMUM_RESOLUTION(verified)" else "") + ")"
+                            "線性 RAW ISP 為 DEVICE_PENDING$maxResNote)"
                     )
                     onSuccess(deliverFile)
                 } else {

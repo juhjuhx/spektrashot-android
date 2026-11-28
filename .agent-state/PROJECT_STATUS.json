@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
+  "generatedAt": "2026-11-25T08:20:00+08:00",
+  "repository": "juhjuhx/spektrashot-android",
+  "sourceOfTruth": {
+    "projectStatus": ".agent-state/PROJECT_STATUS.json",
+    "taskLedger": ".agent-state/V21_TASK_LEDGER.json",
+    "plan": "docs/superpowers/plans/V20_COMMERCIAL_CLOSURE.md",
+    "defects": ".agent-state/REGRESSION_LEDGER.json",
+    "merge": "docs/release/V20_MERGE_PLAN.md",
+    "provenance": ".agent-state/V20_PR_PROVENANCE.json",
+    "report": "docs/reports/V21_ENGINEERING_REPORT.md",
+    "delivery": "D:/666/SpectraShot/delivery/SpektraShot-V21"
+  },
+  "git": {
+    "mainBaseline": "8e019467145844dc226699c2748bb3a4ead34100",
+    "candidateBranch": "feat/r9-8-c4-engineering",
+    "candidateHead": "f43ab2c38599",
+    "originSync": "0/0",
+    "topology": "main 8e019467 -> #31 -> #32 -> #34 -> V20 -> V21, all ancestors of feat/r9-8-c4-engineering; #33 research docs integrated at 4c4a76b",
+    "rcSourceSha": "f43ab2c38599",
+    "reviewAnchorSha": "f43ab2c38599"
+  },
+  "buildIdentity": {
+    "productName": "SpektraShot",
+    "versionName": "R9.8.0-rc",
+    "versionCode": 14,
+    "channel": "COMMERCIAL_RC",
+    "applicationId": "com.spektrashoot.app",
+    "signingState": "SIGNING_PENDING (production key not supplied)"
+  },
+  "gates": {
+    "localCi": "PASS (.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json: exit 0, JVM 1123/1123, native 4/4, debug+internalQa signed, release unsigned UNSIGNED_SIGNING_READY, negative 9/9)",
+    "githubActions": "BLOCKED_BILLING",
+    "device": "DEVICE_PENDING (no X200 Pro / MIAD01; emulator E2E CONDITIONAL_PASS)",
+    "independentReview": "SELF_REVIEW_ONLY + OCR_DELEGATION_READY (no CODE_APPROVED; merge held)",
+    "productionSigning": "SIGNING_PENDING",
+    "prMerge": "AUTHORIZED_SUBJECT_TO_REVIEW_AND_CHECKS"
+  },
+  "v20TaskCounts": {
+    "CODE_VERIFIED": 17,
+    "BLOCKED_EXTERNAL": 1,
+    "SELF_REVIEW_ONLY": 1
+  },
+  "openDefectsSummary": {
+    "FIXED_AND_VERIFIED": 27,
+    "IMPLEMENTED_UNVERIFIED": 1,
+    "DEVICE_PENDING": 1,
+    "NOT_STARTED": 1,
+    "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
+    "FIXED_BUT_DEAD_API": 1,
+    "total": 32
+  },
+  "nextExactAction": "V21-P0B-01 delivery ZIP, then V21-P1 engineering report; merge to main still blocked on independent review",
+  "delivery": {
+    "zip": "D:/666/SpectraShot/delivery/SpektraShot-V21-REVIEW_READY.zip",
+    "zipSha256": "7eca6cdeef61b7ebd107aa7bd81fdea38e5d12c7287165928cab7b1cb2783db0",
+    "zipSize": 66947072,
+    "files": 30,
+    "sha256sums": "29/29 OK",
+    "releaseCandidate": "unsigned 66,387,977 B sha256 90f029e94e09...",
+    "internalQa": "debug-signed 66,400,277 B sha256 da3bafe88e35... (installed and driven end-to-end)",
+    "verdict": "CONDITIONAL_RC / SIGNING_PENDING — never COMMERCIAL_RELEASE_ACCEPTED"
+  },
+  "phase": "V21_MAINLINE_INTEGRATION_AND_HANDOFF_CLOSURE",
+  "productSourceSha": "f3c9b2bc77998f20be56c7eb5562808427bf376e",
+  "gateReceipt": ".agent-state/artifacts/ci-local/ci-receipt-20261125-045422.json",
+  "jvmTests": 1123,
+  "openPullRequests": [
+    34,
+    26,
+    12
+  ],
+  "closedThisRound": [
+    21,
+    22,
+    23,
+    25,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33
+  ],
+  "verification": {
+    "jvmTests": 1124,
+    "jvmFailures": 0,
+    "jvmSkipped": 0,
+    "instrumentationTests": 135,
+    "instrumentationPassed": 128,
+    "instrumentationSkipped": 7,
+    "instrumentationFailed": 0,
+    "signingPathExecuted": true,
+    "deliveryApkInstalled": true,
+    "reviewAnchorIntegrity": "product-path diff f43ab2c..HEAD empty",
+    "correspondingSourceBuilds": true,
+    "auditFindingsClosed": 15,
+    "gateReceiptOfRecord": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json"
+  },
+  "lastUpdated": "2026-11-25"
+}

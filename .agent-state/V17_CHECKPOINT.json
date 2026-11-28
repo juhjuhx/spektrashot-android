@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V17_AUTONOMOUS_RC_HARDENING",
+  "projectPhase": "R9.8_RELEASE_CANDIDATE",
+  "mode": "LONG_CYCLE_AUTONOMOUS",
+  "repository": "juhjuhx/spektrashot-android",
+  "workspace": "D:/666/SpectraShot",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "branch": "feat/r9-8-c4-engineering",
+  "baseHead": "adbd4da3c4a2ada5eba71cbc9c71b2659d5f703d",
+  "currentHead": "adbd4da3c4a2ada5eba71cbc9c71b2659d5f703d",
+  "workingTree": "clean",
+  "updatedAt": "2026-11-16T21:30:00+08:00",
+  "environment": {
+    "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
+    "androidInstrumentation": "EMULATOR_VERIFIED — AVD spektra_r95_test, emulator-5554, API 34; connectedDebugAndroidTest: 142 tests, 135 completed, 7 skipped ProcessDeath, 0 failed/errors",
+    "nativePerformance": "PERF_UNMEASURED",
+    "k03Workflow": "BLOCKED_EXTERNAL — GitHub Actions billing/quota; workflow OAuth scope missing",
+    "chatGptReview": "PENDING — PR #32/#34 require ChatGPT CODE APPROVED before merge; PR #31 FROZEN"
+  },
+  "v16Status": "ALL DONE — JVM 1065/1065 PASS, instrumentation 142/142, APK installed on emulator, gitHeadSha worktree fix, README R9.8, local CI, D:/666 consolidation verified",
+  "v17Tasks": {
+    "V17-01": "Source Provenance — fix GitHeadReader worktree edge case: parent-repo .git resolution when .git is a file but gitdir points outside gradleRootDir; RED test + fix; ensure BuildConfig.GIT_SHA honest in all worktrees",
+    "V17-02": "Local CI Hardening — scripts/ci-local.sh: add NDK health check, Room schema asset verification, APK signature receipt, JUnit XML parser that survives partial output, exit code propagation",
+    "V17-03": "APK Release Candidate — assembleRelease (debuggable=false), sign with debug keystore (INTERNAL_TEST_ONLY), archive with full Build Receipt (SHA-256, git SHA, commit message, deps, NDK, AGP, Kotlin, minSdk/targetSdk, BuildConfig fields, variant output)",
+    "V17-04": "APK Acceptance on Emulator — install release candidate, smoke Camera→Manual→Capture→Darkroom→Export flow, verify no crash, logcat capture",
+    "V17-05": "OpenCodeReview Final — ocr delegate preview on V17 diff (V17 commits vs adbd4da), save artifact, SELF_REVIEW_ONLY",
+    "V17-06": "Documentation Sync — CHANGELOG.md entry for V17, ROADMAP.md R9.8 RC milestone, START_HERE.md updated links, BUILDING.md verified for Windows host",
+    "V17-07": "D:/666 Final Consolidation — verify /d/666/SektraShot/ manifests match reality, all 14 worktrees clean, rollback map current, no orphan files",
+    "V17-08": "Source Provenance Matrix — generate V17_SOURCE_PROVENANCE.json mapping each changed file to (commit, PR, task, gate, test evidence)",
+    "V17-09": "Merge Dependency Matrix — V17_PR_REVIEW_MATRIX.md with PR #31/#32/#34 status, review evidence, merge order, external gates, authorisation required",
+    "V17-10": "Open Defects Ledger — V17_OPEN_DEFECTS.md with all remaining P0/P1/P2 from REGRESSION_LEDGER.json (SPK-P0-001, SPK-P1-008, SPK-BLOCK-011, etc.), classification, next action",
+    "V17-11": "Final Evidence Bundle — V17_FINAL_ENGINEERING_REPORT.md, V17_BUILD_RECEIPT.json, V17_APK_ACCEPTANCE.md, V17_NEXT_AGENT_HANDOFF.json",
+    "V17-12": "Handoff Commit — update R95_RUN_STATE.json to V17 complete, push, PR #34 head updated, working tree clean"
+  },
+  "completedV17Tasks": ["V17-01", "V17-02", "V17-03", "V17-04", "V17-05", "V17-06", "V17-07", "V17-08", "V17-09", "V17-10", "V17-11", "V17-12"],
+  "failedV17Tasks": [],
+  "nextExactAction": "Await ChatGPT CODE APPROVED on PR #21→#34 sequence → Phase 1 merge order #21→#31 → Phase 2 merge order #32→#34 → Final main merge → Device validation (X200 Pro/MIAD01) → D:/666 re-verification → R9.8_ENGINEERING_PREVIEW_READY / DEVICE_ACCEPTANCE_PENDING",
+  "lastCommit": "2fe9efc",
+  "pushedAt": "2026-11-16T23:20:00+08:00",
+  "externalBlockers": [
+    "CI=BLOCKED_BILLING — GitHub Actions billing exhausted, zero CI steps ever ran",
+    "DEVICE_PENDING — no physical device; emulator verification != device acceptance",
+    "ART_OOM=IMPLEMENTED_UNVERIFIED — protocol implemented but not verified on device",
+    "VULKAN=UNMEASURED — no device to measure",
+    "PR Merge=NOT_AUTHORIZED — all PRs remain open/draft, no self-merge/self-approve"
+  ],
+  "invariants": [
+    "Never merge PR #31 — self-merge forbidden",
+    "Never force push",
+    "Never publish a public release",
+    "Never delete user photographs",
+    "Never reset/clean another worktree",
+    "Never claim an unmeasured performance number",
+    "Never claim CI green when CI has not run",
+    "Never modify ci.yml",
+    "Never self-approve CODE_APPROVED",
+    "Release candidate = INTERNAL_TEST_ONLY (debug keystore), not production"
+  ],
+  "prState": {
+    "#31": { "head": "e66db8fa", "base": "main", "status": "FROZEN/draft/MERGEABLE", "reviewDecision": "" },
+    "#32": { "head": "86dfcffd", "base": "feat/r9-7-integration-recovery", "status": "OPEN/draft/MERGEABLE", "reviewDecision": "" },
+    "#33": { "head": "e56b41db", "base": "feat/r9-7-integration-recovery", "status": "OPEN/draft", "reviewDecision": "" },
+    "#34": { "head": "adbd4da3c4a2ada5eba71cbc9c71b2659d5f703d", "base": "feat/r9-8-manual-camera", "status": "OPEN/draft/MERGEABLE", "reviewDecision": "" }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "mission": "SPEKTRASHOT_V16_R9_8_ENGINEERING_PREVIEW_COMPLETION",
+  "projectPhase": "R9.8_ENGINEERING_PREVIEW",
+  "mode": "LONG_CYCLE_AUTONOMOUS",
+  "repository": "juhjuhx/spektrashot-android",
+  "worktree": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+  "branch": "feat/r9-8-c4-engineering",
+  "baseHead": "ed4e09ede67c57dd1c97a6fc9bd999414cce3949",
+  "currentHead": "ed4e09ede67c57dd1c97a6fc9bd999414cce3949",
+  "workingTree": "clean",
+  "updatedAt": "2026-11-16T19:05:00+08:00",
+  "environment": {
+    "deviceStatus": "DEVICE_PENDING (X200 Pro / MIAD01 not attached)",
+    "androidInstrumentation": "EMULATOR_AVAILABLE — AVD spektra_r95_test, emulator-5554, API 34; adb shell am instrument working route",
+    "nativePerformance": "PERF_UNMEASURED",
+    "k03Workflow": "BLOCKED_EXTERNAL — GitHub Actions billing/quota exhausted; workflow OAuth scope missing",
+    "chatGptReview": "PENDING — PR #32/#34 require ChatGPT CODE APPROVED before merge; PR #31 FROZEN"
+  },
+  "v15Status": "ALL DONE — JVM 1059/1059 PASS, gate BUILD SUCCESSFUL 1m55s, commit bed0667 pushed, R95_RUN_STATE.json updated to ed4e09e",
+  "v16Tasks": {
+    "V16-01": "Current Repo/Worktree Recovery — verify worktrees, D:/666 state, canonical repo",
+    "V16-02": "C3+C4 Integration Validation — re-verify full gate on current branch",
+    "V16-03": "Local CI Replacement — scripts/ci-local.sh running gate + APK receipt",
+    "V16-04": "Build Identity/Source Provenance — fix gitHeadSha() for linked worktrees (RED test + fix)",
+    "V16-05": "Native/JNI/Memory Regression — re-verify C4-01/C4-01b native pool trim, C3-04d UNSUPPORTED",
+    "V16-06": "Android Instrumentation — emulator smoke if possible",
+    "V16-07": "APK Build/Packaging — assembleDebug, archive APK with SHA-256",
+    "V16-08": "APK Install/Smoke — install on emulator, launch smoke",
+    "V16-09": "OpenCodeReview — delegate preview self-review on PR #34 diff",
+    "V16-10": "D:/666 Physical Consolidation — verify relocation manifest, rollback map",
+    "V16-11": "README/Building/Roadmap — update for R9.8",
+    "V16-12": "Final Evidence/Handoff — V16 final reports + V16_NEXT_HANDOFF.json"
+  },
+  "completedV16Tasks": [],
+  "failedV16Tasks": [],
+  "nextExactAction": "V16-01 Current Repo/Worktree Recovery — verify all 14 worktrees clean, D:/666 consolidation state, canonical repo integrity",
+  "externalBlockers": [
+    "CI=BLOCKED_BILLING — GitHub account billing exhausted, zero CI steps ever ran",
+    "DEVICE_PENDING — no physical device; emulator verification != device acceptance",
+    "ART_OOM=IMPLEMENTED_UNVERIFIED — protocol implemented but not verified on device",
+    "VULKAN=UNMEASURED — no device to measure",
+    "PR Merge=NOT_AUTHORIZED — all PRs remain open/draft, no self-merge/self-approve"
+  ],
+  "invariants": [
+    "Never merge PR #31 — self-merge forbidden",
+    "Never force push",
+    "Never publish a public release",
+    "Never delete user photographs",
+    "Never reset/clean another worktree",
+    "Never claim an unmeasured performance number",
+    "Never claim CI green when CI has not run",
+    "Never modify ci.yml",
+    "Never self-approve CODE_APPROVED"
+  ],
+  "prState": {
+    "#31": { "head": "e66db8fa", "base": "main", "status": "FROZEN/draft/MERGEABLE", "reviewDecision": "" },
+    "#32": { "head": "86dfcffd", "base": "feat/r9-7-integration-recovery", "status": "OPEN/draft/MERGEABLE", "reviewDecision": "" },
+    "#33": { "head": "e56b41db", "base": "feat/r9-7-integration-recovery", "status": "OPEN/draft", "reviewDecision": "" },
+    "#34": { "head": "ed4e09e", "base": "feat/r9-8-manual-camera", "status": "OPEN/draft/MERGEABLE", "reviewDecision": "" }
+  }
+}

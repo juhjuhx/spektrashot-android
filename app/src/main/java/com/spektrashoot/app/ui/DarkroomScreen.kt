@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -111,8 +112,8 @@ fun DarkroomScreen(
             .fillMaxSize()
             .background(skin.backgroundColor)
     ) {
-        // 控制面板最多佔 55% 高度，確保小螢幕／橫向時影像仍保有可視區域
-        val panelMaxHeight = (maxHeight * 0.55f).coerceIn(160.dp, 340.dp)
+        // 控制面板高度上限自適應，確保小螢幕／橫向時影像仍保有可視區域
+        val panelMaxHeight = (maxHeight * AdaptiveLayoutPolicy.darkroomPanelMaxHeightRatio(maxHeight.value)).coerceIn(180.dp, 450.dp)
         // 平板 / 橫向 / 摺疊：寬度達 600dp 時，預覽與控制面板並排
         val isWide = AdaptiveLayoutPolicy.isSideBySide(maxWidth.value)
         Column(modifier = Modifier.fillMaxSize()) {
@@ -879,7 +880,7 @@ private fun ControlPanel(
                 selectedTabIndex = viewModel.currentDarkroomTab,
                 containerColor = skin.surfaceColor,
                 contentColor = skin.primaryColor,
-                modifier = Modifier.fillMaxWidth().height(34.dp)
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp)
             ) {
                 listOf("底片", "沖印", "色調", "細節").forEachIndexed { index, title ->
                     Tab(

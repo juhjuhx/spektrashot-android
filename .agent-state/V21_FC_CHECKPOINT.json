@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "mission": "V21-FC Mainline & Delivery Final Closure",
+  "updatedAt": "2026-11-26T16:22:00+08:00",
+  "status": "REVIEW_READY_NOT_APPROVED",
+  "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
+  "candidateSha": "ba9248ab3963725cecc50948b2119be13af97f8e",
+  "buildCertifiedSha": "959bc870d0a04e455ebae75c0ad1cb0d47e5e582",
+  "commits": [
+    "064d5c2 licensing: exclude LICENSE_PENDING profiles",
+    "2ad4c7e FC-01/02/03/05 delivery verification vs git objects",
+    "09ddd1f FC-04 real Android artifact classifier",
+    "1024503 FC-05 remove stale source-archive claims",
+    "5c97e2b FC-06 shader-source provenance SOURCE_PENDING",
+    "46ab3ea FC-08 ABI mismatch fix in ready-to-apply CI proposal",
+    "3d696fc rebind gate evidence to certified APKs",
+    "26385f2 refresh canonical 13-section report",
+    "17ea3d6 NEXT_AGENT_HANDOFF as verified git blob",
+    "ee0ebc5 R9.9-C RenderCoordinator shutdown on final clear",
+    "7781f57 evidence rebind",
+    "5246814 checkpoint",
+    "1f595b2 handoff",
+    "f1f8087 R9.9-B latest-wins darkroom preview",
+    "40817e7 R9.9-A CameraScreen extraction",
+    "49a327c evidence rebind 40817e7",
+    "172602c handoff repoint",
+    "959bc87 R9.9-C shutdown idempotence + lifecycle instrumentation",
+    "ba9248a evidence rebind 959bc87"
+  ],
+  "verification": {
+    "deliveryRegression": "9/9 PASS (393s) at final HEAD",
+    "negativeSuite": "12/12 rejected, 0 fail-open",
+    "gradleGate": "BUILD SUCCESSFUL 5m21s, 1132 tests/0 failures, lint clean",
+    "fullCiLocal": "ALL GATES PASSED; release 2a64690b, internalQa b3ef8e1d fresh at 959bc87",
+    "fc06Tests": "ProfileManifestIntegrityTest 5/5, AssetProvenanceTest 5/5",
+    "package": "DELIVERY CHECK OK at final anchor, 40 entries, SHA256SUMS 0 FAILED",
+    "handoffZip": "SpektraShot_8e019467_HANDOFF_REVIEW_READY.zip sha256 507467e9e2f3f1caf403e172d90205f956e7523191c0f98408df31236f0b4008 (66,998,327 B), 40 entries, integrity OK",
+    "instrumentation": "R9.9-C 30-cycle lifecycle 1/1 PASS on emulator x86_64 (idempotence bug found+fixed)"
+  },
+  "deliveryZip": "D:/666/SpectraShot/delivery/current/SpektraShot_8e019467_HANDOFF_REVIEW_READY.zip",
+  "reviewRequest": "D:/666/SpectraShot/artifacts/reviews/FINAL_FC_3d696fc/REVIEW_REQUEST.json",
+  "blockers": [
+    "FC-07 owner must revoke historical GitHub token (EXTERNAL, no evidence yet)",
+    "No genuine CODE_APPROVED from independent reviewer (ChatGPT/RepoGuard)",
+    "FC-08 no workflow OAuth scope + Actions billing blocked (patch ready, not applied)",
+    "Production signing key not supplied (SIGNING_PENDING)",
+    "DEVICE_PENDING: no X200 Pro / MIAD01 physical device"
+  ],
+  "doNot": [
+    "merge PR #34 (base is feat/r9-8-manual-camera, NOT main)",
+    "force push or rewrite git history",
+    "output any token",
+    "self-approve or fabricate PASS/job ID",
+    "reopen closed PRs #31/#32/#33"
+  ],
+  "nextExactAction": "R9.9-D physical device (DEVICE_PENDING, no X200 Pro), R10 C ABI/Rust eval (evidence-gated). Await genuine CODE_APPROVED on candidate + owner token-revocation, then ff-only merge in clean main worktree.",
+  "openObjectives": [
+    "FC-07 token revocation (owner)",
+    "CODE_APPROVED (external)",
+    "main ff-only merge",
+    "R9.9-D physical device",
+    "R10 C ABI/Rust eval"
+  ]
+}

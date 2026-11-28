@@ -134,24 +134,29 @@ class SpectralSession(
      */
     fun reprint(tier: String = "live"): Bitmap? {
         check(!isClosed) { "Session 已關閉" }
-        return try {
-            val dims = nativeSession.reprint(tier) ?: return null
-            if (dims.size < 2) return null
-            val w = dims[0]
-            val h = dims[1]
-            if (w <= 0 || h <= 0) {
-                nativeSession.renderEnd()
-                return null
+        // F-05：reprint 路徑同樣有 Reprint→Copy→End 交易，必須持有 JniTransactionLock。
+        return JniTransactionLock.withLock {
+            try {
+                val dims = nativeSession.reprint(tier) ?: return@withLock null
+                if (dims.size < 2) return@withLock null
+                val w = dims[0]
+                val h = dims[1]
+                if (w <= 0 || h <= 0) {
+                    nativeSession.renderEnd()
+                    null
+                } else {
+                    copyCurrentResultToBitmap(w, h)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "reprint 失敗，改用完整 render: ${t.message}")
+                null
             }
-            copyCurrentResultToBitmap(w, h)
-        } catch (t: Throwable) {
-            Log.w(TAG, "reprint 失敗，改用完整 render: ${t.message}")
-            null
         }
     }
 
     /**
      * 共用的 Bitmap 複製 (不呼叫 renderBegin)。
+     * F-05：renderEnd() 必須在 JniTransactionLock 內呼叫，確保整個交易原子。
      */
     private fun copyCurrentResultToBitmap(w: Int, h: Int): Bitmap? {
         try {
@@ -195,20 +200,25 @@ class SpectralSession(
 
     private fun renderTierToBitmap(tier: String): Bitmap? {
         check(!isClosed) { "Session 已關閉" }
-        return try {
-            val dims = nativeSession.renderBegin(tier) ?: return null
-            val w = dims[0]
-            val h = dims[1]
-            if (w <= 0 || h <= 0) {
-                nativeSession.renderEnd()
-                return null
+        // F-05：整個 Render→Copy→End 交易持有 process-level JniTransactionLock，
+        // 防止其他 Session 在 renderBegin 與 copyArgbRange 之間插入自己的 renderBegin。
+        return JniTransactionLock.withLock {
+            try {
+                val dims = nativeSession.renderBegin(tier) ?: return@withLock null
+                val w = dims[0]
+                val h = dims[1]
+                if (w <= 0 || h <= 0) {
+                    nativeSession.renderEnd()
+                    null
+                } else {
+                    copyCurrentResultToBitmap(w, h)
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "renderTierToBitmap 異常: ${e.message}", e)
+                // 若 renderBegin 成功但複製階段拋出，仍需釋放 result slot
+                try { nativeSession.renderEnd() } catch (_: Throwable) {}
+                null
             }
-            copyCurrentResultToBitmap(w, h)
-        } catch (e: Throwable) {
-            Log.e(TAG, "renderTierToBitmap 異常: ${e.message}", e)
-            // 若 renderBegin 成功但複製階段拋出，仍需釋放 result slot
-            try { nativeSession.renderEnd() } catch (_: Throwable) {}
-            null
         }
     }
 
@@ -219,29 +229,49 @@ class SpectralSession(
      */
     fun exportJpeg(targetFile: File, quality: Int = 95, tier: String = "full"): IntArray? {
         check(!isClosed) { "Session 已關閉" }
-        try {
-            val targetDir = targetFile.parentFile
-            if (targetDir != null && !targetDir.exists()) targetDir.mkdirs()
+        // F-05：exportJpeg 寫入 process-global result slot（renderBegin/copy/end 交易）。
+        // 整個 native exportJpeg 呼叫必須在 JniTransactionLock 內原子執行，
+        // 防止平行 BatchDevelopmentCoordinator Session 交錯覆蓋彼此的輸出。
+        return JniTransactionLock.withLock {
+            try {
+                val targetDir = targetFile.parentFile
+                if (targetDir != null && !targetDir.exists()) targetDir.mkdirs()
 
-            val stats = nativeSession.exportJpeg(targetFile.absolutePath, quality, 0, tier)
-            if (stats != null && targetFile.exists() && targetFile.length() > 0) {
-                return stats
+                val stats = nativeSession.exportJpeg(targetFile.absolutePath, quality, 0, tier)
+                if (stats != null && targetFile.exists() && targetFile.length() > 0) {
+                    return@withLock stats
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "exportJpeg 失敗: ${e.message}", e)
             }
-        } catch (e: Throwable) {
-            Log.e(TAG, "exportJpeg 失敗: ${e.message}", e)
+            return@withLock null
         }
-        return null
     }
 
+    /**
+     * R97-C06：關閉必須與整個 Render→Copy→End 交易互斥。
+     *
+     * 原生 SessionBusyGuard 只在**單次** JNI 呼叫期間計數，交易中間的空隙
+     * busyCalls == 0。若 close() 在那個空隙釋放 spk_session，之後的
+     * renderEnd / copyArgbRange 就會對著已釋放的指標操作（use-after-free）。
+     *
+     * 因此關閉整段（重檢 isClosed、標記、釋放）都放進 JniTransactionLock，
+     * 並在鎖內重檢，避免兩個執行緒同時通過檢查而重複釋放。
+     */
     override fun close() {
-        if (!isClosed) {
-            _closed = true
-            try {
-                nativeSession.close()
-            } catch (e: Throwable) {
-                Log.w(TAG, "關閉 session 異常: ${e.message}")
+        SessionClosePolicy.closeGuarded(
+            // R97-C06: lambda，在鎖內求值。傳入已求值的 Boolean 會讓並發 close
+            // 雙雙看到 false 而重複釋放原生資源。
+            isClosed = { isClosed },
+            markClosed = { _closed = true },
+            releaseNative = {
+                try {
+                    nativeSession.close()
+                } catch (e: Throwable) {
+                    Log.w(TAG, "關閉 session 異常: ${e.message}")
+                }
             }
-        }
+        )
     }
 }
 

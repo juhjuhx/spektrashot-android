@@ -1,0 +1,867 @@
+{
+  "version": 2,
+  "updatedAt": "2026-11-15T18:26:00+08:00",
+  "scope": "feat/r9-7-integration-recovery @ 02e2a14",
+  "masterIssue": "https://github.com/juhjuhx/spektrashot-android/issues/24",
+  "note": "Rebuilt for the integration branch. The canonical worktree has its own ledger last updated 2026-11-12; that file predates this branch and its states are not copied here. Every state below was re-derived from the commit, the test class, and the gate log named in its evidence block. R97-V9: F05 split into F05-A (interrupted) and F05-B (pixel substitution), each with its own RED proof; new SPK-V9-T1 (double close SIGABRT, found this round) and SPK-V9-T3 (process-death coverage); SPK-R97-08 gained pixel-level evidence; SPK-P0-001 gained ART_OOM_DEVICE_PROTOCOL.md but stays IMPLEMENTED_UNVERIFIED.",
+  "stateVocabulary": {
+    "FIXED_AND_VERIFIED": "The defect's reproduction test exists, was observed failing with the defect present, and now passes in the gate run recorded here.",
+    "IMPLEMENTED_UNVERIFIED": "Code changed and unit-level tests pass, but the acceptance criterion needs hardware, real pixels, or a measurement this environment cannot perform.",
+    "DEVICE_PENDING": "Cannot be verified without the target hardware.",
+    "NOT_STARTED": "No work landed.",
+    "ROOT_CAUSE_CONFIRMED_EXTERNAL": "The cause is known and proven, but clearing it requires an account or hardware action outside this agent's authority."
+  },
+  "defects": [
+    {
+      "id": "SPK-F01",
+      "severity": "P0",
+      "title": "Developed frames exported the original RAW bytes under a .jpg name",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "exportRoll selected photo.originalAssetUri first, so a developed frame's export contained DNG/RAW bytes while carrying a .jpg filename and a JPEG content type. A viewer shows a broken image; nothing in the pipeline notices.",
+      "rootCause": "`val originalUri = photo.originalAssetUri ?: photo.processedAssetUri` in FilmRollRepository.exportRoll preferred the original capture for every frame, developed or not.",
+      "fix": "ExportStatePolicy.exportSourceFor(renderStatus, processedAssetUri) returns a source only when the frame is export-eligible AND the processed asset exists AND its extension is jpg/jpeg. selectExportSource delegates to it. ExportSourceKind separates DEVELOPED_JPEG from ORIGINAL_CAPTURE so a fallback is not expressible.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt",
+        "app/src/main/java/com/spektrashoot/app/library/ExportStatePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "ab649bb",
+        "9ec121d"
+      ],
+      "tests": [
+        "FilmRollExportSourceTest (12)",
+        "ExportStatePolicyTest (13)",
+        "ProductRegressionInstrumentedTest.export_usesDevelopedFrameNotTheOriginalRaw"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-P0-01-red.log — 8 failures with the fallback restored",
+        "redInstrumented": "/d/666/.spektrashot/logs/R97-QA-02-red.log — 3 of 8 instrumented tests fail on the emulator",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log — 717/717, 0 failures",
+        "instrumented": "/d/666/.spektrashot/logs/R97-QA-02-clean-instrument.log — OK (34 tests)"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-F02",
+      "severity": "P0",
+      "title": "Browsing another roll changed the roll being shot into",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Selecting a roll to look at also made it the capture target, so the next exposure landed in a roll the user was only inspecting. Import could ignore the explicitly chosen roll for the same reason.",
+      "rootCause": "One field served both 'which roll am I viewing' and 'which roll receives the next frame'.",
+      "fix": "ActiveRollPolicy owns capture-target selection separately from browse state; CaptureBrowseStatePolicy keeps the two apart.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ActiveRollPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/library/CaptureBrowseStatePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "587dd8e"
+      ],
+      "tests": [
+        "ActiveRollOwnershipTest (13)",
+        "CaptureBrowseStateTest (7)",
+        "CaptureContextTest (7)"
+      ],
+      "evidence": {
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log",
+        "note": "Integrated from PR #21 rather than written on this branch; the JVM suite pins the separation."
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-F03",
+      "severity": "P0",
+      "title": "Contact Sheet truncated a roll to one page",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "A 36-frame or 72-frame roll produced a Contact Sheet containing only the frames that fit in columns x rows. Frames beyond the first page were silently absent from the output.",
+      "rootCause": "The source list was cut with .take(limit) before pagination, so the page count was derived from a list that had already lost frames.",
+      "fix": "ContactSheetSourcePolicy.planPages pages by effective frame number, not by list position, so frame 5 of [1,3,5] on a 2x2 layout lands on page 2 rather than being dropped. .take(limit) removed.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetSourcePolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "587dd8e",
+        "5311613"
+      ],
+      "tests": [
+        "ContactSheetPagingTest (11)",
+        "ContactSheetPageJsonTest (14)",
+        "ContactSheetUpsertTest (22)"
+      ],
+      "evidence": {
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log",
+        "note": "planPages counts pages from the highest effective frame number; the [1,3,5]@2x2 two-page case is pinned by test."
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-F05",
+      "severity": "P0",
+      "title": "F-05 跨會話 JNI 全域結果槽（F05-A 中斷 / F05-B 像素替換）",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Two concurrent renders — a darkroom preview and a background roll development — wrote into the same static spk_result slot. One session could read the other's pixels, and a copy could read a buffer already released.",
+      "rootCause": "`static spk_result g_result` and `static bool g_result_valid` in spektralab_jni.cpp were process-global with no ownership, while the Kotlin side locked individual calls rather than the whole render/copy/end transaction.",
+      "fix": "static spk_result g_result 加上 g_owner_session 所有權；nativeCopyArgbRange 在 g_result_mutex 下深拷貝列區間；SessionBusyGuard 覆蓋全部 8 個會話變更入口；nativeRenderBegin 改為先渲染到本地 spk_result，成功後才取得所有權。",
+      "files": [
+        "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+        "app/src/main/java/com/spektrashoot/app/render/JniTransactionLock.kt",
+        "app/src/main/java/com/spektrashoot/app/render/SessionClosePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "90b36df",
+        "216a1c5",
+        "116680d",
+        "3252054"
+      ],
+      "tests": [
+        "NativeSessionOwnershipInstrumentedTest (F05-A interrupted copy)",
+        "NativePixelSubstitutionInstrumentedTest (F05-B pixel substitution, 6 tests)",
+        "NativeSessionDoubleCloseInstrumentedTest (3 tests, double close)"
+      ],
+      "evidence": {
+        "F05-A": {
+          "status": "FIXED_AND_VERIFIED",
+          "mechanism": "interrupted copy - A returns null or is refused under contention, never receives partial data",
+          "test": "NativeSessionOwnershipInstrumentedTest",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-instrument2.log"
+        },
+        "F05-B": {
+          "status": "FIXED_AND_VERIFIED",
+          "mechanism": "pixel substitution - A receives B pixels",
+          "oracle": "The pipeline is deliberately stochastic (overscan.camera_seed / frame_seed are seeded noise), so consecutive renders can never be bit-identical. Each session first takes its own first render as a baseline fingerprint; under contention A copy must be either refused or equal hashA, never hashB. distinctInputs_produceDistinctFingerprints proves the oracle discriminates.",
+          "test": "NativePixelSubstitutionInstrumentedTest",
+          "redProof": {
+            "how": "removed the g_result_owned_by guard in nativeCopyArgbRange and rebuilt",
+            "failure": "round 0: A received B's pixels (hash=-8347619539296583707) - global slot not owned",
+            "testsRun": 6,
+            "failures": 2,
+            "log": "/d/666/.spektrashot/logs/R97-V9-T1-red.log"
+          },
+          "green": "OK (6 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-instrument2.log"
+        },
+        "doubleClose": {
+          "status": "FIXED_AND_VERIFIED",
+          "note": "Newly found this round; the ledger had no entry for it. A repeated close() aborted the whole process with SIGABRT.",
+          "abortMessages": [
+            "Scudo ERROR: invalid chunk state when deallocating address 0x6ffe4280f150",
+            "FORTIFY: pthread_mutex_destroy called on a destroyed mutex (0x6ffe227d74a0)"
+          ],
+          "fix": "Java layer: AtomicBoolean guarantees only the first call enters JNI. Native layer: g_sessions is the single source of truth - whoever erases the entry performs spk_session_release, everyone else is a no-op.",
+          "test": "NativeSessionDoubleCloseInstrumentedTest",
+          "redProof": {
+            "failure": "Process crashed.",
+            "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-red.log"
+          },
+          "green": "OK (3 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-green.log"
+        }
+      },
+      "nextExactAction": "Write an instrumented two-session interleaved test that asserts per-session output hashes differ correctly and neither session's copy returns the other's pixels.",
+      "residualGap": "F05-A and F05-B both have direct tests and RED proofs now. Still missing: sustained heavy interleaving of two real sessions (>8 rounds) and behaviour on the real-device Vulkan backend (DEVICE_PENDING)."
+    },
+    {
+      "id": "SPK-P0-02",
+      "severity": "P0",
+      "title": "A crashed publish left a permanent metadata tombstone",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "A pending capture whose metadata write was interrupted left a 0-byte .meta.json. Every later attempt saw the file, concluded the record existed, and returned null. The photo stayed DURABLE_UNINDEXED forever and orphan reconciliation could never find it.",
+      "rootCause": "publishByExclusiveCreateThenRename claims the target with createNewFile() then renames over it. Process death between the two leaves a 0-byte file, and writeMetadataSafely began with `if (metadataFile.exists()) return null`, which turned that residue into a permanent block.",
+      "fix": "placeDisposition(targetFile, nowMs) classifies FREE / OCCUPIED / STALE_PLACEHOLDER. Non-empty is always OCCUPIED and never deleted. A 0-byte file older than PLACEHOLDER_STALE_AFTER_MS (60 s) is reclaimable; younger is treated as in-flight.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "eb7ec11"
+      ],
+      "tests": [
+        "PendingMetadataPublicationTest (9)",
+        "PendingCaptureTest (13)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-P0-02-red.log — 3 failures",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log",
+        "instrumented": "/d/666/.spektrashot/logs/R97-P0-02-instrument.log — the real API 34 publication path passes"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-QA-01",
+      "severity": "P0",
+      "title": "A stalled writer could overwrite the writer that took over its placeholder",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Writer A claims the metadata placeholder and then stalls (Android freezes background processes for tens of seconds under memory pressure). After 60 s writer B judges the placeholder crashed residue, reclaims it and publishes. A wakes and renames over B's record with REPLACE_EXISTING, which asks nobody.",
+      "rootCause": "REPLACE_EXISTING does not establish ownership. Nothing in the file distinguished 'still mine' from 'someone else's now', and there was no in-process serialization either.",
+      "fix": "Ownership proven by file identity (NIO fileKey, with a creationTime+size fallback), never by path existence or elapsed time. canCompletePublish fails closed: an unprovable claimed identity is LOST_OWNERSHIP. targetFile is deleted only when its identity is still the one we claimed.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "38c92ec"
+      ],
+      "tests": [
+        "PublishOwnershipPolicyTest (12)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-QA-01-red.log — stalledWriterDoesNotOverwriteTheWriterThatTookOver failed with the ownership check removed",
+        "green": "/d/666/.spektrashot/logs/R97-QA-01-gate.log — JVM 717/717, Lint PASS, assembleDebug PASS",
+        "note": "linkUnavailableForTesting exists because JVM tests run on NTFS where createLink succeeds, so they would never reach the fallback path that a real device always takes."
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-P0-03",
+      "severity": "P0",
+      "title": "An export file was trusted without proving what it contained",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Reuse decisions were made on exists() && length() > 0. A file left by another roll, a redeveloped frame, or a foreign process counted as this frame's finished export and was never regenerated.",
+      "rootCause": "No identity check: the filename was the only link between the file and the frame.",
+      "fix": "ExportIdentityPolicy.verify checks sidecar presence and parseability, rollId, frameNumber, source URI, file existence and length, then JPEG magic, in that order. isReusable is true only for VERIFIED; isOverwritable is always false so an unverified file is never replaced. Sidecar bumped to version 2 with outputByteLength; version 1 sidecars still verify.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ExportIdentityPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "9ec121d"
+      ],
+      "tests": [
+        "ExportIdentityPolicyTest (13)",
+        "ExportSidecarJsonTest (7)",
+        "ExportFaultInjectionTest (16)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-P0-03-red.log — 7 failures",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-P1-02",
+      "severity": "P0",
+      "title": "A truncated JPEG counted as a finished export",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Power loss, a full disk or a killed process leaves a file with a valid SOI header and incomplete content. It passed verification, was counted exported, and was never retried — the user opens a grey or half-drawn image.",
+      "rootCause": "verifyExistingExport read three header bytes and stopped there.",
+      "fix": "JpegIntegrity reads a header window and a 4096-byte tail window and requires both SOI and a scan for EOI (FF D9) across the whole tail, so trailing padding does not defeat it. Verdict feeds ExportIdentityPolicy as jpegMagicOk.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/JpegIntegrity.kt",
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "2b75621"
+      ],
+      "tests": [
+        "JpegIntegrityTest (14)",
+        "ExportFaultInjectionTest (16)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-P1-02-red.log — 2 failures proving a header-only file passed the old check",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-P1-03",
+      "severity": "P0",
+      "title": "Metadata validator accepted wrong types and impossible sizes",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "sizeBytes:-1 made any file length look large enough; sizeBytes:'abc' coerced to 0; photoId:'' could not be re-associated with its photo; photoId:123 became the string '123'; kind:7 was accepted. Recovery made real decisions from these fields.",
+      "rootCause": "isValidMetadataFile only checked that fields were present and non-null.",
+      "fix": "MetadataValidation.validate returns a typed Reason and requires kind to be the exact string PENDING_CAPTURE, photoId to be a non-blank string, sizeBytes to be a JSON number (numeric strings rejected deliberately) within [0, 512 MiB].",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/MetadataValidation.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "c97408b"
+      ],
+      "tests": [
+        "MetadataValidationStrictTest (19)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-P1-03-red.log — 11 failures",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-P1-01",
+      "severity": "P0",
+      "title": "Contact Sheet reported success while persisting a partial result",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "A retry that planned one page and succeeded returned success=true, while the merged state in Room said partial because an earlier page was still failed. The UI and the database disagreed about whether the roll was finished.",
+      "rootCause": "The retry branch persisted merged pageUris/pageStatuses/pageErrors but computed success and reason from the current run's allSuccess/anySuccess — two sources of truth for one outcome.",
+      "fix": "deriveExportResult is the only path that builds a result. success is (overallStatus == 'exported'); reason is NO_PAGES / PARTIAL_FAILURE / ALL_FAILED otherwise. It aligns all three lists and downgrades an 'exported' page with a blank URI to failed/MISSING_OUTPUT_URI.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetRepository.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "705db05"
+      ],
+      "tests": [
+        "ContactSheetResultConsistencyTest (9)",
+        "ContactSheetUpsertTest (22)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-P1-01-red.log — 4 failures",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-OCR-F1",
+      "severity": "P0",
+      "title": "Contact Sheet page reuse trusted existence alone",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "The truncated-output defect on a second path. A sheet is one composited image, so a half-written page looks plausible at a glance and is never regenerated.",
+      "rootCause": "Page reuse tested exists() && length() > 0, exactly what SPK-P1-02 fixed for single frames.",
+      "fix": "ContactSheetPageReusePolicy.isReusablePage reads a header and a 4096-byte tail window and applies JpegIntegrity; no full-file read.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetPageReusePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "dfa3509"
+      ],
+      "tests": [
+        "ContactSheetPageIntegrityTest (7)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-OCR-02-F1-redproof.log — 4 failures with the policy reverted",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-OCR-F2",
+      "severity": "P0",
+      "title": "Contact Sheet frames could still come from the original capture",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "SPK-F01 on a second path: Contact Sheet composited the RAW original instead of the developed frame.",
+      "rootCause": "`processedAssetUri ?: originalAssetUri` survived in ContactSheetRepository after FilmRollRepository was fixed.",
+      "fix": "ContactSheetSourceSelection.sourceUriFor delegates to ExportStatePolicy.exportSourceFor and does not accept an original URI at all, so a fallback is impossible by construction rather than by convention.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetSourceSelection.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "dfa3509"
+      ],
+      "tests": [
+        "ContactSheetSourceSelectionTest (9)"
+      ],
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-OCR-02-F2-redproof.log — 2 failures with the policy reverted",
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-C03",
+      "severity": "P0",
+      "title": "Exporting marked a frame as developed, so finished work was redone and lost",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "After an export the frame's renderStatus became 'exported', which is not a terminal developed state. BatchDevelopmentCoordinator therefore re-ran finished frames and overwrote the user's output, and recoverRoll's 'developed' filter stopped seeing them.",
+      "rootCause": "Export wrote to the development column: updatePhotoDevelopment(rollId, frameNumber, exportPath, 'exported') also replaced processedAssetUri with the export path.",
+      "fix": "Export and recovery write no Room column at all. ExportStatePolicy owns export state; development state is untouched.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt",
+        "app/src/main/java/com/spektrashoot/app/library/ExportStatePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "f3d786e"
+      ],
+      "tests": [
+        "ExportRecoveryPolicyTest (9)",
+        "DevelopmentStatusPolicyTest (10)",
+        "ProductRegressionInstrumentedTest.export_neverTouchesOriginalCaptureBytes"
+      ],
+      "evidence": {
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log",
+        "instrumented": "/d/666/.spektrashot/logs/R97-QA-02-clean-instrument.log — originals byte-identical, renderStatus stays 'developed', processedAssetUri never contains '/exports/'"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-C05",
+      "severity": "P0",
+      "title": "Every Contact Sheet retry minted a new page file",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Page names carried System.currentTimeMillis(), so a retry never overwrote and never reused; the output directory grew one orphan page per attempt and reuse could never trigger.",
+      "rootCause": "Time in the filename where identity should have been.",
+      "fix": "ContactSheetOutputNaming.pageFileName(rollId, pageNumber) is deterministic; pagePartialFileName is the separate staging name.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/ContactSheetSourcePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "6c9adf9"
+      ],
+      "tests": [
+        "ContactSheetOutputNamingTest (7)"
+      ],
+      "evidence": {
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-C04",
+      "severity": "P0",
+      "title": "Interrupted exports left .partial files that recovery ignored",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "A killed export left its .partial staging file behind. Recovery never removed it, so the directory accumulated dead bytes and nothing told the user the frame had failed.",
+      "rootCause": "recoverRoll only looked at final output paths.",
+      "fix": "Recovery removes stale .partial files and reports the count as RollRecoveryResult.stalePartialsRemoved.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "9431e20"
+      ],
+      "tests": [
+        "ExportRecoveryPolicyTest (9)",
+        "ProductRegressionInstrumentedTest.fullRoll_12_36_72_allFramesExported"
+      ],
+      "evidence": {
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "nextExactAction": "None."
+    },
+    {
+      "id": "SPK-R97-07",
+      "severity": "P1",
+      "title": "UI showed requested camera values as hardware-confirmed",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "setZoomRatio assigned the request into the confirmed field, so the UI displayed the value the app had asked for as the value the camera had accepted. A rejected or clamped request looked applied.",
+      "rootCause": "One field served both request and observation.",
+      "fix": "Confirmed values are private-set and written only from CameraInfo.zoomState / ExposureState. requestedZoomRatio and requestedEvIndex hold the request. applyPinchZoom accumulates on the requested value.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
+        "app/src/main/java/com/spektrashoot/app/camera/CameraControlStatePolicy.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "911a835"
+      ],
+      "tests": [
+        "CameraControlStatePolicyTest (14)",
+        "CameraControlPolicyTest (17)"
+      ],
+      "evidence": {
+        "green": "/d/666/.spektrashot/logs/R97-FINAL-jvm.log"
+      },
+      "gap": "Verified at the policy and state level. Actual HAL read-back on the X200 Pro is not verified.",
+      "nextExactAction": "On device, confirm that a clamped zoom request shows PENDING then CONFIRMED with the hardware's actual value, not the request."
+    },
+    {
+      "id": "SPK-R97-08",
+      "severity": "P1",
+      "title": "Two crop implementations disagreed by one pixel",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "AspectRatioPolicy.centerCrop used a 0.0001f epsilon and CropSpec.calculate reimplemented the same geometry with 0.001f. On a 4001x4000 source at 1:1 one returned (0,0,4000,4000) and the other (0,0,4001,4000).",
+      "rootCause": "The same geometry written twice with different constants.",
+      "fix": "OutputComposition.centerCropForAspect now reads AspectRatioPolicy.CROP_EPSILON (0.0001f); CropSpec.calculate delegates to AspectRatioPolicy.centerCrop. Three copies collapsed into one authority.",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/library/CropSpec.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "5d48477"
+      ],
+      "tests": [
+        "CropAuthorityBoundaryTest (pure geometry, JVM)",
+        "CropPixelAcceptanceInstrumentedTest (10 tests, coordinate-coded pixel-level acceptance)"
+      ],
+      "evidence": {
+        "geometry": {
+          "status": "FIXED_AND_VERIFIED",
+          "test": "CropAuthorityBoundaryTest",
+          "note": "All three implementations produce the same CropRect at 4001x4000 / 4030x4000 / 4041x4000 and portrait counterparts"
+        },
+        "pixelLevel": {
+          "status": "FIXED_AND_VERIFIED",
+          "test": "CropPixelAcceptanceInstrumentedTest",
+          "oracle": "Every source pixel encodes its own coordinate: 0xFF000000 | ((x & 0xFFF) << 12) | (y & 0xFFF). After cropping, the four corners and centre of the output must equal the source pixel at CropRect position plus offset, and the decoded X/Y must match. Any offset, flip or scale makes the coordinates disagree.",
+          "covers": "4001x4000, 4030x4000, 4041x4000, 4000x4001, 4000x4030 at 1:1; FRAME_35MM 1:1.5; HALF_FRAME 1:1.414; 4:3/3:2/16:9/1:1 at 4000x3000; portrait 3:2 and 16:9; STOCK returns the same instance",
+          "redProof": {
+            "how": "restored the 0.01f epsilon in centerCropForAspect",
+            "failures": [
+              "4000 x 4001: output height must match the authority rect expected:<4000> but was:<4001>",
+              "4000 x 4030: output height must match the authority rect expected:<4000> but was:<4030>",
+              "4030 x 4000: output width must match the authority rect expected:<4000> but was:<4030>",
+              "4001 x 4000: output width must match the authority rect expected:<4000> but was:<4001>"
+            ],
+            "log": "/d/666/.spektrashot/logs/R97-V9-T2-red.log"
+          },
+          "green": "OK (10 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T2-instrument2.log"
+        }
+      },
+      "gap": "OutputComposition.cropToAspect holds a THIRD copy at 0.01f, deliberately untouched: changing the composition path without a device to compare output framing would be an unverified visual change.",
+      "nextExactAction": "Compare preview framing against the exported JPEG on a device, then either delegate cropToAspect to the same authority or document why composition needs different rounding.",
+      "residualGap": "Real-camera viewfinder-guide vs exported-frame consistency still needs a device (X200 Pro / MIAD01), DEVICE_PENDING. The third OutputComposition copy is collapsed, but the whole compose() flow (dimensions after the tone curve) has no pixel-level test."
+    },
+    {
+      "id": "SPK-P0-001",
+      "severity": "P0",
+      "title": "ART OOM in the darkroom on a real device",
+      "state": "IMPLEMENTED_UNVERIFIED",
+      "symptom": "Real-device failure: 'Failed to allocate a 150994963 byte allocation with 50331648 free bytes ... target footprint 185151000, growth limit 268435456'.",
+      "rootCause": "Unbounded simultaneous full-resolution ARGB decoding, a 12B/px native buffer, and two preview bitmaps retained at once, with no admission control.",
+      "fix": "MemoryBudgetController: initialiseFromContext wired up (the old initialise() had zero call sites); low-RAM 32MB / flagship 128MB ceiling; consecutiveOomCount makes OOM_TIGHTEN_THRESHOLD=2 real; noteAllocationSucceeded stops \"consecutive\" degrading into \"cumulative\"; computeSafeInSampleSize fixed (old code scaled by maxLongEdge then evaluated the budget at sample=1, so 8000x6000 returned sample=1, about 192MB).",
+      "files": [
+        "app/src/main/java/com/spektrashoot/app/render/MemoryBudgetController.kt"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [
+        "bdb5108"
+      ],
+      "tests": [
+        "MemoryBudgetControllerTest / MemoryBudgetPolicyTest (JVM policy)",
+        "MemoryPressureInstrumentedTest (6 tests, real ART heap)"
+      ],
+      "evidence": {
+        "policyLogic": {
+          "status": "FIXED_AND_VERIFIED",
+          "test": "MemoryBudgetControllerTest"
+        },
+        "artHeapOnEmulator": {
+          "status": "MEASURED_ON_EMULATOR_ONLY",
+          "test": "MemoryPressureInstrumentedTest",
+          "baseline": "device=sdk_gphone64_x86_64 sdk=34 memoryClass=192MB largeMemoryClass=576MB isLowRam=false maxHeap=192MB ceiling=128MB",
+          "redProof": {
+            "how": "restored the old \"pre-scale by maxLongEdge then evaluate the budget at sample=1\" logic",
+            "failure": "12MP: decoded long edge 4000 must be <= 2560 after sampling",
+            "note": "It failed on a different assertion: on this device 128MB ceiling the old logic violated the long-edge cap first. The two assertions guard the same defect from different sides.",
+            "log": "/d/666/.spektrashot/logs/R97-V9-T4-red.log"
+          },
+          "green": "OK (6 tests)",
+          "caveat": "Emulator green is insufficient (memoryClass and ART heap limit differ from a real device); emulator red is sufficient.",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T4-memory.log"
+        },
+        "realDevice": {
+          "status": "NOT_MEASURED",
+          "protocol": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/ART_OOM_DEVICE_PROTOCOL.md",
+          "matrix": "12MP / 24MP / 50MP x single / 5 consecutive / background-foreground / cancel-retry"
+        }
+      },
+      "gap": "The original failure was measured on real hardware at 12/24/50 MP under memory pressure. No device is attached, so the fix is unit-verified only. largeHeap was not used as the remedy.",
+      "nextExactAction": "Once an X200 Pro or MIAD01 is attached, run the 3x4 matrix in ART_OOM_DEVICE_PROTOCOL.md and record ART heap peak and actual inSampleSize. Only \"no OOM and no silent downscale\" promotes it to FIXED_AND_VERIFIED.",
+      "realDeviceEvidence": "PENDING"
+    },
+    {
+      "id": "SPK-P1-008",
+      "severity": "P1",
+      "title": "Vulkan pipeline calls vkQueueWaitIdle repeatedly; wall time unmeasured",
+      "state": "DEVICE_PENDING",
+      "symptom": "Reported slow rendering with repeated full-queue stalls.",
+      "rootCause": "Not established. Measuring it requires a GPU with a real driver; the emulator uses swiftshader_indirect.",
+      "fix": null,
+      "files": [
+        "app/src/main/cpp/spektralab/"
+      ],
+      "baselineSha": "8e019467",
+      "fixShas": [],
+      "tests": [],
+      "evidence": {
+        "status": "VULKAN_PERF_UNMEASURED"
+      },
+      "nextExactAction": "Add shader dispatch / queue submit / queue wait / command recording / host-to-device / readback / JPEG encode timers, then record p50 and p95 for a fixed image, recipe, backend and output size on the X200 Pro. No percentage will be stated before that.",
+      "perfBaseline": "PERF_UNMEASURED"
+    },
+    {
+      "id": "SPK-P2-010",
+      "severity": "P2",
+      "title": "Rust migration R0-R4 has no defined FFI contract",
+      "state": "NOT_STARTED",
+      "symptom": "No formal architecture or FFI boundary for the proposed migration.",
+      "fix": null,
+      "baselineSha": "8e019467",
+      "fixShas": [],
+      "tests": [],
+      "evidence": {
+        "status": "NOT_STARTED"
+      },
+      "nextExactAction": "Extract pure functions and an FFI contract first; do not replace the C++ Vulkan path without a comparison test."
+    },
+    {
+      "id": "SPK-BLOCK-011",
+      "severity": "BLOCK",
+      "title": "CI never executes any step",
+      "state": "ROOT_CAUSE_CONFIRMED_EXTERNAL",
+      "symptom": "Every run on this branch concludes 'failure' in about 2 seconds with zero steps executed and no log available.",
+      "rootCause": "Confirmed from the GitHub check-run annotation, not inferred: \"The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings\". The job is refused before it starts, which is why there is no log.",
+      "distinctFrom": "The `gh` token lacking the `workflow` OAuth scope (it holds gist, read:org, repo) is a separate limitation. It blocks editing ci.yml; it does not cause this failure.",
+      "fix": null,
+      "baselineSha": "8e019467",
+      "fixShas": [],
+      "tests": [],
+      "evidence": {
+        "annotation": "repos/juhjuhx/spektrashot-android/check-runs/132524531141/annotations",
+        "runs": [
+          "43620381796 (862dc16)",
+          "43618095648 (ca3c4a2)",
+          "43617565764 (efe2bff)",
+          "43615246599 (1a4ce94)",
+          "43608867059 (1f39b47)"
+        ]
+      },
+      "nextExactAction": "Owner restores Actions billing. Until then local gates are the only evidence and are labelled as local.",
+      "consequence": "No CI status may be claimed as green. This is recorded as EXTERNAL_PENDING, not as a code defect."
+    },
+    {
+      "id": "SPK-V8-T1",
+      "title": "Metadata publication check-then-act: stalled writer overwrites the writer that took over",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "library/PendingCapturePolicy.kt",
+      "rootCause": "R97-QA-01 proved ownership by file identity, but the identity check and the REPLACE_EXISTING rename were still two separate acts with no mutual exclusion. A could pass the check, be frozen by Android for longer than PLACEHOLDER_STALE_AFTER_MS, be taken over by B, then wake and overwrite B. Identity checking narrows the window; it does not close it. The only fault-injection seam fired before the check, so the window was untestable.",
+      "fix": "withPublishLock(targetFile, block): process-local ReentrantLock keyed by canonicalPath plus a cross-process FileLock on <target>.lock, with a ThreadLocal held-key set so a same-process second acquisition does not throw OverlappingFileLockException. Covers stale reclamation and publication together. Fails closed: if the OS lock cannot be taken the write returns null and the photo stays DURABLE_UNINDEXED rather than risking a double write. New faultInjectionBeforeMove seam fires after the ownership check and before Files.move.",
+      "evidence": "commit d739e42. PublishOwnershipPolicyTest 15 tests including writerStalledAfterOwnershipCheckCannotBeInterleavedWithATakeover and publishLockIsReentrantForTheSameThread; PendingMetadataAndroidInstrumentedTest +5 API 34 tests including writeMetadataSafely_androidFS_sixWriters_exactlyOneWins and writeMetadataSafely_androidFS_fallbackPathIsTheRealDevicePath. RED: removing withPublishLock fails 2 tests (R97-V8-T1-red.log). JVM 720/720, instrumentation OK (39 tests).",
+      "residualGap": "The old 'B wins while A stalls' test had to be rewritten: with the lock in place that outcome is impossible by design, so the test now asserts non-interleaving (B blocks) rather than B succeeding. Process-death release is covered by FileLock semantics and by publishLock_androidFS_lockFileLeftBehindDoesNotBlockFuturePublishes, but not by killing a process mid-write."
+    },
+    {
+      "id": "SPK-V8-T3",
+      "title": "Third crop geometry with a different epsilon: viewfinder said crop, output did not",
+      "severity": "P1",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "finish/OutputComposition.kt",
+      "rootCause": "cropToAspect implemented centre-crop independently with epsilon 0.01f while AspectRatioPolicy.centerCrop used 0.0001f. A 4030x4000 source has a 0.0075 ratio gap at 1:1, which exceeds 0.0001f and falls under 0.01f, so the overlay drew a crop guide and the exported frame came out 30 pixels wider. 4041x4000 is the first width where both agree.",
+      "fix": "cropToAspect delegates to new pure centerCropForAspect(), which reads AspectRatioPolicy.CROP_EPSILON. FilmFormatPreset is retained: it is a distinct product concept (which film format the roll is, with ratios like 1:1.414 that Option cannot express), so only the geometry was unified, not the preset model.",
+      "evidence": "commits da05c7e and 20028ae. CropAuthorityBoundaryTest 16 tests. RED: CROP_EPSILON back to 0.01f fails 3 tests including outputCompositionActuallyCropsTheThirtyPixelDivergenceCase (R97-V8-T3-red2.log). JVM 736/736, instrumentation OK (47 tests).",
+      "residualGap": "No pixel-level comparison of a rendered bitmap was made - the test asserts the crop rectangle, which is the input to Bitmap.createBitmap, not the resulting pixels. A device would be needed to compare exported pixels against the overlay."
+    },
+    {
+      "id": "SPK-V9-T3",
+      "severity": "P0",
+      "title": "Release of the publish lock on process death, and wreckage reclamation, were unverified",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "Every existing lock test ran inside one process (publishLock_androidFS_*). That proves \"I released the lock\", not \"the OS reclaimed it after the process died\". The real situation - Android killing a background process under memory pressure - was never tested.",
+      "rootCause": "There was no harness to terminate a lock-holding process. AndroidManifest.xml has no android:process and app/src has no debug sourceset, so there was not even an isolated process to hang a helper off. This is a coverage gap, not a product defect - the product behaviour is correct, it was simply never proven.",
+      "fix": "Two-phase instrumentation: ProcessDeathWriterInstrumentedTest, inside withPublishLock, leaves a 0-byte placeholder, a marker and an unrelated bystander file, then calls Process.killProcess(myPid()); ProcessDeathRecoveryInstrumentedTest then runs in a FRESH process and verifies the OS released the lock, the placeholder is reclaimable, publication succeeds with readable bytes, the bystander is untouched, and a leftover .lock file alone does not block publication.",
+      "files": [
+        "app/src/androidTest/java/com/spektrashoot/app/ProcessDeathWriterInstrumentedTest.kt",
+        "app/src/androidTest/java/com/spektrashoot/app/ProcessDeathRecoveryInstrumentedTest.kt",
+        "scripts/process-death-acceptance.sh"
+      ],
+      "baselineSha": "58042beec55fde979c09a7cfdda72b910fe28f0e",
+      "fixShas": [
+        "d4f72dcfe2e3bfec087c723cbbe2dea117888ff0"
+      ],
+      "tests": [
+        "ProcessDeathWriterInstrumentedTest.acquirePublishLockThenDieOwningIt",
+        "ProcessDeathRecoveryInstrumentedTest (6 tests)"
+      ],
+      "evidence": {
+        "phase1": {
+          "expected": "Process crashed.",
+          "why": "This is the evidence, not a failure: the writer really did die inside the lock. The script fails if this line is absent, because that would mean the run proved nothing.",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T3-phase1.log"
+        },
+        "phase2": {
+          "result": "OK (6 tests)",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T3-phase2.log"
+        },
+        "redProof": {
+          "how": "restored placeDisposition to always return OCCUPIED (the old permanent-tombstone behaviour)",
+          "failures": [
+            "a 0-byte placeholder older than the stale threshold must be reclaimable expected:<STALE_PLACEHOLDER> but was:<OCCUPIED>",
+            "writeMetadataSafely must publish over the dead writer's stale placeholder",
+            "a leftover .lock file must not by itself block publication - the lock is an OS FileLock, not the file's existence"
+          ],
+          "count": "3 of 6",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T3-red-phase2.log"
+        },
+        "orchestration": "scripts/process-death-acceptance.sh (a non-zero exit means the run was invalid or recovery failed)"
+      },
+      "residualGap": "Only reclamation AFTER SIGKILL is verified. Not verified: (a) a process killed between rename and sidecar write, (b) a process killed while the OS is fsyncing, (c) several processes holding locks on DIFFERENT targets at once. Those need richer injection points.",
+      "nextExactAction": "To cover (a)(b) an injectable fsync/rename hook is needed; none exists, so it stays a recorded gap."
+    },
+    {
+      "id": "SPK-V9-T1",
+      "severity": "P0",
+      "title": "Closing the same native session twice aborted the whole process (SIGABRT)",
+      "state": "FIXED_AND_VERIFIED",
+      "symptom": "SpektraLabEngine.Session.close() called twice aborted the whole Android process. Two distinct abort messages in logcat -b crash (see evidence).",
+      "rootCause": "Session.handle is final and never cleared, and close() only checked handle != 0, so every call hit nativeCloseSession again; the native side never checked the g_sessions registry, so the same spk_session was freed twice. SessionClosePolicy only protects the Kotlin SpectralSession, not this public Java API.",
+      "fix": "Java layer: Session gains an AtomicBoolean closed; close() uses compareAndSet so only the first call enters JNI. Native layer: nativeCloseSession checks g_sessions first and returns when absent; SessionBusyGuard::markClosed() now returns bool (whether erase actually removed anything) and only the caller that removed the registration runs spk_session_release.",
+      "files": [
+        "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+        "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java"
+      ],
+      "baselineSha": "58042beec55fde979c09a7cfdda72b910fe28f0e",
+      "fixShas": [
+        "3a3fc767b66c9204b744d679e57e590517672519"
+      ],
+      "tests": [
+        "NativeSessionDoubleCloseInstrumentedTest (3 tests)"
+      ],
+      "evidence": {
+        "abortMessages": [
+          "Abort message: 'Scudo ERROR: invalid chunk state when deallocating address 0x6ffe4280f150'",
+          "Abort message: 'FORTIFY: pthread_mutex_destroy called on a destroyed mutex (0x6ffe227d74a0)'"
+        ],
+        "signal": "Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)",
+        "redProof": {
+          "result": "Process crashed.",
+          "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-red.log"
+        },
+        "green": "OK (3 tests)",
+        "log": "/d/666/.spektrashot/logs/R97-V9-T1-doubleclose-green.log"
+      },
+      "residualGap": "Only same-thread repeated close and two-thread racing close are verified. close() racing renderBegin on different threads is covered by SessionBusyGuard but has no targeted test.",
+      "nextExactAction": "A targeted test would need an injectable delay point in native; SessionBusyGuard RAII covers it for now."
+    },
+    {
+      "id": "SPK-V10-P0-01",
+      "title": "Engine close() was not idempotent — second close double-freed the engine",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "surface": "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java, app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "rootCause": "SpektraLabEngine.close() was `if (handle != 0) nativeDestroyEngine(handle)` with a final handle that never clears, and nativeDestroyEngine was a bare `if (handle) spk_engine_destroy(...)` with no registry. Calling close() twice therefore destroyed the same engine twice. `handle != 0` is not a liveness test: the pointer value survives the free.",
+      "symptom": [
+        "Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x6ffe227d74a0)'",
+        "Abort message: 'Scudo ERROR: invalid chunk state when deallocating address 0x...'",
+        "Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE)"
+      ],
+      "fix": "EngineInfo registry (openSessions / closing / destroyed) under g_engine_mutex. Only the caller that flips closing false->true may destroy, so a second close() is a no-op. With open sessions the destroy is deferred to engineReleaseSession() when the last one closes. Java side adds AtomicBoolean closed + requireOpen() on capabilities/memoryReport/deviceProfile/maxPlaneBytes/openSession.",
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-V10-P0-01-red.log",
+        "redObservation": "INSTRUMENTATION_RESULT: shortMsg=Process crashed. after 1 of 9 tests started",
+        "green": "/d/666/.spektrashot/logs/R97-V10-P0-01-green.log",
+        "greenObservation": "OK (9 tests)",
+        "test": "app/src/androidTest/java/com/spektrashoot/app/EngineDoubleCloseInstrumentedTest.kt",
+        "commit": "3e4548ec96c062a7427871c5ef90a98f75d9509d"
+      },
+      "residualGap": "The tests prove the process no longer aborts and that a closed engine refuses every method. They do not prove the engine's Vulkan device is fully torn down on a real GPU — no device attached."
+    },
+    {
+      "id": "SPK-V10-P0-02",
+      "title": "Seven JNI methods accepted a freed spk_session handle",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "surface": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp, app/src/main/java/app/spektralab/engine/SpektraLabEngine.java",
+      "rootCause": "R97-03 added SessionBusyGuard to seven methods but not to nativeProgressJson, nativeSetParams, nativeSetParamsWithInvalidation, nativeGetParams, nativeRenderToBuffer, nativeOverscanGeometry or nativeSolve. Each did `reinterpret_cast<spk_session*>(sessionHandle)` then `if (!session)` — which cannot detect a freed pointer, because the jlong stays non-zero after spk_session_release.",
+      "symptom": [
+        "A closed session's progressJson() returned normally instead of throwing",
+        "The process then crashed (freed spk_session dereferenced by spk_progress)"
+      ],
+      "fix": "All seven now take SessionBusyGuard and refuse with 'session already closed'. SessionInfo gained engineHandle so closing a session hands the engine slot back for the deferred destroy. Java Session gained requireOpen() on setParams/setParamsWithInvalidation/getParams/overscanGeometry/progressJson/renderBegin/copyArgbRange/exportSource/reprint/solve/exportJpeg. renderEnd() is a deliberate quiet no-op when closed: it runs in a finally block and throwing there would mask the real failure.",
+      "evidence": {
+        "red": "/d/666/.spektrashot/logs/R97-V10-P0-02-red.log",
+        "redObservation": "AssertionError: progressJson() on a closed session must fail closed, not read a freed spk_session; then shortMsg=Process crashed.",
+        "green": "/d/666/.spektrashot/logs/R97-V10-P0-02-green.log",
+        "greenObservation": "OK (11 tests)",
+        "test": "app/src/androidTest/java/com/spektrashoot/app/SessionLifecycleInstrumentedTest.kt",
+        "commit": "3e4548ec96c062a7427871c5ef90a98f75d9509d"
+      },
+      "residualGap": "The 'duringClose' test closes the session first and then checks the methods, rather than catching a call inside the CLOSING window. The window is real but narrow (close() waits for busyCalls==0); the guard is exercised by the afterClose tests, not by a genuine interleaving."
+    },
+    {
+      "id": "SPK-V10-P1-01",
+      "title": "nativeRenderToBuffer validated capacity against caller dimensions but memcpy'd engine dimensions",
+      "severity": "P1",
+      "state": "FIXED_BUT_DEAD_API",
+      "surface": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "rootCause": "`jlong needed = jlong(outWidth) * outHeight * 4 * sizeof(uint16_t)` used the dimensions the caller asked for, but the copy loop used result.width/result.height from the engine. Any tier that renders larger than requested would write past the end of the buffer. The multiplication was also unchecked.",
+      "fix": "Checked multiplication on the admission filter, positive-dimension check, and the authoritative bound recomputed from the render result; the copy is refused if it does not fit and spk_result_free runs on every path.",
+      "evidence": {
+        "commit": "3e4548ec96c062a7427871c5ef90a98f75d9509d",
+        "callSiteSearch": "grep -rn 'renderToBuffer' over the whole worktree excluding build/.cxx/.git returns only the JNI definition and the private static native declaration; `git log -S renderToBuffer --all` returns nothing."
+      },
+      "residualGap": "The method has no caller, so there is no RED test that can fail: nothing in the app can reach it. The hardening is defensive and unexercised. Removal is the cleaner outcome and is recorded here as the follow-up rather than done, because deleting a JNI entry point is a wider change than this slice's mandate."
+    },
+    {
+      "id": "SPK-V11-P0-01",
+      "title": "Engine query use-after-free (check-then-deref on a freed engine)",
+      "severity": "P0",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "symptom": "capabilities(), memoryReport(), deviceProfile() and maxPlaneBytes() could be called concurrently with close() and dereference freed native memory. The process died with SIGABRT; on a real device that is a crash in the middle of a save.",
+      "rootCause": "engineIsUsable() took g_engine_mutex, answered for one instant, released the lock, and the caller then used the pointer. Between the answer and the dereference another thread could finish nativeDestroyEngine(). A boolean answer cannot survive the lock it was produced under.",
+      "fix": "EngineUseGuard: acquire() registers the caller in EngineInfo::activeQueries under the mutex and returns false if the engine is absent/closing/destroyed, so the check and the use are one step. Destroy now consults activeQueries exactly as it consults openSessions; spk_engine_destroy still runs outside the lock.",
+      "evidence": {
+        "testClass": "EngineQueryCloseRaceInstrumentedTest",
+        "tests": 6,
+        "redLog": "/d/666/.spektrashot/logs/R97-V11-P0-01-red.log",
+        "greenLog": "/d/666/.spektrashot/logs/R97-V11-P0-01-green.log",
+        "redFailure": "Abort message: 'FORTIFY: pthread_mutex_lock called on a destroyed mutex (0x6ffda286f4d4)'; Fatal signal 6 (SIGABRT) in tid 9632 (Thread-4) — a query thread reading a freed engine.",
+        "redMethod": "Surgical: the lease registration was kept and ONLY the deferral condition in engineBeginClose was reverted to `openSessions > 0`. Removing the leases outright was tried first and proved nothing — the tests then failed because their own observation hook was gone, not because of the defect."
+      }
+    },
+    {
+      "id": "SPK-V11-P1-02",
+      "title": "Failed session open leaked the engine forever",
+      "severity": "P1",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+      "symptom": "After enough failed openSession() calls racing with close(), the engine was never released and kept its Vulkan device. Nothing failed at the point of the leak; the symptom surfaced much later and somewhere unrelated as device exhaustion.",
+      "rootCause": "engineUnreserveSession() decremented openSessions but never re-evaluated the deferred destroy, while engineReleaseSession() did. Sequence: A reserves (openSessions=1); B close() sees a non-zero count and defers; A's spk_open fails and unreserves to 0; nobody ever runs the deferred destroy, because the only path that did it is the one for a session that really existed.",
+      "fix": "engineUnreserveSession() now runs the same release check as engineReleaseSession(): when the count reaches zero with no active queries and closing set, it destroys outside the lock. Undoing a reservation releases the engine just as much as closing a session does.",
+      "evidence": {
+        "testClass": "FailedSessionOpenInstrumentedTest",
+        "tests": 4,
+        "redLog": "/d/666/.spektrashot/logs/R97-V11-P1-02-red.log",
+        "greenLog": "/d/666/.spektrashot/logs/R97-V11-P1-02-green.log",
+        "redFailure": "AssertionError: 預約歸零的那一刻就必須執行被延後的銷毀，否則引擎永遠不會被釋放。 快照：{\"registered\":true,\"closing\":true,\"destroyed\":false,\"usable\":false,\"openSessions\":0,\"activeQueries\":0} — zero sessions, closing set, and nothing will ever destroy it.",
+        "redMethod": "Surgical: only the release check inside engineUnreserveSession was reverted; the test hook that widens the reserve-to-spk_open window was kept, so the test still observes the window it is asserting about.",
+        "testHookNote": "nativeSetOpenDelayMs is inert in shipped code (delay defaults to 0). Without it this defect is only reproducible by winning a scheduler race, which makes a test that never goes red."
+      }
+    },
+    {
+      "id": "SPK-V11-P1-03",
+      "title": "Checkpoint/resume compared four different SHAs to one value",
+      "severity": "P2",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "scripts/resume_from_checkpoint.sh",
+      "symptom": "Every normal resume printed a warning, because the checkpoint SHA, the APK source SHA and the review head are legitimately different commits. A warning that fires every time is a warning that gets ignored.",
+      "rootCause": "The script had one WANT_HEAD and compared HEAD to it. It conflated four roles: where the worktree is now, the SHA the gates were measured at, the SHA the APK was built from, and the SHA an independent reviewer was asked to look at. A checkpoint also cannot record its own commit, so exact equality is unsatisfiable by construction.",
+      "fix": "The script now prints all four SHAs and judges each by its relationship to HEAD — how many commits ahead, and how many of those touched non-state paths. State/doc-only commits do not invalidate a gate or an APK; source commits do, and the script says so explicitly. A SHA that is not an ancestor still exits 3.",
+      "evidence": {
+        "positiveCase": "bash scripts/resume_from_checkpoint.sh -> exit 0",
+        "negativeCase": "reviewHead forced to 0000000... -> NEG_EXIT=3 with the FAIL line",
+        "alsoFixed": "The objective printer raised KeyError on any entry without a 'next' key, which killed the whole report. It now tolerates next/note/evidence and prints only the objectives that are not DONE."
+      }
+    },
+    {
+      "id": "SPK-V11-P1-04",
+      "title": "Test hooks were instance methods over process-global state",
+      "severity": "P2",
+      "state": "FIXED_AND_VERIFIED",
+      "owner": "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java",
+      "symptom": "The @After cleanup did not compile, and the failure was easy to miss: the APK install still printed Success, because it installed the previous build. A green instrumentation run against a stale artifact is not evidence of anything.",
+      "rootCause": "setQueryDelayMsForTesting and setOpenDelayMsForTesting were instance methods, but the value they write is a single process-global atomic in the JNI layer. An instance signature promises per-engine scope that does not exist, and it made the static cleanup call sites invalid.",
+      "fix": "Both hooks are static, matching what they actually control. Each test class gained an @After that zeroes both delays in a try/catch, so a failing test cannot leave a delay behind that distorts every later test in the same process.",
+      "evidence": {
+        "buildError": "e: EngineQueryCloseRaceInstrumentedTest.kt:71:30 Unresolved reference 'setQueryDelayMsForTesting' (and three more call sites)",
+        "gateLog": "/d/666/.spektrashot/logs/R97-V11-gate3.log",
+        "instrumentLog": "/d/666/.spektrashot/logs/R97-V11-instrument-final3.log",
+        "apkSha256": "f0a63b9cff2b5a782f9e3f7bf87acf1d6be264c72b75ead48ec2f0a758cd9a35",
+        "lesson": "Always read the Gradle exit code, not the install line. `adb install` succeeds against whatever APK is on disk, including one built before the change under test."
+      }
+    }
+  ],
+  "summary": {
+    "FIXED_AND_VERIFIED": 27,
+    "IMPLEMENTED_UNVERIFIED": 1,
+    "DEVICE_PENDING": 1,
+    "NOT_STARTED": 1,
+    "ROOT_CAUSE_CONFIRMED_EXTERNAL": 1,
+    "FIXED_BUT_DEAD_API": 1,
+    "total": 32
+  },
+  "lastUpdated": "2026-11-15T16:05:00+08:00",
+  "lastVerifiedHead": "04b40a92a73c1cab6bf796485200a00cc7840d89"
+}

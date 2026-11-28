@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 2,
+  "contextVersion": "V11",
+  "taskId": "R97-REC-03-INT-01",
+  "projectId": null,
+  "acpJobId": null,
+  "acpStatus": "ACP_MCP_NOT_CONNECTED — no list_projects / dispatch_task / get_progress tools are exposed in this session. No job was dispatched and no project was created. Work ran through the local DSH harness instead.",
+  "repo": "juhjuhx/spektrashot-android",
+  "branch": "feat/r9-7-integration-recovery",
+  "headSha": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
+  "baseSha": "8e019467145844dc226699c2748bb3a4ead34100",
+  "worktree": "D:/666/spektrashot-canonical/integration-new",
+  "pullRequest": {
+    "number": 31,
+    "url": "https://github.com/juhjuhx/spektrashot-android/pull/31",
+    "state": "OPEN",
+    "isDraft": true,
+    "mergeable": "MERGEABLE",
+    "reviewDecision": "",
+    "commitsAhead": 64,
+    "filesChanged": 122,
+    "filesChangedNote": "Measured as `git diff --name-only 8e019467..HEAD | wc -l` at 02e2a14, before the ledger and handoff were added. GitHub will report a slightly higher number once those land."
+  },
+  "modelRoute": {
+    "note": "No model rotation was observed in this session. All work ran under a single configured route; reporting more than one would be a fabrication.",
+    "observedTransitions": 0,
+    "capabilityLayerUsed": "L4 — data ownership, concurrent publication, native session lifecycle"
+  },
+  "completedSlice": "V11-P0-01 engine query use-after-free, V11-P1-02 failed-open engine leak, V11-P1-03 checkpoint/handoff drift, plus the dead-predicate finding the review surfaced.",
+  "changedPaths": [
+    "app/src/main/cpp/spektralab/jni/spektralab_jni.cpp",
+    "app/src/main/java/app/spektralab/engine/SpektraLabEngine.java",
+    "app/src/androidTest/java/com/spektrashoot/app/EngineDoubleCloseInstrumentedTest.kt",
+    "app/src/androidTest/java/com/spektrashoot/app/SessionLifecycleInstrumentedTest.kt",
+    ".agent-state/CHECKPOINT.json",
+    ".agent-state/REGRESSION_LEDGER.json",
+    ".agent-state/NEXT_AGENT_HANDOFF.json",
+    "docs/agent-harness/R97_AUTONOMOUS_TODO.md",
+    "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md"
+  ],
+  "commandsExecuted": [
+    "./gradlew :app:testDebugUnitTest --no-daemon -> exit 0, 717 tests",
+    "./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon -> exit 0, BUILD SUCCESSFUL 3m 42s, 59 tasks",
+    "bash scripts/resume_from_checkpoint.sh -> exit 0 (ancestor HEAD reports the gap; unrelated HEAD exits 3)",
+    "git push origin feat/r9-7-integration-recovery -> ca3c4a2..02e2a14, no force"
+  ],
+  "decisions": [
+    "A boolean answer cannot survive the lock it was produced under: replaced the check-then-deref predicate with a lease (EngineUseGuard) that holds the answer for as long as the caller needs it.",
+    "Undoing a reservation releases the engine just as much as closing a session does, so engineUnreserveSession now runs the same release check as engineReleaseSession.",
+    "Deleted engineIsUsable() rather than keeping it \"for safety\": a predicate that cannot outlive its lock invites the same use-after-free back.",
+    "Reproducing the failed-open leak needed a second inert test hook (nativeSetOpenDelayMs). A race that can only be won by luck produces a test that never goes red.",
+    "The resume script now treats the four SHAs as four roles judged by relationship to HEAD, not as four values that should be equal — exact equality is unsatisfiable by construction for a checkpoint."
+  ],
+  "invariants": [
+    "Never merge PR #31 — self-merge and self-approval are forbidden.",
+    "Never force push.",
+    "Never publish a public release.",
+    "Never delete user photographs.",
+    "Never reset or clean another worktree.",
+    "Never claim an unmeasured performance number.",
+    "Never claim CI green when CI has not run.",
+    "Never promote IMPLEMENTED_UNVERIFIED to FIXED_AND_VERIFIED without the acceptance evidence."
+  ],
+  "openDefects": [
+    "SPK-P0-001 ART OOM — IMPLEMENTED_UNVERIFIED; the original failure was on a real device and none is attached. Emulator green does not promote it.",
+    "SPK-P1-008 Vulkan — DEVICE_PENDING.",
+    "SPK-P2-010 Rust FFI — NOT_STARTED by design.",
+    "SPK-V10-P1-01 nativeRenderToBuffer — FIXED_BUT_DEAD_API: hardened but has no caller, so no RED test can fail. Removal is the recorded follow-up."
+  ],
+  "blockers": [
+    "CI=BLOCKED_BILLING (owner action)",
+    "WORKFLOW_OAUTH_SCOPE=PERMISSION_PENDING (owner action)",
+    "DEVICE_ACCEPTANCE=DEVICE_PENDING (X200 Pro / MIAD01)",
+    "PR_MERGE=MERGE_HOLD / NOT_AUTHORIZED (owner action; self-approval forbidden)"
+  ],
+  "lastFailure": "CI run 43620381796 on 862dc16: conclusion failure in 2 s, zero steps, no log. Cause is the account billing refusal quoted above, not a test failure.",
+  "artifactHashes": {
+    "apkSha256": "fadd58a799daa46d07c9ef5c0730c171d1c08d1b19e4c7fe8466902c09db3186",
+    "apkSizeBytes": 89752161,
+    "apkSourceSha": "89f60fa4fbbac9ff92df8a2a71714bd5e683c725",
+    "certSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
+    "apkStatus": "INTERNAL_TEST_ONLY"
+  },
+  "evidenceUrls": {
+    "pr": "https://github.com/juhjuhx/spektrashot-android/pull/31",
+    "ciFailureAnnotation": "https://api.github.com/repos/juhjuhx/spektrashot-android/check-runs/132524531141/annotations",
+    "finalReport": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/R97_FINAL_PROGRESS_REPORT.md",
+    "apkReceipt": "AUDIT_HANDOFF/R97_ENGINEERING_PREVIEW/APK_RECEIPT.md",
+    "provenance": "SOURCE_PROVENANCE_MATRIX.md",
+    "ledger": ".agent-state/REGRESSION_LEDGER.json",
+    "checkpoint": ".agent-state/CHECKPOINT.json"
+  },
+  "levelStatus": {
+    "jvm": {
+      "result": "PASS",
+      "tests": 736,
+      "classes": 75,
+      "failures": 0,
+      "errors": 0,
+      "log": "/d/666/.spektrashot/logs/R97-V11-final-gate.log"
+    },
+    "lint": {
+      "result": "PASS"
+    },
+    "native": {
+      "result": "PASS",
+      "gate": ":app:externalNativeBuildDebug"
+    },
+    "assembleDebug": {
+      "result": "PASS"
+    },
+    "androidInstrumentation": {
+      "result": "OK (109 tests)",
+      "device": "emulator-5554 API 34 sdk_gphone64_x86_64",
+      "log": "/d/666/.spektrashot/logs/R97-V11-final-instrument.log",
+      "note": "99 from V10 + 6 EngineQueryCloseRace + 4 FailedSessionOpen. scripts/process-death-acceptance.sh is separate: its phase 1 is expected to report a process crash."
+    },
+    "ci": "BLOCKED_BILLING — CI has never run; the ~2 s zero-step check run carries a billing annotation. The missing workflow OAuth scope is a separate limitation that only blocks editing ci.yml.",
+    "vulkanPerformance": "PERF_UNMEASURED"
+  },
+  "nextExactAction": "R9.7 is frozen at 89f60fa — do not add C3/C4 to PR #31. Next local work is V12-C3 manual ISO/shutter/focus in a NEW worktree and branch with a stacked PR that declares its dependency on #31, then V12-C4 upstream comparison as a research document. Independent review of PR #31 remains the owner's action.",
+  "expectedResult": "PR #31 head 20028ae with V8 T1/T2/T3/T5 landed and verified on API 34; remaining work EXTERNAL or DEVICE_PENDING; no merge, no force push, no self-approval.",
+  "reviewHead": "eb90d520eaceff41a4c0ef71b2881f71c8dada46",
+  "updatedAt": "2026-11-15T18:10:00+08:00"
+}

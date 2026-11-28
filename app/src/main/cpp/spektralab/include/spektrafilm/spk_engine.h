@@ -417,6 +417,28 @@ uint64_t spk_max_plane_bytes(spk_engine* engine);
  * workgroup limits. Caller does not free; valid until the next call. */
 const char* spk_device_profile(spk_engine* engine);
 
+/* Give device memory back without closing anything.
+ *
+ * Frees every pooled buffer with `refs == 0` -- largest first, until the pool
+ * holds at or below `keep_bytes` (`0` means all of them). **Never** a buffer
+ * with `refs > 0`: a live handle is a node mid-render or a buffer `dispatch`
+ * is holding for a just-encoded kernel. So this is safe to call while a
+ * session is open, which is the point -- the alternative is waiting for
+ * `spk_engine_destroy`, and an app that keeps one engine for its whole
+ * lifetime would then hold the arena forever.
+ *
+ * Not on any render path and takes no encoder. Returns the bytes actually
+ * freed, so a caller can tell a trim that gave something back from one that
+ * found an empty pool -- `0` is a legitimate answer, not a failure.
+ *
+ * This is a *reclaim*, not an admission check. The caller decides when it is
+ * worth paying for a walk over the pool; see NativePoolTrimPolicy on the
+ * Kotlin side for the three cases this engine is asked about.
+ *
+ * Returns 0 when `engine` is NULL or the backend has no pool to trim (the
+ * CPU-only build), so a caller needs no backend knowledge. */
+size_t spk_trim_pool(spk_engine* engine, size_t keep_bytes);
+
 /* A stable code for a message from spk_last_error, 0 for an empty message and
  * 9000 for one the table does not recognise. The message is always worth
  * showing next to it: the code classifies, it does not explain. */

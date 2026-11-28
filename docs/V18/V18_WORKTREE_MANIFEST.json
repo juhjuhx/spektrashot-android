@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "manifestType": "V18_WORKTREE_MANIFEST",
+  "generatedAt": "2026-11-17T02:52:00+08:00",
+  "generatedBy": "git worktree list --porcelain + git -C <path> status --porcelain, executed in this session",
+  "consolidationRoot": "D:/666/SpectraShot",
+
+  "summary": {
+    "worktreeCount": 14,
+    "canonicalCount": 1,
+    "linkedCount": 13,
+    "prunableCount": 0,
+    "mainSha": "8e019467145844dc226699c2748bb3a4ead34100",
+    "mainShaSource": "git rev-parse main and git rev-parse origin/main agree in D:/666/spektrashot-canonical",
+    "note": "The canonical worktree is checked out on docs/r9-4-final-handoff (4e524df), NOT on main. main itself is at 8e019467 and matches origin."
+  },
+
+  "worktrees": [
+    {
+      "path": "D:/666/spektrashot-canonical",
+      "role": "CANONICAL — primary clone, owns .git and all refs",
+      "branch": "docs/r9-4-final-handoff",
+      "head": "4e524df9952f1a37635e0140e5e985a393a4cd59",
+      "dirtyCount": 8,
+      "dirtyFiles": [
+        ".github/workflows/ci.yml (MODIFIED — pre-existing, K-03, DO NOT TOUCH)",
+        ".agent-state/REGRESSION_LEDGER.json (untracked)",
+        "SPEKTRASHOT_R8_建制報告.md (untracked)",
+        "docs/architecture/ (untracked)",
+        "docs/engineering/ (untracked)",
+        "docs/perf/ (untracked)",
+        "docs/qa/ (untracked)",
+        "docs/ui/ (untracked)"
+      ],
+      "action": "LEFT UNTOUCHED — contains pre-existing uncommitted work that is not mine to commit or discard"
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r95-c1-roll-ownership",
+      "role": "LEGACY — PR #21",
+      "branch": "feat/r9-5-c1-s2-roll-ownership",
+      "head": "7a0e0539e0ee16ac896f271e8bc3712c5e22bb39",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r95-c2-a",
+      "role": "LEGACY — PR #22",
+      "branch": "feat/r9-5-c2-a-contact-sheet",
+      "head": "d93697960b687a94392677b48a518c71b3505819",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r95-c2-b",
+      "role": "LEGACY — PR #23",
+      "branch": "feat/r9-5-c2-b-jni-serialization",
+      "head": "ea06d3d7c16bcadab6423db1e926e08af2e52fb5",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r96-m3-adaptive-ui",
+      "role": "LEGACY — PR #25",
+      "branch": "feat/r9-6-m3-adaptive-ui",
+      "head": "0d1478c71a9c836ca049ca423a960625ed1fd567",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r97-dsh-harness",
+      "role": "LEGACY — PR #26",
+      "branch": "feat/r97-dsh-builder-harness-contract",
+      "head": "794968610af242a162af404353219052c6d24709",
+      "dirtyCount": 2,
+      "action": "dirty work preserved; backed up as tar.gz with SHA-256 verified"
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r97-h2-dsh-router",
+      "role": "SIDE BRANCH — not a PR",
+      "branch": "h2/dsh-router-one-shot",
+      "head": "d04665ece7604fb426e70881f0207c61a1fe7b98",
+      "dirtyCount": 1,
+      "action": "dirty work preserved; backed up as tar.gz with SHA-256 verified"
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r97-integration-gate",
+      "role": "LEGACY — PR #30",
+      "branch": "feat/r9-7-integration-gate",
+      "head": "9239126b7735c5f561f41197efe25d8db3a730c3",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r97-integration-new",
+      "role": "STACKED — PR #31 base branch",
+      "branch": "feat/r9-7-integration-recovery",
+      "head": "e66db8faad5e3af2700157bf4656a2ae9f8bd0f4",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r97-oom-budget",
+      "role": "LEGACY — PR #28",
+      "branch": "feat/r9-7-t03-oom-memory-budget",
+      "head": "eff0d56dddaf970c226593d036dab52715417a46",
+      "dirtyCount": 1,
+      "action": "dirty work preserved; backed up as tar.gz with SHA-256 verified"
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r97-roll-develop-export",
+      "role": "LEGACY — PR #29",
+      "branch": "feat/r9-7-t05-roll-develop-export",
+      "head": "0fe221ad8e46b6f82a3f499e28322e88929ed816",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r98-c3-manual-camera",
+      "role": "STACKED — PR #32",
+      "branch": "feat/r9-8-manual-camera",
+      "head": "86dfcffdc6819df8a0c7985c56da497234f0de72",
+      "dirtyCount": 0
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r98-c4-engineering",
+      "role": "ACTIVE — PR #34, this session's worktree",
+      "branch": "feat/r9-8-c4-engineering",
+      "head": "1263e0a9fda1b25f4c845e8cfc65766a11f3bf6b",
+      "dirtyCount": 108,
+      "dirtyBreakdown": {
+        "modifiedTracked": 9,
+        "untrackedNonArtifact": 2,
+        "untrackedCiArtifactsAndLogs": 97
+      },
+      "action": "V18 recovery work is being committed forward from here"
+    },
+    {
+      "path": "D:/666/SpectraShot/worktrees/r98-c4-research",
+      "role": "STACKED — PR #33 (docs only, independent)",
+      "branch": "docs/r9-8-c4-upstream",
+      "head": "e56b41db4697ae8861681d587b730f806845a75c",
+      "dirtyCount": 0
+    }
+  ],
+
+  "backups": {
+    "location": "D:/666/SektraShot/backups/",
+    "count": 10,
+    "verification": "each SHA-256 recomputed and compared against D:/666/SektraShot/rollback/ROLLBACK_MAP.md — all match",
+    "note": "This directory is spelled 'SektraShot' (missing the p). It is the pre-existing archive location from the earlier consolidation and was deliberately NOT renamed, to avoid breaking the rollback map that references it."
+  },
+
+  "rollback": {
+    "map": "D:/666/SektraShot/rollback/ROLLBACK_MAP.md",
+    "relocationMap": "D:/666/SpectraShot/rollback/RELOCATION_ROLLBACK.md",
+    "ledger": "D:/666/SpectraShot/manifests/MIGRATION_LEDGER.json",
+    "undoMethod": "git worktree move <current> <original> — worktrees were relocated with git's own command, so registration in .git/worktrees/ stayed valid throughout; no manual .git surgery is required to undo"
+  },
+
+  "untouched": {
+    "policy": "Nothing outside the SpektraShot/SpektraShot scope was moved, renamed, or deleted.",
+    "photographs": "user photographs were never read, moved, or deleted",
+    "unrelatedProjects": "other projects under D:/666 were not touched",
+    "canonicalDirtyFiles": "the 8 pre-existing dirty entries in D:/666/spektrashot-canonical remain exactly as found, including the modified .github/workflows/ci.yml"
+  }
+}

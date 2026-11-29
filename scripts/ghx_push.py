@@ -28,15 +28,7 @@ BATCH_FILES = 150
 def load_token():
     t = os.environ.get("GH_TOKEN", "").strip()
     if not t:
-        for p in (os.path.expanduser("~/.spektrashot/gh_token"),
-                  "/d/666/.spektrashot/gh_token"):
-            if os.path.exists(p):
-                with open(p, encoding="utf-8") as f:
-                    t = f.read().strip()
-                if t:
-                    break
-    if not t:
-        sys.exit("ERROR: 沒有 GH_TOKEN（先跑 scripts/ghx.sh auth）")
+        sys.exit("ERROR: 沒有 GH_TOKEN（先跑 scripts/ghx.sh status 從 keyring 讀取憑證）")
     return t
 
 

@@ -155,6 +155,23 @@ git push origin feat/<name>
 - 不要 Force Push。
 - 不要刪除已交付的 R7 APK。
 
+### Local-only CI（本機 CI，受限沙箱）
+
+GitHub Actions 工作流 `404744943` 已 `disabled_manually`（Hosted 配額耗盡）。不得嘗試觸發或偽造 Hosted CI PASS。
+權威驗證改為本機 `scripts/ci-local.sh`（7 門：NDK、Room、APK、JVM、Lint、Tooling、Native），需全部 PASS 方可合併。
+
+執行方式（必須先建置 APK）：
+
+```sh
+# 編譯 APK（Debug / InternalQA / Release 皆需）
+./gradlew :app:assembleDebug :app:assembleInternalQa :app:assembleRelease --no-daemon
+
+# 執行 7 門本機 CI（QA APK 需預先建置）
+CI_LOCAL_PYTHON=/d/666/SpectraShot/agent-runtime/pyshim bash scripts/ci-local.sh
+```
+
+不得將 `BUILD_PENDING` 標為已建置；只有實際 `BUILD SUCCESSFUL` 才算過。
+
 ---
 
 ## 7. 敏感資料
@@ -166,7 +183,7 @@ git push origin feat/<name>
 - 使用者照片
 - Hindsight / 任何本地資料庫
 
-Token 存放於 `/d/666/.spektrashot/gh_token`（repo 外，chmod 600）。
+Token 存放於 `gh` keyring（`gh auth login --web` 寫入 `~/.config/gh/hosts.yml` 或 OS 密鑰櫃）；`ghx.sh` 僅在記憶中取用（`gh auth token`），不持久化到檔案。舊的明文檔 `/d/666/.spektrashot/gh_token` 已撤銷（`.disabled-revoked-20261127`），不得再使用。
 
 ---
 

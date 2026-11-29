@@ -48,7 +48,6 @@ cmd_status() {
   echo "VIS    = $vis"
   echo "BRANCH = $branch"
   echo "LOGIN  = $login"
-  echo "TOKEN  = ${GH_TOKEN:0:4}…${#GH_TOKEN} chars (keyring, not persisted)"
   echo "HEAD   = $(gh api "repos/$REPO/commits/$branch" --jq '.sha[0:12] + "  " + .commit.message' 2>/dev/null | head -1 || echo '?')"
 }
 

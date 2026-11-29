@@ -60,6 +60,7 @@ import com.spektrashoot.app.ui.state.LensState
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ZoomState
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -984,30 +985,74 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         ) {
             return
         }
+        var src: Bitmap? = null
+        var toned: Bitmap? = null
+        var composed: Bitmap? = null
         try {
-            val src = BitmapFactory.decodeFile(file.absolutePath) ?: return
+            src = BitmapFactory.decodeFile(file.absolutePath) ?: return
             // R9.2：先套 Post-Print Tone（顯示域），再做邊框/日期/裁切。
             // 合併成「單次解碼 → 單次編碼」，避免二次 JPEG 品質損失。
-            val toned = com.spektrashoot.app.finish.PostPrintToneRenderer.apply(src, tone)
-            val composed = com.spektrashoot.app.finish.OutputComposition.compose(
+            toned = com.spektrashoot.app.finish.PostPrintToneRenderer.apply(src, tone)
+            composed = com.spektrashoot.app.finish.OutputComposition.compose(
                 source = toned,
                 recipe = recipe,
                 captureTimeMs = System.currentTimeMillis(),
                 frameNumber = frameNumber
             )
-            if (composed !== src) {
-                FileOutputStream(file).use { out ->
-                    composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            if (composed !== null && composed !== src) {
+                // 同目錄 temp + 原子寫入：先寫 temp、驗證 compress Boolean 與 JPEG 完整性，
+                // 成功才替換原成片；失敗保留原檔並清理暫存與 Bitmap。
+                val tempFile = File(file.parentFile, ".compose_tmp_${System.nanoTime()}.jpg")
+                val compressed = try {
+                    FileOutputStream(tempFile).use { out ->
+                        composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+                } catch (_: Throwable) {
+                    false
                 }
-                if (composed !== toned) composed.recycle()
+                if (compressed && tempFile.exists() && tempFile.length() > 0) {
+                    val totalLen = tempFile.length()
+                    val header = ByteArray(3)
+                    val tail: ByteArray
+                    DataInputStream(FileInputStream(tempFile)).use { dis ->
+                        dis.readFully(header)
+                        val tailSize = (4096L.coerceAtMost(totalLen - 3)).toInt()
+                        if (tailSize > 0) {
+                            dis.skipBytes(((totalLen - tailSize).coerceAtLeast(3) - 3).toInt())
+                            tail = dis.readNBytes(tailSize)
+                        } else {
+                            tail = ByteArray(0)
+                        }
+                    }
+                    val verdict = com.spektrashoot.app.library.JpegIntegrity.validateHeaderAndTail(header, tail, totalLen)
+                    if (verdict == com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID) {
+                        if (!tempFile.renameTo(file)) {
+                            // 同目錄 rename 失敗時回退為直接複製（仍不覆寫失敗）
+                            FileOutputStream(file).use { out ->
+                                tempFile.inputStream().use { inp -> inp.copyTo(out) }
+                            }
+                        }
+                    } else {
+                        tempFile.delete()
+                        Log.e("SpektraShotVM", "合成 JPEG 驗證失敗（$verdict），保留原成片")
+                        mainHandler.post { errorMessage = "輸出編組驗證失敗，已保留原成片" }
+                    }
+                } else {
+                    tempFile.delete()
+                    Log.e("SpektraShotVM", "合成 compress 失敗，保留原成片")
+                }
             }
-            if (toned !== src) toned.recycle()
-            src.recycle()
         } catch (e: Throwable) {
             Log.e("SpektraShotVM", "輸出編排失敗（保留未合成成片）: ${e.message}", e)
-            mainHandler.post {
-                errorMessage = "邊框／日期合成失敗，已儲存未合成成片"
+            mainHandler.post { errorMessage = "邊框／日期合成失敗，已儲存未合成成片" }
+        } finally {
+            if (composed !== null && composed !== toned && composed !== src) {
+                composed?.recycle()
             }
+            if (toned !== null && toned !== src) {
+                toned?.recycle()
+            }
+            src?.recycle()
         }
     }
 
@@ -1287,8 +1332,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /**
      * 合成後的 JPEG 僅寫入一次、不可見到截斷檔：
      * 1. 先寫同目錄的 `.tmp_<uuid>` 檔案（與目標在同一個檔案系統，後續 rename 原子）。
-     * 2. JpegIntegrity 完整驗證（SOI+EOI），不通過則刪除 temp 並回報失敗，絕不發布。
-     * 3. 驗證通過後再以 atomic rename 替換目標（只發布完整檔案）。
+     * 2. JpegIntegrity 完整驗證（SOI+EOI，讀檔頭與檔尾），不通過則刪除 temp 並回報失敗，絕不發布。
+     * 3. DNG 不進行 JpegIntegrity.validate，保持原始 MIME、extension 與完整位元組。
      * 4. 每條終端路徑（成功/失敗/驗證失敗）恰好呼叫一次 onDone，只釋放一次對應作業。
      */
     private fun saveFileToMediaStore(
@@ -1300,10 +1345,21 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         onDone: (Boolean) -> Unit
     ) {
         ioExecutor.execute {
-            // R8.3：必要的最後加工（OutputComposition）在同一條背景任務、
-            // 複製進 MediaStore 之前完成。放這裡而不是呼叫端，是為了
-            // 保證「合成完成」與「讀檔複製」絕不會並行碰同一個檔案。
-            transform?.invoke()
+            // transform 移入受控 try：合成失敗不讓存檔整體崩潰，保留原成片。
+            var transformFailed = false
+            try {
+                transform?.invoke()
+            } catch (e: Throwable) {
+                transformFailed = true
+                Log.e("SpektraShotVM", "transform 失敗（保留原成片）: ${e.message}", e)
+                mainHandler.post { errorMessage = "輸出編組失敗，已儲存原始成片" }
+            }
+            if (transformFailed) {
+                mainHandler.post { onDone(false) }
+                return@execute
+            }
+
+            val isDng = mimeType.equals("image/x-adobe-dng", ignoreCase = true)
             var savedUri: Uri? = null
             val success = try {
                 val values = ContentValues().apply {
@@ -1321,18 +1377,40 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 if (target == null) {
                     false
                 } else {
-                    // F01: 先將 sourceFile 寫入私有 temp 並驗證，再將已驗證位元組
-                    // 複製進 MediaStore content stream。絕不把 content URI 當 File。
+                    // 先將 sourceFile 寫入私有 temp（同目錄），驗證後再複製進 MediaStore。
+                    // DNG：保持原始位元組，不做 JpegIntegrity.validate。
+                    // JPEG：使用檔頭與檔尾檢查（validateHeaderAndTail），避免整份 readBytes。
                     val tmpDir = File(context.cacheDir, "mediastore_tmp").apply { mkdirs() }
+                    val tmpSuffix = if (isDng) ".dng" else ".jpg"
                     val tmpFile = File(
                         tmpDir,
-                        ".tmp_${System.nanoTime()}_${java.util.UUID.randomUUID()}.jpg"
+                        ".tmp_${System.nanoTime()}_${java.util.UUID.randomUUID()}$tmpSuffix"
                     )
                     val stageOk = try {
                         sourceFile.copyTo(tmpFile)
-                        val stageBytes = tmpFile.readBytes()
-                        val verdict = com.spektrashoot.app.library.JpegIntegrity.validate(stageBytes)
-                        verdict == com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID
+                        if (isDng) {
+                            true // DNG 保持原始 MIME/extension/完整位元組，不做 JPEG 驗證
+                        } else {
+                            // JPEG：只讀檔頭與檔尾，不讀整個檔案進記憶體。
+                            val totalLen = tmpFile.length()
+                            if (totalLen < 3L) false
+                            else {
+                                val header = ByteArray(3)
+                                val tailSize = (4096L.coerceAtMost(totalLen - 3)).toInt()
+                                var tail = ByteArray(if (tailSize > 0) tailSize else 0)
+                                DataInputStream(FileInputStream(tmpFile)).use { dis ->
+                                    dis.readFully(header)
+                                    if (tailSize > 0) {
+                                        dis.skipBytes(((totalLen - tailSize).coerceAtLeast(3) - 3).toInt())
+                                        dis.readFully(tail)
+                                    } else {
+                                        tail = ByteArray(0)
+                                    }
+                                }
+                                val verdict = com.spektrashoot.app.library.JpegIntegrity.validateHeaderAndTail(header, tail, totalLen)
+                                verdict == com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID
+                            }
+                        }
                     } catch (_: Exception) {
                         false
                     }

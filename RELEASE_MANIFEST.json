@@ -6,10 +6,10 @@
   "channel": "COMMERCIAL_RC",
   "applicationId": "com.spektrashoot.app",
   "source": {
-    "commit": "09d5248126c20b708d76a3707cdee9b5b971591e",
-    "branch": "HEAD",
-    "manifestGeneratedAtCommit": "09d5248126c20b708d76a3707cdee9b5b971591e",
-    "dirty": true
+    "commit": "1625961",
+    "branch": "main",
+    "manifestGeneratedAtCommit": "1625961",
+    "dirty": false
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",

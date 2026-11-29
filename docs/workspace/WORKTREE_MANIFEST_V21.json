@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-25",
+  "generatedAt": "2026-11-29",
   "root": "D:/666/SpectraShot",
   "primaryRepo": {
     "path": "D:/666/SpectraShot/repo/spektrashot-android",
@@ -112,6 +112,14 @@
       "head": "e56b41db4697ae8861681d587b730f806845a75c",
       "dirty": 0,
       "status": "PRESERVED"
+    },
+    {
+      "name": "r06-r99-integration",
+      "path": "D:/666/SpectraShot/worktrees/r06-r99-integration",
+      "branch": "feat/r06-r99-integration",
+      "head": "119f76291c5948f301fdd97251d16c90b28938ab",
+      "dirty": 0,
+      "status": "ACTIVE"
     }
   ],
   "counts": {

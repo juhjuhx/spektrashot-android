@@ -37,6 +37,7 @@ mkdir -p "$LOG_DIR" "$ARTIFACT_DIR"
 # nothing, the gate has to fail.
 # -----------------------------------------------------------------------------
 GRADLE_CMD="${CI_LOCAL_GRADLE:-./gradlew}"
+PYTHON_CMD="${CI_LOCAL_PYTHON:-python3}"
 
 # -----------------------------------------------------------------------------
 # Portable Android SDK / NDK / apksigner discovery (RG21-04).
@@ -178,6 +179,7 @@ export gates_restricted
 # (unexported ROOT_DIR made the gate check /app/schemas and "pass" verifying
 # nothing). Export every seam a subshell gate reads.
 export ROOT_DIR SCHEMA_DB_DIR GRADLE_CMD TEST_RESULTS_DIR APK_DEBUG_PATH APK_RELEASE_PATH APK_INTERNAL_QA_PATH APK_SIGNER
+export PYTHON_CMD
 
 # F5: fail closed on an unknown gate name.
 #
@@ -278,7 +280,7 @@ run_gate() {
     FAILURES=$((FAILURES + 1))
   fi
   # Append to gate results file using Python
-  python3 - "$GATE_RESULTS_FILE" "$label" "$status" "$rc" "$duration" << 'PYEOF'
+  "$PYTHON_CMD" - "$GATE_RESULTS_FILE" "$label" "$status" "$rc" "$duration" << 'PYEOF'
 import json, sys
 f = sys.argv[1]
 label = sys.argv[2]
@@ -325,7 +327,7 @@ run_gate "Room schema assets" bash -c '
     [[ -f "$DB_DIR/$v.json" ]] || { echo "FAIL: v$v.json missing"; exit 1; }
     echo "v$v.json: OK"
   done
-  python3 - "$DB_DIR" <<'"'"'PYEOF'"'"'
+  "$PYTHON_CMD" - "$DB_DIR" <<'"'"'PYEOF'"'"'
 import json, sys, os
 db_dir = sys.argv[1]
 required = {"4": ["pageUris", "pageStatuses", "pageErrors", "totalPages"]}
@@ -397,7 +399,7 @@ fi
 # check the tooling and the handoff against other committed evidence instead.
 if gate_selected tooling; then
 run_gate "Repository tooling tests (scripts/tests)" \
-  bash -c 'cd "$1" && python3 -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
+  bash -c 'cd "$1" && "$PYTHON_CMD" -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
 fi
 
 # Native build
@@ -408,7 +410,7 @@ elif [[ $SKIP_NATIVE -eq 0 ]]; then
     "$GRADLE_CMD" :app:externalNativeBuildDebug --no-daemon
 else
   echo "SKIP: Native build (--no-native)" | tee -a "$GATE_LOG"
-  python3 - "$GATE_RESULTS_FILE" "Native build" "SKIP" 0 0 << 'PYEOF'
+  "$PYTHON_CMD" - "$GATE_RESULTS_FILE" "Native build" "SKIP" 0 0 << 'PYEOF'
 import json, sys
 f = sys.argv[1]
 with open(f) as fp:
@@ -425,7 +427,7 @@ echo "--- TEST RESULT SUMMARY ---" | tee -a "$GATE_LOG"
 
 
 if [[ -d "$TEST_RESULTS_DIR" ]]; then
-  python3 - "$TEST_RESULTS_DIR" "$JVM_SUMMARY_FILE" << 'PYEOF' 2>&1 | tee -a "$GATE_LOG"
+  "$PYTHON_CMD" - "$TEST_RESULTS_DIR" "$JVM_SUMMARY_FILE" << 'PYEOF' 2>&1 | tee -a "$GATE_LOG"
 import sys, glob, re, json, os
 test_dir = sys.argv[1]
 out_file = sys.argv[2]
@@ -502,7 +504,7 @@ done
 if [[ -n "$CMAKE_BUILD_DIR" && -f "$CMAKE_BUILD_DIR" ]]; then
   # Use NDK llvm-nm for symbol extraction
   NDK_LLVM_NM="${CI_LOCAL_LLVM_NM:-$(discover_ndk_llvm_nm "$ANDROID_SDK_DISCOVERED" || true)}"
-  python3 - "$CMAKE_BUILD_DIR" "$NDK_LLVM_NM" "$NATIVE_SUMMARY_FILE" << 'PYEOF'
+  "$PYTHON_CMD" - "$CMAKE_BUILD_DIR" "$NDK_LLVM_NM" "$NATIVE_SUMMARY_FILE" << 'PYEOF'
 import json, os, subprocess, sys
 lib_path = sys.argv[1]
 nm_path = sys.argv[2]
@@ -586,8 +588,8 @@ process_apk() {
       CHECKER_ARGS+=(--forbidden-cert-sha256 "$CI_LOCAL_DEBUG_CERT_SHA256")
     fi
     if [[ -f "$APK_CHECKER" ]]; then
-      python3 "$APK_CHECKER" "${CHECKER_ARGS[@]}" > "$APK_STRUCTURE_JSON" 2>&1 || true
-      APK_STRUCTURE_VALID=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('structure_valid',False) and 1 or 0)" "$APK_STRUCTURE_JSON" 2>/dev/null || echo 0)
+      "$PYTHON_CMD" "$APK_CHECKER" "${CHECKER_ARGS[@]}" > "$APK_STRUCTURE_JSON" 2>&1 || true
+      APK_STRUCTURE_VALID=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('structure_valid',False) and 1 or 0)" "$APK_STRUCTURE_JSON" 2>/dev/null || echo 0)
     else
       echo "FAIL: $label APK checker not found at $APK_CHECKER" | tee -a "$GATE_LOG"
       FAILURES=$((FAILURES + 1))
@@ -620,7 +622,7 @@ process_apk() {
     echo "APK size: $APK_SIZE bytes" | tee -a "$GATE_LOG"
     echo "$SIG_INFO" | tee -a "$GATE_LOG"
 
-    python3 - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" "$SIG_DN" "$label" "$APK_STRUCTURE_VALID" "$APK_STRUCTURE_JSON" "$expected_pkg" "$expected_cert" << 'PYEOF'
+    "$PYTHON_CMD" - "$apk_path" "$APK_SHA" "$APK_SIZE" "$SIG_VERIFIED" "$receipt_file" "$sig_policy" "$SIG_DN" "$label" "$APK_STRUCTURE_VALID" "$APK_STRUCTURE_JSON" "$expected_pkg" "$expected_cert" << 'PYEOF'
 import json, sys
 apk_path = sys.argv[1]
 apk_sha = sys.argv[2]
@@ -736,7 +738,7 @@ fi
 # artifact was never produced (the exact V18-02/V18-03 defect class). Treat that as a
 # failure so the receipt can never claim an overall PASS on unverified evidence.
 if [[ $SKIP_NATIVE -eq 0 ]] && gate_selected native; then
-  NATIVE_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$NATIVE_SUMMARY_FILE" 2>/dev/null || echo MISSING)
+  NATIVE_OVERALL=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$NATIVE_SUMMARY_FILE" 2>/dev/null || echo MISSING)
   if [[ "$NATIVE_OVERALL" != "PASS" ]]; then
     echo "FAIL: nativeSummary overall=$NATIVE_OVERALL (native gate cannot PASS without a verified library; PARTIAL means at least one required symbol is missing, NOT_BUILT means no .so was found)" | tee -a "$GATE_LOG"
     FAILURES=$((FAILURES + 1))
@@ -747,7 +749,7 @@ fi
 # restricted run (CI_LOCAL_ONLY_GATES=apk) always failed, because the JVM summary
 # from a previous run was still on disk and was judged as if this run had run it.
 if gate_selected jvm; then
-  JVM_OVERALL=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$JVM_SUMMARY_FILE" 2>/dev/null || echo MISSING)
+  JVM_OVERALL=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$JVM_SUMMARY_FILE" 2>/dev/null || echo MISSING)
   if [[ "$JVM_OVERALL" != "PASS" ]]; then
     echo "FAIL: jvmSummary overall=$JVM_OVERALL (JVM gate cannot PASS without executed tests)" | tee -a "$GATE_LOG"
     FAILURES=$((FAILURES + 1))
@@ -757,10 +759,10 @@ fi
 if [[ $SKIP_APK -eq 0 ]]; then
   for r in "debug:required:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" "release:optional:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
     label="${r%%:*}"; rest="${r#*:}"; sig_policy="${rest%%:*}"; path="${rest#*:}"
-    sig=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('signature_verified','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    sig=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('signature_verified','MISSING'))" "$path" 2>/dev/null || echo MISSING)
     # The per-APK verdict already accounts for signing identity; a non-PASS verdict
     # must fail the gate rather than be softened by the policy branch below.
-    apk_overall=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    apk_overall=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$path" 2>/dev/null || echo MISSING)
     if [[ "$apk_overall" == FAIL* ]]; then
       echo "FAIL: ${label} APK overall=$apk_overall (signing identity is not acceptable for this artifact)" | tee -a "$GATE_LOG"
       FAILURES=$((FAILURES + 1))
@@ -777,8 +779,8 @@ if [[ $SKIP_APK -eq 0 ]]; then
     # V19-05: re-hash the artifact and compare with the receipt. A receipt that
     # names a SHA the file on disk does not have is evidence of a stale or
     # swapped artifact, so it must fail rather than be trusted.
-    receipt_sha=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('sha256','MISSING'))" "$path" 2>/dev/null || echo MISSING)
-    receipt_apk=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1])).get('path','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    receipt_sha=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('sha256','MISSING'))" "$path" 2>/dev/null || echo MISSING)
+    receipt_apk=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('path','MISSING'))" "$path" 2>/dev/null || echo MISSING)
     if [[ -f "$receipt_apk" ]]; then
       actual_sha=$(sha256sum "$receipt_apk" | awk '{print $1}')
       if [[ "$actual_sha" != "$receipt_sha" ]]; then
@@ -796,7 +798,7 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo UNKNOWN)
 SOURCE_SHA=$(git rev-parse HEAD 2>/dev/null || echo UNKNOWN)
 TREE_STATUS=$(git status --porcelain=v1 -uall | wc -l)
 
-python3 - "$RECEIPT_FILE" "$ROOT_DIR" "$BRANCH" "$SOURCE_SHA" "$FAILURES" "$GATE_RESULTS_FILE" "$JVM_SUMMARY_FILE" "$NATIVE_SUMMARY_FILE" "$APK_RECEIPT_FILE" "$TREE_STATUS" << 'PYEOF'
+"$PYTHON_CMD" - "$RECEIPT_FILE" "$ROOT_DIR" "$BRANCH" "$SOURCE_SHA" "$FAILURES" "$GATE_RESULTS_FILE" "$JVM_SUMMARY_FILE" "$NATIVE_SUMMARY_FILE" "$APK_RECEIPT_FILE" "$TREE_STATUS" << 'PYEOF'
 import json, datetime, os, sys
 receipt_file = sys.argv[1]
 worktree = sys.argv[2]
@@ -867,7 +869,7 @@ PYEOF
 # PREVIOUS run's receipt and left the two committed artifacts disagreeing. Only a
 # green run rebinds — a red gate must not relabel an artifact it did not certify.
 if [[ $FAILURES -eq 0 ]] && gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
-  if python3 "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
     echo "RELEASE_MANIFEST.json rebound to this run's APKs and receipt" | tee -a "$GATE_LOG"
   else
     echo "WARNING: emit_release_manifest.py failed; manifest may describe an earlier run" | tee -a "$GATE_LOG"

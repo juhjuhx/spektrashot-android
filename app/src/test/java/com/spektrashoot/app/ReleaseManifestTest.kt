@@ -99,6 +99,11 @@ class ReleaseManifestTest {
         // manifest necessarily describes a historical build and can never match a
         // freshly built one. Asserting otherwise makes the suite fail on every second
         // run while telling you nothing about whether the artifact was certified.
+        //
+        // The invariant is commit-bound: the receipt and manifest must agree on
+        // (sha256, size, sourceSha).  A green gate run rewrites both via
+        // emit_release_manifest.py, keeping them in lockstep.  If they disagree,
+        // someone manually edited one without re-running the gate.
         val receipt = m.optJSONObject("gateReceipt")
         assertNotNull(
             "the committed manifest must cite a gate receipt — without one nothing " +
@@ -126,6 +131,15 @@ class ReleaseManifestTest {
             recorded.optLong("size"),
             apk.getLong("size")
         )
+        // Commit-bound check: both artifacts must cite the same source commit.
+        val manifestSrc = m.optJSONObject("source")
+        if (manifestSrc != null && receipt.optString("sourceSha").isNotEmpty()) {
+            assertEquals(
+                "manifest and receipt must cite the same source commit",
+                receipt.optString("sourceSha"),
+                manifestSrc.optString("commit")
+            )
+        }
 
         // When the APK on disk happens to be that same build (i.e. nothing has been
         // rebuilt since), the disk bytes must agree too. This catches a manifest that

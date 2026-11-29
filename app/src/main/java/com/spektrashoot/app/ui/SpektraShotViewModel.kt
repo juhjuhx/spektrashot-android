@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.util.Log
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -966,7 +967,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      *
      * 必須在背景執行緒呼叫（由 saveFileToMediaStore 的 transform 掛點保證）。
      */
-    private fun composeFileInPlace(
+    @VisibleForTesting
+    internal fun composeFileInPlace(
         file: File,
         recipe: FilmRecipe,
         frameNumber: Int
@@ -1002,44 +1004,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             if (composed !== null && composed !== src) {
                 // 同目錄 temp + 原子寫入：先寫 temp、驗證 compress Boolean 與 JPEG 完整性，
                 // 成功才替換原成片；失敗保留原檔並清理暫存與 Bitmap。
-                val tempFile = File(file.parentFile, ".compose_tmp_${System.nanoTime()}.jpg")
-                val compressed = try {
-                    FileOutputStream(tempFile).use { out ->
-                        composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                    }
-                } catch (_: Throwable) {
-                    false
-                }
-                if (compressed && tempFile.exists() && tempFile.length() > 0) {
-                    val totalLen = tempFile.length()
-                    val header = ByteArray(3)
-                    val tail: ByteArray
-                    DataInputStream(FileInputStream(tempFile)).use { dis ->
-                        dis.readFully(header)
-                        val tailSize = (4096L.coerceAtMost(totalLen - 3)).toInt()
-                        if (tailSize > 0) {
-                            dis.skipBytes(((totalLen - tailSize).coerceAtLeast(3) - 3).toInt())
-                            tail = dis.readNBytes(tailSize)
-                        } else {
-                            tail = ByteArray(0)
+                var tempFile: File? = null
+                try {
+                    tempFile = File(file.parentFile, ".compose_tmp_${System.nanoTime()}.jpg")
+                    val compressed = try {
+                        FileOutputStream(tempFile!!).use { out ->
+                            composed.compress(Bitmap.CompressFormat.JPEG, 95, out)
                         }
+                    } catch (_: Throwable) {
+                        false
                     }
-                    val verdict = com.spektrashoot.app.library.JpegIntegrity.validateHeaderAndTail(header, tail, totalLen)
-                    if (verdict == com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID) {
-                        if (!tempFile.renameTo(file)) {
-                            // 同目錄 rename 失敗時回退為直接複製（仍不覆寫失敗）
-                            FileOutputStream(file).use { out ->
-                                tempFile.inputStream().use { inp -> inp.copyTo(out) }
-                            }
-                        }
+                    if (compressed && tempFile!!.exists() && tempFile!!.length() > 0) {
+                        atomicReplaceComposed(tempFile!!, file)
                     } else {
-                        tempFile.delete()
-                        Log.e("SpektraShotVM", "合成 JPEG 驗證失敗（$verdict），保留原成片")
-                        mainHandler.post { errorMessage = "輸出編組驗證失敗，已保留原成片" }
+                        tempFile?.delete()
+                        Log.e("SpektraShotVM", "合成 compress 失敗，保留原成片")
                     }
-                } else {
-                    tempFile.delete()
-                    Log.e("SpektraShotVM", "合成 compress 失敗，保留原成片")
+                } finally {
+                    tempFile?.delete()
                 }
             }
         } catch (e: Throwable) {
@@ -1054,6 +1036,51 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             }
             src?.recycle()
         }
+    }
+
+    /**
+     * 驗證已編碼的暫存 JPEG 並原子替換目標檔。
+     *
+     * P0 atomic-write fix：rename 失敗絕不覆寫原檔；驗證失敗刪除 temp 並保留原檔。
+     * 所有路徑都清理 temp 檔（finally）。不開啟目標檔做寫入 fallback。
+     *
+     * @return true 若目標被替換；false 若目標保留（驗證失敗或 rename 失敗）
+     */
+    @VisibleForTesting
+    internal fun atomicReplaceComposed(tempFile: File, targetFile: File): Boolean {
+        val totalLen = tempFile.length()
+        if (totalLen < 3L) {
+            tempFile.delete()
+            Log.e("SpektraShotVM", "合成 temp 檔過短，保留原成片：${targetFile.absolutePath}")
+            return false
+        }
+        val header = ByteArray(3)
+        val tail: ByteArray
+        DataInputStream(FileInputStream(tempFile)).use { dis ->
+            dis.readFully(header)
+            val tailSize = (4096L.coerceAtMost(totalLen - 3)).toInt()
+            if (tailSize > 0) {
+                dis.skipBytes(((totalLen - tailSize).coerceAtLeast(3) - 3).toInt())
+                tail = ByteArray(tailSize)
+                dis.readFully(tail)
+            } else {
+                tail = ByteArray(0)
+            }
+        }
+        val verdict = com.spektrashoot.app.library.JpegIntegrity.validateHeaderAndTail(header, tail, totalLen)
+        if (verdict != com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID) {
+            tempFile.delete()
+            Log.e("SpektraShotVM", "合成 JPEG 驗證失敗（$verdict），保留原成片：${targetFile.absolutePath}")
+            mainHandler.post { errorMessage = "輸出編組驗證失敗，已保留原成片" }
+            return false
+        }
+        if (!tempFile.renameTo(targetFile)) {
+            // rename 失敗絕不覆寫原檔：保留原成片，log 失敗
+            Log.e("SpektraShotVM", "原子 rename 失敗，保留原成片：${targetFile.absolutePath}")
+            tempFile.delete()
+            return false
+        }
+        return true
     }
 
     // -----------------------------------------------------------------------
@@ -1419,31 +1446,47 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         cleanupMediaStoreEntry(resolver, target)
                         false
                     } else {
-                        val out = resolver.openOutputStream(target)
-                        if (out == null) {
+                        // DNG：要求 staged 檔案長度 > 0，否則視為失敗
+                        if (isDng && tmpFile.length() <= 0L) {
                             tmpFile.delete()
                             cleanupMediaStoreEntry(resolver, target)
+                            Log.e("SpektraShotVM", "DNG staged 檔案為空，拒絕發布")
                             false
                         } else {
-                            val writeOk = try {
-                                out.use { os ->
-                                    tmpFile.inputStream().use { inp -> inp.copyTo(os) }
-                                }
-                                true
-                            } catch (_: Exception) {
-                                false
-                            }
-                            tmpFile.delete()
-                            if (writeOk) {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                    val publish = ContentValues()
-                                    publish.put(MediaStore.Images.Media.IS_PENDING, 0)
-                                    resolver.update(target, publish, null, null)
-                                }
-                                true
-                            } else {
+                            val out = resolver.openOutputStream(target)
+                            if (out == null) {
+                                tmpFile.delete()
                                 cleanupMediaStoreEntry(resolver, target)
                                 false
+                            } else {
+                                val writeOk = try {
+                                    out.use { os ->
+                                        tmpFile.inputStream().use { inp -> inp.copyTo(os) }
+                                    }
+                                    true
+                                } catch (_: Exception) {
+                                    false
+                                }
+                                tmpFile.delete()
+                                if (writeOk) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                        val publish = ContentValues()
+                                        publish.put(MediaStore.Images.Media.IS_PENDING, 0)
+                                        val publishCount = resolver.update(target, publish, null, null)
+                                        if (publishCount <= 0) {
+                                            cleanupMediaStoreEntry(resolver, target)
+                                            Log.e("SpektraShotVM", "MediaStore 發布失敗（update 計數 $publishCount），清理並回報失敗")
+                                            false
+                                        } else {
+                                            true
+                                        }
+                                    } else {
+                                        true
+                                    }
+                                } else {
+                                    cleanupMediaStoreEntry(resolver, target)
+                                    false
+                                }
                             }
                         }
                     }

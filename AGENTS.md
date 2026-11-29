@@ -144,9 +144,8 @@ git push origin feat/<name>
 **受限沙箱（git/curl 子行程被封鎖時）**：`bash scripts/ghx.sh push`
 走 GitHub Git Data / Contents API，不需 git 子行程。
 
-**每個里程碑的權威驗證**：PR CI SUCCESS → merge → `git ls-remote origin main`
-且「main tree == PR tree」。OAuth token 若缺 `workflow` scope 無法修改
-`.github/workflows/*.yml`，改用 GitHub 網頁 UI 編輯。
+**每個里程碑的權威驗證**：本機 7 門 ci-local.sh 全部 PASS → merge → `git ls-remote origin main`
+且「main tree == PR tree」。GitHub Actions 工作流 `404744943` 持續 `disabled_manually`，不觸發 hosted CI。
 
 **推送後必須核對沒有誤刪**：`python scripts/ghx_tree_diff.py <old> <new>`
 確認 `REMOVED` 為 0 或都是有意刪除；曾用副檔名過度過濾誤刪 12 檔，
@@ -211,7 +210,7 @@ Token 存放於 `gh` keyring（`gh auth login --web` 寫入 `~/.config/gh/hosts.
 1. `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon` → BUILD SUCCESSFUL（受限沙箱才用型別檢查並標 BUILD_PENDING）
 2. 對應測試存在且 0 failures（能跑就必須跑）
 3. `RUN_STATE.json` 與 `R8_TODO.md` 已更新
-4. 已推送、PR CI SUCCESS、merge 進 main 且 main tree == PR tree
+4. 已推送、本機 ci-local.sh 7 門全部 PASS、merge 進 main 且 main tree == PR tree
 5. 使用者能實際在 App 裡走到那條路徑（實機部分標 `DEVICE_PENDING`）
 
 只有 (5) 成立時，才可以說「使用者已可使用」。

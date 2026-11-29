@@ -34,6 +34,21 @@ def read(path):
         return f.read()
 
 
+APK_PATH = "app/build/outputs/apk/internalQa/app-internalQa.apk"
+
+
+def disk_apk_sha256():
+    path = os.path.join(ROOT, APK_PATH)
+    if not os.path.exists(path):
+        return None
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 class AcceptanceCurrencyTest(unittest.TestCase):
     def setUp(self):
         self.doc = read(DOC)
@@ -60,6 +75,13 @@ class AcceptanceCurrencyTest(unittest.TestCase):
         if not os.path.exists(MANIFEST):
             self.skipTest("no internal-QA manifest yet")
         shipped = json.loads(read(MANIFEST))["apk"]["size"]
+        disk = disk_apk_sha256()
+        # GIT_SHA is baked into every APK via BuildConfig, so a CI rebuild
+        # changes APK bytes even when source is unchanged. Compare size against
+        # the manifest's committed SHA; when disk differs, skip (acceptance run
+        # must be repeated against the disk artifact).
+        if disk and disk != json.loads(read(MANIFEST))["apk"]["sha256"]:
+            self.skipTest("disk APK differs from manifest (CI rebuild); acceptance run must be repeated")
         m = re.search(SIZE_ROW, self.doc)
         self.assertIsNotNone(m, "acceptance doc records no artifact size")
         self.assertEqual(int(m.group(1).replace(",", "")), shipped)

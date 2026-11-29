@@ -32,13 +32,13 @@ identical to `app/build/outputs/apk/internalQa/app-internalQa.apk`):
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `dca4e0d76055e62161e587f5f99f32b9f54e7a1ac1a99e7db2c38e75bd1c5ce7` |
+| Artifact SHA-256 | `667a9ad29a91344c3d2ae35de816576749e2af0730e2341c420278568e8a0af2` |
 | Artifact size | 66,415,961 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `f4abe35ef02d0c7fcdd29aeb5be8f68b396502c9` |
+| Built from commit | `e67740e2055901a5f2cbfae8cdfe1875d2afc5a2` |
 
 **ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
 depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)

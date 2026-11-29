@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-29T23:58:00+08:00",
-  "worktree": "D:\\666\\SpectraShot\\worktrees\\r07-main-final",
+  "timestamp": "2026-11-30T00:47:00+08:00",
+  "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
   "branch": "main",
-  "sourceSha": "747bafbe755bfb9a4b09359b84961cff9d858b1f",
+  "sourceSha": "5097fc1494c70cda8543cbd7299c4dde6cfe1ced",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -990,8 +990,8 @@
     "overall": "PASS"
   },
   "apkSummary": {
-    "path": "D:\\666\\SpectraShot\\worktrees\\r07-main-final\\app\\build\\outputs\\apk\\release\\app-release-unsigned.apk",
-    "sha256": "168f1f1630843904a5d6f51acac5a206e3b947c79db2a5f3ff425497d4b82761",
+    "path": "D:/666/SpectraShot/worktrees/r07-main-final\\app\\build\\outputs\\apk\\release\\app-release-unsigned.apk",
+    "sha256": "04cfd63732430ab19545dd4937c3adb97eb2d7f79210084ce7704a997548f0b6",
     "size": 66403661,
     "signature_verified": 0,
     "signaturePolicy": "optional",

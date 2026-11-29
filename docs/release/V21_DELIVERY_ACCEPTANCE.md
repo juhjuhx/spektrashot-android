@@ -1,6 +1,6 @@
 # V21 Delivery Package Acceptance
 
-**Current run: 2026-11-29** · Verifier: engineering agent · Device:
+**Current run: 2026-11-30** · Verifier: engineering agent · Device:
 `emulator-5554` (AVD `spektra_r95_test`, API 34, x86_64, ARM translation
 `ro.enable.native.bridge.exec=1`)
 
@@ -17,9 +17,12 @@ command that ran against *this* artifact.
 > run and update this record — see **Superseded runs** below.
 
 > **Superseded runs.** The prior run (2026-11-28) certified SHA
-> `d5368271210087e264a17d84fe3815dbf355a28a4f5cc181c882f471542f8557`
-> (66,415,961 B), built from commit `632a7ed54fcfab2ae88896616d3641629f3ebeac`.
-> That binary is no longer shipped. The current run below certifies the artifact
+> 
+> (66,415,961 B), built from commit .
+> That binary is no longer shipped. The run before that (2026-11-29) certified SHA
+> 
+> (66,415,961 B), built from commit .
+> That binary is also no longer shipped. The current run below certifies the artifact
 > actually delivered with this merge.
 
 ## Artifact under test
@@ -29,13 +32,13 @@ identical to `app/build/outputs/apk/internalQa/app-internalQa.apk`):
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `47444a1db5e4dcb3162e6a0b80a62cee8c42a725feaad2e08962bae233025152` |
+| Artifact SHA-256 | `dca4e0d76055e62161e587f5f99f32b9f54e7a1ac1a99e7db2c38e75bd1c5ce7` |
 | Artifact size | 66,415,961 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `aff298f49cf91cfa1c49478df87ade0ee5de66eb` |
+| Built from commit | `f4abe35ef02d0c7fcdd29aeb5be8f68b396502c9` |
 
 **ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
 depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)

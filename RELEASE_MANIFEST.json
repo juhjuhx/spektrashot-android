@@ -6,10 +6,10 @@
   "channel": "COMMERCIAL_RC",
   "applicationId": "com.spektrashoot.app",
   "source": {
-    "commit": "0ee56715c116dd0d76487efe8ced573fd3eace81",
-    "branch": "feat/r06-r99-integration",
-    "manifestGeneratedAtCommit": "0ee56715c116dd0d76487efe8ced573fd3eace81",
-    "dirty": true
+    "commit": "aff298f49cf91cfa1c49478df87ade0ee5de66eb",
+    "branch": "main",
+    "manifestGeneratedAtCommit": "aff298f49cf91cfa1c49478df87ade0ee5de66eb",
+    "dirty": false
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",

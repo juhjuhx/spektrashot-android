@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-30T01:50:00+08:00",
+  "timestamp": "2026-11-30T02:10:00+08:00",
   "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
-  "branch": "main",
-  "sourceSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
+  "branch": "HEAD",
+  "sourceSha": "09d5248126c20b708d76a3707cdee9b5b971591e",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -17,31 +17,31 @@
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 0
+      "duration": 1
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 199
+      "duration": 214
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 76
+      "duration": 77
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 209
+      "duration": 183
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 279
+      "duration": 327
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
@@ -980,7 +980,7 @@
   },
   "nativeSummary": {
     "library": "libspektrafilm_engine.so",
-    "size": 20701072,
+    "size": 20699464,
     "symbols": {
       "spk_trim_pool": true,
       "spk_session_release": true,
@@ -990,8 +990,8 @@
     "overall": "PASS"
   },
   "apkSummary": {
-    "path": "D:/666/SpectraShot/worktrees/r07-main-final\\app\\build\\outputs\\apk\\release\\app-release-unsigned.apk",
-    "sha256": "04cfd63732430ab19545dd4937c3adb97eb2d7f79210084ce7704a997548f0b6",
+    "path": "D:/666/SpectraShot/worktrees/r07-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
+    "sha256": "f6c302b655958e229756f6dd8f37a5331a0aa8998d704f820c5a01313866285f",
     "size": 66403661,
     "signature_verified": 0,
     "signaturePolicy": "optional",

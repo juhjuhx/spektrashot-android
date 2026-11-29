@@ -1,20 +1,16 @@
 package com.spektrashoot.app.ui
 
-import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -104,7 +100,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
@@ -117,7 +112,6 @@ import com.spektrashoot.app.camera.LensDescriptor
 import com.spektrashoot.app.ui.theme.CameraSkin
 import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
-import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CameraControlPolicy
 import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureResultIdentity
@@ -129,7 +123,6 @@ import com.spektrashoot.app.ui.state.applyManualOutcome
 import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
-import com.spektrashoot.app.camera.OemCamera
 import com.spektrashoot.app.camera.QualityMode
 import com.spektrashoot.app.diagnostics.DeviceDiagnostics
 import com.spektrashoot.app.diagnostics.OperationTrace
@@ -173,7 +166,6 @@ class MainActivity : ComponentActivity() {
         CameraManager(this)
     }
 
-    private var oemCaptureUri: Uri? = null
 
     // R8.5 CameraSkin：單一共用狀態，Camera / Darkroom / Dialog 全部讀同一份
     private var activeSkin: CameraSkin by mutableStateOf(DefaultMaterial3Skin)
@@ -246,52 +238,8 @@ class MainActivity : ComponentActivity() {
                 @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
                 val windowSizeClass = calculateWindowSizeClass(this@MainActivity)
 
-                // 權限請求 Launcher
-                val permissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestPermission()
-                ) { isGranted ->
-                    if (isGranted) {
-                        cameraManager.startCamera(this@MainActivity)
-                    } else {
-                        cameraManager.logState(
-                            CameraState.ERROR,
-                            errorCode = "PERMISSION_DENIED",
-                            message = "未取得相機存取權限"
-                        )
-                        viewModel.errorMessage = "需要相機權限才能進行即時取景與拍攝"
-                    }
-                }
-
-                // 相簿照片選取 Launcher
-                val pickGalleryLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.GetContent()
-                ) { uri: Uri? ->
-                    uri?.let { viewModel.importPhotoFromGallery(it, context, cameraManager) }
-                }
-
-                // OEM 系統相機拍照 Launcher
-                val oemCameraLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.TakePicture()
-                ) { success ->
-                    if (success) {
-                        oemCaptureUri?.let { viewModel.importPhotoFromGallery(it, context, cameraManager) }
-                    } else {
-                        viewModel.errorMessage = "OEM 相機拍攝已取消"
-                    }
-                }
-
-                LaunchedEffect(Unit) {
-                    val hasCam = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (hasCam) {
-                        cameraManager.startCamera(this@MainActivity)
-                    } else {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                }
-
+                // R9.9-A / RG-R99: Activity-coupled launchers + initial permission
+                // check now live in CameraRoute; MainActivity is an App Shell.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -349,35 +297,20 @@ class MainActivity : ComponentActivity() {
                             onBack = { openRollList() }
                         )
                     } else if (viewModel.resultPhoto != null) {
-                        DarkroomScreen(
+                        // R9.9-B / R04: Activity-coupled share logic lives in
+                        // DarkroomRoute; MainActivity stays an App Shell.
+                        DarkroomRoute(
                             viewModel = viewModel,
-                            cameraManager = cameraManager,
-                            onRetake = {
-                                // RG-R99-02: 單一入口同時讓舊預覽回呼過期、取消
-                                // 僅預覽任務並清空暗房狀態；持久匯出不受影響。
-                                viewModel.onRetake()
-                                viewModel.renderCoordinator.releaseSession()
-                            },
-                            onShare = { shareCurrentPhoto() }
+                            cameraManager = cameraManager
                         )
                     } else {
-                        CameraScreen(
+                        // R9.9-A / RG-R99: all Activity-coupled launchers and the
+                        // permission check are encapsulated in CameraRoute.
+                        CameraRoute(
                             viewModel = viewModel,
                             cameraManager = cameraManager,
+                            lifecycleOwner = this@MainActivity,
                             windowSizeClass = windowSizeClass,
-                            onPickGallery = { pickGalleryLauncher.launch("image/*") },
-                            onLaunchOem = {
-                                try {
-                                    val (file, uri, intent) = OemCamera.createCaptureIntent(context)
-                                    oemCaptureUri = uri
-                                    oemCameraLauncher.launch(uri)
-                                } catch (e: Exception) {
-                                    viewModel.errorMessage = "無法啟動 OEM 相機: ${e.message}"
-                                }
-                            },
-                            onRequestPermission = {
-                                permissionLauncher.launch(Manifest.permission.CAMERA)
-                            },
                             onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) },
                             onOpenRollList = { openRollList() }
                         )
@@ -443,42 +376,6 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    private fun shareCurrentPhoto() {
-        val photo = viewModel.resultPhoto ?: return
-        // 分享目前暗房看到的最新預覽（slider 調整後 processedFile 可能已過時）
-        val preview = viewModel.previewBitmap
-        val file: File? = if (preview != null) {
-            try {
-                val dir = File(cacheDir, "share").apply { mkdirs() }
-                val f = File(dir, "share_${System.currentTimeMillis()}.jpg")
-                java.io.FileOutputStream(f).use { out ->
-                    preview.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                }
-                f
-            } catch (_: Throwable) {
-                photo.processedFile ?: photo.originalFile
-            }
-        } else {
-            photo.processedFile ?: photo.originalFile
-        }
-        if (file == null) {
-            Toast.makeText(this, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
-            return
-        }
-        try {
-            val uri = FileProvider.getUriForFile(this, "${applicationContext.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "image/jpeg"
-                putExtra(Intent.EXTRA_STREAM, uri)
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                putExtra(Intent.EXTRA_SUBJECT, "SpektraShot 底片相片")
-            }
-            startActivity(Intent.createChooser(intent, "分享相片"))
-        } catch (e: Exception) {
-            Toast.makeText(this, "分享失敗: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     /** R9-11: copy the full diagnostics JSON to clipboard (share path is preserved). */
     private fun copyDiagnosticsJson() {
         try {
@@ -526,7 +423,7 @@ class MainActivity : ComponentActivity() {
 
     /**
      * R9-30：使用者在 Diagnostics 明確切換效能追蹤。寫入偏好並同步 PerfLog。
-     * 關閉時不清除既有紀錄（使用者可能仍想匯出），只是停止新增。
+     * 關閉時清除本次追蹤紀錄，從乾淨狀態開始（與 UI 文字「關閉時清除」一致）。
      */
     private fun setPerfTracing(value: Boolean) {
         perfTracingEnabled = value

@@ -8,68 +8,34 @@
 #   但 `gh api`（同一把 ticket 的 HTTPS 請求，走 Windows TCP stack）完全正常。
 #
 # 這個腳本用 GitHub REST API 完成 push，完全不啟用任何 git 子進程。
-# 它也把 token 持久化到 repo 外的檔案，讓之後的 session 直接恢復權限。
+#
+# F04 (R07): 不再把 token 持久化到明文檔。憑證完全交給
+# gh keyring（~/.config/gh/hosts.yml 或 OS 密鑰櫃）；ghx.sh 只從
+# `gh auth token` 在記憶中取得 token、export 成 GH_TOKEN 供本次執行
+# 使用，永不寫回檔案。
 #
 # 用法：
-#   scripts/ghx.sh auth          # 一次性：從 gh 讀 token 存到 ~/.spektrashot/gh_token
 #   scripts/ghx.sh status        # 顯示權限與 repo 狀態
 #   scripts/ghx.sh push <dir>    # 把資料夾內容同步到 main（每檔一個 blob → tree → commit → ref）
 #   scripts/ghx.sh api <path>    # 轉發 gh api
-#
-# 安全：token 只存在 U 目錄（0700），永不進 repo、永不 echo。
 set -euo pipefail
 
 export PATH="/c/Program Files/GitHub CLI:/c/Program Files/Git:$PATH"
 export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/d/666/.gh-config}"
 
 REPO="${SPEKTRASHOT_REPO:-juhjuhx/spektrashot-android}"
-# token 存放位置：沙箱只允許寫 workspace（D:\666），$HOME 與 AppData 都被拒。
-# 依序嘗試，第一個可寫的就用。
-token_dir() {
-  local c
-  for c in "$WORKSPACE_ROOT/.spektrashot" /d/666/.spektrashot "${TMPDIR:-}" /tmp; do
-    [ -n "$c" ] || continue
-    if mkdir -p "$c" 2>/dev/null && [ -w "$c" ]; then
-      echo "$c"; return 0
-    fi
-  done
-  return 1
-}
-WORKSPACE_ROOT="${SPEKTRASHOT_WORKSPACE:-/d/666}"
-TOKEN_DIR=""
-TOKEN_FILE=""
 
 die() { echo "ERROR: $*" >&2; exit 1; }
 
 load_token() {
-  TOKEN_DIR="$(token_dir)" || die "找不到可寫的 token 目錄"
-  TOKEN_FILE="$TOKEN_DIR/gh_token"
-  if [ -s "$TOKEN_FILE" ]; then
-    GH_TOKEN="$(tr -d '\r\n' < "$TOKEN_FILE")"
-    export GH_TOKEN
-  elif gh auth token >/dev/null 2>&1; then
+  # F04: 只從 gh keyring 讀取，不做任何持久化。
+  if gh auth token >/dev/null 2>&1; then
     GH_TOKEN="$(gh auth token 2>/dev/null | tr -d '\r\n')"
+    [ -n "$GH_TOKEN" ] || die "gh auth token 回傳空值"
     export GH_TOKEN
-    persist_token
   else
-    die "沒有可用 token。先執行： scripts/ghx.sh auth"
+    die "沒有可用 token。請先執行： gh auth login --web（keyring 憑證）"
   fi
-}
-
-persist_token() {
-  [ -n "$TOKEN_DIR" ] || TOKEN_DIR="$(token_dir)" || return 1
-  TOKEN_FILE="$TOKEN_DIR/gh_token"
-  printf '%s' "$GH_TOKEN" > "$TOKEN_FILE" || return 1
-  chmod 600 "$TOKEN_FILE" 2>/dev/null || true
-  return 0
-}
-
-cmd_auth() {
-  GH_TOKEN="$(gh auth token 2>/dev/null | tr -d '\r\n')"
-  [ -n "$GH_TOKEN" ] || die "gh 未登入。先跑: gh auth login --web"
-  persist_token || die "無法寫入 token 檔案"
-  echo "✓ token 已持久化到 $TOKEN_FILE"
-  gh api user --jq '"✓ 身分: " + .login' || true
 }
 
 cmd_status() {
@@ -82,7 +48,6 @@ cmd_status() {
   echo "VIS    = $vis"
   echo "BRANCH = $branch"
   echo "LOGIN  = $login"
-  echo "TOKEN  = ${GH_TOKEN:0:4}…${#GH_TOKEN} chars ($TOKEN_FILE)"
   echo "HEAD   = $(gh api "repos/$REPO/commits/$branch" --jq '.sha[0:12] + "  " + .commit.message' 2>/dev/null | head -1 || echo '?')"
 }
 
@@ -100,9 +65,9 @@ cmd_push() {
 cmd_api() { load_token; gh api "$@"; }
 
 case "${1:-}" in
-  auth)   shift; cmd_auth "$@" ;;
   status) shift; cmd_status "$@" ;;
   push)   shift; cmd_push "$@" ;;
   api)    shift; cmd_api "$@" ;;
+  auth)   echo "F04: 不再提供明文 token 持久化。請用 gh auth login --web（keyring）。"; exit 1 ;;
   *) sed -n '2,25p' "$0"; exit 1 ;;
 esac

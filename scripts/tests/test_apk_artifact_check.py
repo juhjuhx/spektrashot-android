@@ -12,7 +12,9 @@ review found:
 """
 from __future__ import annotations
 
+import io
 import os
+import shutil
 import struct
 import sys
 import tempfile
@@ -124,35 +126,72 @@ def make_apk(path: str, package: str = "com.spektrashoot.app",
             f.write(data)
 
 
+# Windows cannot execute a shebang script: apk_artifact_check._tool_argv sends a
+# suffixless tool through `bash`, and spawning MSYS bash from a native Python
+# process fails on this host with 0xC0000142 (NtCreateDirectoryObject) — which
+# the checker then correctly reports as a failed verification. A stub written as
+# `.cmd` is spawned natively through `cmd /c`, so these tests exercise the real
+# code paths on Windows as well as on POSIX.
+IS_WINDOWS = os.name == "nt"
+
+
+def stub_name(base: str) -> str:
+    """Name a verifier stub with a suffix this platform can actually execute."""
+    return base + (".cmd" if IS_WINDOWS else ".sh")
+
+
 def make_aapt(path: str, package: str, *, fail: bool = False,
               wrong_package: str = "") -> None:
     reported = wrong_package or package
-    body = ("DOES NOT VERIFY\n" if fail else
-            f"package: name='{reported}' versionCode='1' versionName='1.0'\n")
-    with open(path, "w") as f:
+    body = ("DOES NOT VERIFY" if fail else
+            "package: name='%s' versionCode='1' versionName='1.0'" % reported)
+    if path.endswith(".cmd"):
+        with io.open(path, "w", newline="\r\n") as f:
+            f.write("@echo off\r\n")
+            f.write(body + "\r\n")
+            f.write("exit /b 1\r\n" if fail else "exit /b 0\r\n")
+        return
+    with io.open(path, "w", newline="\n") as f:
         f.write("#!/usr/bin/env bash\n")
-        f.write("echo '" + body.replace("'", "'\\''") + "'\n")
+        f.write("echo '" + body.replace("'", "'" + chr(92) + "''") + "'\n")
         f.write("exit 1\n" if fail else "exit 0\n")
     os.chmod(path, 0o755)
 
 
 def make_apksigner(path: str, verified: bool, cert: str = "",
                    tool_error: bool = False) -> None:
-    with open(path, "w") as f:
+    if path.endswith(".cmd"):
+        out = ["@echo off"]
+        if tool_error:
+            out += ["echo apksigner: command not found 1>&2", "exit /b 127"]
+        elif verified:
+            out += ["echo Signer #1 certificate SHA-256 digest: " + cert,
+                    "echo Verifies", "exit /b 0"]
+        else:
+            out += ["echo DOES NOT VERIFY", "echo ERROR: wrong cert", "exit /b 1"]
+        with io.open(path, "w", newline="\r\n") as f:
+            f.write("\r\n".join(out) + "\r\n")
+        return
+    with io.open(path, "w", newline="\n") as f:
         f.write("#!/usr/bin/env bash\n")
         if tool_error:
             f.write("echo 'apksigner: command not found' >&2\nexit 127\n")
         elif verified:
-            f.write(f"echo 'Signer #1 certificate SHA-256 digest: {cert}'\n")
-            f.write("echo 'Verifies\n'\nexit 0\n")
+            f.write("echo 'Signer #1 certificate SHA-256 digest: " + cert + "'\n")
+            f.write("echo 'Verifies'\nexit 0\n")
         else:
             f.write("echo 'DOES NOT VERIFY'\necho 'ERROR: wrong cert'\nexit 1\n")
     os.chmod(path, 0o755)
 
 
+
 class ApkArtifactCheckTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="apkcheck-")
+        # Without this the suite left one apkcheck-* directory per test in the repo
+        # root (21 of them accumulated before anyone noticed), so every gate run
+        # dirtied the working tree with untracked scratch files.
+        self.addCleanup(shutil.rmtree, self.tmp, True)
         self.apk = os.path.join(self.tmp, "app.apk")
 
     def check(self, package="com.spektrashoot.app", **kwargs):
@@ -216,7 +255,7 @@ class ApkArtifactCheckTest(unittest.TestCase):
 
     def test_aapt_failure_fails_closed(self):
         make_apk(self.apk)
-        aapt = os.path.join(self.tmp, "aapt.sh")
+        aapt = os.path.join(self.tmp, stub_name("aapt"))
         make_aapt(aapt, "com.spektrashoot.app", fail=True)
         r = self.check(aapt=aapt)
         self.assertFalse(r["structure_valid"])
@@ -224,7 +263,7 @@ class ApkArtifactCheckTest(unittest.TestCase):
 
     def test_aapt_disagreement_rejected(self):
         make_apk(self.apk)
-        aapt = os.path.join(self.tmp, "aapt.sh")
+        aapt = os.path.join(self.tmp, stub_name("aapt"))
         make_aapt(aapt, "com.spektrashoot.app",
                   wrong_package="com.evil.app")
         r = self.check(aapt=aapt)
@@ -252,7 +291,7 @@ class ApkArtifactCheckTest(unittest.TestCase):
 
     def test_verified_with_pinned_cert_passes(self):
         make_apk(self.apk, add_v1=True)
-        signer = os.path.join(self.tmp, "apksigner.sh")
+        signer = os.path.join(self.tmp, stub_name("apksigner"))
         make_apksigner(signer, True, self.CERT)
         r = self.check(apksigner=signer, expected_cert_sha256=self.CERT)
         self.assertEqual(r["signature_state"], "VERIFIED")
@@ -260,7 +299,7 @@ class ApkArtifactCheckTest(unittest.TestCase):
 
     def test_wrong_cert_fingerprint_rejected(self):
         make_apk(self.apk, add_v1=True)
-        signer = os.path.join(self.tmp, "apksigner.sh")
+        signer = os.path.join(self.tmp, stub_name("apksigner"))
         make_apksigner(signer, True,
                        "0" * 64)  # verified, but not the pinned identity
         r = self.check(apksigner=signer, expected_cert_sha256=self.CERT)
@@ -270,7 +309,7 @@ class ApkArtifactCheckTest(unittest.TestCase):
 
     def test_signature_material_but_failed_verification_is_invalid(self):
         make_apk(self.apk, add_v2=True)
-        signer = os.path.join(self.tmp, "apksigner.sh")
+        signer = os.path.join(self.tmp, stub_name("apksigner"))
         make_apksigner(signer, False)
         r = self.check(apksigner=signer)
         self.assertEqual(r["signature_state"], "INVALID")
@@ -341,7 +380,7 @@ class ApkArtifactCheckTest(unittest.TestCase):
 
     def test_require_aapt_parse_failure_rejected(self):
         make_apk(self.apk)
-        aapt = os.path.join(self.tmp, "aapt.sh")
+        aapt = os.path.join(self.tmp, stub_name("aapt"))
         make_aapt(aapt, "com.spektrashoot.app", fail=True)
         r = self.check(aapt=aapt, require_aapt=True)
         self.assertFalse(r["structure_valid"])
@@ -349,7 +388,7 @@ class ApkArtifactCheckTest(unittest.TestCase):
 
     def test_debug_cert_forbidden_on_optional_variant(self):
         make_apk(self.apk, add_v1=True)
-        signer = os.path.join(self.tmp, "apksigner.sh")
+        signer = os.path.join(self.tmp, stub_name("apksigner"))
         make_apksigner(signer, True, self.CERT)
         r = self.check(apksigner=signer, forbidden_cert_sha256=self.CERT)
         self.assertFalse(r["structure_valid"])

@@ -144,9 +144,8 @@ git push origin feat/<name>
 **受限沙箱（git/curl 子行程被封鎖時）**：`bash scripts/ghx.sh push`
 走 GitHub Git Data / Contents API，不需 git 子行程。
 
-**每個里程碑的權威驗證**：PR CI SUCCESS → merge → `git ls-remote origin main`
-且「main tree == PR tree」。OAuth token 若缺 `workflow` scope 無法修改
-`.github/workflows/*.yml`，改用 GitHub 網頁 UI 編輯。
+**每個里程碑的權威驗證**：本機 7 門 ci-local.sh 全部 PASS → merge → `git ls-remote origin main`
+且「main tree == PR tree」。GitHub Actions 工作流 `404744943` 持續 `disabled_manually`，不觸發 hosted CI。
 
 **推送後必須核對沒有誤刪**：`python scripts/ghx_tree_diff.py <old> <new>`
 確認 `REMOVED` 為 0 或都是有意刪除；曾用副檔名過度過濾誤刪 12 檔，
@@ -154,6 +153,23 @@ git push origin feat/<name>
 
 - 不要 Force Push。
 - 不要刪除已交付的 R7 APK。
+
+### Local-only CI（本機 CI，受限沙箱）
+
+GitHub Actions 工作流 `404744943` 已 `disabled_manually`（Hosted 配額耗盡）。不得嘗試觸發或偽造 Hosted CI PASS。
+權威驗證改為本機 `scripts/ci-local.sh`（7 門：NDK、Room、APK、JVM、Lint、Tooling、Native），需全部 PASS 方可合併。
+
+執行方式（必須先建置 APK）：
+
+```sh
+# 編譯 APK（Debug / InternalQA / Release 皆需）
+./gradlew :app:assembleDebug :app:assembleInternalQa :app:assembleRelease --no-daemon
+
+# 執行 7 門本機 CI（QA APK 需預先建置）
+CI_LOCAL_PYTHON=/d/666/SpectraShot/agent-runtime/pyshim bash scripts/ci-local.sh
+```
+
+不得將 `BUILD_PENDING` 標為已建置；只有實際 `BUILD SUCCESSFUL` 才算過。
 
 ---
 
@@ -166,7 +182,7 @@ git push origin feat/<name>
 - 使用者照片
 - Hindsight / 任何本地資料庫
 
-Token 存放於 `/d/666/.spektrashot/gh_token`（repo 外，chmod 600）。
+Token 存放於 `gh` keyring（`gh auth login --web` 寫入 `~/.config/gh/hosts.yml` 或 OS 密鑰櫃）；`ghx.sh` 僅在記憶中取用（`gh auth token`），不持久化到檔案。舊的明文檔 `/d/666/.spektrashot/gh_token` 已撤銷（`.disabled-revoked-20261127`），不得再使用。
 
 ---
 
@@ -194,7 +210,7 @@ Token 存放於 `/d/666/.spektrashot/gh_token`（repo 外，chmod 600）。
 1. `./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon` → BUILD SUCCESSFUL（受限沙箱才用型別檢查並標 BUILD_PENDING）
 2. 對應測試存在且 0 failures（能跑就必須跑）
 3. `RUN_STATE.json` 與 `R8_TODO.md` 已更新
-4. 已推送、PR CI SUCCESS、merge 進 main 且 main tree == PR tree
+4. 已推送、本機 ci-local.sh 7 門全部 PASS、merge 進 main 且 main tree == PR tree
 5. 使用者能實際在 App 裡走到那條路徑（實機部分標 `DEVICE_PENDING`）
 
 只有 (5) 成立時，才可以說「使用者已可使用」。

@@ -149,6 +149,10 @@ class CameraManager(private val context: Context) {
     private var rawProbedFacing: Int? = null
 
     private var lastLifecycleOwner: LifecycleOwner? = null
+    /** R06-R99-01: owner the current preview/capture session is bound to.
+     *  Null means no successful bind yet (or the last bind failed), which
+     *  makes the next startCamera() bind unconditionally. */
+    private var boundOwner: LifecycleOwner? = null
 
     /**
      * 掃描所有鏡頭能力。必須在背景執行緒呼叫（同步阻塞讀 characteristics）。
@@ -453,7 +457,23 @@ class CameraManager(private val context: Context) {
             try {
                 cameraProvider = cameraProviderFuture.get()
                 logState(CameraState.CAMERA_OPENED, message = "CameraProvider 就緒")
-                bindPreviewAndCapture(lifecycleOwner)
+                // R06-R99-01: startCamera is no longer a once-per-Activity call.
+                // CameraRoute runs it from a LaunchedEffect inside a conditional
+                // branch, so camera → darkroom → camera re-enters composition and
+                // would otherwise unbindAll() a perfectly good preview (and drop
+                // any pending capture). Bind only when there is a real reason:
+                // no successful bind yet, a different owner (configuration
+                // change), or an explicit lens/aspect/quality/recovery request.
+                val mustBind = CameraInitPolicy.shouldBind(
+                    providerReady = boundOwner != null,
+                    boundOwnerMatches = boundOwner === lifecycleOwner,
+                    hasPendingBindReason = pendingLensSelection != null
+                )
+                if (mustBind) {
+                    bindPreviewAndCapture(lifecycleOwner)
+                } else {
+                    Log.i(TAG, "startCamera: 已綁定同一 owner，略過重複綁定")
+                }
                 onReady?.invoke()
             } catch (e: Exception) {
                 logState(CameraState.ERROR, errorCode = "PROVIDER_INIT_FAIL", message = e.message)
@@ -652,11 +672,19 @@ class CameraManager(private val context: Context) {
                 preview,
                 imageCapture
             )
+            // R06-R99-01: remember which owner instance holds the binding so a
+            // re-entrant startCamera() can skip the destructive rebind.
+            boundOwner = lifecycleOwner
 
             activeLens = lens
             // 換鏡頭後舊鏡頭的曝光值不代表新鏡頭；留著只會讓手動起始值
             // 來自一顆根本沒在拍的鏡頭。
             aeRecorder.reset()
+            // F02: 在清除 pendingLensSelection 前快照，讓下方 BoundCameraFacts
+            // 仍能讀到「要求的」鏡頭；清除後 startCamera() re-entry 不再誤判
+            // 有 pending 而跑破壞性 unbindAll/rebind。
+            val pendingSnapshot = pendingLensSelection
+            pendingLensSelection = null
             // R9.8-C3-03：記錄「這一版要求真的掛上去了」，附上實際相機 id。
             // 快門之後就靠這份狀態判斷能不能拍、拍的時候用哪組鍵。
             boundManualState = BoundManualRequestPolicy.markBindCompleted(
@@ -672,7 +700,7 @@ class CameraManager(private val context: Context) {
             )
             // R9.4-B：讀回真正綁到的 Camera ID（不是使用者按的那顆）。
             // 退階時 selectionFellBack=true，UI 就不會保留錯誤鏡頭名稱。
-            val pending = pendingLensSelection
+            val pending = pendingSnapshot
             boundCameraFacts = BoundCameraFacts(
                 requestedCameraId = pending?.requestedLens?.cameraId,
                 requestedDisplayName = pending?.requestedLens?.displayName,
@@ -705,6 +733,9 @@ class CameraManager(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
+            // No owner is bound after a failed bind; the next startCamera must
+            // try again rather than skip.
+            boundOwner = null
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
             // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
@@ -731,11 +762,10 @@ class CameraManager(private val context: Context) {
     }
 
     fun cycleFlashMode(): Int {
-        currentFlashMode = when (currentFlashMode) {
-            ImageCapture.FLASH_MODE_AUTO -> ImageCapture.FLASH_MODE_ON
-            ImageCapture.FLASH_MODE_ON -> ImageCapture.FLASH_MODE_OFF
-            else -> ImageCapture.FLASH_MODE_AUTO
-        }
+        // R99 Feature State: the cycle order now has a single tested authority
+        // (FlashModePolicy) shared with the UI icon/tint mapping, instead of a
+        // duplicated when-branch that could drift from what CameraScreen shows.
+        currentFlashMode = FlashModePolicy.nextCameraXValue(currentFlashMode)
         imageCapture?.flashMode = currentFlashMode
         return currentFlashMode
     }
@@ -859,7 +889,19 @@ class CameraManager(private val context: Context) {
         // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
         requestedEvIndex = idx
         try {
-            camera?.cameraControl?.setExposureCompensationIndex(idx)
+            val future = camera?.cameraControl?.setExposureCompensationIndex(idx)
+            // RG-R99: ExposureState is not a LiveData, so nobody re-reads the
+            // confirmed EV index after a request. Without this the honest-state
+            // UI would show "調整中…" forever. On completion, read the ACTUAL
+            // exposureCompensationIndex back from hardware (never trust the
+            // requested idx) and notify so the label reaches CONFIRMED/FAILED.
+            future?.addListener({
+                val confirmed = try {
+                    camera?.cameraInfo?.exposureState?.exposureCompensationIndex
+                } catch (_: Throwable) { null }
+                if (confirmed != null) evIndex = confirmed
+                mainHandler.post { onStateChanged?.invoke(currentState) }
+            }, { runnable -> runnable.run() })
             logState(currentState, message = "要求曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
@@ -918,6 +960,13 @@ class CameraManager(private val context: Context) {
                     zoomMin = zs.minZoomRatio
                     zoomMax = zs.maxZoomRatio
                     zoomRatio = zs.zoomRatio
+                    // RG-R99: confirmed zoom is a plain @Volatile field, not a
+                    // Compose observable. Without this notification the UI keeps
+                    // showing PENDING ("套用中…") forever after a drag: setZoomRatio
+                    // posts the request (PENDING), but the hardware confirmation
+                    // arriving here never bumps cameraRevision, so no recomposition
+                    // happens and the label never reaches CONFIRMED.
+                    mainHandler.post { onStateChanged?.invoke(currentState) }
                 }
             }
         } catch (e: Throwable) {
@@ -1553,6 +1602,7 @@ class CameraManager(private val context: Context) {
             camera = null
             preview = null
             imageCapture = null
+            boundOwner = null
             executor.shutdown()
         } catch (_: Exception) {}
     }

@@ -1,0 +1,111 @@
+package com.spektrashoot.app.ui
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowSizeClass
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import com.spektrashoot.app.camera.CameraManager
+import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.camera.OemCamera
+
+/**
+ * R9.9-A / RG-R99 — the camera *route*: everything that needs an Activity
+ * result launcher or a LifecycleOwner lives here so [MainActivity] reduces to
+ * an App Shell (navigation + dialogs) and [CameraScreen] stays a pure screen.
+ *
+ * This is a behaviour-preserving extraction of the permission / gallery / OEM
+ * camera launchers and the initial permission check out of MainActivity's
+ * `setContent`. No camera policy is reimplemented here — all state still flows
+ * through the already-tested CameraManager and CameraScreen contracts.
+ */
+@Composable
+fun CameraRoute(
+    viewModel: SpektraShotViewModel,
+    cameraManager: CameraManager,
+    lifecycleOwner: LifecycleOwner,
+    windowSizeClass: WindowSizeClass,
+    onCycleSkin: () -> Unit,
+    onOpenRollList: () -> Unit
+) {
+    val context = LocalContext.current
+    var oemCaptureUri by remember { mutableStateOf<Uri?>(null) }
+
+    // 權限請求 Launcher
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            cameraManager.startCamera(lifecycleOwner)
+        } else {
+            cameraManager.logState(
+                CameraState.ERROR,
+                errorCode = "PERMISSION_DENIED",
+                message = "未取得相機存取權限"
+            )
+            viewModel.errorMessage = "需要相機權限才能進行即時取景與拍攝"
+        }
+    }
+
+    // 相簿照片選取 Launcher
+    val pickGalleryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let { viewModel.importPhotoFromGallery(it, context, cameraManager) }
+    }
+
+    // OEM 系統相機拍照 Launcher
+    val oemCameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        if (success) {
+            oemCaptureUri?.let { viewModel.importPhotoFromGallery(it, context, cameraManager) }
+        } else {
+            viewModel.errorMessage = "OEM 相機拍攝已取消"
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val hasCam = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasCam) {
+            cameraManager.startCamera(lifecycleOwner)
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    CameraScreen(
+        viewModel = viewModel,
+        cameraManager = cameraManager,
+        windowSizeClass = windowSizeClass,
+        onPickGallery = { pickGalleryLauncher.launch("image/*") },
+        onLaunchOem = {
+            try {
+                val (_, uri, _) = OemCamera.createCaptureIntent(context)
+                oemCaptureUri = uri
+                oemCameraLauncher.launch(uri)
+            } catch (e: Exception) {
+                viewModel.errorMessage = "無法啟動 OEM 相機: ${e.message}"
+            }
+        },
+        onRequestPermission = {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        },
+        onCycleSkin = onCycleSkin,
+        onOpenRollList = onOpenRollList
+    )
+}

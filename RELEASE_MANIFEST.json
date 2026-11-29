@@ -9,11 +9,11 @@
     "commit": "14f0e2de065477084bb769f6a707e1d75fa31ccb",
     "branch": "feat/r06-r99-integration",
     "manifestGeneratedAtCommit": "14f0e2de065477084bb769f6a707e1d75fa31ccb",
-    "dirty": true
+    "dirty": false
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "4c35b6e8e233376ddf09d5cd59f112ff645061b87017e8d866cc02f7d5d644a5",
+    "sha256": "329820cf8b8f9e1d4faa3caabdd8fd29bd08d7596aafe7477a48846d9dd3c299",
     "size": 66403661,
     "signing": {
       "state": "UNSIGNED_SIGNING_READY",

@@ -81,7 +81,7 @@ enum class CaptureMode { SingleShot, FilmRoll }
 
 class SpektraShotViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
+    val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
     val renderCoordinator = RenderCoordinator(application)
     val recipeRepository = RecipeRepository(application)
@@ -1321,35 +1321,42 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 if (target == null) {
                     false
                 } else {
-                    val out = resolver.openOutputStream(target)
-                    if (out == null) {
+                    // F01: 先將 sourceFile 寫入私有 temp 並驗證，再將已驗證位元組
+                    // 複製進 MediaStore content stream。絕不把 content URI 當 File。
+                    val tmpDir = File(context.cacheDir, "mediastore_tmp").apply { mkdirs() }
+                    val tmpFile = File(
+                        tmpDir,
+                        ".tmp_${System.nanoTime()}_${java.util.UUID.randomUUID()}.jpg"
+                    )
+                    val stageOk = try {
+                        sourceFile.copyTo(tmpFile)
+                        val stageBytes = tmpFile.readBytes()
+                        val verdict = com.spektrashoot.app.library.JpegIntegrity.validate(stageBytes)
+                        verdict == com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID
+                    } catch (_: Exception) {
+                        false
+                    }
+                    if (!stageOk) {
+                        tmpFile.delete()
                         cleanupMediaStoreEntry(resolver, target)
                         false
                     } else {
-                        // R07-R99-06: 先寫同目錄 temp，驗證通過後再 atomic rename 替換目標，
-                        // 決不讓 MediaStore 曝光截斷或部分位元組的檔案。
-                        val tempFile = File(
-                            File(target.path).parentFile ?: sourceFile.parentFile,
-                            ".tmp_${System.nanoTime()}_${java.util.UUID.randomUUID()}.jpg"
-                        )
-                        var tempWritten = false
-                        out.use {
-                            FileInputStream(sourceFile).use { inp ->
-                                inp.copyTo(out)
-                            }
-                            out.flush()
-                        }
-                        tempWritten = true
-                        // 驗證 temp 檔案是否為完整 JPEG（讀回剛寫的位元組）。
-                        val tempBytes = tempFile.readBytes()
-                        val verdict = com.spektrashoot.app.library.JpegIntegrity.validate(tempBytes)
-                        if (verdict != com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID) {
-                            tempFile.delete()
+                        val out = resolver.openOutputStream(target)
+                        if (out == null) {
+                            tmpFile.delete()
                             cleanupMediaStoreEntry(resolver, target)
                             false
                         } else {
-                            // 原子替換目標：同目錄 rename。
-                            if (tempFile.renameTo(File(target.path))) {
+                            val writeOk = try {
+                                out.use { os ->
+                                    tmpFile.inputStream().use { inp -> inp.copyTo(os) }
+                                }
+                                true
+                            } catch (_: Exception) {
+                                false
+                            }
+                            tmpFile.delete()
+                            if (writeOk) {
                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                                     val publish = ContentValues()
                                     publish.put(MediaStore.Images.Media.IS_PENDING, 0)
@@ -1357,7 +1364,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                                 }
                                 true
                             } else {
-                                tempFile.delete()
                                 cleanupMediaStoreEntry(resolver, target)
                                 false
                             }

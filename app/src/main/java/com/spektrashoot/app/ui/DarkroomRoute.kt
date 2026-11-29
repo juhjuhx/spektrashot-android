@@ -44,25 +44,34 @@ private fun shareCurrentPhoto(context: android.content.Context, viewModel: Spekt
     val photo = viewModel.resultPhoto ?: return
     val preview = viewModel.previewBitmap
     if (preview != null) {
-        // RG-R07-07: JPEG encode must not run on the UI/composer thread.
-        // Freeze a stable bitmap identity now, encode off-thread, then share
-        // the resulting file back on the UI thread. A slider-driven preview
-        // recompute never touches this frozen bitmap.
+        // F03: JPEG encode off the UI thread using the lifecycle-owned IO
+        // executor (no per-call newSingleThreadExecutor leak). Check the
+        // compress result; recycle the frozen bitmap; free partial temp on
+        // failure. Success and failure are both posted back to main.
         val dir = File(context.cacheDir, "share").apply { mkdirs() }
         val f = File(dir, "share_${System.currentTimeMillis()}.jpg")
         val frozen = preview.copy(Bitmap.Config.ARGB_8888, true)
-        java.util.concurrent.Executors.newSingleThreadExecutor().execute {
-            try {
+        viewModel.ioExecutor.execute {
+            val ok = try {
                 java.io.FileOutputStream(f).use { out ->
                     frozen.compress(Bitmap.CompressFormat.JPEG, 95, out)
                 }
             } catch (_: Throwable) {
-                // encode failed — fall back to the processed/original file
-                shareExistingFile(context, photo.processedFile ?: photo.originalFile)
-                return@execute
+                false
+            } finally {
+                frozen.recycle()
             }
-            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                shareFile(context, f)
+            if (ok) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    shareFile(context, f)
+                }
+            } else {
+                // encode failed — delete partial temp, fall back to the
+                // processed/original file
+                f.delete()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    shareExistingFile(context, photo.processedFile ?: photo.originalFile)
+                }
             }
         }
         return

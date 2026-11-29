@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-11-30T02:10:00+08:00",
+  "timestamp": "2026-11-30T02:15:00+08:00",
   "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
   "branch": "HEAD",
-  "sourceSha": "09d5248126c20b708d76a3707cdee9b5b971591e",
+  "sourceSha": "8e2b8beb959d016e26fa0fb8ddf88ed08bb44401",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [

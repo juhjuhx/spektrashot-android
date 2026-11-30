@@ -101,24 +101,19 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontFamily
 import androidx.camera.core.CameraSelector
 import com.spektrashoot.app.camera.LensDescriptor
 import com.spektrashoot.app.ui.theme.CameraSkin
 import java.util.Locale
 import com.spektrashoot.app.camera.CameraManager
-import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CameraControlPolicy
-import com.spektrashoot.app.camera.CaptureContext
-import com.spektrashoot.app.camera.CaptureResultIdentity
+import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.camera.ManualStartValuePolicy
 import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
-import com.spektrashoot.app.ui.state.applyManualOutcome
 import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.FlashMode
@@ -165,6 +160,7 @@ fun CameraScreen(
     viewModel: SpektraShotViewModel,
     cameraManager: CameraManager,
     windowSizeClass: WindowSizeClass,
+    captureFeedback: CaptureQueuePolicy.Feedback,
     onPickGallery: () -> Unit,
     onLaunchOem: () -> Unit,
     onRequestPermission: () -> Unit,
@@ -181,136 +177,7 @@ fun CameraScreen(
         else aspectOption.label
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
     var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
-    // R9.2-C：擷取回饋（觸覺 + 視覺）與 SPECTRAL 顯影狀態分離，立即回應快門。
-    var captureFeedback by remember { mutableStateOf(CaptureQueuePolicy.Feedback.IDLE) }
 
-    // R9.8-C3-04：手動曝光／對焦狀態。generation 由狀態機自己維護，
-    // 這裡只持有它；鏡頭切換與 session 重綁會讓舊結果自動失效。
-    // R9.8-C3-04d (V13)：manualState 與 latestManualCapture 提升到
-    // SpektraShotViewModel，避免拍完照進 Darkroom 後 CameraScreen
-    // dispose 把 remember 重置、手動模式丟回 AUTO。
-    // 直接讀取 viewModel 的 mutableStateOf 屬性（Compose 會追蹤並重組）。
-
-    // M3：CameraManager 的 catalog / activeLens 是 plain var（非 Compose observable）。
-    // logState() 一律會觸發 onStateChanged，而 scanCapabilities()/selectLens()/綁定完成
-    // 都會呼叫 logState → 用一個 revision 計數器掛上 callback，讓真實鏡頭目錄與
-    // 目前綁定鏡頭的任何變動都能驅動重組。Compose 退出時還原 callback，避免洩漏。
-    var cameraRevision by remember { mutableIntStateOf(0) }
-    DisposableEffect(cameraManager) {
-        val previous = cameraManager.onStateChanged
-        val previousFeedback = cameraManager.onCaptureFeedbackChanged
-        val previousManualReport = cameraManager.onManualCaptureReport
-        val previousManual = cameraManager.onManualCaptureResult
-        cameraManager.onStateChanged = { cameraRevision++ }
-        cameraManager.onCaptureFeedbackChanged = { captureFeedback = it }
-        // R9.8-C3-04：手動快門的實測結論。CONFIRMED 才寫入 confirmed 欄位；
-        // Inconclusive 保持 PENDING 並附上原因 —— 「無法證實」不是「已套用」。
-        // R9.8-C3-01 (V13)：用回呼帶回的快門 context，不是「當下」的狀態。
-        //
-        // 舊版讀 manualState.generation 與 manualState.exposure.requestedIso，
-        // 於是「拍 A（ISO 400）→ 改成 ISO 1600 → A 完成」會把 1600 標成已確認。
-        // 現在改成：先比對身分，相符才用 context 裡凍結的值寫入。
-        cameraManager.onManualCaptureReport = { report ->
-            val ctx = report.context
-            val currentCamera = cameraManager.boundCameraFacts.boundCameraId
-                ?: cameraManager.boundCameraFacts.requestedCameraId
-                ?: ""
-            val verdict = CaptureResultIdentity.match(
-                resultContext = ctx,
-                latestContext = viewModel.latestManualCapture,
-                currentCameraId = currentCamera
-            )
-            if (!CaptureResultIdentity.isApplicable(verdict)) {
-                Log.i(
-                    "MainActivity",
-                    "手動結果丟棄: capture#${ctx.captureId} verdict=$verdict " +
-                        "（result camera=${ctx.cameraId} current=$currentCamera）"
-                )
-            } else {
-                val outcome = report.outcome
-                // R9.8-C3-02 (V13)：曝光與對焦各自更新，不再共用一個結論。
-                //
-                // 舊版只有一條路徑：outcome.isConfirmed → 更新曝光。於是
-                // 「曝光成功、對焦失敗」會被報成「手動曝光失敗」，使用者
-                // 去調 ISO，真正壞掉的對焦永遠沒被修。
-                viewModel.manualState = applyManualOutcome(
-                    state = viewModel.manualState,
-                    outcome = outcome,
-                    generation = ctx.requestGeneration,
-                    wantsExposure = ctx.wantsManualExposure,
-                    wantsFocus = ctx.wantsManualFocus,
-                    plannedIso = ctx.plannedIso,
-                    plannedExposureTimeNs = ctx.plannedExposureTimeNs,
-                    plannedFocusDiopters = ctx.plannedFocusDiopters
-                )
-            }
-            // 這次快門結束，之後不再有等待中的結果。
-            if (viewModel.latestManualCapture?.captureId == ctx.captureId) {
-                viewModel.latestManualCapture = null
-            }
-        }
-        onDispose {
-            cameraManager.onStateChanged = previous
-            cameraManager.onCaptureFeedbackChanged = previousFeedback
-            cameraManager.onManualCaptureReport = previousManualReport
-            cameraManager.onManualCaptureResult = previousManual
-        }
-    }
-    // 讀取 revision 以建立訂閱關係（值本身不用；關鍵是它變化時重跑整個 composable）。
-    @Suppress("UNUSED_VARIABLE")
-    val observedRevision = cameraRevision
-
-    // R9.8-C3-05：進入背景就讓手動控制世代失效。
-    //
-    // 為什麼是 ON_STOP 而不是 ON_PAUSE：CameraX 在 STOP 才真正拆 session，
-    // 而 ON_PAUSE 之後回來的畫面常常還是同一個 session，提前作廢只會讓
-    // 使用者每次下拉通知欄就丟掉確認值。回來時（ON_START）重新探測能力，
-    // 因為背景期間鏡頭可能被別的 App 佔走。
-    // 用 LocalContext 取得 LifecycleOwner，而不是 import
-    // androidx.lifecycle.compose.LocalLifecycleOwner —— 後者目前只是
-    // 傳遞依賴（compose BOM 帶進來），直接 import 一個沒在 build.gradle.kts
-    // 宣告的座標，上游一升版就會編譯失敗。ComponentActivity 本身就是
-    // LifecycleOwner，這條路徑不依賴任何額外座標。
-    val lifecycleOwner = androidx.compose.ui.platform.LocalContext.current
-        as? androidx.lifecycle.LifecycleOwner
-    DisposableEffect(lifecycleOwner) {
-        if (lifecycleOwner == null) return@DisposableEffect onDispose { }
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            when (event) {
-                androidx.lifecycle.Lifecycle.Event.ON_STOP ->
-                    viewModel.manualState = ManualControlTransitions.invalidate(viewModel.manualState)
-                androidx.lifecycle.Lifecycle.Event.ON_START ->
-                    cameraManager.probeManualCapabilities { caps ->
-                        viewModel.manualState = if (caps == null) {
-                            ManualControlTransitions.invalidate(viewModel.manualState)
-                        } else {
-                            ManualControlTransitions.bindCapabilities(viewModel.manualState, caps)
-                        }
-                    }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // R9.8-C3-04：鏡頭變了就重新探測手動能力，並讓舊的確認值失效。
-    // 用 cameraRevision 當 key 是因為 catalog/activeLens 不是 Compose observable。
-    LaunchedEffect(cameraRevision) {
-        cameraManager.probeManualCapabilities { caps ->
-            // 探測失敗（caps == null）不是「沒有能力」，而是「不知道」。
-            // 用 invalidate() 讓舊確認值失效但保留要求，而不是假裝不支援。
-            viewModel.manualState = if (caps == null) {
-                ManualControlTransitions.invalidate(viewModel.manualState)
-            } else {
-                ManualControlTransitions.bindCapabilities(viewModel.manualState, caps)
-            }
-            if (caps != null && !caps.canControlExposure) {
-                // 確定沒有能力時才清掉要求，避免帶著不可能實現的值去按快門。
-                cameraManager.setManualCaptureRequest(ManualCaptureRequest.NONE)
-            }
-        }
-    }
     val catalog = cameraManager.catalog
     val activeLens = cameraManager.activeLens
     val isBackFacing = cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK

@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.OemCamera
 
 /**
@@ -41,6 +42,7 @@ fun CameraRoute(
 ) {
     val context = LocalContext.current
     var oemCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var captureFeedback by remember { mutableStateOf(CaptureQueuePolicy.Feedback.IDLE) }
 
     // 權限請求 Launcher
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -88,10 +90,18 @@ fun CameraRoute(
         }
     }
 
+    CameraRouteStateHolder(
+        viewModel = viewModel,
+        cameraManager = cameraManager,
+        lifecycleOwner = lifecycleOwner,
+        onCaptureFeedbackChanged = { captureFeedback = it }
+    )
+
     CameraScreen(
         viewModel = viewModel,
         cameraManager = cameraManager,
         windowSizeClass = windowSizeClass,
+        captureFeedback = captureFeedback,
         onPickGallery = { pickGalleryLauncher.launch("image/*") },
         onLaunchOem = {
             try {

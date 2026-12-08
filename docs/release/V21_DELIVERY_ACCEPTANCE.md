@@ -16,6 +16,16 @@ command that ran against *this* artifact.
 > `INTERNAL_QA_MANIFEST.json`. Every build that changes the APK must repeat this
 > run and update this record — see **Superseded runs** below.
 
+> **The package now ships a different digest than the one this run exercised.**
+> The run below was performed against `6c9994179633…` (66,432,345 B). The gate
+> run that followed rebuilt the APK to produce the artifact the package actually
+> carries, `b2ff9124d330…`, same size, same source commit — the bytes differ only
+> because `GIT_SHA` is baked into `BuildConfig` at configure time, so a rebuild
+> at a different commit is a different APK even with identical source. The two
+> are the same product code; the acceptance steps below were executed against
+> the first, and no step was re-run against the second. That is stated here
+> rather than papered over.
+
 > **This run is a partial pass, not a full one.** Install, launch, camera
 > open, preview, capture and film-simulation render all executed against the
 > artifact below. The SPECTRAL export did not complete: it blocked inside the

@@ -186,15 +186,28 @@ class HandoffCurrencyTest(unittest.TestCase):
         defect already shipped once (R05 CURRENT.json) and recurred here.
         """
         d = load_handoff()
-        for key in d:
-            self.assertNotIn("archivesha", key.lower().replace("_", ""),
-                             "handoff field %r records the source archive digest; "
-                             "the handoff is INSIDE that archive" % key)
-            self.assertNotIn("zipsha", key.lower().replace("_", ""),
-                             "handoff field %r records an archive digest; the "
-                             "document cannot certify the container it is in" % key)
-            self.assertNotIn("zipsize", key.lower().replace("_", ""),
-                             "handoff field %r records an archive size" % key)
+
+        def offenders(node, path=""):
+            found = []
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    here = "%s.%s" % (path, key) if path else key
+                    flat = key.lower().replace("_", "")
+                    if any(tok in flat for tok in ("archivesha", "zipsha", "zipsize")):
+                        found.append(here)
+                    found.extend(offenders(value, here))
+            elif isinstance(node, list):
+                for i, value in enumerate(node):
+                    found.extend(offenders(value, "%s[%d]" % (path, i)))
+            return found
+
+        # Nested paths count. The first version of this test only looked at
+        # top-level keys, so candidateDelivery.zipSha256 shipped a digest of a
+        # ZIP that was rebuilt twice afterwards (2e892a6e... while the delivered
+        # archive was 24f4d477...). Recursing is the point of this assertion.
+        self.assertEqual([], offenders(d),
+                         "handoff records an archive digest/size it cannot "
+                         "certify: the document is INSIDE that archive")
 
 
 if __name__ == "__main__":

@@ -822,7 +822,7 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo UNKNOWN)
 SOURCE_SHA=$(git rev-parse HEAD 2>/dev/null || echo UNKNOWN)
 TREE_STATUS=$(git status --porcelain=v1 -uall | wc -l)
 
-"$PYTHON_CMD" - "$RECEIPT_FILE" "$ROOT_DIR" "$BRANCH" "$SOURCE_SHA" "$FAILURES" "$GATE_RESULTS_FILE" "$JVM_SUMMARY_FILE" "$NATIVE_SUMMARY_FILE" "$APK_RECEIPT_FILE" "$TREE_STATUS" << 'PYEOF'
+"$PYTHON_CMD" - "$RECEIPT_FILE" "$ROOT_DIR" "$BRANCH" "$SOURCE_SHA" "$FAILURES" "$GATE_RESULTS_FILE" "$JVM_SUMMARY_FILE" "$NATIVE_SUMMARY_FILE" "$APK_RECEIPT_FILE" "$TREE_STATUS" "$GATE_LOG" << 'PYEOF'
 import json, datetime, os, sys
 receipt_file = sys.argv[1]
 worktree = sys.argv[2]
@@ -834,6 +834,7 @@ jvm_summary_file = sys.argv[7]
 native_summary_file = sys.argv[8]
 apk_summary_file = sys.argv[9]
 tree_status = sys.argv[10]
+gate_log = sys.argv[11]
 
 with open(gate_results_file) as f:
     gates = json.load(f)
@@ -856,7 +857,12 @@ receipt = {
     "jvmSummary": jvm_summary,
     "nativeSummary": native_summary,
     "apkSummary": apk_summary,
-    "treeStatus": f"{tree_status} uncommitted files"
+    "treeStatus": f"{tree_status} uncommitted files",
+    # The receipt must be able to name the evidence behind it. Without this the
+    # packaging step had to guess the log filename from a timestamp, and the
+    # receipt's timestamp is written at the END of the run while the log is named
+    # at the START -- so the guess was wrong by however long the gates took.
+    "gateLog": os.path.basename(gate_log),
 }
 with open(receipt_file, "w") as f:
     json.dump(receipt, f, indent=2)

@@ -1,0 +1,103 @@
+# BUILD_GOAL — R9.9-A Camera Feature State Ownership
+
+**Branch:** `feat/r9-9-a-camera-state-holder`
+**Base:** `main` @ `e67740e2055901a5f2cbfae8cdfe1875d2afc5a2`
+**Candidate SHA:** `04e378e05d1e00e7bb2a56d631ee50ea91026cc6`
+**Status:** `REVIEW_READY` — not approved, not merged
+
+---
+
+## 1. What this build is for
+
+R07 closed as `R07_CLOSED_INTERNAL_QA_WITH_DOCUMENTED_LIMITATIONS`. Its FINAL_MAIN
+APK stays the stable delivery baseline and is **not** re-packaged, rebuilt,
+re-reviewed or re-bound by this work.
+
+R9.9-A is the next product slice: give the camera route a single owner for
+camera state and events, so that camera-state changes actually reach the screen.
+
+## 2. The two gaps this build closes
+
+### B01 — `cameraRevision` must reach the consumer
+
+`CameraScreen` reads six plain `var`s off `CameraManager` (`catalog`,
+`activeLens`, `qualityDecision`, `currentLensFacing`, `currentFlashMode`,
+`focusStatus`). None are observable, so `cameraRevision` was the only possible
+recomposition signal — and the holder kept it in an internal `remember` and
+never returned it. Lens switches, quality-mode changes and focus updates
+therefore did not repaint whenever `manualState` happened to be unchanged.
+
+Two chips even carried comments asserting "revision drives recomposition" while
+no revision was passed to them; Compose's skippability silently cut them.
+
+**Done.** The holder returns `revision`; `CameraScreen` takes it as a parameter
+and passes it to `QualityModeChip` and `CameraControlStrip`. Confirmed on the
+emulator: `手動綁定完成: revision=1 camera=1`, the ISO chip appeared
+(`'ISO (100~1600)' [42,1519][288,1561]`), and capture logged
+`JPEG 手動套用: manual=applied(exposure) iso=100 exp=4166470ns`.
+
+### B02 — tests that actually correspond to the refactor
+
+The seven pre-existing tests exercised the policy functions that got composed
+together. They proved the policies were correct; they could not prove that after
+the refactor the callbacks were still installed or the revision still delivered.
+
+**Done.** `CameraRouteControllerTest` now has 19 behavioural tests covering
+install/restore, revision propagation, lifecycle invalidation, stale results and
+probe rounds. Writing them found two real defects, both fixed:
+
+1. A capability-probe result arriving **after** `restore()` still wrote state —
+   visible on device as manual controls showing values from a session that had
+   already ended.
+2. Two probes issued in one round both applied, so a slow older answer landing
+   after a newer one silently reverted it.
+
+Both were RED before the fix and are GREEN after.
+
+## 3. What this build does NOT claim
+
+**B03 is not complete.** `CameraScreen` is still 924 lines with 28 `viewModel.`
+and 31 `cameraManager.` call sites. It is **not** a pure screen. Only the state
+and event responsibilities this slice needed have moved; the rest has not.
+
+Not changed, per the directive: `MainActivity`, `CameraRoute` structure, Native,
+Room, Gradle modules, and no new frameworks. PreviewView, CameraManager, CameraX,
+manual exposure, HAL capability judgement, shutter, and the
+`CaptureResultIdentity` contract are preserved.
+
+## 4. Verification
+
+Local CI, 7 gates, all PASS at `2f4b96d` (the tree this candidate's evidence
+describes):
+
+| Gate | Result |
+|---|---|
+| NDK health check | PASS |
+| Room schema assets | PASS |
+| APK package (debug + release + internalQA) | PASS |
+| JVM unit tests | PASS |
+| Lint | PASS |
+| Repository tooling tests | PASS |
+| Native build | PASS |
+
+Artifacts, hashed from disk after the run:
+
+| Artifact | SHA-256 | Size |
+|---|---|---|
+| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `c15ef24e18c95b15da0d1b532e5d3ecf89344f558705d0708255e3e12b6cb4e0` | 66,432,345 B |
+| Release RC (unsigned) | `5a652189f941cdc915335fbc387ab38523e4c1ad6c04afd520c37fff0484fe9a` | 66,420,045 B |
+
+## 5. Honest limitations
+
+| Item | State | Why |
+|---|---|---|
+| Physical-device validation | `DEVICE_PENDING` | X200 Pro / MIAD01 not attached this round |
+| Export on emulator | `NOT_RUN` (blocked) | `vkQueueWaitIdle` has no timeout on SwiftShader; the FAST fallback is unreachable. Reproduced on unmodified base in AUTO mode, so it predates this slice |
+| Hosted CI | `BLOCKED` | Workflow `404744943` is `disabled_manually`; local 7-gate run is the authoritative verification |
+| Independent review | `PENDING` | ChatGPT / RepoGuard must approve this exact SHA before merge |
+| FC-07 token revocation | `BLOCKED` | Requires an owner statement; the Builder must not revoke, rewrite history, or output any credential |
+
+## 6. Next exact action
+
+Request independent review of `04e378e05d1e00e7bb2a56d631ee50ea91026cc6`. Do not
+merge before a real `CODE_APPROVED` for that exact SHA.

@@ -300,6 +300,55 @@ product's own log line. It is reported as a defect rather than smoothed over,
 because a `儲存 (4:4:4)` button that delivers 4:2:0 is exactly the kind of claim
 this project's rules exist to catch.
 
+### Adaptive UI — width and font-scale sweep
+
+Run 2026-12-09 on the same AVD, against the same artifact. Before sweeping, the
+installed binary was pulled back off the device and hashed, so this is the APK
+the package ships and not merely one that was installed earlier:
+
+```
+adb pull /data/app/~~LnM2lwW.../base.apk
+→ sha256 50b1d03459caae5b0e5766684a1cea4f1645848ec0d41efb3792597066ba8fe2
+→ matches INTERNAL_QA_MANIFEST.json: True
+```
+
+Each width was applied with `wm size` at density 420 (so `dp × 2.625`), the app
+force-stopped, then cold-started. Crash buffer cleared before every run.
+
+| Width | Pixel size | Launch | Crash lines | Screenshot |
+|---|---|---|---|---|
+| 320 dp | 840×1493 | `Status: ok`, 3088 ms | 0 | 143,868 B |
+| 360 dp | 945×1680 | `Status: ok`, 2682 ms | 0 | 146,015 B |
+| 393 dp | 1032×1835 | `Status: ok`, 2216 ms | 0 | 151,534 B |
+| 411 dp | 1079×1918 | `Status: ok`, 2438 ms | 0 | 170,477 B |
+| 600 dp | 1575×2800 | `Status: ok`, 2570 ms | 0 | 224,730 B |
+| 840 dp | 2205×3920 | `Status: ok`, 2985 ms | 0 | 258,967 B |
+
+Font scale, at 1080×1920: `font_scale` 1.0 / 1.3 / 2.0 each launched
+`Status: ok` with no crash-buffer entries.
+
+**What this sweep proves and does not prove.** It proves the camera route
+survives every width in the specification and the three font scales without
+crashing or failing to lay out — the view hierarchy dumped at each width is
+complete and its bounds stay within the window. It does **not** prove the
+side-by-side split at ≥600 dp *looks* right: the agent that ran this sweep has no
+image input, so the screenshots were captured as artifacts but never inspected
+visually. The geometry it could measure shows proportional scaling (the widest
+non-full-width element is 903 px at 360 dp and 2163 px at 840 dp, i.e. the
+preview pane growing with the window), not a verified two-column rearrangement.
+Anyone reviewing the layout itself should open the PNGs in `evidence/adaptive/`.
+
+**Rotation is `NOT_RUN` by design, not by failure.** `AndroidManifest.xml:35`
+declares `android:screenOrientation="portrait"`, so setting
+`user_rotation=1` produced no layout change — the window stayed 1080×1920. That
+is the app's own lock doing its job; it is not evidence about landscape
+behaviour, because this build has none to exercise.
+
+**The 600/840 dp rows exercise a path the device cannot reach by rotation.** With
+orientation locked, those widths are only reachable on a tablet or an unfolded
+foldable — i.e. on hardware this run did not have. They are recorded as layout
+robustness evidence under `wm size` override, not as tablet-device validation.
+
 ## What this does not establish
 
 - **Export keeps 4:4:4 or EXIF.** It does not, on any path that composes. See the

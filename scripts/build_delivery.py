@@ -335,6 +335,9 @@ def apk_bytes(commit: str, receipt: dict, kind: str) -> bytes:
 
 EVIDENCE_MANIFEST_REL = "evidence/EVIDENCE_MANIFEST.json"
 
+# Screenshots and uiautomator dumps from the Adaptive-UI sweep, when present.
+ADAPTIVE_EVIDENCE_REL = ".agent-state/evidence/adaptive"
+
 
 def copy_evidence(root: str, receipt: dict) -> None:
     """Copy the raw run evidence this receipt summarises, plus a digest manifest.
@@ -387,6 +390,28 @@ def copy_evidence(root: str, receipt: dict) -> None:
             "no JUnit XML found under app/build/test-results/testDebugUnitTest; "
             "the package must carry the results the test counts came from")
 
+    # Adaptive-UI sweep: screenshots and view-hierarchy dumps from the run
+    # recorded in V21_DELIVERY_ACCEPTANCE.md. Optional on purpose -- a package
+    # built before that sweep existed should not fail -- but when the directory
+    # is present it ships whole, because the acceptance record points a reviewer
+    # at these files by name and a dangling pointer is worse than no pointer.
+    adaptive_dir = os.path.join(repo_root(), ADAPTIVE_EVIDENCE_REL)
+    adaptive_entries = []
+    if os.path.isdir(adaptive_dir):
+        for name in sorted(os.listdir(adaptive_dir)):
+            src = os.path.join(adaptive_dir, name)
+            if not os.path.isfile(src):
+                continue
+            dest = "evidence/adaptive/" + name
+            full = os.path.join(root, *dest.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            shutil.copyfile(src, full)
+            adaptive_entries.append({
+                "path": dest,
+                "sha256": _file_sha256(full),
+                "size": os.path.getsize(src),
+            })
+
     manifest = {
         "schemaVersion": 1,
         "note": (
@@ -397,6 +422,7 @@ def copy_evidence(root: str, receipt: dict) -> None:
         "receiptSourceSha": receipt.get("sourceSha"),
         "files": entries,
         "junit": junit_entries,
+        "adaptive": adaptive_entries,
     }
     path = os.path.join(root, *EVIDENCE_MANIFEST_REL.split("/"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -617,7 +643,8 @@ def check(root: str, commit: str) -> int:
             problems.append(f"{EVIDENCE_MANIFEST_REL} is not valid JSON: {exc}")
             ev = None
         if ev is not None:
-            for entry in ev.get("files", []) + ev.get("junit", []):
+            for entry in (ev.get("files", []) + ev.get("junit", [])
+                          + ev.get("adaptive", [])):
                 rel = entry.get("path", "")
                 expected_files.add(rel)
                 full = os.path.join(root, *rel.split("/"))

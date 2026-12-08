@@ -22,7 +22,7 @@
   "source": {
     "commit": "0778097e940d3bb5bef06bbff4788954e02532a8",
     "branch": "HEAD",
-    "manifestGeneratedAtCommit": "0778097e940d3bb5bef06bbff4788954e02532a8",
-    "dirty": true
+    "manifestGeneratedAtCommit": "ca0e844d32a42a5f0712576527e0af685fd01b6c",
+    "dirty": false
   }
 }

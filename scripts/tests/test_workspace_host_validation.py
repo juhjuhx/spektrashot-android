@@ -45,32 +45,82 @@ def live_worktrees():
 class WorkspaceHostValidationTest(unittest.TestCase):
     @unittest.skipIf(not os.path.exists(REGISTRY),
                      "registry snapshot not present")
-    def test_registry_matches_live_workspace(self):
+    def test_registry_describes_only_worktrees_that_exist(self):
+        """The set of worktrees is structural truth; it must match exactly.
+
+        This part can be asserted exactly: a worktree that appears or vanishes
+        is a real change to the workspace layout, and a snapshot that disagrees
+        is simply wrong.
+        """
         registry = json.loads(io.open(REGISTRY, encoding="utf-8").read())
         rows = registry.get("worktrees", [])
         live = {r["path"]: r for r in live_worktrees()}
         by_path = {r["path"]: r for r in rows}
-        missing = set(live) - set(by_path)
-        extra = set(by_path) - set(live)
-        mismatches = []
-        for path, row in by_path.items():
+        self.assertFalse(set(live) - set(by_path),
+                         "live worktrees absent from registry: %s"
+                         % sorted(set(live) - set(by_path)))
+        self.assertFalse(set(by_path) - set(live),
+                         "registry rows not on disk: %s"
+                         % sorted(set(by_path) - set(live)))
+
+    @unittest.skipIf(not os.path.exists(REGISTRY),
+                     "registry snapshot not present")
+    def test_registry_heads_are_ancestors_of_live_heads(self):
+        """A snapshot cannot predict commits made after it was taken.
+
+        Asserting exact HEAD equality makes this test unsatisfiable for the very
+        worktree that writes the snapshot: committing the file moves that HEAD,
+        so the check fails on the commit that records the state. The same
+        circularity is why `NEXT_AGENT_HANDOFF_V21FC.json` names its build SHA
+        in an external receipt instead of inside itself.
+
+        What *is* checkable is direction: the recorded HEAD must still be an
+        ancestor of the live HEAD. Forward movement is expected and fine;
+        history rewritten out from under the snapshot is not.
+        """
+        registry = json.loads(io.open(REGISTRY, encoding="utf-8").read())
+        live = {r["path"]: r for r in live_worktrees()}
+        rewritten = []
+        for row in registry.get("worktrees", []):
+            path = row["path"]
+            recorded = row.get("head", "")
+            if path not in live or not recorded or len(recorded) != 40:
+                continue
+            if recorded == live[path]["head"]:
+                continue
+            ancestor = subprocess.run(
+                ["git", "merge-base", "--is-ancestor", recorded, live[path]["head"]],
+                cwd=path, capture_output=True)
+            if ancestor.returncode != 0:
+                rewritten.append("%s: recorded %s is not an ancestor of live %s"
+                                 % (path, recorded[:9], live[path]["head"][:9]))
+        self.assertFalse(rewritten,
+                         "registry HEADs no longer reachable from live worktrees: %s"
+                         % rewritten)
+
+    @unittest.skipIf(not os.path.exists(REGISTRY),
+                     "registry snapshot not present")
+    def test_registry_never_claims_clean_while_work_is_uncommitted(self):
+        """The dangerous direction of drift is claiming a clean tree that is not.
+
+        A handoff that says "0 uncommitted files" while files sit uncommitted
+        tells the next agent its work is safe when it is not. The reverse --
+        snapshot recorded dirt that has since been committed -- is normal and
+        must not fail, or every cleanup breaks the suite.
+        """
+        registry = json.loads(io.open(REGISTRY, encoding="utf-8").read())
+        live = {r["path"]: r for r in live_worktrees()}
+        false_clean = []
+        for row in registry.get("worktrees", []):
+            path = row["path"]
             if path not in live:
                 continue
-            live_row = live[path]
-            if row.get("head")[:9] != live_row["head"][:9]:
-                mismatches.append(
-                    "stale HEAD %s vs live %s" % (path, live_row["head"][:9]))
-            if row.get("dirtyFileCount", 0) != live_row["dirty_files"]:
-                mismatches.append(
-                    "dirty mismatch %s: registry %d vs live %d" %
-                    (path, row.get("dirtyFileCount", 0),
-                     live_row["dirty_files"]))
-        self.assertFalse(missing, "live worktrees absent from registry: %s"
-                         % sorted(missing))
-        self.assertFalse(extra, "registry rows not on disk: %s"
-                         % sorted(extra))
-        self.assertFalse(mismatches, "registry/live mismatches: %s"
-                         % mismatches)
+            if row.get("dirtyFileCount", 0) == 0 and live[path]["dirty_files"] > 0:
+                false_clean.append("%s: registry says clean, live has %d"
+                                   % (path, live[path]["dirty_files"]))
+        self.assertFalse(false_clean,
+                         "registry claims a clean tree with uncommitted work: %s"
+                         % false_clean)
 
 
 if __name__ == "__main__":

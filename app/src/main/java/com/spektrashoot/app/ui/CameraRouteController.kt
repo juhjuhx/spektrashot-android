@@ -56,6 +56,16 @@ class CameraRouteController(
 
     private var installed = false
 
+    /**
+     * 探測輪次。每次送出探測 +1；回呼只在「送出的那一輪仍是目前這一輪」時才
+     * 套用結果。
+     *
+     * 探測是異步的：`probeManualCapabilities` 可能在畫面已經離開組合之後才把
+     * 結果丟回來。沒有這個守衛時，晚回來的結果會寫進一個已經沒有人看、也不該
+     * 再被改的狀態；連續兩次探測時，較舊那一次的結果還會蓋掉較新的。
+     */
+    private var probeRound = 0
+
     private var previousStateChanged: ((CameraState) -> Unit)? = null
     private var previousFeedback: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
     private var previousManualReport: ((ManualCaptureReport) -> Unit)? = null
@@ -95,6 +105,8 @@ class CameraRouteController(
         previousManualReport = null
         previousManualResult = null
         installed = false
+        // 已經還原就不再是這條路線的所有者：任何還在飛行中的探測結果都作廢。
+        probeRound += 1
     }
 
     /** 是否已安裝（測試與診斷用；不參與任何決策）。 */
@@ -172,7 +184,11 @@ class CameraRouteController(
     fun onCameraChanged() = probe()
 
     private fun probe() {
+        val round = ++probeRound
         host.probeManualCapabilities { caps ->
+            // 只有目前這一輪的回應算數：晚回來的舊結果，以及還原之後才回來的
+            // 結果，一律丟棄，否則會改寫已離開的畫面或蓋掉較新的探測。
+            if (round != probeRound) return@probeManualCapabilities
             setManualState(
                 if (caps == null) {
                     ManualControlTransitions.invalidate(manualState())

@@ -342,4 +342,62 @@ class CameraRouteControllerTest {
         // 換鏡頭不該清掉等待中的快門（那是快門自己的事）。
         assertNull(h.latest)
     }
+
+    // ── B02: 已還原後才回來的探測結果 ──────────────────────────────
+
+    /**
+     * 探測是非同步的：`probeManualCapabilities` 把結果丟回來時，畫面可能已經
+     * 離開組合（[CameraRouteController.restore] 已跑過）。那時再寫
+     * `setManualState` 就是寫進一個已經沒有人看、也不該再被改的狀態。
+     *
+     * 這在真機上是看得見的：快速切到別的畫面再切回來，會看到上一輪探測的
+     * 結果蓋掉剛建立的新狀態。
+     */
+    @Test
+    fun probeResultArrivingAfterRestoreIsIgnored() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        assertEquals("探測已送出", 1, h.host.probes.size)
+
+        h.controller.restore()
+
+        val before = h.state
+        h.host.answerLastProbe(caps(manual = true))
+        assertSame("還原後回來的探測結果不得改寫狀態", before, h.state)
+    }
+
+    /** 還原後再 install 一次，新一輪探測仍然有效（不能把守衛寫死）。 */
+    @Test
+    fun probeResultAfterReinstallIsApplied() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.controller.restore()
+
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.host.answerLastProbe(caps(manual = true))
+
+        assertTrue("重新安裝後的探測結果必須套用",
+                   h.state.capabilities != null)
+    }
+
+    /** 同一輪裡連續兩次探測，只有最後一次的回應有效。 */
+    @Test
+    fun onlyTheLatestProbeInARoundIsApplied() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.controller.onLifecycleStart()
+        assertEquals(2, h.host.probes.size)
+
+        // 第一次探測晚回來：它是舊的一輪，必須被丟棄。
+        val before = h.state
+        h.host.probes[0](caps(manual = true))
+        assertSame("過期的一輪探測不得套用", before, h.state)
+
+        h.host.probes[1](caps(manual = true))
+        assertTrue("最新一輪的探測必須套用", h.state.capabilities != null)
+    }
 }

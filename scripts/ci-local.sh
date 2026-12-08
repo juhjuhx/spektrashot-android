@@ -375,6 +375,30 @@ run_gate "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInte
   "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease :app:assembleInternalQa --no-daemon
 fi
 
+# Regenerate the artifact manifests from the APKs just built, BEFORE the tooling
+# gate reads them.
+#
+# This ordering is the whole point. `INTERNAL_QA_MANIFEST.json` names the SHA-256
+# of the Internal QA APK, and `BuildConfig.GIT_SHA` is a configure-time
+# `buildConfigField`, so the same source at a different commit produces different
+# APK bytes. The manifest was previously written only at the very end of the run
+# (after the receipt), which meant the tooling gate -- which runs earlier --
+# always compared today's freshly built APK against yesterday's manifest. It
+# failed on every run that changed application code, and the failure looked like
+# a manifest bug rather than a step-ordering bug.
+#
+# Writing the manifest here is safe: it describes only the APK bytes, which are
+# final at this point. The end-of-run rebind still updates `source.commit` from
+# the receipt of record once that receipt exists; both writes agree on the
+# digest, so the committed manifest stays self-consistent either way.
+if gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
+    echo "Artifact manifests regenerated from this run's APKs" | tee -a "$GATE_LOG"
+  else
+    echo "WARNING: emit_release_manifest.py failed before the tooling gate; artifact checks may compare against a stale manifest" | tee -a "$GATE_LOG"
+  fi
+fi
+
 # JVM unit tests.
 # Gradle marks :app:testDebugUnitTest UP-TO-DATE when inputs are unchanged, so the gate
 # could print PASS while the JVM summary below was parsed from XML left by an older run.

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-12-09T00:56:17.107772",
+  "timestamp": "2026-12-09T01:47:25.834063",
   "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
   "branch": "HEAD",
-  "sourceSha": "2f4b96d3dec5e5ba4f1078ffe5f4cd3a4b2d7eb5",
+  "sourceSha": "0778097e940d3bb5bef06bbff4788954e02532a8",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -23,31 +23,31 @@
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 147
+      "duration": 134
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 57
+      "duration": 55
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 129
+      "duration": 132
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 255
+      "duration": 442
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 23
+      "duration": 19
     }
   ],
   "jvmSummary": {
@@ -1005,7 +1005,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r07-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "5a652189f941cdc915335fbc387ab38523e4c1ad6c04afd520c37fff0484fe9a",
+    "sha256": "dadb105d7b90dc2d724a645e6f6dfc8eae6773d454822e0a094195e408c0c1c2",
     "size": 66420045,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -1027,5 +1027,6 @@
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },
-  "treeStatus": "2 uncommitted files"
+  "treeStatus": "2 uncommitted files",
+  "gateLog": "ci-local-20261209-013357.log"
 }

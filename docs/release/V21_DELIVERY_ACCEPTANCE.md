@@ -349,6 +349,50 @@ orientation locked, those widths are only reachable on a tablet or an unfolded
 foldable — i.e. on hardware this run did not have. They are recorded as layout
 robustness evidence under `wm size` override, not as tablet-device validation.
 
+### Permission path — deny, then recover
+
+Run 2026-12-09, same artifact, permissions explicitly revoked with `pm revoke`
+first. The earlier record asserted this behaviour from the log of a run that
+granted permissions up front; it never actually denied them.
+
+**Denied.** Cold start with both `CAMERA` and `READ_MEDIA_IMAGES` revoked:
+
+```
+Status: ok   TotalTime: 2508
+mCurrentFocus=...GrantPermissionsActivity          ← the runtime prompt, not a crash
+```
+
+Tapping **Don't allow** returned focus to `MainActivity` and the camera reported
+the refusal instead of retrying forever:
+
+```
+State -> ERROR | id=BACK_0 | size=1038x1384 | err=PERMISSION_DENIED | msg=未取得相機存取權限
+```
+
+Crash-buffer entries for the package: 0. This is the honest-failure path the
+project rules require — the app states what it lacks rather than presenting an
+empty viewfinder as if the camera were merely slow.
+
+**Granted.** After `pm grant` and a cold restart, the full sequence arrived
+without any manual recovery step:
+
+```
+INITIALIZING   | RAW 能力：RAW_SENSOR_NOT_DECLARED（RAW 模式將誠實退回 JPEG / DEVICE_PENDING）
+CAMERA_OPENED  | CameraProvider 就緒
+SESSION_CONFIGURED | 鏡頭=超廣角 13mm 格式=jpeg
+PREVIEW_STREAMING
+FRAME_RECEIVED
+```
+
+Crash-buffer entries: 0.
+
+**What this establishes.** Denial produces a named error and no crash; granting
+recovers on the next launch without reinstalling. It does not establish
+*recovery within the same session* — the transition observed was across a
+restart, because the permission grant was applied with `pm grant` rather than
+through the in-app prompt. Whether the app re-probes after an in-session grant
+is not tested here.
+
 ## What this does not establish
 
 - **Export keeps 4:4:4 or EXIF.** It does not, on any path that composes. See the

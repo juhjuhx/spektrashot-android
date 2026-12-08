@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-12-09T01:47:25.834063",
+  "timestamp": "2026-12-09T07:38:17.077714",
   "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
   "branch": "HEAD",
-  "sourceSha": "0778097e940d3bb5bef06bbff4788954e02532a8",
+  "sourceSha": "68e69a9e3db66b7b156156872912a38de3b0ddc9",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,48 +11,48 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 1
+      "duration": 2
     },
     {
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 0
+      "duration": 1
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 134
+      "duration": 247
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 55
+      "duration": 113
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 132
+      "duration": 213
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 442
+      "duration": 790
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 19
+      "duration": 42
     }
   ],
   "jvmSummary": {
-    "totalClasses": 133,
-    "totalTests": 1247,
+    "totalClasses": 134,
+    "totalTests": 1258,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -815,7 +815,7 @@
       },
       {
         "file": "TEST-com.spektrashoot.app.ui.CameraRouteBoundaryTest.xml",
-        "tests": 3,
+        "tests": 6,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -879,6 +879,13 @@
       {
         "file": "TEST-com.spektrashoot.app.ui.state.CameraControlDisplayPolicyTest.xml",
         "tests": 7,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      {
+        "file": "TEST-com.spektrashoot.app.ui.state.CameraSnapshotPolicyTest.xml",
+        "tests": 8,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -989,7 +996,7 @@
         "skipped": 0
       }
     ],
-    "executed": 1247,
+    "executed": 1258,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -1005,7 +1012,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r07-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "dadb105d7b90dc2d724a645e6f6dfc8eae6773d454822e0a094195e408c0c1c2",
+    "sha256": "d09c0836403d39db7060c8cbeaebaba4f26e78a3a7c04c0cffa68342adf69160",
     "size": 66420045,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -1028,5 +1035,5 @@
     "overall": "PASS_UNSIGNED"
   },
   "treeStatus": "2 uncommitted files",
-  "gateLog": "ci-local-20261209-013357.log"
+  "gateLog": "ci-local-20261209-071348.log"
 }

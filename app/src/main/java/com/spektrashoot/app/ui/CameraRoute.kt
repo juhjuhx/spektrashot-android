@@ -90,9 +90,13 @@ fun CameraRoute(
         }
     }
 
-    CameraRouteStateHolder(
+    // B01：holder 回傳的 cameraRevision 必須真的傳到消費相機狀態的地方。
+    // 它不在 holder 內部自用 —— 否則 CameraScreen 讀的那些非 observable
+    // plain var（catalog / activeLens / qualityDecision / focusStatus）
+    // 沒有任何東西會通知它們重組。
+    val cameraRevision = CameraRouteStateHolder(
         viewModel = viewModel,
-        cameraManager = cameraManager,
+        host = cameraManager,
         lifecycleOwner = lifecycleOwner,
         onCaptureFeedbackChanged = { captureFeedback = it }
     )
@@ -102,6 +106,7 @@ fun CameraRoute(
         cameraManager = cameraManager,
         windowSizeClass = windowSizeClass,
         captureFeedback = captureFeedback,
+        cameraRevision = cameraRevision,
         onPickGallery = { pickGalleryLauncher.launch("image/*") },
         onLaunchOem = {
             try {

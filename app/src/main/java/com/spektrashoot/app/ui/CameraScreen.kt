@@ -161,6 +161,15 @@ fun CameraScreen(
     cameraManager: CameraManager,
     windowSizeClass: WindowSizeClass,
     captureFeedback: CaptureQueuePolicy.Feedback,
+    /**
+     * R9.9-A / B01 — 相機狀態修訂號。
+     *
+     * `catalog` / `activeLens` / `qualityDecision` / `focusStatus` 都是
+     * CameraManager 上的非 observable plain var；它們變動時不會觸發重組。
+     * 由 [CameraRouteStateHolder] 產生的 revision 是唯一的變更訊號：
+     * 它變了，這個畫面（以及下面兩個讀 plain var 的子元件）就必須重畫。
+     */
+    cameraRevision: Int = 0,
     onPickGallery: () -> Unit,
     onLaunchOem: () -> Unit,
     onRequestPermission: () -> Unit,
@@ -169,6 +178,10 @@ fun CameraScreen(
 ) {
     val context = LocalContext.current
     val skin: CameraSkin = LocalCameraSkin.current
+    // 讀取 revision 建立訂閱：值本身不參與運算，關鍵是它變化時本 composable
+    // 與下面兩個以 plain var 為資料來源的子元件都會重跑。
+    @Suppress("UNUSED_VARIABLE")
+    val observedRevision = cameraRevision
     // R9.1：預覽外框跟著所選輸出比例走（4:3 / 3:2 / 1:1 / 16:9）。
     // 縱向取景時 CameraX 的 4:3 是寬:高=3:4，故以 1/ratio 做為高:寬。
     val aspectOption = AspectRatioPolicy.fromId(viewModel.currentRecipe.outputAspectRatio)
@@ -299,7 +312,7 @@ fun CameraScreen(
                 // M4：品質模式（含 RAW 能力誠實閘門）。
                 // availableQualityModes() 在鏡頭未宣告 RAW_SENSOR 時不會列出 RAW，
                 // 點下去也不會把 JPEG 冒充 DNG；診斷字串由 CameraManager 提供。
-                QualityModeChip(cameraManager = cameraManager, skin = skin)
+                QualityModeChip(cameraManager = cameraManager, skin = skin, revision = cameraRevision)
 
                 // R8.5：原創相機外觀切換（只換呈現，共用相機／配方／底片卷）
                 Surface(
@@ -558,7 +571,7 @@ fun CameraScreen(
             }
 
             // R9.1 / P1：對焦結果 + 連續變焦 + EV 控制（皆來自真實 CameraX 能力）。
-            CameraControlStrip(cameraManager = cameraManager, skin = skin)
+            CameraControlStrip(cameraManager = cameraManager, skin = skin, revision = cameraRevision)
 
             // R9.8-C3-04：手動曝光／對焦。選項全部由硬體能力產生；
             // 沒有能力時顯示原因，不顯示灰掉的假滑桿。
@@ -681,10 +694,13 @@ fun CameraScreen(
  * 選 RAW 後由 CameraManager 走 Camera2 + DngCreator 的真正 RAW_SENSOR 路徑。
  */
 @Composable
-private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin) {
-    // observedRevision 由 CameraScreen 的 DisposableEffect 驅動；此處讀取
-    // cameraManager 的 plain var（qualityDecision / rawCapabilityDiagnostic）會
-    // 在 revision 改變時重組，反映 cycleQualityMode() → 重新 bind 後的最新決策。
+private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin, revision: Int) {
+    // B01：qualityDecision 是 plain var。舊註解說「revision 改變時會重組」，
+    // 但那時 revision 根本沒傳進來 —— Compose 會因為參數不變而跳過這個
+    // composable，cycleQualityMode() 之後晶片仍停在舊標籤。
+    // 現在 revision 是顯式參數：它一變，這裡一定重跑。
+    @Suppress("UNUSED_VARIABLE")
+    val observedRevision = revision
     val d = cameraManager.qualityDecision
     val label = when (d?.mode ?: QualityMode.AUTO) {
         QualityMode.AUTO -> "AUTO"
@@ -717,7 +733,11 @@ private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin) {
  * 變動由 cameraManager.logState() → onStateChanged → cameraRevision 驅動重組。
  */
 @Composable
-private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin) {
+private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin, revision: Int) {
+    // B01：focusStatus 與 zoom/EV 的確認值都來自 plain var + CameraInfo 回寫，
+    // 只有 revision 變化才會讓這裡重畫。參數化是必要的，否則 Compose 會跳過。
+    @Suppress("UNUSED_VARIABLE")
+    val observedRevision = revision
     val focusStatus = cameraManager.focusStatus
     // RG-R99: bind to the honest requested/confirmed/status triple derived by
     // CameraControlStatePolicy, not the raw confirmed-only values. The thumb

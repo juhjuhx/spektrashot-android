@@ -1,0 +1,345 @@
+package com.spektrashoot.app.ui
+
+import com.spektrashoot.app.camera.BoundCameraFacts
+import com.spektrashoot.app.camera.CameraCallbackHost
+import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.camera.CaptureContext
+import com.spektrashoot.app.camera.CaptureQueuePolicy
+import com.spektrashoot.app.camera.CaptureRoute
+import com.spektrashoot.app.camera.ManualCameraCapabilities
+import com.spektrashoot.app.camera.ManualCaptureOutcome
+import com.spektrashoot.app.camera.ManualCaptureReport
+import com.spektrashoot.app.camera.ManualCaptureRequest
+import com.spektrashoot.app.camera.ManualControlVerdicts
+import com.spektrashoot.app.ui.state.ControlStatus
+import com.spektrashoot.app.ui.state.ManualControlState
+import com.spektrashoot.app.ui.state.ManualControlTransitions
+import com.spektrashoot.app.ui.state.ManualMode
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * R9.9-A / B02 — 真正對應本輪重構的行為測試。
+ *
+ * 既有的 [CameraRouteStateHolderTest] 測的是「被組合起來的那些政策函式」，
+ * 它證明政策正確，但證明不了「重構後回呼還裝得上、revision 還傳得出去」。
+ * 這支測試補的就是那段：安裝／還原、狀態傳遞、生命週期、過期結果。
+ */
+class CameraRouteControllerTest {
+
+    /** 假主機：只實作 [CameraCallbackHost] 的七格，記錄所有呼叫。 */
+    private class FakeHost : CameraCallbackHost {
+        override var onStateChanged: ((CameraState) -> Unit)? = null
+        override var onCaptureFeedbackChanged: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
+        override var onManualCaptureReport: ((ManualCaptureReport) -> Unit)? = null
+        @Suppress("DEPRECATION")
+        override var onManualCaptureResult: ((ManualCaptureOutcome) -> Unit)? = null
+        override var boundCameraFacts: BoundCameraFacts = BoundCameraFacts()
+
+        val probes = mutableListOf<(ManualCameraCapabilities?) -> Unit>()
+        val manualRequests = mutableListOf<ManualCaptureRequest>()
+
+        override fun probeManualCapabilities(onResult: (ManualCameraCapabilities?) -> Unit) {
+            probes += onResult
+        }
+
+        override fun setManualCaptureRequest(request: ManualCaptureRequest) {
+            manualRequests += request
+        }
+
+        /** 回應最後一次探測（模擬 Camera2 讀完 Characteristics）。 */
+        fun answerLastProbe(caps: ManualCameraCapabilities?) {
+            probes.last()(caps)
+        }
+    }
+
+    private val ctx = CaptureContext(
+        captureId = 42L,
+        requestGeneration = 1L,
+        cameraId = "cam0",
+        requestedIso = 400,
+        requestedExposureTimeNs = 16_666_667L,
+        requestedFocusDiopters = null,
+        plannedIso = 400,
+        plannedExposureTimeNs = 16_666_667L,
+        plannedFocusDiopters = null,
+        route = CaptureRoute.DNG
+    )
+
+    private fun caps(cameraId: String = "cam0", manual: Boolean = true) = ManualCameraCapabilities(
+        cameraId = cameraId,
+        isLogical = false,
+        physicalCameraIds = emptyList(),
+        supportsManualSensor = manual,
+        isoRange = if (manual) 50..3200 else null,
+        exposureTimeRangeNs = if (manual) 1_000L..100_000_000L else null,
+        maxFrameDurationNs = null,
+        minFocusDistanceDiopters = 10f,
+        afAvailableModes = if (manual) setOf(ManualCameraCapabilities.AF_MODE_OFF) else emptySet(),
+        aeAvailableModes = if (manual) setOf(ManualCameraCapabilities.AE_MODE_OFF) else emptySet()
+    )
+
+    private fun confirmedOutcome() = ManualCaptureOutcome(
+        applied = true,
+        note = "manual=confirmed",
+        perControl = ManualControlVerdicts.PerControl(
+            exposure = ManualControlVerdicts.ControlVerdict.Confirmed("iso=400 exposure=16666667ns"),
+            focus = ManualControlVerdicts.ControlVerdict.NotRequested
+        )
+    )
+
+    private class Harness(
+        val host: FakeHost = FakeHost()
+    ) {
+        var latest: CaptureContext? = null
+        var state: ManualControlState = ManualControlTransitions.initial()
+        val feedbacks = mutableListOf<CaptureQueuePolicy.Feedback>()
+        val revisions = mutableListOf<Int>()
+        val cleared = mutableListOf<Long>()
+
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { latest },
+            clearLatestCapture = { id -> cleared += id; if (latest?.captureId == id) latest = null },
+            manualState = { state },
+            setManualState = { state = it },
+            onCaptureFeedback = { feedbacks += it },
+            onRevision = { revisions += it }
+        )
+    }
+
+    // ── 安裝 / 還原 ────────────────────────────────────────────────
+
+    @Test
+    fun installCapturesThePreviousCallbacks() {
+        val host = FakeHost()
+        val externalState: (CameraState) -> Unit = { }
+        val externalFeedback: (CaptureQueuePolicy.Feedback) -> Unit = { }
+        host.onStateChanged = externalState
+        host.onCaptureFeedbackChanged = externalFeedback
+
+        val h = Harness(host)
+        h.controller.install()
+
+        assertNotNull(host.onStateChanged)
+        assertTrue("安裝後必須換成自己的回呼", host.onStateChanged !== externalState)
+        assertTrue(h.controller.isInstalled())
+    }
+
+    @Test
+    fun restorePutsBackThePreviousCallbacksNotNull() {
+        val host = FakeHost()
+        val externalState: (CameraState) -> Unit = { }
+        val externalFeedback: (CaptureQueuePolicy.Feedback) -> Unit = { }
+        host.onStateChanged = externalState
+        host.onCaptureFeedbackChanged = externalFeedback
+
+        val h = Harness(host)
+        h.controller.install()
+        h.controller.restore()
+
+        // 還原成「先前那個」而不是 null —— 否則會把別的訂閱者一起拆掉。
+        assertSame(externalState, host.onStateChanged)
+        assertSame(externalFeedback, host.onCaptureFeedbackChanged)
+        assertFalse(h.controller.isInstalled())
+    }
+
+    @Test
+    fun installingTwiceDoesNotLeakItsOwnCallbackIntoPrevious() {
+        val host = FakeHost()
+        val external: (CameraState) -> Unit = { }
+        host.onStateChanged = external
+
+        val h = Harness(host)
+        h.controller.install()
+        h.controller.install() // 重複安裝
+        h.controller.restore()
+
+        assertSame("重複安裝後仍須還原成外部回呼", external, host.onStateChanged)
+    }
+
+    @Test
+    fun restoreWithoutInstallIsANoOp() {
+        val host = FakeHost()
+        val external: (CameraState) -> Unit = { }
+        host.onStateChanged = external
+
+        val h = Harness(host)
+        h.controller.restore()
+
+        assertSame(external, host.onStateChanged)
+    }
+
+    // ── B01：revision 狀態傳遞 ─────────────────────────────────────
+
+    @Test
+    fun stateChangeBumpsRevisionAndNotifiesConsumer() {
+        val h = Harness()
+        h.controller.install()
+
+        h.host.onStateChanged?.invoke(CameraState.CAMERA_OPENED)
+        h.host.onStateChanged?.invoke(CameraState.CAMERA_OPENED)
+
+        assertEquals(2, h.controller.revision)
+        assertEquals(listOf(1, 2), h.revisions)
+    }
+
+    /**
+     * B01 的關鍵回歸：**手動狀態沒變**時，畫面仍然必須被通知。
+     *
+     * 重構前的 bug 就是這條 —— revision 在 holder 內部遞增，但沒有人把
+     * 它交給 CameraScreen，於是切鏡頭（manualState 不變）畫面不動。
+     */
+    @Test
+    fun revisionChangesEvenWhenManualStateIsUntouched() {
+        val h = Harness()
+        h.controller.install()
+        val before = h.state
+
+        h.host.onStateChanged?.invoke(CameraState.CAMERA_OPENED)
+
+        assertSame("手動狀態本來就不該被狀態變更改動", before, h.state)
+        assertEquals("但 revision 必須變，否則畫面不會更新", 1, h.controller.revision)
+        assertEquals(listOf(1), h.revisions)
+    }
+
+    @Test
+    fun captureFeedbackIsForwardedToTheConsumer() {
+        val h = Harness()
+        h.controller.install()
+
+        h.host.onCaptureFeedbackChanged?.invoke(CaptureQueuePolicy.Feedback.SAVING)
+
+        assertEquals(listOf(CaptureQueuePolicy.Feedback.SAVING), h.feedbacks)
+    }
+
+    // ── 手動結果：身分驗證與過期丟棄 ──────────────────────────────
+
+    @Test
+    fun applicableReportUpdatesManualStateAndClearsPendingCapture() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctx
+        // 世代必須相符：ctx.requestGeneration 是快門當下凍結的世代，
+        // 而 state.generation 由 bindCapabilities 推進。真實流程裡兩者一致，
+        // 不符代表這是舊世代的結果，本來就該被丟棄。
+        h.state = h.state.copy(generation = ctx.requestGeneration)
+
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctx, confirmedOutcome()))
+
+        assertEquals(ControlStatus.CONFIRMED, h.state.exposure.status)
+        assertEquals(400, h.state.exposure.confirmedIso)
+        assertEquals(listOf(42L), h.cleared)
+        assertNull(h.latest)
+    }
+
+    @Test
+    fun staleReportIsDiscardedButStillClearsItsOwnPendingCapture() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctx.copy(captureId = 99L) // 使用者已按下一次新的快門
+
+        val stale = ctx.copy(captureId = 42L)
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(stale, confirmedOutcome()))
+
+        // 過期結果不得寫入 confirmed。
+        assertEquals(ControlStatus.IDLE, h.state.exposure.status)
+        assertNull(h.state.exposure.confirmedIso)
+        // 但它描述的那次快門確實結束了 —— 只清自己的，不動新的。
+        assertTrue(h.cleared.isEmpty())
+        assertEquals(99L, h.latest?.captureId)
+    }
+
+    @Test
+    fun reportFromAnotherCameraIsDiscarded() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam1")
+        h.latest = ctx
+
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctx, confirmedOutcome()))
+
+        assertEquals(ControlStatus.IDLE, h.state.exposure.status)
+    }
+
+    @Test
+    fun reportWithNoPendingCaptureIsDiscarded() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = null
+
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctx, confirmedOutcome()))
+
+        assertEquals(ControlStatus.IDLE, h.state.exposure.status)
+    }
+
+    // ── 生命週期 ──────────────────────────────────────────────────
+
+    @Test
+    fun lifecycleStopInvalidatesManualState() {
+        val h = Harness()
+        h.state = ManualControlTransitions.initial().copy(
+            exposure = ManualControlTransitions.initial().exposure.copy(
+                status = ControlStatus.CONFIRMED,
+                confirmedIso = 400
+            )
+        )
+
+        h.controller.onLifecycleStop()
+
+        assertEquals(ControlStatus.IDLE, h.state.exposure.status)
+        assertNull(h.state.exposure.confirmedIso)
+    }
+
+    @Test
+    fun lifecycleStartProbesAndBindsCapabilities() {
+        val h = Harness()
+        h.controller.onLifecycleStart()
+
+        assertEquals(1, h.host.probes.size)
+        h.host.answerLastProbe(caps("cam0"))
+
+        assertEquals("cam0", h.state.capabilities?.cameraId)
+        assertTrue(h.state.capabilities!!.canControlExposure)
+    }
+
+    @Test
+    fun failedProbeInvalidatesRatherThanReportingUnsupported() {
+        val h = Harness()
+        h.state = ManualControlTransitions.initial().copy(mode = ManualMode.MANUAL)
+        h.controller.onLifecycleStart()
+
+        h.host.answerLastProbe(null) // 「不知道」不是「不支援」
+
+        assertEquals(ControlStatus.PENDING, h.state.exposure.status)
+        assertNull("探測失敗不得留下任何能力宣稱", h.state.capabilities)
+    }
+
+    @Test
+    fun cameraWithoutExposureCapabilityGetsNoManualRequestSent() {
+        val h = Harness()
+        h.controller.onCameraChanged()
+        h.host.answerLastProbe(caps("cam0", manual = false))
+
+        assertEquals(listOf(ManualCaptureRequest.NONE), h.host.manualRequests)
+    }
+
+    @Test
+    fun cameraChangeReprobesWithoutTouchingCaptureState() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onCameraChanged()
+
+        assertEquals(1, h.host.probes.size)
+        // 換鏡頭不該清掉等待中的快門（那是快門自己的事）。
+        assertNull(h.latest)
+    }
+}

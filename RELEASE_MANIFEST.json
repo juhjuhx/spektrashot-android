@@ -8,8 +8,8 @@
   "source": {
     "commit": "d70979eaebbc69c34d9ef144fa14b3bf5b0aba24",
     "branch": "HEAD",
-    "manifestGeneratedAtCommit": "d70979eaebbc69c34d9ef144fa14b3bf5b0aba24",
-    "dirty": true
+    "manifestGeneratedAtCommit": "7d2ebba90adecaec415d285feb91207298f8d520",
+    "dirty": false
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",

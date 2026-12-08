@@ -22,22 +22,52 @@ def git(*args, cwd):
     return subprocess.check_output(["git"] + list(args), cwd=cwd, text=True)
 
 
+# Artifacts the gate itself writes on every run. They are committed (they are
+# evidence), so a gate run necessarily leaves them modified in the tree. Counting
+# them as "uncommitted work" makes the dirty check circular: the run that
+# certifies a clean workspace is the run that dirties it, so the check could only
+# pass before the gate did its job. That is not what the check is for -- it
+# exists to catch a handoff claiming "0 uncommitted files" while a human's edits
+# sit unsaved.
+GATE_GENERATED = {
+    "INTERNAL_QA_MANIFEST.json",
+    "RELEASE_MANIFEST.json",
+}
+
+
+def _dirty_paths(path):
+    """Tracked modifications, excluding artifacts this gate regenerates."""
+    out = subprocess.run(
+        ["git", "status", "--porcelain"], cwd=path,
+        capture_output=True, text=True).stdout
+    paths = []
+    for line in out.split(chr(10)):
+        if not line.strip():
+            continue
+        # porcelain v1: "XY <path>", with a rename shown as "old -> new"
+        name = line[3:].strip()
+        if " -> " in name:
+            name = name.split(" -> ", 1)[1]
+        name = name.strip('"').replace("\\", "/")
+        if os.path.basename(name) in GATE_GENERATED:
+            continue
+        paths.append(name)
+    return paths
+
+
 def live_worktrees():
     rows = []
     out = git("worktree", "list", "--porcelain", cwd=REPO)
-    for block in [b for b in out.strip().split("\n\n") if b.strip()]:
+    for block in [b for b in out.strip().split(chr(10)+chr(10)) if b.strip()]:
         fields = {}
-        for line in block.split("\n"):
+        for line in block.split(chr(10)):
             key, _, value = line.partition(" ")
             fields[key] = value
         path = fields["worktree"].replace("\\", "/")
-        dirty = subprocess.run(
-            ["git", "status", "--porcelain"], cwd=path,
-            capture_output=True, text=True).stdout.strip()
         rows.append({
             "path": path,
             "head": fields["HEAD"],
-            "dirty_files": len([l for l in dirty.split("\n") if l.strip()]),
+            "dirty_files": len(_dirty_paths(path)),
         })
     return rows
 

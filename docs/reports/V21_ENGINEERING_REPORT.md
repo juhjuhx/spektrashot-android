@@ -316,12 +316,27 @@ stale results. JVM suite at the gated tree: **1247 tests / 0 failures / 0 errors
 across 133 test classes, from raw JUnit XML — not from Gradle's "actionable tasks"
 line.
 
-### B03 — `CameraScreen` as a pure screen (NOT DONE, not claimed)
+### B03 — camera state ownership (PARTIAL; "pure screen" still not claimed)
 
-`CameraScreen` still depends on the ViewModel and `CameraManager` directly. This
-slice moved only the state and event responsibility that B01 required. It is not
-claimed as a pure screen, and MainActivity, `CameraRoute`, Native, Room, Gradle
-modules and the framework set were left untouched.
+The state half is done. `CameraScreen` no longer reads any of the seven
+non-observable camera fields directly: `qualityDecision`, `focusStatus`,
+`currentState`, `currentZoomState()`, `currentEvUiState()`, `catalog`,
+`activeLens`. They are projected into `CameraUiState` by
+`CameraSnapshotPolicy.refresh()` and refreshed from `CameraRoute` on every
+`cameraRevision` change.
+
+The defect this closed was not a typo. `SpektraShotViewModel.refreshCameraUiState()`
+had existed since R97-07 with the comment "now filled from the real CameraManager"
+and **zero callers**, so `cameraUiState` never left its default constructor value.
+Two layers each looked correct in isolation — a declared observable snapshot, and
+a revision counter that fired — and nothing connected them. `CameraSnapshotPolicy`
+is a pure function precisely so this connection is testable without an emulator;
+a mutation test that deletes one field from the mapping fails two of its tests.
+
+The event half is not done: the screen still invokes `cameraManager` commands and
+still reads `viewModel` for recipe, roll and export state. It is therefore **not**
+claimed as a pure screen. MainActivity, `CameraRoute` structure, Native, Room,
+Gradle modules and the framework set were left untouched.
 
 ### C — the acceptance contract was conflating three different things (DONE)
 

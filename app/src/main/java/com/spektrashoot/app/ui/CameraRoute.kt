@@ -101,6 +101,17 @@ fun CameraRoute(
         onCaptureFeedbackChanged = { captureFeedback = it }
     )
 
+    // R9.9-A / B03：把 revision 變成「快照刷新」的觸發點，而不是讓畫面
+    // 自己去讀 plain var 再靠 revision 硬逼重組。revision 一變，ViewModel
+    // 就把 CameraManager 的當下值複製進可觀察的 cameraUiState；畫面讀的是
+    // 那個快照，因此 Compose 的 skippability 不會把更新剪掉。
+    //
+    // revision 0 是初始值，此時 cameraManager 尚未綁定，刷新只會寫入
+    // INITIALIZING 等預設值；照樣刷新，讓畫面與真實狀態一致。
+    LaunchedEffect(cameraRevision) {
+        viewModel.refreshCameraUiState(cameraManager)
+    }
+
     CameraScreen(
         viewModel = viewModel,
         cameraManager = cameraManager,

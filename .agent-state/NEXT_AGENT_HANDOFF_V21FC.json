@@ -84,8 +84,9 @@
   "scopeDelivered": {
     "B01_cameraRevisionPropagation": "DONE",
     "B02_behaviouralTestsForThisRefactor": "DONE",
-    "B03_cameraScreenPureScreen": "NOT_DONE",
-    "C_acceptanceContractSplit": "DONE"
+    "B03_cameraScreenPureScreen": "PARTIAL_STATE_HALF_DONE_EVENT_HALF_NOT_DONE",
+    "C_acceptanceContractSplit": "DONE",
+    "B03_detail": "CameraScreen no longer reads any non-observable camera field (qualityDecision/focusStatus/currentState/currentZoomState()/currentEvUiState()/catalog/activeLens); all seven are projected through CameraSnapshotPolicy into CameraUiState and refreshed from CameraRoute on every cameraRevision change. refreshCameraUiState() previously had zero callers, so cameraUiState never left its default value. The screen still invokes cameraManager commands and reads viewModel for recipe/roll/export, so it is NOT a pure screen and is not claimed as one."
   },
   "openDefects": [
     {

@@ -111,7 +111,10 @@ import com.spektrashoot.app.camera.CameraControlPolicy
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.camera.ManualStartValuePolicy
+import com.spektrashoot.app.camera.CaptureQualityDecision
 import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
+import com.spektrashoot.app.ui.state.EvState
+import com.spektrashoot.app.ui.state.ZoomState
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ManualMode
@@ -189,21 +192,22 @@ fun CameraScreen(
     val aspectLabel = if (aspectOption == AspectRatioPolicy.Option.STOCK) "原始比例"
         else aspectOption.label
     var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
-    var flashMode by remember { mutableStateOf(cameraManager.currentFlashMode) }
+    // R9.9-A / B03：閃光燈初值取自可觀察快照，而不是 CameraManager 的
+    // plain var。快照未刷新時退回 manager 當下值，避免首次組合顯示錯的圖示。
+    val cameraUi = viewModel.cameraUiState
+    var flashMode by remember(cameraUi.flashMode) { mutableStateOf(cameraUi.flashMode) }
 
-    val catalog = cameraManager.catalog
-    val activeLens = cameraManager.activeLens
-    val isBackFacing = cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK
-    // 只在後置鏡頭、且目錄已掃描完成時顯示變焦檔位。
-    // 額外過濾 lensFacing：uiZoomStops() 在「零可綁後置鏡」時會退回 lenses，
-    // 可能混入前置鏡；前置鏡絕不能冒充光學變焦檔位（誠實原則）。
-    val zoomStops: List<LensDescriptor> =
-        if (isBackFacing && catalog != null) {
-            catalog.uiZoomStops().filter {
-                it.lensFacing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
-            }
-        } else emptyList()
-    val mainEq = catalog?.mainBackLens?.equivalentFocalLengthMm
+    // B03：鏡頭目錄與變焦檔位改讀可觀察快照。`cameraManager.catalog` 與
+    // `activeLens` 都是 plain var，過去直接讀、只靠 revision 整數硬逼重組；
+    // 現在檔位清單由 ViewModel 在刷新快照時算好，畫面只取結果。
+    //
+    // 誠實原則不變：uiZoomStops() 在「零可綁後置鏡」時會退回 lenses，可能
+    // 混入前置鏡，所以 ViewModel 那邊同樣只保留後置鏡；前置鏡絕不能冒充
+    // 光學變焦檔位。
+    val lensUi = cameraUi.lens
+    val isBackFacing = lensUi.isBackFacing
+    val zoomStops: List<LensDescriptor> = lensUi.availableLenses
+    val mainEq = lensUi.mainEquivalentMm
 
     // 根據視窗寬度調整間距：小螢幕較緊湊，大螢幕較寬敞
     val isCompactWidth = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Compact
@@ -312,7 +316,8 @@ fun CameraScreen(
                 // M4：品質模式（含 RAW 能力誠實閘門）。
                 // availableQualityModes() 在鏡頭未宣告 RAW_SENSOR 時不會列出 RAW，
                 // 點下去也不會把 JPEG 冒充 DNG；診斷字串由 CameraManager 提供。
-                QualityModeChip(cameraManager = cameraManager, skin = skin, revision = cameraRevision)
+                QualityModeChip(cameraManager = cameraManager, skin = skin, revision = cameraRevision,
+                    decision = cameraUi.qualityDecision)
 
                 // R8.5：原創相機外觀切換（只換呈現，共用相機／配方／底片卷）
                 Surface(
@@ -429,7 +434,7 @@ fun CameraScreen(
                 )
 
                 // 權限未授權時的替代視圖
-                if (cameraManager.currentState == CameraState.CAMERA_PERMISSION_REQUESTED) {
+                if (cameraUi.cameraState == CameraState.CAMERA_PERMISSION_REQUESTED) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -552,14 +557,14 @@ fun CameraScreen(
                 ZoomStopRow(
                     stops = zoomStops,
                     mainEq = mainEq,
-                    activeCameraId = activeLens?.cameraId,
+                    activeCameraId = lensUi.confirmedCameraId,
                     skin = skin,
                     onSelect = { lens -> cameraManager.selectLens(lens.cameraId) }
                 )
-            } else if (catalog != null && isBackFacing && !catalog.isEmpty()) {
+            } else if (lensUi.catalogReady && isBackFacing && zoomStops.isNotEmpty()) {
                 // 目錄就緒但只有一顆可綁後置鏡：誠實顯示單一光學焦距，不生假按鈕。
                 Text(
-                    text = "單一光學鏡頭 · ${catalog.mainBackLens?.shortLabel() ?: "1.0×"}",
+                    text = "單一光學鏡頭 · ${lensUi.mainBackLensLabel ?: "1.0×"}",
                     color = skin.secondaryTextColor,
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
@@ -571,7 +576,8 @@ fun CameraScreen(
             }
 
             // R9.1 / P1：對焦結果 + 連續變焦 + EV 控制（皆來自真實 CameraX 能力）。
-            CameraControlStrip(cameraManager = cameraManager, skin = skin, revision = cameraRevision)
+            CameraControlStrip(cameraManager = cameraManager, skin = skin, revision = cameraRevision,
+                focusStatus = cameraUi.focusStatus, zoom = cameraUi.zoom, exposure = cameraUi.exposure)
 
             // R9.8-C3-04：手動曝光／對焦。選項全部由硬體能力產生；
             // 沒有能力時顯示原因，不顯示灰掉的假滑桿。
@@ -694,14 +700,19 @@ fun CameraScreen(
  * 選 RAW 後由 CameraManager 走 Camera2 + DngCreator 的真正 RAW_SENSOR 路徑。
  */
 @Composable
-private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin, revision: Int) {
-    // B01：qualityDecision 是 plain var。舊註解說「revision 改變時會重組」，
-    // 但那時 revision 根本沒傳進來 —— Compose 會因為參數不變而跳過這個
-    // composable，cycleQualityMode() 之後晶片仍停在舊標籤。
-    // 現在 revision 是顯式參數：它一變，這裡一定重跑。
+private fun QualityModeChip(
+    cameraManager: CameraManager,
+    skin: CameraSkin,
+    revision: Int,
+    decision: CaptureQualityDecision?
+) {
+    // B03：品質決策改由呼叫端從可觀察快照傳入。過去這裡直接讀
+    // `cameraManager.qualityDecision`（plain var），只靠 revision 參數硬逼
+    // 重組；現在資料本身就是 Compose state，重組條件不再依賴一個
+    // 「說好會變」的整數。revision 仍保留在簽名裡當作次要訊號。
     @Suppress("UNUSED_VARIABLE")
     val observedRevision = revision
-    val d = cameraManager.qualityDecision
+    val d = decision
     val label = when (d?.mode ?: QualityMode.AUTO) {
         QualityMode.AUTO -> "AUTO"
         QualityMode.MAX_QUALITY -> "HQ"
@@ -733,18 +744,25 @@ private fun QualityModeChip(cameraManager: CameraManager, skin: CameraSkin, revi
  * 變動由 cameraManager.logState() → onStateChanged → cameraRevision 驅動重組。
  */
 @Composable
-private fun CameraControlStrip(cameraManager: CameraManager, skin: CameraSkin, revision: Int) {
-    // B01：focusStatus 與 zoom/EV 的確認值都來自 plain var + CameraInfo 回寫，
-    // 只有 revision 變化才會讓這裡重畫。參數化是必要的，否則 Compose 會跳過。
+private fun CameraControlStrip(
+    cameraManager: CameraManager,
+    skin: CameraSkin,
+    revision: Int,
+    focusStatus: CameraControlPolicy.FocusStatus,
+    zoom: ZoomState,
+    exposure: EvState
+) {
+    // B03：對焦狀態與 zoom/EV 三件套改由呼叫端從可觀察快照傳入。這些值
+    // 過去是 plain var，只有 revision 變化才會重畫；現在它們是 Compose
+    // state，資料變動即重組。
     @Suppress("UNUSED_VARIABLE")
     val observedRevision = revision
-    val focusStatus = cameraManager.focusStatus
     // RG-R99: bind to the honest requested/confirmed/status triple derived by
     // CameraControlStatePolicy, not the raw confirmed-only values. The thumb
     // follows the user's request; the label reports only hardware-confirmed
     // facts plus an honest PENDING/FAILED/UNSUPPORTED suffix.
-    val zoomUi = cameraManager.currentZoomState()
-    val evUi = cameraManager.currentEvUiState()
+    val zoomUi = zoom
+    val evUi = exposure
     val zoomMin = zoomUi.minRatio
     val zoomMax = zoomUi.maxRatio
     val zoomUsable = CameraControlDisplayPolicy.zoomUsable(zoomUi)

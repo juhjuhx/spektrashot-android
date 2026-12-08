@@ -56,9 +56,26 @@ Both were RED before the fix and are GREEN after.
 
 ## 3. What this build does NOT claim
 
-**B03 is not complete.** `CameraScreen` is still 924 lines with 28 `viewModel.`
-and 31 `cameraManager.` call sites. It is **not** a pure screen. Only the state
-and event responsibilities this slice needed have moved; the rest has not.
+**B03 is partially complete, and `CameraScreen` is still not a pure screen.**
+It is 944 lines with 33 `viewModel.` and 24 `cameraManager.` call sites.
+
+What moved: every non-observable camera *state* read is gone from the screen.
+`qualityDecision`, `focusStatus`, `currentState`, `currentZoomState()`,
+`currentEvUiState()`, `catalog` and `activeLens` were plain `var`s that the
+screen read directly while an external `cameraRevision` integer forced
+recomposition. `refreshCameraUiState()` existed for exactly this purpose but
+**had no caller at all**, so `cameraUiState` sat at its default value forever —
+a state holder that looked wired and was never filled. It is now refreshed on
+every revision change, and the screen reads the snapshot instead. A boundary
+test fails if any of those seven reads come back.
+
+What did not move: the screen still calls `cameraManager` *commands*
+(`takePhoto`, `switchCamera`, `setZoomRatio`, `selectLens`, `applyPinchZoom`,
+`cycleQualityMode`, `cycleFlashMode`, `focusAndMeter`, `setEvOffset`,
+`setManualCaptureRequest`, `applyAspectRatio`, `logState`) and still reads
+`viewModel` for recipe, roll and export state. Those are events and app state,
+not camera state, and moving them is a larger slice than this one. So the
+"pure screen" claim is still **not** made.
 
 Not changed, per the directive: `MainActivity`, `CameraRoute` structure, Native,
 Room, Gradle modules, and no new frameworks. PreviewView, CameraManager, CameraX,

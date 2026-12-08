@@ -15,6 +15,7 @@ checked mechanically against other committed evidence.
 import json
 import os
 import re
+import sys
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -45,17 +46,40 @@ class HandoffCurrencyTest(unittest.TestCase):
             self.assertIn(key, d, "handoff is missing required field %r" % key)
 
     def test_certified_build_matches_the_gate_receipt(self):
-        """The handoff must cite the build the gate actually certified.
+        """The handoff must cite a build whose product code the gate certified.
 
-        A handoff that names a different SHA than the receipt sends the next
-        agent to evidence that does not describe the artifact it is holding.
+        Exact SHA equality is the wrong invariant here, and asserting it made
+        this test unsatisfiable: the receipt records the HEAD at the moment the
+        gate ran, and committing the handoff afterwards moves HEAD. Requiring
+        the two to be equal means every commit that records state invalidates
+        the record of the state it recorded.
+
+        `build_delivery.py` already draws the right line with
+        `product_code_identical`: evidence-only commits (docs, manifests,
+        `.agent-state`, tests) do not change the APK, so the receipt still
+        certifies the artifact the handoff names. What must not happen is the
+        handoff pointing at a build whose *application* differs from the one
+        the gate actually exercised.
         """
         d = load_handoff()
         r = load_receipt()
-        self.assertEqual(d["buildCertifiedSha"], r["sourceSha"],
-                         "handoff buildCertifiedSha disagrees with the gate receipt")
         self.assertEqual(r["exitCode"], 0,
                          "the receipt of record is not a passing gate")
+
+        cited, certified = d["buildCertifiedSha"], r["sourceSha"]
+        if cited == certified:
+            return
+        sys.path.insert(0, REPO)
+        try:
+            from scripts.build_delivery import product_code_identical
+        except ImportError as exc:  # pragma: no cover - import wiring
+            self.fail("cannot import product_code_identical: %s" % exc)
+        self.assertTrue(
+            product_code_identical(cited, certified),
+            "handoff cites build %s but the gate receipt certified %s, and their "
+            "application build inputs differ -- the receipt does not describe "
+            "the artifact the handoff points at"
+            % (cited[:12], certified[:12]))
 
     def test_shas_are_well_formed(self):
         d = load_handoff()

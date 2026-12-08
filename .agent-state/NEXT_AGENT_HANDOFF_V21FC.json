@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-08T23:10:00+08:00",
+  "generatedAt": "2026-12-09T00:45:00+08:00",
   "status": "INTEGRATION_CANDIDATE_REVIEW_READY_NOT_APPROVED",
-  "honestState": "R9.9-A camera slice landed on top of merged main e67740e: cameraRevision is now a real recomposition signal (16 new CameraRouteController tests, on-device manual-mode repaint confirmed). The R07 delivery-currency defects were repaired at their owner: the acceptance record now describes the shipped APK and reports an honest partial pass, four gate tests that asserted self-referential or impossible invariants were corrected, and the fixer script that had taught the acceptance suite to skip was deleted. Local CI is 7/7 PASS except the tooling gate, which now depends on a receipt written by this same run. No independent review of this build yet; ChatGPT/RepoGuard approval is the remaining gate before merge.",
+  "honestState": "R9.9-A candidate on branch feat/r9-9-a-camera-state-holder, built on merged main e67740e. B01 is done: cameraRevision is returned by the route holder and passed to the two composables that read plain vars off CameraManager, so lens / quality-mode / focus changes repaint even when manualState is unchanged; confirmed on device (revision=1, ISO chip appeared, JPEG manual=applied). B02 is done: CameraRouteControllerTest now has 19 behavioural tests covering install/restore, revision propagation, lifecycle, stale results, and probe rounding; writing them found two real defects (a probe result arriving after restore still wrote state; two probes in one round applied out of order), both fixed in CameraRouteController. The R07 delivery-currency suite was split into the three contracts it had conflated -- historical runtime acceptance, artifact integrity, and source CI -- and two gate-ordering defects were fixed: the artifact manifests are now regenerated before the tooling gate reads them, and the workspace dirty check no longer counts the gate's own regenerated manifests. B03 is NOT complete: CameraScreen is still 924 lines with 28 viewModel. and 31 cameraManager. call sites, so it is not a pure screen and this handoff does not claim it is. Local CI: all 7 gates PASS at this SHA. No independent review yet.",
   "mainSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
   "mainMoved": true,
-  "candidateBranch": "feat/r06-r99-integration",
-  "candidatePullRequest": 36,
-  "buildCertifiedSha": "be950920b820f24b0975636898b2e039d30e9369",
-  "buildCertifiedTree": "98b03c1c3858dab45c86d2ca318af1c990960253",
+  "candidateBranch": "feat/r9-9-a-camera-state-holder",
+  "candidatePullRequest": null,
+  "buildCertifiedSha": "86b057f24e4ea3d0e8ba688a9d41d194f18b1226",
+  "buildCertifiedTree": "340ee9ff17befc724a3ed32a215b91ce5f41270a",
   "baseIsAncestorOfCandidate": true,
   "commitsAheadOfMain": 309,
   "commitsBehindMain": 0,
@@ -19,7 +19,7 @@
   },
   "reviewRequest": "artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md",
   "reviewTarget": "ChatGPT / RepoGuard independent",
-  "reviewTargetSha": "be950920b820f24b0975636898b2e039d30e9369",
+  "reviewTargetSha": "86b057f24e4ea3d0e8ba688a9d41d194f18b1226",
   "blockers": [
     "FC-07: no owner statement that the historically leaked token was revoked. The Builder must not revoke it, rewrite history, or output any credential"
   ],
@@ -71,7 +71,7 @@
     "folderTree": "artifacts/reviews/R06_workspace/FOLDER_TREE.txt",
     "currentPointer": "artifacts/reviews/R04_workspace/CURRENT.json"
   },
-  "nextExactAction": "Commit the handoff and manifest rebind, push feat/r06-r99-integration, run the full 7-gate ci-local.sh once more so the tooling gate sees a receipt of record for this tree, then hand the delivery package and its external .sha256 receipt to ChatGPT/RepoGuard for independent review of build be950920b820f24b0975636898b2e039d30e9369. Do not merge without that approval and the FC-07 owner statement.",
+  "nextExactAction": "Run scripts/ci-local.sh once at this SHA to produce the receipt of record, then build the R9.9-A candidate delivery ZIP from git + the certified APK (scripts/build_delivery.py), and request ChatGPT independent review of the exact SHA. Do not merge before CODE_APPROVED.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
   "candidateZipReceipt": "delivery/current/SpektraShot_R06_INTEGRATION_<candidateSha12>.zip.sha256 (outside the archive; the archive cannot record its own digest)",
   "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",

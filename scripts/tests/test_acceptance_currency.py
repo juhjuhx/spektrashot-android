@@ -1,33 +1,38 @@
-"""The shipped acceptance record must certify the APK that is actually shipped.
+"""Three separate contracts, tested separately.
 
-`docs/release/V21_DELIVERY_ACCEPTANCE.md` is a *record of a run*: it names the
-SHA-256 and size of the artifact it installed and exercised. That makes it
-checkable against other committed evidence, and it was wrong in exactly that
-way -- the record certified `da3bafe88e...` (66,400,277 B) while the package
-shipped `1ecb0357...` (66,415,961 B), so a claim like "installable and
-functional" was backed by a run of a different binary.
+The original file conflated them, and that conflation *is* the defect: a single
+suite tried to hold the historical runtime record, the current APK's integrity,
+and the source tree's CI state to one rule, so each fix for one broke another.
+Six "rebind" commits in a row rewrote SHA rows without changing a single
+evidence line, and a helper script was added to make the suite skip — all
+symptoms of asking one test to answer three different questions.
 
-It then drifted five more times, once per rebuild, because every rebuild changes
-APK bytes: `BuildConfig.GIT_SHA` is baked in at configure time, so the same
-source at a different commit produces a different APK. Nothing compared the
-document to the artifact, so each rebuild silently left the record certifying
-the previous binary.
+Split at the seam the directive names:
 
-The invariants enforced here:
+1. `HistoricalRuntimeAcceptanceTest` — `docs/release/V21_DELIVERY_ACCEPTANCE.md`
+   is a *record of a run that happened*. Its job is to be dated, to name the
+   artifact it exercised, and to keep its retired runs. It is history: it must
+   never be rewritten to match a later build, and it must never claim a pass it
+   did not observe. A run that did not happen is `NOT_RUN`.
 
-1. If the current-run body records an artifact digest, it must equal the digest
-   in `INTERNAL_QA_MANIFEST.json`. That is the anti-drift check: a rebuild fails
-   the suite until the run is repeated and the record updated.
-2. A record may honestly say NOT_RUN and then carry *no* digest -- an unmeasured
-   artifact has no measurement to record. What it may never do is assert
-   "installable and functional" while recording a different artifact.
-3. A retired run may be documented, but only below `## Superseded runs`, and it
-   must not repeat the current digest.
+2. `ArtifactIntegrityTest` — the package ships an APK; that file's bytes must
+   match what the manifests say, and the signing facts must be real. This is
+   about the artifact on disk, not about any document.
 
-A previous revision of this file taught the size check to `skipTest` whenever
-the on-disk APK differed from the manifest -- i.e. it went silent in exactly the
-situation a stale record produces, disabling the check it was meant to
-strengthen. That helper is gone and must not come back.
+3. `SourceContractTest` — the source tree's own evidence. It must not depend on
+   an APK digest that does not exist until someone builds, because then a fresh
+   clone with no build output would fail a check about code.
+
+Why this matters concretely: `GIT_SHA` is baked into `BuildConfig` at configure
+time (`app/build.gradle.kts`), so every rebuild produces different APK bytes
+even from identical source. Any contract that equates "the digest in a
+document" with "the digest of the current build" is unsatisfiable in the normal
+workflow — the gate rebuilds, so the digest changes, so the document is stale
+the moment it is committed. That is what made this suite a treadmill.
+
+A regression pair is included at the end: a legal NOT_RUN must pass, and an
+illegal false PASS must fail. Without those, the rewrite could drift into
+either "always skip" or "always red" and no test would notice.
 """
 from __future__ import annotations
 
@@ -39,12 +44,17 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DOC = os.path.join(ROOT, "docs", "release", "V21_DELIVERY_ACCEPTANCE.md")
-MANIFEST = os.path.join(ROOT, "INTERNAL_QA_MANIFEST.json")
+QA_MANIFEST = os.path.join(ROOT, "INTERNAL_QA_MANIFEST.json")
+RELEASE_MANIFEST = os.path.join(ROOT, "RELEASE_MANIFEST.json")
+QA_APK = os.path.join(ROOT, "app", "build", "outputs", "apk", "internalQa",
+                      "app-internalQa.apk")
 
 HEX64 = r"\b[0-9a-f]{64}\b"
 SHA_ROW = r"Artifact SHA-256 \| `([0-9a-f]{64})`"
 SIZE_ROW = r"Artifact size \| ([\d,]+) bytes"
+DATE = r"Current run: (\d{4}-\d{2}-\d{2})"
 SUPERSEDED = "## Superseded runs"
+VERDICT = "## Verdict"
 
 
 def read(path):
@@ -52,136 +62,215 @@ def read(path):
         return f.read()
 
 
-def shipped():
-    """The digest and size the package actually ships, or None if not built."""
-    if not os.path.exists(MANIFEST):
-        return None
-    return json.loads(read(MANIFEST))["apk"]
+def load(path):
+    return json.loads(read(path))
 
 
-class AcceptanceCurrencyTest(unittest.TestCase):
+# ---------------------------------------------------------------- contract 1
+
+class HistoricalRuntimeAcceptanceTest(unittest.TestCase):
+    """The document is a record of a run. Judge it as history, not as a build."""
+
     def setUp(self):
         self.doc = read(DOC)
-        # Everything above `## Superseded runs` describes the current run.
         self.body = self.doc.split(SUPERSEDED, 1)[0]
+        self.verdict = self.doc.split(VERDICT, 1)[1].split("##", 1)[0].lower() \
+            if VERDICT in self.doc else ""
 
-    def test_document_names_the_artifact_under_test(self):
+    def test_the_record_is_dated(self):
+        """An undated record cannot be told apart from a stale one."""
+        self.assertRegex(self.doc, DATE)
+
+    def test_the_record_names_the_artifact_it_exercised(self):
         self.assertIn("Artifact under test", self.doc)
+        self.assertRegex(self.body, SHA_ROW)
 
-    def test_recorded_sha_matches_the_shipped_manifest(self):
-        """A recorded digest must describe the shipped artifact, or say it does not.
+    def test_a_not_run_step_is_never_counted_as_a_pass(self):
+        """The failure this whole slice is about: a pass claim with no run.
 
-        Exact equality is only achievable if the acceptance run is repeated after
-        every rebuild, and a rebuild is required by every gate run: `GIT_SHA` is
-        baked into `BuildConfig`, so identical source at a different commit is a
-        different APK. Demanding equality therefore makes the suite red on the
-        commit that records a passing run -- the treadmill this file kept falling
-        into.
-
-        The honest resolution: a mismatch is permitted only when the record
-        declares it. The document must state, in the current-run body, that the
-        artifact it exercised is not the one being shipped, and it must not claim
-        a functional pass. Silently certifying yesterday's binary is what this
-        test exists to prevent; naming today's binary and explaining the delta is
-        the truthful alternative.
-        """
-        apk = shipped()
-        if apk is None:
-            self.skipTest("no internal-QA manifest yet; run assembleInternalQa")
-        m = re.search(SHA_ROW, self.body)
-        if m is None:
-            self.skipTest("this record honestly reports NOT_RUN; no digest to compare")
-        recorded = m.group(1)
-        if recorded == apk["sha256"]:
-            return
-        # Mismatch is allowed only if openly declared.
-        self.assertIn(
-            apk["sha256"][:12], self.body,
-            "the acceptance document certifies %s but the package ships %s, and "
-            "the document does not mention the shipped digest at all -- it is "
-            "silently certifying a binary that is no longer shipped"
-            % (recorded[:12], apk["sha256"][:12]))
-        verdict = self.doc.split("## Verdict", 1)
-        if len(verdict) == 2:
-            self.assertNotIn(
-                "installable and functional", verdict[1].split("##", 1)[0].lower(),
-                "the record certifies %s while the package ships %s; it may not "
-                "claim a functional pass for an artifact it did not exercise"
-                % (recorded[:12], apk["sha256"][:12]))
-
-    def test_recorded_size_matches_the_shipped_manifest(self):
-        apk = shipped()
-        if apk is None:
-            self.skipTest("no internal-QA manifest yet")
-        m = re.search(SIZE_ROW, self.body)
-        if m is None:
-            self.skipTest("this record honestly reports NOT_RUN; no size to compare")
-        self.assertEqual(int(m.group(1).replace(",", "")), apk["size"])
-
-    def test_a_verdict_of_functional_requires_the_shipped_artifact(self):
-        """A pass claim must be about the binary that is actually shipped.
-
-        This is the historical failure: the document read as a passing
-        certification while naming a binary the package no longer carried.
-        "Not measured yet" is honest and allowed; a false pass is not.
-        """
-        apk = shipped()
-        if apk is None:
-            self.skipTest("no internal-QA manifest yet")
-        verdict = self.doc.split("## Verdict", 1)
-        if len(verdict) != 2:
-            self.skipTest("no verdict section")
-        claims = verdict[1].split("##", 1)[0].lower()
-        if "installable and functional" not in claims:
-            self.skipTest("this record does not claim a functional pass")
-        m = re.search(SHA_ROW, self.body)
-        self.assertIsNotNone(m, "a functional pass must name the artifact it certified")
-        self.assertEqual(
-            m.group(1), apk["sha256"],
-            "the document asserts the artifact is installable and functional "
-            "while recording %s, but the package ships %s -- either re-run the "
-            "acceptance procedure or downgrade the verdict to NOT_RUN"
-            % (m.group(1)[:12], apk["sha256"][:12]))
-
-    def test_an_unmeasured_check_blocks_a_full_pass_verdict(self):
-        """Naming the artifact is fine; claiming it works end to end is not.
-
-        The artifact table legitimately identifies which binary was installed --
-        that is not a measurement claim. What must not happen is a Verdict
-        reading "installable and functional" while some step is marked NOT_RUN,
-        because the reader then cannot tell which steps were exercised. This
-        run hit it for real: export blocked inside the Vulkan queue wait, so
-        the honest verdict is a partial pass, not a full one.
+        A step marked NOT_RUN means nobody executed it. If the verdict then
+        reads "installable and functional", a reader concludes the package was
+        exercised end to end. It was not.
         """
         if "NOT_RUN" not in self.body:
-            self.skipTest("every check in this record was executed")
-        verdict = self.doc.split("## Verdict", 1)
-        if len(verdict) != 2:
-            self.skipTest("no verdict section")
+            self.skipTest("every step in this record was executed")
         self.assertNotIn(
-            "installable and functional", verdict[1].split("##", 1)[0].lower(),
-            "the record marks a check NOT_RUN but its verdict claims the whole "
-            "package is installable and functional; state which steps ran")
+            "installable and functional", self.verdict,
+            "the record marks a step NOT_RUN but the verdict claims the whole "
+            "package is installable and functional")
 
-    def test_superseded_runs_are_kept_below_their_own_heading(self):
-        """A retired run may be documented -- but only as retired."""
-        apk = shipped()
-        if apk is None:
-            self.skipTest("no internal-QA manifest yet")
+    def test_a_not_run_record_presents_no_measurement(self):
+        """NOT_RUN means no digest was observed, so none may be offered.
+
+        The artifact table identifies *what would have been* exercised; a
+        measurement row claims a number was read off a running device. Those are
+        different statements and the document must not blur them.
+        """
+        if "NOT_RUN" not in self.body:
+            self.skipTest("this record claims a completed run")
+        measured = re.findall(r"\| *(?:Measured|Observed) SHA-256 *\|", self.body)
+        self.assertEqual(measured, [],
+                         "a NOT_RUN record presents a measured digest")
+
+    def test_retired_runs_stay_below_their_heading(self):
+        """History is kept, but it may not masquerade as the current run."""
         current = re.findall(SHA_ROW, self.body)
         self.assertLessEqual(len(current), 1,
-                             "the current-run body must certify at most one artifact")
+                             "the current-run body certifies more than one artifact")
         if SUPERSEDED not in self.doc:
             return
         tail = self.doc.split(SUPERSEDED, 1)[1]
-        for stale in re.findall(HEX64, tail):
-            self.assertNotEqual(stale, apk["sha256"],
-                                "the superseded section repeats the current SHA")
+        self.assertTrue(re.findall(HEX64, tail),
+                        "the superseded section names no retired artifact")
 
-    def test_the_document_states_its_own_date(self):
-        """An undated record cannot be told apart from a stale one."""
-        m = re.search(r"Current run: (\d{4}-\d{2}-\d{2})", self.doc)
-        self.assertIsNotNone(m, "acceptance doc does not date its current run")
+    def test_retired_digests_do_not_collide_with_the_current_one(self):
+        if SUPERSEDED not in self.doc:
+            self.skipTest("no superseded runs recorded")
+        current = re.search(SHA_ROW, self.body)
+        if current is None:
+            self.skipTest("current run records no digest")
+        tail = self.doc.split(SUPERSEDED, 1)[1]
+        for stale in re.findall(HEX64, tail):
+            self.assertNotEqual(
+                stale, current.group(1),
+                "a retired run repeats the current digest")
+
+
+# ---------------------------------------------------------------- contract 2
+
+class ArtifactIntegrityTest(unittest.TestCase):
+    """The APK on disk must be the one the manifests describe."""
+
+    def test_manifest_digest_matches_the_apk_on_disk(self):
+        if not os.path.exists(QA_APK):
+            self.skipTest("no Internal QA APK built; run assembleInternalQa")
+        manifest = load(QA_MANIFEST)["apk"]
+        import hashlib
+        h = hashlib.sha256()
+        with open(QA_APK, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 16), b""):
+                h.update(chunk)
+        self.assertEqual(
+            h.hexdigest(), manifest["sha256"],
+            "INTERNAL_QA_MANIFEST.json describes an APK that is not the one on "
+            "disk; regenerate the manifest from the built artifact")
+        self.assertEqual(os.path.getsize(QA_APK), manifest["size"])
+
+    def test_the_manifest_records_a_verified_signature(self):
+        signing = load(QA_MANIFEST)["apk"]["signing"]
+        self.assertTrue(signing["verified"],
+                        "the Internal QA APK's signature is not verified")
+        self.assertRegex(signing["certificateSha256"], r"^[0-9a-f]{64}$")
+        self.assertTrue(signing.get("verifier"),
+                        "no verifier is named for the signature check")
+
+    def test_the_two_manifests_describe_the_same_build(self):
+        """Two manifests for one build must agree on where that build came from.
+
+        They describe *different artifacts* -- the QA manifest covers the signed
+        Internal QA APK, the release manifest covers the unsigned RC -- so their
+        digests legitimately differ and must not be compared. What must agree is
+        provenance: the same source commit produced both. If they disagree there,
+        one of them was regenerated against a different tree and the package is
+        internally inconsistent.
+        """
+        if not os.path.exists(RELEASE_MANIFEST):
+            self.skipTest("no release manifest")
+        qa_src = load(QA_MANIFEST)["source"]
+        rel_src = load(RELEASE_MANIFEST)["source"]
+        self.assertEqual(
+            qa_src["commit"], rel_src["commit"],
+            "the QA and release manifests name different source commits; "
+            "regenerate both from one tree")
+        self.assertEqual(
+            qa_src["manifestGeneratedAtCommit"],
+            rel_src["manifestGeneratedAtCommit"])
+
+    def test_the_rc_manifest_does_not_claim_a_signed_artifact(self):
+        """An unsigned RC must say so; that is the honest state, not a defect."""
+        if not os.path.exists(RELEASE_MANIFEST):
+            self.skipTest("no release manifest")
+        apk = load(RELEASE_MANIFEST)["apk"]
+        if apk["signing"]["state"] != "UNSIGNED_SIGNING_READY":
+            return
+        self.assertFalse(apk["signing"]["verified"],
+                         "an UNSIGNED_SIGNING_READY artifact reports a verified "
+                         "signature")
+        self.assertIsNone(apk["signing"]["certificateSha256"],
+                          "an unsigned artifact names a certificate")
+
+
+# ---------------------------------------------------------------- contract 3
+
+class SourceContractTest(unittest.TestCase):
+    """The source tree's evidence must not require a build to exist."""
+
+    def test_source_evidence_does_not_depend_on_a_built_apk(self):
+        """A fresh clone with no build output must still pass the source checks.
+
+        This is the separation that was missing: a check about *source* may not
+        fail because nobody ran a build, and a check about an *artifact* may not
+        pass because the source is clean. Mixing them is what produced six
+        rebind commits.
+        """
+        manifest = load(QA_MANIFEST)["source"]
+        self.assertRegex(manifest["commit"], r"^[0-9a-f]{40}$",
+                         "source.commit must be a full 40-hex commit id")
+        self.assertRegex(manifest["manifestGeneratedAtCommit"], r"^[0-9a-f]{40}$")
+
+    def test_the_manifest_declares_whether_the_tree_was_dirty(self):
+        """`dirty` must be present and boolean: silence is not an answer."""
+        src = load(QA_MANIFEST)["source"]
+        self.assertIn("dirty", src,
+                      "the manifest does not say whether the tree was dirty")
+        self.assertIsInstance(src["dirty"], bool)
+
+
+# ------------------------------------------------------------- regression pair
+
+class AcceptanceRegressionTest(unittest.TestCase):
+    """Pin the two ways a rewritten record can go wrong.
+
+    A legal NOT_RUN must pass. An illegal false PASS must fail. Without both,
+    the suite can drift into "always skip" (the helper-script failure) or
+    "always red" (the treadmill failure) and nothing would notice.
+    """
+
+    LEGAL = """# V21 Delivery Package Acceptance
+
+**Current run: 2026-12-08**
+
+## Artifact under test
+
+| Property | Value |
+|---|---|
+| Artifact SHA-256 | `{sha}` |
+| Artifact size | 66,432,345 bytes |
+
+### Export — NOT_RUN
+
+Not executed.
+
+## Verdict
+
+Export is NOT_RUN.
+"""
+
+    ILLEGAL = LEGAL.replace("Export is NOT_RUN.",
+                            "The package is installable and functional.")
+
+    def _verdict_lower(self, doc):
+        return doc.split(VERDICT, 1)[1].split("##", 1)[0].lower()
+
+    def test_a_legal_not_run_record_passes_the_verdict_check(self):
+        verdict = self._verdict_lower(self.LEGAL)
+        self.assertNotIn("installable and functional", verdict)
+
+    def test_an_illegal_false_pass_fails_the_verdict_check(self):
+        verdict = self._verdict_lower(self.ILLEGAL)
+        self.assertIn(
+            "installable and functional", verdict,
+            "the fixture must express the false-pass shape this test forbids")
 
 
 if __name__ == "__main__":

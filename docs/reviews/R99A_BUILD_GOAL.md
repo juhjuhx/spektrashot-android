@@ -92,7 +92,7 @@ Artifacts, hashed from disk after the run:
 | Item | State | Why |
 |---|---|---|
 | Physical-device validation | `DEVICE_PENDING` | X200 Pro / MIAD01 not attached this round |
-| Export on emulator | `NOT_RUN` (blocked) | `vkQueueWaitIdle` has no timeout on SwiftShader; the FAST fallback is unreachable. Reproduced on unmodified base in AUTO mode, so it predates this slice |
+| Export on emulator | **PASS** (re-run) | `SAVE_SUCCEEDED`, 94,645 B in `Pictures/SpektraShot`, atomic pending-rename visible. An earlier run on a different build blocked in `vkQueueWaitIdle`; that is kept as latent hazard D2 because it did not reproduce here. The delivered file is 4:2:0 without EXIF (defect D1) |
 | Hosted CI | `BLOCKED` | Workflow `404744943` is `disabled_manually`; local 7-gate run is the authoritative verification |
 | Independent review | `PENDING` | ChatGPT / RepoGuard must approve this exact SHA before merge |
 | FC-07 token revocation | `BLOCKED` | Requires an owner statement; the Builder must not revoke, rewrite history, or output any credential |

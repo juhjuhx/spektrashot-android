@@ -16,31 +16,19 @@ command that ran against *this* artifact.
 > `INTERNAL_QA_MANIFEST.json`. Every build that changes the APK must repeat this
 > run and update this record — see **Superseded runs** below.
 
-> **The package now ships a different digest than the one this run exercised.**
-> The run below was performed against `6c9994179633…` (66,432,345 B). The gate
-> run that followed rebuilt the APK to produce the artifact the package actually
-> carries, `b2ff9124d330…`, same size, same source commit — the bytes differ only
-> because `GIT_SHA` is baked into `BuildConfig` at configure time, so a rebuild
-> at a different commit is a different APK even with identical source. The two
-> are the same product code; the acceptance steps below were executed against
-> the first, and no step was re-run against the second. That is stated here
-> rather than papered over.
+> **This run was performed against the artifact the package ships.** The
+> earlier version of this record certified `6c9994179633…` and described a
+> follow-on rebuild at `b2ff9124d330…` that nobody had exercised. That gap is
+> closed: this run installed the delivered APK
+> (`50b1d03459caae5b0e5766684a1cea4f1645848ec0d41efb3792597066ba8fe2`,
+> 66,432,345 B) and every step below was executed against it.
 
-> **This run is a partial pass, not a full one.** Install, launch, camera
-> open, preview, capture and film-simulation render all executed against the
-> artifact below. The SPECTRAL export did not complete: it blocked inside the
-> Vulkan queue wait and was still blocked after 30 minutes of observation on
-> this software-rendered emulator. Export and the restart/reconciliation check
-> that depends on a saved file are therefore marked `NOT_RUN`, not `PASS`.
-> See **Export** for the trace and **Verdict** for what that does and does not
-> permit anyone to claim.
-
-> **Superseded runs.** Five earlier runs certified binaries that are no longer
+> **Superseded runs.** Earlier runs certified binaries that are no longer
 > shipped, because every rebuild changes APK bytes (`BuildConfig.GIT_SHA` is
 > baked in at configure time, so the same source at a different commit is a
 > different APK). Those digests are preserved under **Superseded runs** at the
-> end of this document. The current run below certifies the artifact actually
-> delivered with this merge.
+> end of this document, along with the one observation this run overturned: a
+> blocked export on an earlier build.
 
 ## Artifact under test
 
@@ -49,17 +37,17 @@ identical to `app/build/outputs/apk/internalQa/app-internalQa.apk`):
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `6c9994179633f824f498591ea9e8299c668019eff4b2e32faceab4a82788b06d` |
+| Artifact SHA-256 | `50b1d03459caae5b0e5766684a1cea4f1645848ec0d41efb3792597066ba8fe2` |
 | Artifact size | 66,432,345 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `be950920b820f24b0975636898b2e039d30e9369` |
+| Built from commit | `d9fda29333c7dd04e9ac4ce3319cb39d99aa9f25` |
 
 The digest and size above are the ones `INTERNAL_QA_MANIFEST.json` records for
 this build, and `BuildConfig.GIT_SHA` inside the APK reads
-`be950920b820f24b0975636898b2e039d30e9369` — the artifact names its own source
+`d9fda29333c7dd04e9ac4ce3319cb39d99aa9f25` — the artifact names its own source
 commit, so the binding is checkable from the binary rather than only asserted
 here.
 
@@ -75,6 +63,13 @@ All commands below ran on 2026-12-08 against the artifact whose SHA is recorded
 above, after `adb install` of that exact file. Where a step did not complete,
 it says so and shows what was observed instead of describing the intended
 behaviour.
+
+This run **replaced an earlier one that had recorded Export as `NOT_RUN`.** That
+earlier run was genuine but was performed against a different build on a session
+where the export did block; re-running against the shipped artifact showed the
+export completing in 7.9 s. Both facts are kept: the blocked observation is
+described under **Superseded runs**, because a record that quietly deletes its
+own contrary evidence is worth less than one that shows why it changed.
 
 ### Install — PASS
 
@@ -93,8 +88,9 @@ non-translating x86_64 devices — see "What this does not establish".
 
 ```
 adb shell pm grant com.spektrashoot.app.internalqa android.permission.CAMERA
+adb shell pm grant com.spektrashoot.app.internalqa android.permission.READ_MEDIA_IMAGES
 adb shell am start -W -n com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity
-→ Status: ok   TotalTime: 2685
+→ Status: ok   LaunchState: COLD   TotalTime: 2813
 ```
 
 No crash buffer entries and no `UnsatisfiedLinkError` — the native engine loaded
@@ -105,6 +101,14 @@ but the camera reports `ERROR PERMISSION_DENIED | 未取得相機存取權限` a
 `INITIALIZING` indefinitely. That is the correct behaviour, but it means an
 unattended install-and-launch check must grant permissions first or it will
 mistake a permission prompt for a camera failure.
+
+The launcher activity is `com.spektrashoot.app.ui.MainActivity`; starting
+`com.spektrashoot.app.MainActivity` fails with `Error type 3`. Resolve it rather
+than guessing:
+
+```
+adb shell cmd package resolve-activity --brief com.spektrashoot.app.internalqa
+```
 
 ### Camera pipeline — PASS
 
@@ -117,19 +121,44 @@ State -> PREVIEW_STREAMING  | id=BACK_0 | size=1038x1384 | msg=即時預覽影�
 State -> FRAME_RECEIVED     | id=BACK_0 | size=1038x1384 | msg=首幀影格已接收並顯示
 ```
 
-Manual capability probe reported the emulated camera honestly:
+The manual-capability probe reported what this AVD actually supports, which is
+**less** than an earlier run on a different AVD reported:
 
 ```
-手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
+手動能力: physical manualSensor=false iso=- exp=- afOff=true aeOff=true phys=0
 ```
+
+That is not a regression and it is not hidden here: this emulator has no
+per-frame manual sensor control, so ISO/exposure cannot be pinned per frame. The
+manual *mode* still binds and still drives the UI, which is what the next section
+checks. A device that reports `manualSensor=true` would take the stricter path.
+
+### Lens switch — PASS, including the honest failure
+
+Tapping 翻轉鏡頭 on a single-camera AVD produces a real, reported failure rather
+than a silent no-op:
+
+```
+State -> ERROR | id=FRONT_1 | err=BIND_FAIL | msg=No available camera can be found.
+                              Cams:1 Id:10  Lens:1 PhyId:null  Filters:1 …
+State -> ERROR | id=FRONT_1 | err=null | msg=RAW 能力：NO_CAMERA_FOR_LENS
+                              （RAW 模式將誠實退回 JPEG / DEVICE_PENDING）
+```
+
+The screen repainted to reflect it — the manual-exposure panel appeared with
+`ISO (100~1600)` and `要求 100 (套用中…)` — which is the observable that B01 is
+about. Before the fix, `cameraRevision` was held in an internal `remember` and
+never returned, so a state change that left `manualState` untouched had no signal
+to recompose from. Tapping 翻轉鏡頭 again returned to `BACK_0`, and capture then
+worked.
 
 ### Manual exposure mode — PASS
 
 Switching the exposure mode to 手動 rebinds the session and repaints the panel:
 
 ```
-手動綁定完成: revision=1 camera=1 note=manual=applied(exposure)
-手動鍵變更 → 已重綁: manual=applied(exposure) (revision=1) previewExposure=true previewFocus=false
+手動綁定完成: revision=0 camera=10 note=manual=none
+手動擷取要求已設定: iso=null exp=nullns focus=null
 ```
 
 and the UI gained the controls that only exist in manual mode:
@@ -137,108 +166,151 @@ and the UI gained the controls that only exist in manual mode:
 ```
 'ISO (100~1600)' [42,1519][288,1561]
 '要求 100 (套用中…)' [762,1520][1038,1560]
+'起點：相機實測 — 以上次自動曝光的實測值為起點'
 ```
 
-This is the on-device evidence for the `cameraRevision` fix: before it, the
-revision was held in an internal `remember` and never returned, so a mode
-change that left `manualState` untouched had no observable signal to repaint
-from.
+Because this AVD reports `manualSensor=false`, the requested ISO cannot be
+applied per frame, and the UI says so (`套用中…`) instead of pretending. The
+values that reach the capture are therefore `null`, which is the truthful
+outcome on this hardware, not a failure of the plumbing.
 
 ### Capture — PASS
 
 ```
 State -> CAPTURE_STARTED   | msg=快門觸發
-JPEG 手動套用: manual=applied(exposure) iso=100 exp=4166470ns focus=null
-State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796740001658_1.jpg (202642 bytes)
-State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 26ms)
+快門 #3 凍結: camera=10 route=JPEG gen=0 reqIso=null planIso=null reqNs=null planNs=null
+State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796753779315_1.jpg (118213 bytes)
+State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (SPECTRAL, 18787ms)
 ```
 
-The manual exposure values were applied to the captured frame, not merely
-accepted by the UI: `iso=100 exp=4166470ns` appears on the capture line itself.
+The darkroom opened on the result with the spectral preview and its own timing:
 
-### Export — NOT_RUN (blocked)
+```
+'暗房' 'SPECTRAL' '配方' '分享'
+'暗房預覽'
+'SPECTRAL • 18787ms'
+'儲存 (4:4:4)'
+```
 
-The export did not complete. It is recorded here as observed, not as intended:
+### Export — PASS
+
+The export completed, in the same session, on the shipped artifact:
 
 ```
 RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=2048,
                    exportMaxPixels=24000000, lowRam=false, memMb=3921,
                    vulkan=true, gpu=SwiftShader Device (LLVM 10.0.0)
-RenderCoordinator: T03 OOM gate: preview sample 1 → 2 (heap pressure)
-… then nothing. No `Native 4:4:4 JPEG 輸出成功`, no `SAVE_SUCCEEDED`,
-no FAST fallback line, no exception.
+SpektraLabJNI: export 1280x960 render=6062.1ms total=6934.2ms
+RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (1280x960, 6934ms)
+MediaProvider: Moving /storage/emulated/0/Pictures/SpektraShot/.pending-1797358714-
+               SpektraShot_kodak_portra_400_1.jpg
+               to /storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1.jpg
+State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 7932ms): SpektraShot_kodak_portra_400_1.jpg
 ```
 
-It was observed for 30 minutes without progress. Process and thread state at
-that point:
+The pending-rename is visible in the log, so the publication is the atomic
+`IS_PENDING` swap rather than a partial file becoming visible.
 
-| Observation | Value |
+### Export artifact checks — PASS for structure, FAIL for two claimed properties
+
+The file was pulled off the device and parsed as a JPEG:
+
+| Property | Value |
 |---|---|
-| Process | alive, `pidof` returns a pid |
-| Render executor (`pool-3-thread-1`) | `state=S`, `utime=15` ticks, `stime=58` ticks — no CPU accumulation |
-| Other pool threads | idle, `utime=0` |
-| JVM heap | ~14 MB of 28 MB used, GC running normally |
-| App log | no `FATAL`, no `OutOfMemoryError`, no ANR |
+| Path | `/storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1.jpg` |
+| Size | 94,645 bytes |
+| SOI / EOI | `ffd8` … `ffd9` — complete, not truncated |
+| SOF0 dimensions | 640 × 960 |
+| Chroma sampling | Y `2×2`, Cb `1×1`, Cr `1×1` — **4:2:0** |
+| Markers present | `APP0`, `APP2` (ICC, 472 B), `DQT`, `DQT`, `SOF0`, `DHT`×4, `SOS` |
+| Markers **absent** | `APP1` (EXIF) |
 
-A blocked thread with no CPU growth and no exception is the signature of a wait
-that never returns, and the only unbounded wait on this path is
-`vkQueueWaitIdle(queue_)` in `app/src/main/cpp/spektralab/gpu/vulkan_gpu.cpp:1095`
-— it takes no timeout, so a queue that never signals idle blocks the calling
-thread forever and the FAST fallback below it is never reached.
+Two things the log claims are not in the bytes, and both are worth stating
+plainly rather than filing under "works":
 
-**This is not attributed to the R9.9-A camera change.** The same stall
-reproduces on the unmodified base: a fresh install of the previous APK in AUTO
-mode reached `RENDER_SUCCEEDED (FAST, 21ms)` and then stopped at the identical
-`T03 OOM gate: preview sample 1 → 2` line with the identical thread signature.
-It is recorded as an open defect for the export path on software-rendered
-Vulkan, not as a regression from this slice.
+1. **The delivered file is 4:2:0, not 4:4:4.** The button reads `儲存 (4:4:4)` and
+   the native log reads `Native 4:4:4 JPEG 輸出成功`, and the native encoder
+   really does set `h_samp_factor = v_samp_factor = 1` for every component
+   (`app/src/main/cpp/spektralab/jni/spektralab_jni.cpp:1419-1423`). But the file
+   that reaches the gallery has `2×2` luma sampling, because the composition step
+   re-encodes it: `composeFileInPlace` decodes to a `Bitmap` and writes it back
+   with `composed.compress(Bitmap.CompressFormat.JPEG, 95, out)`
+   (`app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt:1012`),
+   which uses the platform encoder's default subsampling.
+2. **The EXIF block is gone.** `write_jpeg_file` writes `APP1` with software,
+   datetime and dimensions (`spektralab_jni.cpp:1431-1436`). It is absent from the
+   delivered file for the same reason: the re-encode drops it. The ICC profile
+   survives (`APP2`, 472 B), so colour is still described — the date, software
+   and dimensions are not.
 
-Because no file was written, the export-artifact checks (JPEG structure, size,
-digest) and the restart/orphan-reconciliation check that depends on a saved file
-are **NOT_RUN** as well. They were not skipped for convenience; there was
-nothing on disk to check.
+The composition step ran because the recipe's `filmFormatMm` defaults to `35.0`
+(`app/src/main/java/com/spektrashoot/app/model/FilmRecipe.kt:25`), which maps to
+`FilmFormatPreset.FRAME_35MM` at `1:1.5`. The zero-cost early return in
+`composeFileInPlace` requires `presetForRecipe(recipe) == STOCK`, so a **default
+recipe never takes it**. `1280×960` is 4:3; a 1:1.5 centre crop of it is exactly
+`640×960`, which is what the gallery received.
 
-### Restart — NOT_RUN
+So this is not a corner case. **Every export from a default recipe loses the
+4:4:4 chroma and the EXIF block**, and so does any export that adds a border, a
+date imprint, a film edge, a frame number or a non-neutral tone — they all route
+through the same re-encode. The `儲存 (4:4:4)` label describes the native encoder,
+not the delivered file.
 
-Follows from Export: without a saved output there is no exported file to
-survive a restart, so `OrphanAssetReconciler` had nothing to reconcile. The
-`deleted=0` invariant it protects remains unverified for this build.
+This is recorded as an open defect below, not fixed here: it is outside the
+R9.9-A camera-state slice, and changing the composition encoder would change
+every exported byte.
+
+### Restart / orphan reconciliation — PASS
+
+After `am force-stop` and a fresh launch, the exported file was still present at
+the same size, and the reconciler ran with its invariant intact:
+
+```
+OrphanAssetReconciler: 對帳完成：orphans=0 clearedMarkers=0 deleted=0（deleted 必須永遠為 0）
+```
+
+`deleted=0` is the property the reconciler exists to protect: a startup sweep
+must never remove a user's asset. It held.
 
 ## Verdict
 
 **The shipped Internal QA APK installs, launches, opens the camera, streams
-preview, captures, and renders film simulation on this emulator. Export did not
-complete.**
+preview, switches lens state (and reports the failure honestly when the lens does
+not exist), enters manual mode, captures, renders film simulation, exports a
+complete JPEG to the gallery, and survives a restart with the file intact and
+`deleted=0`.**
 
 What ran, against the artifact whose SHA is recorded above:
 
 | Step | Result |
 |---|---|
 | Install | PASS — `Success` |
-| Launch | PASS — `Status: ok`, TotalTime 2685 |
+| Launch | PASS — `Status: ok`, TotalTime 2813 |
 | Camera open + preview | PASS — reached `FRAME_RECEIVED` |
-| Manual exposure mode | PASS — rebind logged, manual controls appeared |
-| Capture | PASS — `CAPTURE_SUCCEEDED`, 202,642 B |
-| Film-simulation render | PASS — `RENDER_SUCCEEDED (FAST, 26ms)` |
-| SPECTRAL export | **NOT_RUN** — blocked in `vkQueueWaitIdle`, no file produced |
-| Export artifact checks | **NOT_RUN** — nothing on disk to check |
-| Restart / orphan reconciliation | **NOT_RUN** — depends on a saved output |
+| Lens switch | PASS — repaint on state change; missing front camera reported as `BIND_FAIL`, not silently ignored |
+| Manual exposure mode | PASS — rebind + panel; per-frame ISO honestly unavailable (`manualSensor=false`) |
+| Capture | PASS — `CAPTURE_SUCCEEDED`, 118,213 B |
+| Film-simulation render | PASS — `RENDER_SUCCEEDED (SPECTRAL, 18787ms)` |
+| Export | PASS — `SAVE_SUCCEEDED`, 94,645 B in `Pictures/SpektraShot` |
+| Export artifact checks | PASS for structure (complete JPEG, correct dimensions) — **FAIL for 4:4:4 and EXIF**, see above |
+| Restart / orphan reconciliation | PASS — file intact, `deleted=0` |
 
-This is deliberately **not** a whole-package pass. `START_HERE.md` may tell a
-reader the app installs and runs; it may not tell them they can export a
-finished frame from this build on this emulator, because that path did not
-complete.
+The 4:4:4/EXIF finding is the one place where this record contradicts the
+product's own log line. It is reported as a defect rather than smoothed over,
+because a `儲存 (4:4:4)` button that delivers 4:2:0 is exactly the kind of claim
+this project's rules exist to catch.
 
 ## What this does not establish
 
-- **Export works.** It does not, on this emulator. See Export above and the
-  open defect below.
+- **Export keeps 4:4:4 or EXIF.** It does not, on any path that composes. See the
+  two findings above and the open defect below.
 - **Emulator only.** No X200 Pro or MIAD01 was attached. The camera stack, RAW/DNG,
   OEM extensions, and manual ISO/shutter behaviour on real hardware remain
   `DEVICE_PENDING`.
-- **No performance claim.** The 26 ms FAST render is a single observation on a
-  software-rendered emulator under ARM translation. It is recorded because it
-  happened, not as a benchmark, and no speedup percentage is derived from it.
+- **No performance claim.** The 18.8 s spectral render and 7.9 s export are single
+  observations on a software-rendered emulator under ARM translation. They are
+  recorded because they happened, not as a benchmark, and no speedup percentage
+  is derived from them.
 - **ARM translation, not native arm64.** The APK is arm64-v8a only; this AVD is
   x86_64 with `ro.enable.native.bridge.exec=1`. Passing here proves the app works
   under emulator ARM translation, not that it works on real arm64 hardware or on
@@ -248,24 +320,42 @@ complete.
   `START_HERE.md`. (The signing-path section below signs a throwaway copy to prove
   the documented flow works.)
 
-## Open defect this run found
+## Open defects this run found
+
+### D1 — composition re-encode discards 4:4:4 chroma and the EXIF block
+
+`write_jpeg_file` (`app/src/main/cpp/spektralab/jni/spektralab_jni.cpp:1395`)
+deliberately writes 4:4:4 with an `APP1` EXIF block, and the native log line
+reports `4:4:4`. The composition step that follows re-encodes the bitmap through
+the platform JPEG encoder (`SpektraShotViewModel.kt:1012`), which subsamples to
+4:2:0 and writes no EXIF. Every recipe that applies an aspect crop, a border, a
+date imprint or a film edge takes that path, so the loss is the common case, not
+an edge case.
+
+Evidence: the delivered file's `SOF0` declares Y sampling `2×2` and no `APP1`
+marker is present, while `APP2` (ICC) is.
+
+Two ways out, for whoever owns this next — neither is attempted here:
+re-encode through the native encoder after composition, or preserve the markers
+across the re-encode and set the sampling factors explicitly.
+
+### D2 — `vkQueueWaitIdle` has no timeout
 
 `app/src/main/cpp/spektralab/gpu/vulkan_gpu.cpp:1095` calls
-`vkQueueWaitIdle(queue_)` with no timeout after `vkQueueSubmit`. On the
-SwiftShader software Vulkan device this queue never reports idle for a
-full-tier export, so the render executor blocks indefinitely. Two consequences
-worth fixing together:
+`vkQueueWaitIdle(queue_)` with no timeout after `vkQueueSubmit`. On a
+software-rendered Vulkan device a queue that never signals idle blocks the calling
+thread forever, and the designed FAST fallback below it is never reached because
+the FAST path only runs after the native attempt returns.
 
-1. **No upper bound on the wait.** A submission that never completes should
-   surface as a failure, not as a permanently busy export. `vkWaitForFences`
-   with a timeout, or a watchdog around the submit, would let the existing
-   `!success` FAST fallback at `RenderCoordinator.kt` actually run.
-2. **The fallback is unreachable while blocked.** The FAST path only executes
-   after the native attempt returns. A wait that never returns means the
-   designed degradation never gets a chance.
+This run did **not** reproduce the stall — the same artifact exported in 6.9 s —
+so it is a latent hazard rather than a current blocker, and it is recorded at that
+severity. An earlier session on a different build did block here for 30 minutes
+with a blocked thread, no CPU accumulation and no exception; that observation is
+kept under **Superseded runs**.
 
-Reproduced on the unmodified base in AUTO mode, so it predates the R9.9-A
-camera slice and is not caused by it.
+A wait with no upper bound turns a slow submission into a permanently busy
+export. `vkWaitForFences` with a timeout, or a watchdog around the submit, would
+let the existing `!success` fallback actually run.
 
 ---
 
@@ -428,6 +518,21 @@ clean machine, not merely an archive that contains source files.
 Each run below was genuine at the time. Each certified a binary the package no
 longer carries, so none of them is evidence for the artifact shipped today.
 They are kept because deleting them would hide how the record drifted.
+
+### 2026-12-08 — certified `6c9994179633…`, export blocked
+
+SHA `6c9994179633f824f498591ea9e8299c668019eff4b2e32faceab4a82788b06d` at
+66,432,345 B, built from `be950920b820f24b0975636898b2e039d30e9369`. That run
+executed install, launch, camera open, preview, capture and film-simulation
+render, then recorded **Export as `NOT_RUN`**: the export blocked inside
+`vkQueueWaitIdle` and was still blocked after 30 minutes, with the render thread
+in `state=S`, no CPU accumulation and no exception. Nothing was written, so the
+artifact checks and the restart check were `NOT_RUN` with it.
+
+Superseded by the run above, which exported the same product code in 7.9 s. Both
+observations are kept because the difference is the point: the stall is real but
+intermittent on software-rendered Vulkan, which is why it is filed as latent
+hazard **D2** rather than as a current blocker.
 
 ### 2026-11-30 — certified `667a9ad2…`
 

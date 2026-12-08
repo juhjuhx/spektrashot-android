@@ -51,7 +51,7 @@
   "notVerified": [
     "No independent review of this SHA. ChatGPT/RepoGuard CODE_APPROVED is the outstanding gate and the Builder must not issue it.",
     "No physical-device validation: X200 Pro and MIAD01 were not attached. Lens switch, manual control, shutter, permissions and adaptive UI were exercised on the emulator only.",
-    "On-device export is NOT_RUN: vkQueueWaitIdle has no timeout under SwiftShader, so the FAST fallback is unreachable. Reproduced on the unmodified base in AUTO mode, so it predates this slice.",
+    "Export keeps neither 4:4:4 chroma nor the EXIF block once composition runs (open defect D1). The native encoder writes both; the composition re-encode drops them. A default recipe always composes, so this is the common case, not an edge case.",
     "No owner statement that the historically leaked token was revoked (FC-07).",
     "FC-06 unresolved: cinestill_800t and fujifilm_neopan_acros_100_ii remain LICENSE_PENDING; no distributable status is claimed for them.",
     "B03 not done: CameraScreen is not a pure screen."
@@ -87,5 +87,32 @@
     "B02_behaviouralTestsForThisRefactor": "DONE",
     "B03_cameraScreenPureScreen": "NOT_DONE",
     "C_acceptanceContractSplit": "DONE"
-  }
+  },
+  "openDefects": [
+    {
+      "id": "D1",
+      "title": "composition re-encode discards 4:4:4 chroma and the EXIF block",
+      "severity": "product-visible, not fixed",
+      "evidence": "Delivered export SpektraShot_kodak_portra_400_1.jpg: 94,645 B, SOF0 640x960, Y sampling 2x2 (4:2:0), APP2 ICC present, APP1 EXIF absent. Native log said 'Native 4:4:4 JPEG 輸出成功: export_1.jpg (1280x960, 6934ms)'.",
+      "cause": "composeFileInPlace decodes to a Bitmap and re-encodes with Bitmap.CompressFormat.JPEG (SpektraShotViewModel.kt:1012), which uses the platform encoder's default subsampling and writes no EXIF. write_jpeg_file's deliberate 4:4:4 + APP1 (spektralab_jni.cpp:1395-1440) is discarded.",
+      "scope": "Every export from a default recipe: filmFormatMm defaults to 35.0 (FilmRecipe.kt:25) -> FRAME_35MM 1:1.5, so the zero-cost early return in composeFileInPlace (which requires STOCK) is never taken. Borders, date imprint, film edge, frame number and non-neutral tone take the same path.",
+      "notAttemptedHere": "Re-encoding through the native encoder after composition, or preserving markers across the re-encode, would change every exported byte and is outside the R9.9-A camera-state slice."
+    },
+    {
+      "id": "D2",
+      "title": "vkQueueWaitIdle has no timeout",
+      "severity": "latent hazard, not reproduced this run",
+      "evidence": "vulkan_gpu.cpp:1095 calls vkQueueWaitIdle(queue_) with no timeout after vkQueueSubmit. An earlier session on a different build blocked here for 30 minutes with state=S, no CPU accumulation and no exception; this run exported the same product code in 6.9 s.",
+      "cause": "A wait with no upper bound turns a slow submission into a permanently busy export, and the FAST fallback only runs after the native attempt returns, so the designed degradation is unreachable while blocked.",
+      "notAttemptedHere": "vkWaitForFences with a timeout, or a watchdog around the submit, is a native change outside this slice."
+    }
+  ],
+  "verifiedThisRun": [
+    "Installed the delivered Internal QA APK (50b1d034..., 66,432,345 B) on emulator-5554 and executed the acceptance steps against it.",
+    "Install PASS, launch PASS (Status ok, TotalTime 2813), camera open -> CAMERA_OPENED -> SESSION_CONFIGURED -> PREVIEW_STREAMING -> FRAME_RECEIVED.",
+    "Lens switch to a non-existent front camera reported BIND_FAIL and repainted the panel - the observable B01 is about.",
+    "Capture PASS (118,213 B), render PASS (SPECTRAL, 18787ms), export PASS (SAVE_SUCCEEDED, 94,645 B in Pictures/SpektraShot, pending-rename visible in MediaProvider log).",
+    "Export structure PASS: complete JPEG (ffd8..ffd9), SOF0 640x960.",
+    "Restart PASS: file intact after force-stop; OrphanAssetReconciler reported orphans=0 clearedMarkers=0 deleted=0."
+  ]
 }

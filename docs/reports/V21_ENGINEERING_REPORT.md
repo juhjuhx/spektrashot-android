@@ -5,10 +5,11 @@ Generated: 2026-11-26 · Candidate SHA `3d696fc72293cd60c76a65eb6caf620c7f695eb8
 This report follows the owner's 13-section schema. Several tables below still
 record the **historical** V21 review state (commit `e54d7ed`, 1124 JVM tests,
 an emulator run); those are kept as history. The **current** status is the
-authoritative `## 2d. R06 Final-Main and R9.9 Integration Update` block added in
-section 2, which supersedes 2a/2b/2c. No number in that block is claimed without
-an executed command recorded in the R06 engineering report at
-`artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md`.
+authoritative `## 2e. R9.9-A Camera Feature State Ownership` block added in
+section 2, which supersedes 2d, which in turn superseded 2a/2b/2c. No number in
+that block is claimed without an executed command recorded in the R9.9-A gate
+receipt shipped at `release/GATE_RECEIPT_OF_RECORD.json` and the raw logs under
+`evidence/`.
 
 ---
 
@@ -255,6 +256,189 @@ device validation (`DEVICE_PENDING`), reproducible provenance for the 48 SPIR-V
 shaders (no `.comp`/`.glsl` sources or generator script in the repo), and the
 licensing of `cinestill_800t` / `fujifilm_neopan_acros_100_ii`
 (`EXCLUDED_LICENSE_PENDING` — excluded, not shipped).
+
+## 2e. R9.9-A Camera Feature State Ownership (authoritative, 2026-12-09)
+
+This section supersedes 2d as the current state of the tree. Sections 2a–2d are
+retained as history and still name the anchors that were authoritative when they
+were written.
+
+R07 closed formally as
+`R07_CLOSED_INTERNAL_QA_WITH_DOCUMENTED_LIMITATIONS` (ACP ruling:
+<https://github.com/juhjuhx/spektrashot-android/pull/36#issuecomment-7275200370>,
+`NEXT=R99A_RESUME_EXISTING_BRANCH`). The R07 FINAL_MAIN APK at `be9617f` remains
+the stable delivery baseline and was **not** re-packaged, rebuilt, re-reviewed or
+re-bound by this slice. R9.9-A builds on the existing branch rather than
+rebuilding the same work.
+
+| SHA kind | Value |
+|---|---|
+| `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
+| Gated tree (`receipt.sourceSha`) | `0778097e940d3bb5bef06bbff4788954e02532a8` |
+| Build-certified SHA (**the review target**) | `d9fda29333c7dd04e9ac4ce3319cb39d99aa9f25` |
+| Branch tip / package contents | `7c55e6700cc3bd0efef919ac1c6d32d85e50673f` |
+| Draft PR | #38, base `main`, `isDraft: true` |
+| Release (unsigned RC) APK SHA | `dadb105d7b90dc2d724a645e6f6dfc8eae6773d454822e0a094195e408c0c1c2` (66,420,045 B) |
+| Internal QA APK SHA | `50b1d03459caae5b0e5766684a1cea4f1645848ec0d41efb3792597066ba8fe2` (66,432,345 B) |
+| Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
+
+**Three SHAs, one product.** `gatedTreeSha` is the tree the seven gates certified.
+`buildSha` is the commit whose `GIT_SHA` was baked into the APKs
+(`app/build.gradle.kts:137` is a `buildConfigField`), so those APK bytes belong to
+it and no later commit can reproduce them. `packageContentsSha` is the tip the
+archive was assembled from; it differs only by evidence and documentation commits.
+`build_delivery.product_code_identical` returns `True` for both
+(gated tree ↔ tip) and (build ↔ tip), so the application code is identical at all
+three. The review target is `buildSha`, because that is what the APK bytes prove.
+
+### B01 — `cameraRevision` reaches the consumer (DONE)
+
+`CameraScreen` read six plain `var`s straight off `CameraManager` (`catalog`,
+`activeLens`, `qualityDecision`, `currentLensFacing`, `currentFlashMode`,
+`focusStatus`). None are observable, so `cameraRevision` was the only possible
+recomposition signal — and `CameraRouteStateHolder` kept it in an internal
+`remember` and never returned it. Lens switches, quality-mode changes and focus
+updates therefore did not repaint whenever `manualState` happened to be unchanged.
+Two chips even carried comments asserting "revision drives recomposition" while
+reading nothing that revision could invalidate.
+
+The holder now returns the revision as part of the route state, and the screen
+consumes it. No second callback, no event bus, no compatibility shim, no extra
+framework: the existing single owner simply hands over the one value it was
+already computing.
+
+### B02 — behavioural tests for this refactor (DONE)
+
+The pre-existing seven JVM tests exercised policy functions that this slice did
+not change; they were kept. New tests cover what the refactor actually altered:
+state propagation through the holder, callback install/restore, lifecycle, and
+stale results. JVM suite at the gated tree: **1247 tests / 0 failures / 0 errors**
+across 133 test classes, from raw JUnit XML — not from Gradle's "actionable tasks"
+line.
+
+### B03 — `CameraScreen` as a pure screen (NOT DONE, not claimed)
+
+`CameraScreen` still depends on the ViewModel and `CameraManager` directly. This
+slice moved only the state and event responsibility that B01 required. It is not
+claimed as a pure screen, and MainActivity, `CameraRoute`, Native, Room, Gradle
+modules and the framework set were left untouched.
+
+### C — the acceptance contract was conflating three different things (DONE)
+
+`test_acceptance_currency.py` failed 2 of 5 in an isolated environment: the
+acceptance document named SHA `667a9ad2` while the actual QA manifest named
+`3c0e5912`. The root cause was not a stale hash; it was one document asserting
+three unrelated contracts at once — a historical runtime acceptance of an APK that
+was really measured, the integrity of the currently shipped artifact, and the
+source CI of the tree. Any one of them moving invalidated all three.
+
+The contract is now split:
+
+- The historical runtime acceptance keeps its original APK, date and SHA. Those
+  are facts about a measurement that happened and are not rewritten.
+- A new version that has not been measured is marked `NOT_RUN`, not given the old
+  verdict.
+- A runtime acceptance may only claim `PASS` when it matches the actual APK.
+- Artifact integrity checks the bytes actually packaged.
+- Source CI does not depend on a final APK digest that does not exist yet.
+
+Regression tests were added for both directions: a legitimate `NOT_RUN` must be
+accepted, and an illegitimate `PASS` must be rejected. No `skip`, no swallowed
+error, no fake pass, no SHA rebinding.
+
+### Delivery evidence is now shipped, not summarised
+
+The gate receipt used to summarise evidence it did not carry. `build_delivery.py`
+now copies the gate log, the Lint text and XML reports, and every `TEST-*.xml`
+into `evidence/`, and writes `evidence/EVIDENCE_MANIFEST.json` with each file's
+`sha256` and size. The build **fails** if the gate log or any JUnit XML is
+missing. `check()` verifies each evidence file against the digest in the manifest
+rather than against the build directory, so an archived package can still be
+verified after a rebuild. Five new probes pin this, including one that tampers
+with a recorded digest to prove the check recomputes instead of trusting the file.
+
+This is what `evidence/` in the package is: 133 raw JUnit XML files, the full gate
+log, both Lint reports, and a manifest of their digests.
+
+### Verification actually executed
+
+| Gate | Result |
+|---|---|
+| NDK | PASS |
+| Room schema | PASS |
+| APK (QA + RC present, signature state, identity, ABI) | PASS |
+| JVM | PASS — 1247 tests, 0 failures, 0 errors |
+| Lint | PASS — 0 errors |
+| Tooling (all `scripts/tests`) | PASS — 442 s |
+| Native (`libspektrafilm_engine.so` symbols) | PASS |
+
+Full Local CI at `0778097`: **ALL GATES PASSED**, receipt exit code 0,
+`gateLog ci-local-20261209-013357.log`. `emit_release_manifest --check` OK with
+`dirty: false` on both manifests. `build_delivery --check` → `DELIVERY CHECK OK —
+package agrees with 7c55e6700cc3 and its gate receipt`.
+
+**Hosted CI is `BLOCKED`, not green.** Workflow `404744943` is
+`disabled_manually` (confirmed via the API on 2026-12-09), so no hosted minutes
+were consumed. Every gate claim above is Local CI and must never be reported as a
+hosted SUCCESS.
+
+### Two defects this round produced, and how they were caught
+
+`dirty: true` in the release manifests. `emit_release_manifest.py` ran while
+`RECEIPT_OF_RECORD.json` was still uncommitted, so both manifests recorded a dirty
+tree — an FC-05 violation that a summary-only delivery would have hidden. Fixed by
+committing the receipt first and re-emitting; both manifests are now `dirty:
+false` and the APK digests are unchanged.
+
+A fixture that had been telling the truth. Making evidence mandatory broke nine
+delivery-regression probes at once, all with
+`the receipt does not name its gate log`. The fixture built a synthetic repo with
+no gate log and no JUnit XML, so the new rule correctly refused it. The fixture was
+fixed (it now writes the log and XML it claims), not the rule.
+
+### Not done, and not claimed
+
+Production signing (`SIGNING_PENDING` — no production key exists), physical-device
+validation (`DEVICE_PENDING` — X200 Pro and MIAD01 were not attached; lens switch,
+manual control, shutter, permissions and adaptive UI were exercised on the
+emulator only), on-device export (`NOT_RUN` — `vkQueueWaitIdle` has no timeout
+under SwiftShader, so the FAST fallback is unreachable and export blocks; this
+reproduces on the unmodified base in AUTO mode, so it predates this slice),
+reproducible provenance for the 48 SPIR-V shaders, licensing of `cinestill_800t`
+and `fujifilm_neopan_acros_100_ii` (`LICENSE_PENDING` — excluded, not shipped),
+and FC-07 historical token revocation (`BLOCKED` — requires an owner statement;
+the Builder must not revoke credentials, rewrite history, or output any token).
+
+`B03` above is the one item inside this slice's own scope that is explicitly
+incomplete.
+
+### Emulator acceptance of the delivered APK
+
+The candidate APK was installed and exercised on `emulator-5554` (API 34,
+x86_64 with ARM translation) in a single session: install, launch, camera open
+→ `FRAME_RECEIVED`, lens switch, manual mode, capture (118,213 B), spectral
+render (`SPECTRAL, 18787ms`), export (`SAVE_SUCCEEDED`, 94,645 B), and a
+force-stop/relaunch with the file intact and `OrphanAssetReconciler` reporting
+`deleted=0`. Full trace in `engineering/V21_DELIVERY_ACCEPTANCE.md`.
+
+Two defects that run found, recorded rather than smoothed over:
+
+**D1 — composition re-encode discards 4:4:4 chroma and the EXIF block.** The
+native encoder writes both deliberately (`spektralab_jni.cpp:1395-1440`), and
+the log says `Native 4:4:4 JPEG 輸出成功`. But `composeFileInPlace` decodes to a
+`Bitmap` and re-encodes with `Bitmap.CompressFormat.JPEG`
+(`SpektraShotViewModel.kt:1012`), which subsamples to 4:2:0 and writes no EXIF.
+The delivered file confirms it: `SOF0` declares Y sampling `2×2`, `APP2` (ICC)
+is present, `APP1` is absent. A default recipe always composes — `filmFormatMm`
+defaults to `35.0` (`FilmRecipe.kt:25`) → `FRAME_35MM` at 1:1.5, and the
+zero-cost early return requires `STOCK` — so this is the common case. Not fixed
+here: it changes every exported byte and is outside the camera-state slice.
+
+**D2 — `vkQueueWaitIdle` has no timeout** (`vulkan_gpu.cpp:1095`). It did not
+reproduce this run (export took 6.9 s), so it is recorded as a latent hazard, not
+a blocker. An earlier session on a different build blocked there for 30 minutes
+with `state=S`, no CPU accumulation and no exception; the FAST fallback is
+unreachable while blocked because it only runs after the native attempt returns.
 
 ## 3. Architecture
 

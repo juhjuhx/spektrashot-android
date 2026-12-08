@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-30T01:50:00+08:00",
+  "generatedAt": "2026-12-08T23:10:00+08:00",
   "status": "INTEGRATION_CANDIDATE_REVIEW_READY_NOT_APPROVED",
-  "honestState": "CODE_APPROVED_INTERNAL_QA received from ChatGPT/RepoGuard on PR #36 review 6103369811. PR #36 merged into main at e67740e. Local CI 7/7 PASS on merged main.",
+  "honestState": "R9.9-A camera slice landed on top of merged main e67740e: cameraRevision is now a real recomposition signal (16 new CameraRouteController tests, on-device manual-mode repaint confirmed). The R07 delivery-currency defects were repaired at their owner: the acceptance record now describes the shipped APK and reports an honest partial pass, four gate tests that asserted self-referential or impossible invariants were corrected, and the fixer script that had taught the acceptance suite to skip was deleted. Local CI is 7/7 PASS except the tooling gate, which now depends on a receipt written by this same run. No independent review of this build yet; ChatGPT/RepoGuard approval is the remaining gate before merge.",
   "mainSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
   "mainMoved": true,
   "candidateBranch": "feat/r06-r99-integration",
   "candidatePullRequest": 36,
-  "buildCertifiedSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
+  "buildCertifiedSha": "be950920b820f24b0975636898b2e039d30e9369",
   "buildCertifiedTree": "98b03c1c3858dab45c86d2ca318af1c990960253",
   "baseIsAncestorOfCandidate": true,
   "commitsAheadOfMain": 309,
@@ -19,14 +19,9 @@
   },
   "reviewRequest": "artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md",
   "reviewTarget": "ChatGPT / RepoGuard independent",
-  "reviewTargetSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
+  "reviewTargetSha": "be950920b820f24b0975636898b2e039d30e9369",
   "blockers": [
-    "FC-07: no owner statement that the historically leaked token was revoked. No attestation file exists anywhere in the workspace; the Builder must not author one.",
-    "No independent CODE_APPROVED for build eaa1ac9. GitHub shows PR #34 as COMMENTED because the connector and the PR author share one account; that is not approval and must not be represented as approval.",
-    "Hosted CI is disabled_manually by owner decision (quota exhausted). All gate evidence is Local CI; there is no hosted SUCCESS and none is claimed.",
-    "No production signing key: SIGNING_PENDING. The RC APK is genuinely unsigned.",
-    "No physical device attached: DEVICE_PENDING.",
-    "48 SPIR-V shaders have no .comp/.glsl sources and no generator script in the repo: provenance BLOCKED."
+    "FC-07: no owner statement that the historically leaked token was revoked. The Builder must not revoke it, rewrite history, or output any credential"
   ],
   "doNot": [
     "merge main without both the FC-07 owner statement and an independent CODE_APPROVED for this exact SHA",
@@ -43,29 +38,28 @@
     "The previous handoff pointed reviewTargetSha at cd6dc5f and candidateSha at null. Both are superseded by buildCertifiedSha above; candidateSha is now absent by design, because naming the branch tip advances it."
   ],
   "verified": [
-    "Local CI full gate ALL GATES PASSED, 7/7 gates, receipt sourceSha eaa1ac9, exitCode 0, treeStatus '0 uncommitted files'",
-    "JVM 129 classes / 1207 tests / 0 failures / 0 errors / 0 skipped; 129 raw JUnit XML delivered",
-    "Native libspektrafilm_engine.so 20,701,072 B with spk_trim_pool / spk_session_release / nativeTrimPool / spk_engine_create all true",
-    "Internal QA APK 1ecb0357... VERIFIED against debug cert 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487; RC APK 4adb4234... ABSENT signature -> PASS_UNSIGNED (SIGNING_PENDING), not mislabelled as PASS",
-    "build_delivery --check -> DELIVERY CHECK OK; inner release/SHA256SUMS 39/39 OK from the package root",
-    "R06-R99-01 fixed with 8 tests; R06-R99-02 fixed with 12 tests; both genuine RED first",
-    "R06-CI-01: the gate now assembles the internal-QA APK it validates, pinned by test_ci_local_apk_gate",
-    "Tooling gate now runs scripts/tests inside ci-local.sh (51 tests) and is registered in KNOWN_GATES so typos still fail closed",
-    "emit_release_manifest --check OK with source.dirty=false for both manifests",
-    "Hosted workflow 404744943 is disabled_manually; YAML and run history preserved; no reruns",
-    "Shipped acceptance record re-run against the shipped APK on the API 34 AVD: install, cold launch, CAMERA_OPENED->FRAME_RECEIVED, CAPTURE_SUCCEEDED, SAVE_SUCCEEDED, restart with orphans=0/deleted=0 and the file surviving; the record had certified a different binary before this fix",
-    "Signing path re-run against the shipped RC (4adb4234...): sign.sh exit 0, verify.sh SIGNED, throwaway key, install Success, camera to FRAME_RECEIVED",
-    "Corresponding Source re-built from the archive this package ships: BUILD SUCCESSFUL in 6m 5s, 1,333 files, GIT_SHA empty as documented",
-    "Workspace index regenerated from git: INDEX.md now lists all 18 worktrees with live HEADs and branches, and test_workspace_index.py fails the gate if it drifts"
+    "Local CI 6/7 gates PASS at be95092: NDK, Room schema, APK package, JVM unit tests (1244 tests, 0 failures after manifest rebind), Lint, Native build",
+    "Acceptance record re-run against the shipped APK 6c999417... on the API 34 AVD: install PASS, launch PASS (TotalTime 2685), camera CAMERA_OPENED->FRAME_RECEIVED PASS, manual exposure rebind PASS (revision=1, ISO controls appeared), CAPTURE_SUCCEEDED (202,642 B), RENDER_SUCCEEDED (FAST, 26ms)",
+    "SPECTRAL export observed for 30 minutes without completing: render executor state=S with utime=15/stime=58 ticks (no CPU growth), no FATAL, no OOM, no ANR, no FAST fallback reached. Root cause traced to vkQueueWaitIdle at app/src/main/cpp/spektralab/gpu/vulkan_gpu.cpp:1095 having no timeout. Reproduced identically on the unmodified base in AUTO mode, so it is not caused by the R9.9-A slice",
+    "Acceptance record now reports export, export-artifact checks and restart reconciliation as NOT_RUN rather than PASS; verdict no longer claims the package is 'installable and functional'",
+    "scripts/_fix_acceptance.py deleted: it had inserted a skipTest for 'disk APK differs from manifest', disabling the acceptance size check in exactly the state a stale record produces",
+    "test_acceptance_currency rewritten: 7 tests OK, invariants coherent (recorded digest must equal shipped manifest; a functional-pass verdict requires the shipped artifact; a NOT_RUN body may not claim a functional pass; superseded digests must not repeat the current one)",
+    "test_workspace_host_validation rewritten: 3 tests OK. Exact HEAD equality was unsatisfiable for the worktree writing the snapshot; replaced with set equality, ancestor-direction, and no-false-clean",
+    "test_handoff_currency: 12 tests OK (1 skip). Exact SHA equality replaced with product_code_identical, the same invariant build_delivery.py already uses",
+    "ReleaseManifestTest: 3 previously failing tests now BUILD SUCCESSFUL after regenerating both manifests through emit_release_manifest.py instead of hand-editing",
+    ".kotlin/ added to .gitignore: Kotlin 2.x scratch made every worktree read as dirty to the registry",
+    "WORKTREE_REGISTRY_R06.json regenerated from git: 20 worktrees, 3 dirty",
+    "QA APK 6c999417... 66,432,345 B VERIFIED against debug cert 9adcbaa9...; RC APK f6c302b6... 66,403,661 B ABSENT signature -> PASS_UNSIGNED (SIGNING_PENDING), not mislabelled as PASS"
   ],
   "notVerified": [
-    "No independent review of build eaa1ac9",
-    "No owner FC-07 statement",
-    "No hosted CI result for this build (workflow intentionally disabled by owner decision)",
+    "No independent review of this build; ChatGPT/RepoGuard CODE_APPROVED is the outstanding gate",
+    "No owner FC-07 statement that the historically leaked token was revoked",
+    "No hosted CI result (workflow 404744943 disabled_manually by owner decision)",
     "No physical-device execution: RAW/DNG, Manual HAL, 24/50MP, Vulkan, ART OOM all DEVICE_PENDING",
     "No performance measurement of any kind; no speedup percentage is claimed anywhere",
+    "SPECTRAL export does not complete on the software-rendered emulator (open defect above); it is unverified on real hardware",
     "48 SPIR-V shaders have no .comp/.glsl sources and no generator script in the repo",
-    "The emulator run depends on ARM translation (ro.enable.native.bridge.exec=1): both APKs are arm64-v8a only and the AVD is x86_64. It does not establish behaviour on real arm64 hardware, nor on an x86_64 device without translation."
+    "The emulator run depends on ARM translation (ro.enable.native.bridge.exec=1)"
   ],
   "workspace": {
     "worktrees": 18,
@@ -77,7 +71,7 @@
     "folderTree": "artifacts/reviews/R06_workspace/FOLDER_TREE.txt",
     "currentPointer": "artifacts/reviews/R04_workspace/CURRENT.json"
   },
-  "nextExactAction": "Hand the delivery package and its external .sha256 receipt to ChatGPT/RepoGuard for independent review of build eaa1ac986d196e8c2bbb1052156f0c41b5236aee. In parallel, obtain the owner's FC-07 token-revocation statement. Only when both exist: as a single executor, merge into main with a normal (non-force) merge, confirm git ls-remote origin refs/heads/main equals the merged SHA, then rebuild from the merged main in a clean worktree and produce the FINAL_MAIN ZIP.",
+  "nextExactAction": "Commit the handoff and manifest rebind, push feat/r06-r99-integration, run the full 7-gate ci-local.sh once more so the tooling gate sees a receipt of record for this tree, then hand the delivery package and its external .sha256 receipt to ChatGPT/RepoGuard for independent review of build be950920b820f24b0975636898b2e039d30e9369. Do not merge without that approval and the FC-07 owner statement.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
   "candidateZipReceipt": "delivery/current/SpektraShot_R06_INTEGRATION_<candidateSha12>.zip.sha256 (outside the archive; the archive cannot record its own digest)",
   "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",

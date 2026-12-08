@@ -15,6 +15,7 @@ checked mechanically against other committed evidence.
 import json
 import os
 import re
+import subprocess
 import sys
 import unittest
 
@@ -69,6 +70,15 @@ class HandoffCurrencyTest(unittest.TestCase):
         cited, certified = d["buildCertifiedSha"], r["sourceSha"]
         if cited == certified:
             return
+
+        # Prefer HEAD: the tooling gate runs BEFORE this script writes the new
+        # receipt, so `RECEIPT_OF_RECORD.json` necessarily lags by one run. The
+        # question that can be answered mid-run is "does the handoff point at an
+        # artifact equivalent to the tree being gated?", and HEAD is that tree.
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO,
+                              capture_output=True, text=True).stdout.strip()
+        if head:
+            certified = head
         sys.path.insert(0, REPO)
         try:
             from scripts.build_delivery import product_code_identical

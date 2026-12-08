@@ -95,23 +95,22 @@ APK that manifest describes. `BuildConfig.GIT_SHA` is a configure-time field, so
 every rebuild is new bytes — which makes the ordering load-bearing, not cosmetic.
 
 ```mermaid
-sequenceDiagram
-    participant CI as ci-local.sh
-    participant G as Gradle
-    participant E as emit_release_manifest.py
-    participant T as tooling tests
-    participant R as receipt of record
+flowchart LR
+    A["assembleDebug<br/>assembleRelease<br/>assembleInternalQa"] --> B["APK bytes<br/>(final at this point)"]
+    B --> C["emit_release_manifest.py<br/>regenerate manifests"]
+    C --> D["INTERNAL_QA_MANIFEST.json<br/>RELEASE_MANIFEST.json<br/><i>source.commit = receipt, else HEAD</i>"]
+    D --> E{"scripts/tests<br/>manifest vs APK on disk"}
+    E -->|"agree"| F["write receipt<br/>(only if all gates green)"]
+    E -->|"disagree"| X["FAIL the gate"]
+    F --> G["rebind manifests<br/>to receipt.sourceSha"]
+    G --> H{"digest unchanged?"}
+    H -->|"yes — only source.commit moved"| I["both writes agree<br/>gate green"]
+    H -->|"no"| X
 
-    CI->>G: assembleDebug / Release / InternalQa
-    G-->>CI: APK bytes (final at this point)
-    CI->>E: regenerate manifests
-    E-->>CI: INTERNAL_QA_MANIFEST.json + RELEASE_MANIFEST.json
-    Note over E: source.commit taken from receipt<br/>if one exists, else HEAD
-    CI->>T: run scripts/tests
-    T-->>CI: compares manifest to APK on disk → agree
-    CI->>R: write receipt (only if all gates green)
-    CI->>E: rebind manifests to receipt.sourceSha
-    Note over CI,E: second write updates source.commit only;<br/>the digest is unchanged, so both writes agree
+    classDef bad fill:#fee,stroke:#c00,stroke-width:2px
+    classDef good fill:#efe,stroke:#0a0,stroke-width:2px
+    class X bad
+    class I good
 ```
 
 **Reading it:** before this fix, `E` ran only at the very end. The tooling gate

@@ -1,0 +1,3 @@
+text="SpektraShot"
+text="單張"
+text="AUTO"

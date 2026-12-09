@@ -69,13 +69,13 @@ ones described here:
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `15af8b23efd7f0a3dc8187b6257590c4e343496850c1cb1494c594c620ec7561` |
+| Artifact SHA-256 | `c17f63fcc85866b30674cec6455a95d8c738f9018b7ad81988045403fb0495cd` |
 | Artifact size | 66,432,345 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `0581d9ea4caa3277e286dfce14523be01364617c` (gate run `ci-local-20261210-000800`) |
+| Built from commit | `e9174b2833a50190c46e07b7423af653480e31c9` (gate run `ci-local-20261210-005721`) |
 
 **ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
 depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)
@@ -104,7 +104,7 @@ adb install -r app/build/outputs/apk/internalQa/app-internalQa.apk
 adb shell pm grant com.spektrashoot.app.internalqa android.permission.CAMERA
 adb shell pm grant com.spektrashoot.app.internalqa android.permission.READ_MEDIA_IMAGES
 adb shell am start -W -n com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity
-→ Status: ok   LaunchState: COLD   TotalTime: 999
+→ Status: ok   LaunchState: COLD   TotalTime: 1031
 ```
 
 No crash-buffer entries and no `UnsatisfiedLinkError` — the native engine loaded
@@ -162,14 +162,14 @@ observable that `refreshCameraUiState()` is actually called, not merely declared
 
 ```
 State -> CAPTURE_STARTED   | msg=快門觸發
-State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796833614586_1.jpg (59125 bytes)
+State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796836560358_1.jpg (61343 bytes)
 RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=1536,
                    exportMaxPixels=24000000, lowRam=false, memMb=2474,
                    vulkan=true, gpu=Intel(R) Arc(TM) A380 Graphics
-State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 12ms)
+State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 14ms)
 ```
 
-The render took the FAST backend (12 ms) rather than SPECTRAL. That is the
+The render took the FAST backend (14 ms) rather than SPECTRAL. That is the
 designed fallback path, and it is recorded as what happened — not as a spectral
 render that did not occur. The previous run on this AVD reached
 `RENDER_SUCCEEDED (SPECTRAL, 18787ms)`; both are legitimate outcomes of the
@@ -180,7 +180,7 @@ policy, and neither is presented as the other.
 The darkroom opened on the result with its own backend label:
 
 ```
-'暗房' 'FAST • 12ms' 'FAST'
+'暗房' 'FAST • 14ms' 'FAST'
 '暗房預覽'
 '比較' '按住看原圖'
 '底片' '沖印' '色調' '細節'
@@ -195,9 +195,9 @@ earlier run's finding asked for.
 
 ```
 RenderCoordinator: T03 OOM gate: export sample 1 → 2 (heap pressure)
-SpektraLabJNI: export 928x696 render=654.1ms total=1838.3ms
-RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 1838ms)
-State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 6149ms): SpektraShot_kodak_portra_400_1.jpg
+SpektraLabJNI: export 928x696 render=812.3ms total=2223.0ms
+RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 2223ms)
+State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 6258ms): SpektraShot_kodak_portra_400_1.jpg
 ```
 
 The OOM gate downsampled the export (`sample 1 → 2`) because of heap pressure on
@@ -210,8 +210,8 @@ The file was pulled off the device and parsed as a JPEG:
 
 | Property | Value |
 |---|---|
-| Path | `/storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1 (4).jpg` |
-| Size | 36,646 bytes |
+| Path | `/storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1 (5).jpg` |
+| Size | 37,663 bytes |
 | SOI / EOI | `ffd8` … `ffd9` — complete, not truncated |
 | SOF0 dimensions | 464 × 696 |
 | Chroma sampling | Y `2×2`, Cb `1×1`, Cr `1×1` — **4:2:0** |
@@ -286,7 +286,7 @@ After `am force-stop` and a fresh launch:
 
 ```
 OrphanAssetReconciler: 對帳完成：orphans=0 clearedMarkers=0 deleted=0（deleted 必須永遠為 0）
-Status: ok   TotalTime: 919
+Status: ok   TotalTime: 1041
 ```
 
 The exported file was still present at the same size. `deleted=0` is the property
@@ -305,7 +305,7 @@ What ran, against the artifact whose SHA is recorded above:
 | Step | Result |
 |---|---|
 | Install | PASS — `Success` |
-| Launch | PASS — `Status: ok`, TotalTime 999 |
+| Launch | PASS — `Status: ok`, TotalTime 1031 |
 | Camera open + preview | PASS — reached `FRAME_RECEIVED` |
 | Adaptive UI state | PASS — `單一光學鏡頭 · 主鏡 35mm` requires a filled snapshot |
 | Capture | PASS — `CAPTURE_SUCCEEDED`, 61,115 B |
@@ -359,7 +359,7 @@ These were executed against the **previous** APK, not the one shipped today. The
 are kept because they are real observations of the same product code paths, and
 they are labelled with the build they belong to so no reader mistakes them for
 evidence about the current artifact. Re-running them against
-`9fc1a639…` is `NOT_RUN` for this package, not `PASS`.
+`c17f63fc…` is `NOT_RUN` for this package, not `PASS`.
 
 ### Adaptive UI — width and font-scale sweep (`NOT_RUN` for this build)
 

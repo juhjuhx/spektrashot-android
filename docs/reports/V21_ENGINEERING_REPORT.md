@@ -275,11 +275,11 @@ rebuilding the same work.
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
-| Gated tree / receipt of record (`receipt.sourceSha`) | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
-| Build-certified SHA (**the review target**) | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
+| Gated tree / receipt of record (`receipt.sourceSha`) | `e9174b2833a50190c46e07b7423af653480e31c9` |
+| Build-certified SHA (**the review target**) | `e9174b2833a50190c46e07b7423af653480e31c9` |
 | PR | #38, base `main`, ready for review |
-| Release (unsigned RC) APK SHA | `7a16326e5130cb4f582703d6807e64022d39e3698fc4512a9375fdf58e393e49` (66,420,045 B) |
-| Internal QA APK SHA | `9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7` (66,432,345 B) |
+| Release (unsigned RC) APK SHA | `c9269cf405ca53a801cf007c2d314c362d7e209fb5387ef1077efdc71efdda5e` (66,420,045 B) |
+| Internal QA APK SHA | `c17f63fcc85866b30674cec6455a95d8c738f9018b7ad81988045403fb0495cd` (66,432,345 B) |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
 **Why no "package contents" SHA is listed.** It cannot be stated without going
@@ -288,11 +288,11 @@ the package is always one past the commit the package describes. Earlier
 revisions listed one anyway and were wrong within a single commit. The gated SHA
 is the durable anchor; every commit after it in this branch touches only
 `docs/`, `.agent-state/` and the manifests, which is checkable with
-`git diff --name-only c856edc..HEAD`.
+`git diff --name-only e9174b2..HEAD`.
 
-**One SHA.** The gate built the APKs at `c856edc` and the receipt of record names
+**One SHA.** The gate built the APKs at `e9174b2` and the receipt of record names
 that commit, so the gated tree, the build anchor and the review target are the
-same value. `BuildConfig.GIT_SHA` inside the shipped QA APK reads `c856edc…`,
+same value. `BuildConfig.GIT_SHA` inside the shipped QA APK reads `e9174b2…`,
 which is checkable from the binary rather than asserted here.
 
 Earlier revisions of this table carried two SHAs and a paragraph explaining that
@@ -337,8 +337,8 @@ non-observable camera fields directly: `qualityDecision`, `focusStatus`,
 hardware doing". Both are refreshed from `CameraRoute` on every `cameraRevision`
 change.
 
-Verified on `emulator-5554` at APK `9fc1a639…` — the build of the review target
-`c856edc`, installed and pulled back off the device to be hashed — (crash buffer
+Verified on `emulator-5554` at APK `c17f63fc…` — the build of the review target
+`e9174b2`, installed and pulled back off the device to be hashed — (crash buffer
 empty, 0 `FATAL EXCEPTION`). `單一光學鏡頭 · 主鏡 35mm` renders, which requires
 `lens.catalogReady == true` and a non-null `mainBackLensLabel` — both default to
 false/null, so an unfilled `cameraUiState` cannot produce that string. Tapping to

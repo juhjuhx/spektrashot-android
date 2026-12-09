@@ -2,7 +2,7 @@
 
 **Branch:** `feat/r9-9-a-camera-state-holder`
 **Base:** `main` @ `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a`
-**Candidate SHA:** `c856edc724a53999be9caacc08fe707ff8c52d0d`
+**Candidate SHA:** `e9174b2833a50190c46e07b7423af653480e31c9`
 **Status:** `REVIEW_READY` — not approved, not merged
 
 ---
@@ -84,7 +84,7 @@ manual exposure, HAL capability judgement, shutter, and the
 
 ## 4. Verification
 
-Local CI, 7 gates, all PASS at `c856edc` on a clean tree. The APKs the package
+Local CI, 7 gates, all PASS at `e9174b2` on a clean tree. The APKs the package
 ships are the ones that gate built — the receipt of record names the same commit,
 so the certified artifact and the reviewed build are the same bytes:
 
@@ -102,10 +102,10 @@ Artifacts, hashed from disk after the run:
 
 | Artifact | SHA-256 | Size |
 |---|---|---|
-| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7` | 66,432,345 B |
-| Release RC (unsigned) | `7a16326e5130cb4f582703d6807e64022d39e3698fc4512a9375fdf58e393e49` | 66,420,045 B |
+| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `c17f63fcc85866b30674cec6455a95d8c738f9018b7ad81988045403fb0495cd` | 66,432,345 B |
+| Release RC (unsigned) | `c9269cf405ca53a801cf007c2d314c362d7e209fb5387ef1077efdc71efdda5e` | 66,420,045 B |
 
-These are the artifacts of build `c856edc`, which is also the commit the gate
+These are the artifacts of build `e9174b2`, which is also the commit the gate
 certified and the commit the acceptance steps ran against — one build, one
 digest, nothing to reconcile.
 
@@ -129,5 +129,5 @@ artifact and is recorded rather than suppressed.
 
 ## 6. Next exact action
 
-Request independent review of `c856edc724a53999be9caacc08fe707ff8c52d0d`. Do not
+Request independent review of `e9174b2833a50190c46e07b7423af653480e31c9`. Do not
 merge before a real `CODE_APPROVED` for that exact SHA.

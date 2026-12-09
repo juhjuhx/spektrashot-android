@@ -274,12 +274,12 @@ rebuilding the same work.
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
-| Gated tree (`receipt.sourceSha`) | `35461fb5909ff85a12a1c29246f8fc3d8a48d3d0` |
-| Build-certified SHA (**the review target**) | `35461fb5909ff85a12a1c29246f8fc3d8a48d3d0` |
-| Branch tip / package contents | `150524b2e144d4589f22f4f9e7166b20eb987fdc` |
+| Gated tree (`receipt.sourceSha`) | `3169c2d5748b7945b22539b5097add8bbaf494d3` |
+| Build-certified SHA (**the review target**) | `3169c2d5748b7945b22539b5097add8bbaf494d3` |
+| Branch tip / package contents | `54c083a93adf0b022e0096d32706a3425af315e8` |
 | Draft PR | #38, base `main`, `isDraft: true` |
-| Release (unsigned RC) APK SHA | `d5285666bc4d5dcc46aa8b9da750c7df0d91e18829d06d6cc64f650ab87ef43d` (66,420,045 B) |
-| Internal QA APK SHA | `e48333b85cc019c01ed564c15e512da5d2dd6a729d996cf25330d6f7f4ec7447` (66,432,345 B) |
+| Release (unsigned RC) APK SHA | `eb440272c23709b4244c74efc0edcd471276bb63f3d51b9ec5119ff69c608202` (66,420,045 B) |
+| Internal QA APK SHA | `dc46bc29bfaea79dc40fdebdb2eb075261f1d08e85d9a4073a9d65886371001e` (66,432,345 B) |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
 **Three SHAs, one product.** `gatedTreeSha` is the tree the seven gates certified.
@@ -318,12 +318,29 @@ line.
 
 ### B03 — camera state ownership (PARTIAL; "pure screen" still not claimed)
 
-The state half is done. `CameraScreen` no longer reads any of the seven
+The state half is done. `CameraScreen` no longer reads any of the eight
 non-observable camera fields directly: `qualityDecision`, `focusStatus`,
 `currentState`, `currentZoomState()`, `currentEvUiState()`, `catalog`,
-`activeLens`. They are projected into `CameraUiState` by
-`CameraSnapshotPolicy.refresh()` and refreshed from `CameraRoute` on every
-`cameraRevision` change.
+`activeLens`, `previewManualPlan`. Seven are projected into `CameraUiState` by
+`CameraSnapshotPolicy.refresh()`; `previewManualPlan` is carried into
+`ManualControlState.previewPlan`, which is the same context as `exposure` and
+`focus` — the field answers "how will these numbers render", not "what is the
+hardware doing". Both are refreshed from `CameraRoute` on every `cameraRevision`
+change.
+
+Verified on `emulator-5554` at APK `dc46bc29…` (pid 11018, crash buffer empty,
+0 `FATAL EXCEPTION`). `單一光學鏡頭 · 超廣角 13mm` renders, which requires
+`lens.catalogReady == true` and a non-null `mainBackLensLabel` — both default to
+false/null, so an unfilled `cameraUiState` cannot produce that string. Tapping to
+focus flips `對焦就緒` → `本鏡頭不支援對焦` while `manualState` does not change,
+which is the B01 defect itself: under the old code that label could only update by
+coincidence. Evidence in `.agent-state/evidence/adaptive/r99a_b03_*` (UI XML,
+screenshots, README).
+
+That evidence records what it does **not** prove: no screenshot was viewed (the
+running model declares no image input, so all claims come from the accessibility
+tree), only the 411dp width was exercised, and rotation remains pinned to portrait
+by `AndroidManifest.xml:35`, so the ≥600dp layout rows are unreachable on device.
 
 The defect this closed was not a typo. `SpektraShotViewModel.refreshCameraUiState()`
 had existed since R97-07 with the comment "now filled from the real CameraManager"

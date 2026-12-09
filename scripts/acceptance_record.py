@@ -95,6 +95,25 @@ def _verdict_section(doc: str) -> str:
     return doc.split(VERDICT_HEADING, 1)[1].split("\n## ", 1)[0]
 
 
+#: A row of the summary table under `## Verdict`: `| Install | PASS - Success |`.
+#: The verdict word is the first token of the second cell.
+VERDICT_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(PASS|PARTIAL|FAIL|NOT_RUN)(?![A-Z_])",
+                            re.MULTILINE)
+
+
+def _verdict_rows(doc: str) -> dict:
+    """Step name -> verdict word, from the summary table under `## Verdict`.
+
+    That table restates every step verdict in one place, so it is a second claim
+    about the same run. When it disagrees with the `### <step> - <VERDICT>`
+    headings, one of the two is wrong and a reader cannot tell which.
+    """
+    rows = {}
+    for name, verdict in VERDICT_ROW_RE.findall(_verdict_section(doc)):
+        rows.setdefault(name.strip(), verdict)
+    return rows
+
+
 def steps(doc: str) -> list[dict]:
     """Parse `### <name> — <VERDICT>` sections of the current run.
 
@@ -173,6 +192,15 @@ def validate(doc: str, *, artifact_sha: str | None = None,
                 "not appear in any build receipt cannot describe an artifact that "
                 "was executed")
 
+        # The record digest must also be the digest of the artifact actually
+        # shipped. `built_digests` proves a digest was produced by some gate run;
+        # this proves it is the one being handed over. Neither subsumes the other:
+        # a record can honestly name a real build that is not the shipped artifact.
+        if artifact_sha is not None and shas[0] != artifact_sha:
+            problems.append(
+                f"record certifies {shas[0][:16]}... but the shipped artifact is "
+                f"{artifact_sha[:16]}...; the record describes a different build")
+
     if artifact_size is not None:
         sizes = SIZE_ROW_RE.findall(body)
         if not sizes:
@@ -221,6 +249,20 @@ def validate(doc: str, *, artifact_sha: str | None = None,
                 "evidence; a claim with nothing under it is not a result")
 
     # ── the false pass this suite exists to catch ─────────────────────────
+    # -- the verdict table must agree with the step headings --------------
+    # `## Verdict` restates every step verdict in one table. When a step heading
+    # says NOT_RUN and the table still says PASS, the record contradicts itself
+    # and a reader who trusts the table concludes the step was executed. That
+    # exact contradiction passed validation until this check existed.
+    table = _verdict_rows(doc)
+    for step in parsed:
+        listed = table.get(step["name"])
+        if listed is not None and listed != step["verdict"]:
+            problems.append(
+                "step '%s' is %s under Results but %s in the Verdict table; "
+                "one of the two claims is false"
+                % (step["name"], step["verdict"], listed))
+
     unexecuted = [s["name"] for s in parsed if s["verdict"] == "NOT_RUN"]
     if unexecuted:
         verdict_lower = _verdict_section(doc).lower()

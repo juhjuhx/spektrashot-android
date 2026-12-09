@@ -308,11 +308,11 @@ What ran, against the artifact whose SHA is recorded above:
 | Launch | PASS — `Status: ok`, TotalTime 1031 |
 | Camera open + preview | PASS — reached `FRAME_RECEIVED` |
 | Adaptive UI state | PASS — `單一光學鏡頭 · 主鏡 35mm` requires a filled snapshot |
-| Capture | PASS — `CAPTURE_SUCCEEDED`, 61,115 B |
-| Film-simulation render | PASS — `RENDER_SUCCEEDED (FAST, 5ms)` |
+| Capture | PASS — `CAPTURE_SUCCEEDED`, 61,343 B |
+| Film-simulation render | PASS — `RENDER_SUCCEEDED (FAST, 14ms)` |
 | Darkroom | PASS — opened with `FAST` label and full control set |
-| Export | PASS — `SAVE_SUCCEEDED`, 36,639 B in `Pictures/SpektraShot` |
-| Export artifact checks | PASS for structure — **FAIL for 4:4:4 and EXIF**, see D1 |
+| Export | PASS — `SAVE_SUCCEEDED`, 37,663 B in `Pictures/SpektraShot` |
+| Export artifact checks | FAIL — container sound, but **4:4:4 and EXIF both wrong**, see D1 |
 | Lifecycle STOP / START | PASS — 0 probes while stopped, 3 after resume |
 | Restart / orphan reconciliation | PASS — file intact, `deleted=0` |
 

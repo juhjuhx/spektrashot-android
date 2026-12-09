@@ -401,11 +401,17 @@ class AcceptanceRegressionTest(unittest.TestCase):
             artifact_sha=GOOD_SHA, artifact_size=GOOD_SIZE,
             built_digests={"f" * 64})
 
-    def test_a_digest_a_build_produced_is_accepted(self):
-        """A rebuild moves the digest; it does not make the record a lie."""
+    def test_a_record_naming_the_shipped_artifact_is_accepted(self):
+        """The record names the artifact in the package, among other real builds.
+
+        `built_digests` holds every APK the gate ever built, so it legitimately
+        contains digests that are not the shipped one. Naming the shipped digest
+        passes; naming any *other* real digest does not, because the record then
+        describes a build the reader will not find in the package.
+        """
         doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
         self.assertOk(
-            doc, artifact_sha="e" * 64, artifact_size=GOOD_SIZE,
+            doc, artifact_sha=GOOD_SHA, artifact_size=GOOD_SIZE,
             built_digests={GOOD_SHA, "e" * 64})
 
     def test_a_delta_sentence_alone_does_not_license_a_digest(self):
@@ -417,6 +423,34 @@ class AcceptanceRegressionTest(unittest.TestCase):
             doc, "which no gate run ever built",
             artifact_sha="e" * 64, artifact_size=GOOD_SIZE,
             built_digests={"f" * 64})
+
+    def test_the_record_must_name_the_artifact_actually_shipped(self):
+        """A real digest for the wrong build is still the wrong record.
+
+        `built_digests` only proves some gate run produced that digest. A record
+        can honestly name a genuine build that is not the artifact in the
+        package, and a reader comparing it to the ZIP would find a mismatch with
+        no explanation. This was a live hole: `artifact_sha` was accepted by the
+        signature and then never compared to anything, so passing `"0" * 64`
+        behaved exactly like passing the right digest.
+        """
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        self.assertRejected(
+            doc, "the record describes a different build",
+            artifact_sha="f" * 64, artifact_size=GOOD_SIZE,
+            built_digests={GOOD_SHA})
+
+    def test_a_verdict_table_row_that_contradicts_its_step_is_rejected(self):
+        """The summary table is a second claim about the same run.
+
+        A record whose `### Install` heading says NOT_RUN but whose Verdict table
+        still says `| Install | PASS |` contradicts itself. Before this check
+        that exact edit validated clean, because only the headings were parsed.
+        """
+        table = ("| Step | Result |" + NL + "|---|---|" + NL
+                 + "| Install | PASS - Success |" + NL)
+        doc = record(STEP_RUN.format(verdict="NOT_RUN"), table)
+        self.assertRejected(doc, "one of the two claims is false")
 
     def test_a_wrong_artifact_size_is_rejected(self):
         self.assertRejected(

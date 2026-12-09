@@ -389,9 +389,12 @@ complete and its bounds stayed within the window. It does **not** prove the
 side-by-side split at ≥600 dp *looks* right: the agent that ran this sweep has no
 image input, so the screenshots were captured as artifacts but never inspected
 visually. Anyone reviewing the layout itself should open the PNGs in
-`evidence/adaptive/`. The acceptance steps of the current build are recorded as
-`evidence/adaptive/r99a_f02_*` (install, launch, probe counts, capture,
-darkroom, export, crash buffer, restart/orphan reconciliation).
+`evidence/adaptive/` — `../evidence/adaptive/` from this file, which ships as
+`A_product/engineering/V21_DELIVERY_ACCEPTANCE.md`; package-relative paths in
+this document are written from the package root. The acceptance steps of the
+current build are recorded as `evidence/adaptive/r99a_f02_*` (install, launch,
+probe counts, capture, darkroom, export, crash buffer, restart/orphan
+reconciliation).
 
 **Rotation is `NOT_RUN` by design, not by failure.** `AndroidManifest.xml:35`
 declares `android:screenOrientation="portrait"`, so setting `user_rotation=1`

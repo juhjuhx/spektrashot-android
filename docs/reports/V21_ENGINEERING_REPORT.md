@@ -11,6 +11,11 @@ that block is claimed without an executed command recorded in the R9.9-A gate
 receipt shipped at `release/GATE_RECEIPT_OF_RECORD.json` and the raw logs under
 `evidence/`.
 
+**Path convention.** Paths written `evidence/...`, `release/...` and `app/...` in
+this file are relative to the root of the delivered package, not to this file's
+own directory: this report ships as `A_product/engineering/V21_ENGINEERING_REPORT.md`,
+so from here those are `../evidence/...`, `../release/...`, `../app/...`.
+
 ---
 
 ## 1. Product Identity
@@ -409,7 +414,7 @@ On device the contract is observable as probe counts: cold start 5, after
 `KEYCODE_HOME` 0, after return 3. The transcripts are `05_cold.txt`,
 `06_stopped.txt`, `07_resumed.txt` — in the repository under
 `.agent-state/evidence/r99a_856bca2e/`, and in this package under
-`evidence/adaptive/r99a_f02_*` (the packager only reads
+`evidence/adaptive/r99a_f02_*` — i.e. `../evidence/adaptive/` from this file (the packager only reads
 `.agent-state/evidence/adaptive/`, so they are copied there under that prefix).
 Only the zero is a contract; the resume count varies with how many bindings the
 resumed session settles on.

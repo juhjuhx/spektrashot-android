@@ -1,8 +1,8 @@
 # BUILD_GOAL — R9.9-A Camera Feature State Ownership
 
 **Branch:** `feat/r9-9-a-camera-state-holder`
-**Base:** `main` @ `e67740e2055901a5f2cbfae8cdfe1875d2afc5a2`
-**Candidate SHA:** `04e378e05d1e00e7bb2a56d631ee50ea91026cc6`
+**Base:** `main` @ `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a`
+**Candidate SHA:** `e22e88a9b340d637a77d1b195f77bcec7afb593c`
 **Status:** `REVIEW_READY` — not approved, not merged
 
 ---
@@ -84,8 +84,10 @@ manual exposure, HAL capability judgement, shutter, and the
 
 ## 4. Verification
 
-Local CI, 7 gates, all PASS at `35461fb` (the tree this candidate's evidence
-describes):
+Local CI, 7 gates, all PASS at `19a6adc` on a clean tree. The product code is
+`e22e88a`'s — `19a6adc` changes only the acceptance validator and the documents
+that cite it, so the certified artifact and the reviewed build are the same
+application:
 
 | Gate | Result |
 |---|---|
@@ -101,8 +103,8 @@ Artifacts, hashed from disk after the run:
 
 | Artifact | SHA-256 | Size |
 |---|---|---|
-| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `e48333b85cc019c01ed564c15e512da5d2dd6a729d996cf25330d6f7f4ec7447` | 66,432,345 B |
-| Release RC (unsigned) | `d5285666bc4d5dcc46aa8b9da750c7df0d91e18829d06d6cc64f650ab87ef43d` | 66,420,045 B |
+| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `09e3866c4dd63eea5f4ce5d80d3ad33b724ef5353f59dcefb14bea2b1a51a742` | 66,432,345 B |
+| Release RC (unsigned) | `961b4a5a61a42218b2d09dcb8a1d071c75e4181801056d393d803ed0e6e3d4b5` | 66,420,045 B |
 
 The QA APK's signature was re-verified from the packaged copy with `apksigner
 verify --print-certs`: `C=US, O=Android, CN=Android Debug`, certificate SHA-256
@@ -117,12 +119,12 @@ artifact and is recorded rather than suppressed.
 | Item | State | Why |
 |---|---|---|
 | Physical-device validation | `DEVICE_PENDING` | X200 Pro / MIAD01 not attached this round |
-| Export on emulator | **PASS** (re-run) | `SAVE_SUCCEEDED`, 94,645 B in `Pictures/SpektraShot`, atomic pending-rename visible. An earlier run on a different build blocked in `vkQueueWaitIdle`; that is kept as latent hazard D2 because it did not reproduce here. The delivered file is 4:2:0 without EXIF (defect D1) |
+| Export on emulator | **PASS** | `SAVE_SUCCEEDED`, 37,049 B in `Pictures/SpektraShot`, atomic pending-rename visible. The OOM gate downsampled it (`export sample 1 → 2`). An earlier run on a different build blocked in `vkQueueWaitIdle`; that is kept as latent hazard D2 because it did not reproduce here. The delivered file is 4:2:0 without EXIF (defect D1) |
 | Hosted CI | `BLOCKED` | Workflow `404744943` is `disabled_manually`; local 7-gate run is the authoritative verification |
 | Independent review | `PENDING` | ChatGPT / RepoGuard must approve this exact SHA before merge |
 | FC-07 token revocation | `BLOCKED` | Requires an owner statement; the Builder must not revoke, rewrite history, or output any credential |
 
 ## 6. Next exact action
 
-Request independent review of `04e378e05d1e00e7bb2a56d631ee50ea91026cc6`. Do not
+Request independent review of `e22e88a9b340d637a77d1b195f77bcec7afb593c`. Do not
 merge before a real `CODE_APPROVED` for that exact SHA.

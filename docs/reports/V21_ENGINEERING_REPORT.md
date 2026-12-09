@@ -274,22 +274,22 @@ rebuilding the same work.
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
-| Gated tree (`receipt.sourceSha`) | `3169c2d5748b7945b22539b5097add8bbaf494d3` |
-| Build-certified SHA (**the review target**) | `3169c2d5748b7945b22539b5097add8bbaf494d3` |
-| Branch tip / package contents | `54c083a93adf0b022e0096d32706a3425af315e8` |
+| Gated tree (`receipt.sourceSha`) | `19a6adc82d3a06540b17ea04bb86006e93d9473b` |
+| Build-certified SHA (**the review target**) | `e22e88a9b340d637a77d1b195f77bcec7afb593c` |
+| Branch tip / package contents | `19a6adc82d3a06540b17ea04bb86006e93d9473b` |
 | Draft PR | #38, base `main`, `isDraft: true` |
-| Release (unsigned RC) APK SHA | `eb440272c23709b4244c74efc0edcd471276bb63f3d51b9ec5119ff69c608202` (66,420,045 B) |
-| Internal QA APK SHA | `dc46bc29bfaea79dc40fdebdb2eb075261f1d08e85d9a4073a9d65886371001e` (66,432,345 B) |
+| Release (unsigned RC) APK SHA | `961b4a5a61a42218b2d09dcb8a1d071c75e4181801056d393d803ed0e6e3d4b5` (66,420,045 B) |
+| Internal QA APK SHA | `09e3866c4dd63eea5f4ce5d80d3ad33b724ef5353f59dcefb14bea2b1a51a742` (66,432,345 B) |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
-**Three SHAs, one product.** `gatedTreeSha` is the tree the seven gates certified.
-`buildSha` is the commit whose `GIT_SHA` was baked into the APKs
-(`app/build.gradle.kts:137` is a `buildConfigField`), so those APK bytes belong to
-it and no later commit can reproduce them. `packageContentsSha` is the tip the
-archive was assembled from; it differs only by evidence and documentation commits.
-`build_delivery.product_code_identical` returns `True` for both
-(gated tree ↔ tip) and (build ↔ tip), so the application code is identical at all
-three. The review target is `buildSha`, because that is what the APK bytes prove.
+**Two SHAs, one product.** `buildSha` is the commit whose `GIT_SHA` was baked into
+the APKs (`app/build.gradle.kts:137` is a `buildConfigField`), so those APK bytes
+belong to it and no later commit can reproduce them. The gated tree is `19a6adc`,
+which follows it with the acceptance-validator fix and the documents that cite
+it — `build_delivery.product_code_identical` returns `True` for that pair, so the
+application code the gate exercised and the application code under review are
+identical. The review target is `buildSha`, because that is what the APK bytes
+prove.
 
 ### B01 — `cameraRevision` reaches the consumer (DONE)
 
@@ -328,8 +328,8 @@ non-observable camera fields directly: `qualityDecision`, `focusStatus`,
 hardware doing". Both are refreshed from `CameraRoute` on every `cameraRevision`
 change.
 
-Verified on `emulator-5554` at APK `dc46bc29…` (pid 11018, crash buffer empty,
-0 `FATAL EXCEPTION`). `單一光學鏡頭 · 超廣角 13mm` renders, which requires
+Verified on `emulator-5554` at APK `09e3866c…` (crash buffer empty, 0 `FATAL
+EXCEPTION`). `單一光學鏡頭 · 主鏡 35mm` renders, which requires
 `lens.catalogReady == true` and a non-null `mainBackLensLabel` — both default to
 false/null, so an unfilled `cameraUiState` cannot produce that string. Tapping to
 focus flips `對焦就緒` → `本鏡頭不支援對焦` while `manualState` does not change,

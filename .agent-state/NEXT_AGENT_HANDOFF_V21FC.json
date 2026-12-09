@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-09T01:55:00+08:00",
+  "generatedAt": "2026-12-09T14:10:00+08:00",
   "status": "R99A_CANDIDATE_REVIEW_READY_NOT_APPROVED",
   "honestState": "R9.9-A candidate on branch feat/r9-9-a-camera-state-holder, opened as draft PR #38 against main. B01 is done: the state holder returns its revision and CameraScreen passes it to QualityModeChip and CameraControlStrip, so lens, quality-mode and focus changes now repaint even when manualState is unchanged. B02 is done: 19 behavioural tests replaced reliance on the pre-existing policy tests, and writing them found two real probe-lifecycle defects, both fixed. The section C acceptance contract is split into historical runtime acceptance, artifact integrity and source CI. B03 is NOT done: CameraScreen.kt remains 924 lines with 28 viewModel. and 31 cameraManager. call sites and is not a pure screen. The delivery package now ships the raw evidence behind its receipt. 7/7 local gates PASS at the gated tree; no independent review exists for this SHA; nothing is merged.",
   "mainSha": "be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a",
   "mainMoved": true,
   "candidateBranch": "feat/r9-9-a-camera-state-holder",
   "candidatePullRequest": 38,
-  "buildCertifiedSha": "3169c2d5748b7945b22539b5097add8bbaf494d3",
-  "buildCertifiedTree": "52b0d47716d9df8eba21af63f80a3a01bbd86763",
+  "buildCertifiedSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
+  "buildCertifiedTree": "c80f49b927595bfff44672fc24faa3ed512e8a23",
   "baseIsAncestorOfCandidate": true,
   "commitsAheadOfMain": 309,
   "commitsBehindMain": 0,
@@ -19,7 +19,7 @@
   },
   "reviewRequest": "artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md",
   "reviewTarget": "ChatGPT / RepoGuard independent",
-  "reviewTargetSha": "3169c2d5748b7945b22539b5097add8bbaf494d3",
+  "reviewTargetSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
   "blockers": [
     "FC-07: no owner statement that the historically leaked token was revoked. The Builder must not revoke it, rewrite history, or output any credential.",
     "Hosted CI is BLOCKED: workflow 404744943 is disabled_manually. The local 7-gate run is the authoritative verification and must not be reported as hosted CI.",
@@ -41,12 +41,8 @@
     "The previous handoff pointed reviewTargetSha at cd6dc5f and candidateSha at null. Both are superseded by buildCertifiedSha above; candidateSha is now absent by design, because naming the branch tip advances it."
   ],
   "verified": [
-    "Local CI 7/7 gates PASS at 0778097e940d: NDK health, Room schema assets, APK package (debug + release + internalQA), JVM unit tests, Lint, Repository tooling tests, Native build.",
-    "JVM: 133 test classes, 1247 tests, 0 failures, 0 errors, 0 skipped (counted from the JUnit XML, not from Gradle task output).",
-    "Repository tooling: 77 tests, 0 failures.",
-    "Delivery package verified by its own check: 179 files, SHA256SUMS independently recomputed with 0 mismatches, both APK digests match their manifests, both manifests report dirty=false.",
-    "Emulator evidence for B01: 手動綁定完成: revision=1 camera=1; the ISO chip appeared at [42,1519][288,1561]; capture logged JPEG 手動套用: manual=applied(exposure) iso=100 exp=4166470ns.",
-    "GitHub Actions workflow 404744943 is disabled_manually, confirmed via the API this round, so no hosted minutes were consumed."
+    "Local CI 7/7 gates PASS at 19a6adc (clean tree after the validator commit): NDK health, Room schema assets, APK package (debug + release + internalQA), JVM unit tests, Lint, Repository tooling, Native build.",
+    "Device acceptance executed on emulator-5554 against the shipped QA artifact 09e3866c... (66,432,345 B): install, launch, camera open, preview, adaptive UI state, capture, darkroom, export, lifecycle STOP/START, restart reconciliation."
   ],
   "notVerified": [
     "No independent review of this SHA. ChatGPT/RepoGuard CODE_APPROVED is the outstanding gate and the Builder must not issue it.",
@@ -66,12 +62,12 @@
     "folderTree": "artifacts/reviews/R06_workspace/FOLDER_TREE.txt",
     "currentPointer": "artifacts/reviews/R04_workspace/CURRENT.json"
   },
-  "nextExactAction": "Submit 3169c2d5748b7945b22539b5097add8bbaf494d3 (draft PR #38) plus delivery/current/TRANSPORT_RECEIPT_R99A.json and SpektraShot_R99A_d9fda29_CANDIDATE.zip to ChatGPT/RepoGuard for independent review. Merge to main only after a real CODE_APPROVED for that exact SHA.",
+  "nextExactAction": "Submit e22e88a9b340d637a77d1b195f77bcec7afb593c (draft PR #38) plus the external transport receipt and the CANDIDATE zip to ChatGPT / RepoGuard. Review buildCertifiedSha, not the branch tip: the tip carries evidence-only commits whose product code is identical.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
   "candidateZipReceipt": "delivery/current/SpektraShot_R99A_54c083a_CANDIDATE.zip.sha256 (outside the archive)",
   "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",
   "sourceArchiveReceipt": "B_source/source-identity.txt and the outer .sha256 receipt. The archive is built from this commit, so this file cannot record its digest: it is inside it.",
-  "gatedTreeSha": "3169c2d5748b7945b22539b5097add8bbaf494d3",
+  "gatedTreeSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
   "baseSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
   "candidateDelivery": {
     "zip": "delivery/current/SpektraShot_R99A_54c083a_CANDIDATE.zip",
@@ -108,11 +104,7 @@
     }
   ],
   "verifiedThisRun": [
-    "Installed the delivered Internal QA APK (50b1d034..., 66,432,345 B) on emulator-5554 and executed the acceptance steps against it.",
-    "Install PASS, launch PASS (Status ok, TotalTime 2813), camera open -> CAMERA_OPENED -> SESSION_CONFIGURED -> PREVIEW_STREAMING -> FRAME_RECEIVED.",
-    "Lens switch to a non-existent front camera reported BIND_FAIL and repainted the panel - the observable B01 is about.",
-    "Capture PASS (118,213 B), render PASS (SPECTRAL, 18787ms), export PASS (SAVE_SUCCEEDED, 94,645 B in Pictures/SpektraShot, pending-rename visible in MediaProvider log).",
-    "Export structure PASS: complete JPEG (ffd8..ffd9), SOF0 640x960.",
-    "Restart PASS: file intact after force-stop; OrphanAssetReconciler reported orphans=0 clearedMarkers=0 deleted=0."
+    "Installed the delivered Internal QA APK (09e3866c..., 66,432,345 B) on emulator-5554 and executed the acceptance steps against it.",
+    "Install PASS, launch PASS (TotalTime 3974), camera reached FRAME_RECEIVED, capture PASS (60,204 B), darkroom PASS, export PASS (37,049 B), lifecycle STOP/START PASS (0 probes while stopped, 3 after resume), restart PASS with OrphanAssetReconciler deleted=0."
   ]
 }

@@ -400,4 +400,88 @@ class CameraRouteControllerTest {
         h.host.probes[1](caps(manual = true))
         assertTrue("最新一輪的探測必須套用", h.state.capabilities != null)
     }
+
+    // ── F01: STOP 期間的探測 ──────────────────────────────────────
+
+    /**
+     * 探測經由 Executor + mainHandler 回來，所以 STOP 之後仍可能收到結果。
+     *
+     * 那個結果屬於一個已經拆掉的 CameraX session：寫進狀態是謊報能力，而
+     * `caps.canControlExposure == false` 時還會送出 `setManualCaptureRequest(NONE)`，
+     * 那可能讓已停止的 owner 重新綁定。所以 STOP 必須讓飛行中的那一輪作廢。
+     */
+    @Test
+    fun probeResultArrivingAfterStopIsIgnored() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        assertEquals("探測已送出", 1, h.host.probes.size)
+
+        h.controller.onLifecycleStop()
+
+        val before = h.state
+        h.host.answerLastProbe(caps(manual = true))
+        assertSame("STOP 之後回來的探測結果不得改寫狀態", before, h.state)
+        assertNull("STOP 之後不得宣稱任何能力", h.state.capabilities)
+    }
+
+    /**
+     * 同一條路徑的另一半：沒有能力時 `probe` 會送出 `ManualCaptureRequest.NONE`。
+     * STOP 後才回來的「不支援」結果若仍被套用，就會在停止的 owner 上送出請求。
+     */
+    @Test
+    fun probeResultAfterStopDoesNotSendAManualRequest() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+
+        h.controller.onLifecycleStop()
+
+        h.host.answerLastProbe(caps("cam0", manual = false))
+        assertEquals("STOP 之後不得送出任何手動請求", emptyList<ManualCaptureRequest>(), h.host.manualRequests)
+    }
+
+    /** STOP 期間的 revision 變動不得發起新探測（那時的能力屬於已拆掉的 session）。 */
+    @Test
+    fun cameraChangeWhileStoppedDoesNotProbe() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStop()
+
+        h.controller.onCameraChanged()
+
+        assertEquals("STOP 期間不發起探測", 0, h.host.probes.size)
+    }
+
+    /** START 恢復一次有效探測，結果可以套用。 */
+    @Test
+    fun startAfterStopResumesExactlyOneValidProbe() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.controller.onLifecycleStop()
+
+        h.controller.onLifecycleStart()
+        assertEquals("STOP 之後 START 補一次探測", 2, h.host.probes.size)
+
+        h.host.answerLastProbe(caps("cam0"))
+        assertEquals("cam0", h.state.capabilities?.cameraId)
+        assertTrue(h.state.capabilities!!.canControlExposure)
+    }
+
+    /** STOP 前那一輪即使晚於 START 回來，也不得蓋掉 START 的新結果。 */
+    @Test
+    fun probeFromBeforeStopCannotOverwriteTheResumedRound() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()   // round A（STOP 前的）
+        h.controller.onLifecycleStop()
+        h.controller.onLifecycleStart()   // round B（恢復後的）
+
+        h.host.probes[1](caps("cam0"))    // B 先回來
+        h.host.probes[0](caps("cam1", manual = false)) // A 晚回來
+
+        assertEquals("舊的一輪不得覆蓋恢復後的能力", "cam0", h.state.capabilities?.cameraId)
+        assertEquals("也不得因此送出請求", emptyList<ManualCaptureRequest>(), h.host.manualRequests)
+    }
 }

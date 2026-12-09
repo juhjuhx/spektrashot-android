@@ -1,10 +1,10 @@
-"""Three separate contracts, tested separately.
+"""Three separate contracts, tested separately — now against one shared validator.
 
-The original file conflated them, and that conflation *is* the defect: a single
-suite tried to hold the historical runtime record, the current APK's integrity,
-and the source tree's CI state to one rule, so each fix for one broke another.
-Six "rebind" commits in a row rewrote SHA rows without changing a single
-evidence line, and a helper script was added to make the suite skip — all
+The original file conflated three questions, and that conflation *is* the
+defect: a single suite tried to hold the historical runtime record, the current
+APK's integrity, and the source tree's CI state to one rule, so each fix for one
+broke another. Six "rebind" commits in a row rewrote SHA rows without changing a
+single evidence line, and a helper script was added to make the suite skip — all
 symptoms of asking one test to answer three different questions.
 
 Split at the seam the directive names:
@@ -28,21 +28,37 @@ time (`app/build.gradle.kts`), so every rebuild produces different APK bytes
 even from identical source. Any contract that equates "the digest in a
 document" with "the digest of the current build" is unsatisfiable in the normal
 workflow — the gate rebuilds, so the digest changes, so the document is stale
-the moment it is committed. That is what made this suite a treadmill.
+the moment it is committed.
 
-A regression pair is included at the end: a legal NOT_RUN must pass, and an
-illegal false PASS must fail. Without those, the rewrite could drift into
-either "always skip" or "always red" and no test would notice.
+## Round 7 / F02: the fixtures now exercise the real validator
+
+Previously `AcceptanceRegressionTest` asserted on fixture *strings* — it checked
+that a literal contained a phrase. That proves the fixture is what the fixture
+says, not that the acceptance contract holds: the real document could grow a
+false PASS and these tests would still pass, and they rejected history by
+matching an English phrase rather than by asking whether a step was executed.
+
+`scripts/acceptance_record.py` is now the single judge. The gate runs it over the
+real document; these tests run it over legal and illegal fixtures, so the rules
+the fixtures pin are the rules the document is held to. The fixture set covers
+what the review asked for: a legal NOT_RUN passes, a partial record is honest,
+a wrong digest is rejected, a PASS with no executed step is rejected, and a
+false whole-package claim over an unexecuted step is rejected.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import os
-import re
+import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+import acceptance_record  # noqa: E402  (path must be set up first)
+
 DOC = os.path.join(ROOT, "docs", "release", "V21_DELIVERY_ACCEPTANCE.md")
 QA_MANIFEST = os.path.join(ROOT, "INTERNAL_QA_MANIFEST.json")
 RELEASE_MANIFEST = os.path.join(ROOT, "RELEASE_MANIFEST.json")
@@ -50,11 +66,7 @@ QA_APK = os.path.join(ROOT, "app", "build", "outputs", "apk", "internalQa",
                       "app-internalQa.apk")
 
 HEX64 = r"\b[0-9a-f]{64}\b"
-SHA_ROW = r"Artifact SHA-256 \| `([0-9a-f]{64})`"
-SIZE_ROW = r"Artifact size \| ([\d,]+) bytes"
-DATE = r"Current run: (\d{4}-\d{2}-\d{2})"
 SUPERSEDED = "## Superseded runs"
-VERDICT = "## Verdict"
 
 
 def read(path):
@@ -74,63 +86,68 @@ class HistoricalRuntimeAcceptanceTest(unittest.TestCase):
     def setUp(self):
         self.doc = read(DOC)
         self.body = self.doc.split(SUPERSEDED, 1)[0]
-        self.verdict = self.doc.split(VERDICT, 1)[1].split("##", 1)[0].lower() \
-            if VERDICT in self.doc else ""
+
+    def test_the_record_passes_the_shared_validator(self):
+        """The real document must satisfy the same rules the fixtures pin.
+
+        No artifact digest is supplied here on purpose: this is contract 1, and
+        it must not depend on a build having run (see `SourceContractTest`).
+        """
+        problems = acceptance_record.validate(self.doc)
+        self.assertEqual(problems, [], "\n".join(problems))
 
     def test_the_record_is_dated(self):
         """An undated record cannot be told apart from a stale one."""
-        self.assertRegex(self.doc, DATE)
+        self.assertRegex(self.doc, acceptance_record.CURRENT_RUN_RE)
 
     def test_the_record_names_the_artifact_it_exercised(self):
         self.assertIn("Artifact under test", self.doc)
-        self.assertRegex(self.body, SHA_ROW)
+        self.assertRegex(self.body, acceptance_record.SHA_ROW_RE)
+
+    def test_the_record_names_the_commit_the_artifact_was_built_from(self):
+        """A digest identifies bytes; a commit identifies the source they came from.
+
+        Both are needed: the digest ties the record to the file, the commit ties
+        the file to the tree that can be rebuilt and reviewed.
+        """
+        self.assertRegex(self.body, acceptance_record.BUILT_FROM_RE)
 
     def test_a_not_run_step_is_never_counted_as_a_pass(self):
         """The failure this whole slice is about: a pass claim with no run.
 
         A step marked NOT_RUN means nobody executed it. If the verdict then
-        reads "installable and functional", a reader concludes the package was
-        exercised end to end. It was not.
+        claims the package is installable and functional, a reader concludes it
+        was exercised end to end. It was not.
         """
-        if "NOT_RUN" not in self.body:
+        parsed = acceptance_record.steps(self.doc)
+        unexecuted = [s["name"] for s in parsed if s["verdict"] == "NOT_RUN"]
+        if not unexecuted:
             self.skipTest("every step in this record was executed")
-        self.assertNotIn(
-            "installable and functional", self.verdict,
-            "the record marks a step NOT_RUN but the verdict claims the whole "
-            "package is installable and functional")
-
-    def test_a_not_run_record_presents_no_measurement(self):
-        """NOT_RUN means no digest was observed, so none may be offered.
-
-        The artifact table identifies *what would have been* exercised; a
-        measurement row claims a number was read off a running device. Those are
-        different statements and the document must not blur them.
-        """
-        if "NOT_RUN" not in self.body:
-            self.skipTest("this record claims a completed run")
-        measured = re.findall(r"\| *(?:Measured|Observed) SHA-256 *\|", self.body)
-        self.assertEqual(measured, [],
-                         "a NOT_RUN record presents a measured digest")
+        verdict = acceptance_record._verdict_section(self.doc).lower()
+        for claim in acceptance_record.WHOLE_PACKAGE_CLAIMS:
+            self.assertNotIn(
+                claim, verdict,
+                f"steps {unexecuted} are NOT_RUN but the verdict claims '{claim}'")
 
     def test_retired_runs_stay_below_their_heading(self):
         """History is kept, but it may not masquerade as the current run."""
-        current = re.findall(SHA_ROW, self.body)
+        current = acceptance_record.SHA_ROW_RE.findall(self.body)
         self.assertLessEqual(len(current), 1,
                              "the current-run body certifies more than one artifact")
         if SUPERSEDED not in self.doc:
             return
         tail = self.doc.split(SUPERSEDED, 1)[1]
-        self.assertTrue(re.findall(HEX64, tail),
+        self.assertTrue(__import__("re").findall(HEX64, tail),
                         "the superseded section names no retired artifact")
 
     def test_retired_digests_do_not_collide_with_the_current_one(self):
         if SUPERSEDED not in self.doc:
             self.skipTest("no superseded runs recorded")
-        current = re.search(SHA_ROW, self.body)
+        current = acceptance_record.SHA_ROW_RE.search(self.body)
         if current is None:
             self.skipTest("current run records no digest")
         tail = self.doc.split(SUPERSEDED, 1)[1]
-        for stale in re.findall(HEX64, tail):
+        for stale in __import__("re").findall(HEX64, tail):
             self.assertNotEqual(
                 stale, current.group(1),
                 "a retired run repeats the current digest")
@@ -145,7 +162,6 @@ class ArtifactIntegrityTest(unittest.TestCase):
         if not os.path.exists(QA_APK):
             self.skipTest("no Internal QA APK built; run assembleInternalQa")
         manifest = load(QA_MANIFEST)["apk"]
-        import hashlib
         h = hashlib.sha256()
         with open(QA_APK, "rb") as f:
             for chunk in iter(lambda: f.read(1 << 16), b""):
@@ -155,6 +171,24 @@ class ArtifactIntegrityTest(unittest.TestCase):
             "INTERNAL_QA_MANIFEST.json describes an APK that is not the one on "
             "disk; regenerate the manifest from the built artifact")
         self.assertEqual(os.path.getsize(QA_APK), manifest["size"])
+
+    def test_the_record_matches_the_shipped_artifact(self):
+        """Contract 1 and contract 2 meet here, and only here.
+
+        This is the currency check: the acceptance record must describe the APK
+        that is actually being shipped. It is skipped when no APK is on disk,
+        because then there is no artifact to be current about — that skip is
+        about build state, not about the document being allowed to drift.
+        """
+        if not os.path.exists(QA_APK):
+            self.skipTest("no Internal QA APK built; run assembleInternalQa")
+        manifest = load(QA_MANIFEST)["apk"]
+        problems = acceptance_record.validate(
+            read(DOC),
+            artifact_sha=manifest["sha256"],
+            artifact_size=manifest["size"],
+        )
+        self.assertEqual(problems, [], "\n".join(problems))
 
     def test_the_manifest_records_a_verified_signature(self):
         signing = load(QA_MANIFEST)["apk"]["signing"]
@@ -170,9 +204,7 @@ class ArtifactIntegrityTest(unittest.TestCase):
         They describe *different artifacts* -- the QA manifest covers the signed
         Internal QA APK, the release manifest covers the unsigned RC -- so their
         digests legitimately differ and must not be compared. What must agree is
-        provenance: the same source commit produced both. If they disagree there,
-        one of them was regenerated against a different tree and the package is
-        internally inconsistent.
+        provenance: the same source commit produced both.
         """
         if not os.path.exists(RELEASE_MANIFEST):
             self.skipTest("no release manifest")
@@ -228,15 +260,10 @@ class SourceContractTest(unittest.TestCase):
 
 # ------------------------------------------------------------- regression pair
 
-class AcceptanceRegressionTest(unittest.TestCase):
-    """Pin the two ways a rewritten record can go wrong.
+GOOD_SHA = "a" * 64
+GOOD_SIZE = 66_432_345
 
-    A legal NOT_RUN must pass. An illegal false PASS must fail. Without both,
-    the suite can drift into "always skip" (the helper-script failure) or
-    "always red" (the treadmill failure) and nothing would notice.
-    """
-
-    LEGAL = """# V21 Delivery Package Acceptance
+BASE_RECORD = """# V21 Delivery Package Acceptance
 
 **Current run: 2026-12-08**
 
@@ -245,32 +272,130 @@ class AcceptanceRegressionTest(unittest.TestCase):
 | Property | Value |
 |---|---|
 | Artifact SHA-256 | `{sha}` |
-| Artifact size | 66,432,345 bytes |
+| Artifact size | {size:,} bytes |
+| Built from commit | `{commit}` |
 
-### Export — NOT_RUN
+## Results
 
-Not executed.
+{steps}
 
 ## Verdict
 
-Export is NOT_RUN.
+{verdict}
 """
 
-    ILLEGAL = LEGAL.replace("Export is NOT_RUN.",
-                            "The package is installable and functional.")
+STEP_RUN = """### Install — {verdict}
 
-    def _verdict_lower(self, doc):
-        return doc.split(VERDICT, 1)[1].split("##", 1)[0].lower()
+```
+adb install -r app-internalQa.apk
+→ Success
+```
+"""
 
-    def test_a_legal_not_run_record_passes_the_verdict_check(self):
-        verdict = self._verdict_lower(self.LEGAL)
-        self.assertNotIn("installable and functional", verdict)
+STEP_NORUN = """### Export — NOT_RUN
 
-    def test_an_illegal_false_pass_fails_the_verdict_check(self):
-        verdict = self._verdict_lower(self.ILLEGAL)
-        self.assertIn(
-            "installable and functional", verdict,
-            "the fixture must express the false-pass shape this test forbids")
+Not executed: the export blocked and nothing was written.
+"""
+
+
+def record(steps, verdict, sha=GOOD_SHA, size=GOOD_SIZE, commit="b" * 40):
+    return BASE_RECORD.format(sha=sha, size=size, commit=commit,
+                              steps=steps, verdict=verdict)
+
+
+class AcceptanceRegressionTest(unittest.TestCase):
+    """Pin the ways a record can lie, using the validator the gate itself runs.
+
+    Each case is a shape that must be accepted or rejected, so the suite cannot
+    drift into "always skip" (the helper-script failure) or "always red" (the
+    treadmill failure) without a test noticing.
+    """
+
+    def assertOk(self, doc, **kw):
+        problems = acceptance_record.validate(doc, **kw)
+        self.assertEqual(problems, [], "\n".join(problems))
+
+    def assertRejected(self, doc, fragment, **kw):
+        problems = acceptance_record.validate(doc, **kw)
+        self.assertTrue(problems, "the validator accepted a record it must reject")
+        joined = "\n".join(problems)
+        self.assertIn(fragment, joined,
+                      f"expected a problem mentioning {fragment!r}; got:\n{joined}")
+
+    # ── accepted shapes ───────────────────────────────────────────────
+
+    def test_a_legal_not_run_record_is_accepted(self):
+        """An honest NOT_RUN is legal. It is the record's job to say so."""
+        self.assertOk(record(STEP_RUN.format(verdict="PASS") + STEP_NORUN,
+                             "Export is NOT_RUN."))
+
+    def test_a_partial_record_is_accepted_when_it_shows_its_evidence(self):
+        self.assertOk(record(STEP_RUN.format(verdict="PARTIAL"),
+                             "One step partially completed; see above."))
+
+    def test_a_record_matching_the_shipped_artifact_is_accepted(self):
+        self.assertOk(record(STEP_RUN.format(verdict="PASS"), "All steps passed."),
+                      artifact_sha=GOOD_SHA, artifact_size=GOOD_SIZE)
+
+    def test_history_below_the_superseded_heading_is_not_judged(self):
+        """Retired runs may carry any digest; they are history, not claims."""
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        doc += ("\n" + SUPERSEDED + "\n\n### 2026-12-01 — certified `" + "c" * 64
+                + "…`\n\nSHA `" + "c" * 64 + "` at 1 B, built from `" + "d" * 40
+                + "`.\n")
+        self.assertOk(doc, artifact_sha=GOOD_SHA, artifact_size=GOOD_SIZE)
+
+    # ── rejected shapes ───────────────────────────────────────────────
+
+    def test_a_wrong_artifact_digest_is_rejected(self):
+        """The drift this suite exists to catch: the record certifies a binary
+        the package does not ship."""
+        self.assertRejected(
+            record(STEP_RUN.format(verdict="PASS"), "All steps passed."),
+            "but the shipped artifact is",
+            artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
+
+    def test_a_wrong_artifact_size_is_rejected(self):
+        self.assertRejected(
+            record(STEP_RUN.format(verdict="PASS"), "All steps passed."),
+            "disagrees with the artifact on disk",
+            artifact_sha=GOOD_SHA, artifact_size=GOOD_SIZE + 1)
+
+    def test_a_pass_with_no_executed_step_is_rejected(self):
+        """A PASS verdict with nothing under it is a claim, not a result."""
+        bare = "### Install — PASS\n\nIt worked.\n"
+        self.assertRejected(record(bare, "All steps passed."),
+                            "no executed-command evidence")
+
+    def test_an_unexecuted_step_behind_a_whole_package_claim_is_rejected(self):
+        """The exact false pass: NOT_RUN somewhere, "installable" in the verdict."""
+        self.assertRejected(
+            record(STEP_RUN.format(verdict="PASS") + STEP_NORUN,
+                   "The package is installable and functional."),
+            "NOT_RUN but the verdict claims")
+
+    def test_an_undated_record_is_rejected(self):
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        doc = doc.replace("**Current run: 2026-12-08**", "")
+        self.assertRejected(doc, "undated")
+
+    def test_a_record_with_no_artifact_is_rejected(self):
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        doc = doc.replace("| Artifact SHA-256 | `" + GOOD_SHA + "` |", "")
+        self.assertRejected(doc, "names no artifact SHA-256")
+
+    def test_two_current_artifacts_are_rejected(self):
+        """One run exercises one binary; a second digest belongs in history."""
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        doc = doc.replace(
+            "| Artifact size |",
+            "| Artifact SHA-256 | `" + "f" * 64 + "` |\n| Artifact size |")
+        self.assertRejected(doc, "certifies 2 artifacts")
+
+    def test_an_unknown_verdict_word_is_rejected(self):
+        self.assertRejected(
+            record(STEP_RUN.format(verdict="PROBABLY_OK"), "All steps passed."),
+            "has verdict 'PROBABLY_OK'")
 
 
 if __name__ == "__main__":

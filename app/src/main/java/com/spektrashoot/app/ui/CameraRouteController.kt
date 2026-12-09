@@ -66,6 +66,17 @@ class CameraRouteController(
      */
     private var probeRound = 0
 
+    /**
+     * 目前是否處於 STOP（畫面不在前景）。
+     *
+     * STOP 期間送出的探測沒有意義：CameraX 在 STOP 才真正拆 session，回來的是
+     * 一個已經不存在的 owner 的能力。更糟的是結果回來時 [probe] 會呼叫
+     * `setManualCaptureRequest(NONE)`，那可能讓已停止的 owner 重新綁定。
+     *
+     * 因此 STOP 期間**不發起**探測，也讓飛行中的那一輪作廢；START 再開新的一輪。
+     */
+    private var stopped = false
+
     private var previousStateChanged: ((CameraState) -> Unit)? = null
     private var previousFeedback: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
     private var previousManualReport: ((ManualCaptureReport) -> Unit)? = null
@@ -165,6 +176,9 @@ class CameraRouteController(
      * 每次下拉通知列就丟掉確認值。
      */
     fun onLifecycleStop() {
+        stopped = true
+        // 讓飛行中的探測作廢：STOP 之後回來的結果不屬於任何還有效的 owner。
+        probeRound += 1
         setManualState(ManualControlTransitions.invalidate(manualState()))
     }
 
@@ -174,16 +188,23 @@ class CameraRouteController(
      * 背景期間鏡頭可能被別的 App 佔走，所以不能沿用舊確認值。
      * 探測失敗（caps == null）代表「不知道」，不是「不支援」→ invalidate。
      */
-    fun onLifecycleStart() = probe()
+    fun onLifecycleStart() {
+        stopped = false
+        probe()
+    }
 
     /**
      * 鏡頭／綁定變更後重新探測手動能力。
      *
      * 由消費端以 revision 為 key 觸發（`LaunchedEffect(revision)`）。
+     * STOP 期間的 revision 變動不發起探測 —— 那時 probe 回來的結果只會寫進
+     * 一個已經不該被改的狀態；START 會自己補一次。
      */
     fun onCameraChanged() = probe()
 
     private fun probe() {
+        // STOP 期間不發起探測：回來的能力屬於一個已經拆掉的 session。
+        if (stopped) return
         val round = ++probeRound
         host.probeManualCapabilities { caps ->
             // 只有目前這一輪的回應算數：晚回來的舊結果，以及還原之後才回來的

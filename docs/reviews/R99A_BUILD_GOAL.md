@@ -2,8 +2,21 @@
 
 **Branch:** `feat/r9-9-a-camera-state-holder`
 **Base:** `main` @ `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a`
-**Candidate SHA:** `933b37ec4717fd142a9ebce3bef700a8867308b4`
+**Build / review SHA:** `933b37ec4717fd142a9ebce3bef700a8867308b4`
 **Status:** `REVIEW_READY` — not approved, not merged
+
+Three SHAs, deliberately not the same value:
+
+| Kind | Where it is authoritative |
+|---|---|
+| `main` — the branch point this slice merges back to | this line, above; unchanged since R07 |
+| **build SHA** — the commit the gate built and the reviewer must approve | `933b37e`, above. The APKs, the gate receipt and `BuildConfig.GIT_SHA` inside the shipped QA APK all name it |
+| **package HEAD** — the commit the archive was cut from | `B_source/source-identity.txt` **inside this archive**, written by the packager from git at cut time. It is not restated here because this file travels inside the archive: naming the archive's own HEAD would be stale the moment the archive is sealed |
+
+Later commits on the branch touch only `docs/` and `.agent-state/`. They need no
+new build, because `build_delivery.py`'s `product_code_identical()` compares the
+application build inputs and finds them unchanged; the build SHA stays `933b37e`
+while the package HEAD advances.
 
 ---
 

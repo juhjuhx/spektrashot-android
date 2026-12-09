@@ -274,12 +274,19 @@ rebuilding the same work.
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
-| Gated tree (`receipt.sourceSha`) | `19a6adc82d3a06540b17ea04bb86006e93d9473b` |
+| Gated tree (`receipt.sourceSha`) | `c299f8996689191d882d59e48dfd5d40226ff1c0` |
 | Build-certified SHA (**the review target**) | `e22e88a9b340d637a77d1b195f77bcec7afb593c` |
-| Branch tip / package contents | `19a6adc82d3a06540b17ea04bb86006e93d9473b` |
+| Branch tip / package contents | `3e34fc8f69539a4d2cdfbcb7890544c75a4cfbbb` |
 | Draft PR | #38, base `main`, `isDraft: true` |
-| Release (unsigned RC) APK SHA | `961b4a5a61a42218b2d09dcb8a1d071c75e4181801056d393d803ed0e6e3d4b5` (66,420,045 B) |
-| Internal QA APK SHA | `09e3866c4dd63eea5f4ce5d80d3ad33b724ef5353f59dcefb14bea2b1a51a742` (66,432,345 B) |
+| Release (unsigned RC) APK SHA | `3e63fc6fd2f89cab4a61b125339d9144ed02bb5addb96a2961803ac4d7f8b42f` (66,420,045 B) |
+| Internal QA APK SHA | `a0bc98a268065f8890fb0cec7d7041ee97d0edc1dfbffb90c23edc9cc5819949` (66,432,345 B) |
+| Candidate ZIP | `SpektraShot_R99A_e22e88a_CANDIDATE.zip`, `72dba09d…`, 359 entries |
+
+The two APK digests above belong to builds of `c299f89`; the review target is
+`e22e88a`, whose own build produced `09e3866c…` for QA. Those two commits have
+identical build inputs (`product_code_identical` is true for the pair), so the
+product under review and the product in the package are the same code. The
+acceptance record documents the run against `09e3866c…` and says so.
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
 **Two SHAs, one product.** `buildSha` is the commit whose `GIT_SHA` was baked into
@@ -328,7 +335,9 @@ non-observable camera fields directly: `qualityDecision`, `focusStatus`,
 hardware doing". Both are refreshed from `CameraRoute` on every `cameraRevision`
 change.
 
-Verified on `emulator-5554` at APK `09e3866c…` (crash buffer empty, 0 `FATAL
+Verified on `emulator-5554` at APK `09e3866c…` — the build of the review
+target `e22e88a`, installed and pulled back off the device to be hashed — (crash
+buffer empty, 0 `FATAL
 EXCEPTION`). `單一光學鏡頭 · 主鏡 35mm` renders, which requires
 `lens.catalogReady == true` and a non-null `mainBackLensLabel` — both default to
 false/null, so an unfilled `cameraUiState` cannot produce that string. Tapping to

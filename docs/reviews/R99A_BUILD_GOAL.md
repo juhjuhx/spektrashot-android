@@ -103,8 +103,14 @@ Artifacts, hashed from disk after the run:
 
 | Artifact | SHA-256 | Size |
 |---|---|---|
-| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `09e3866c4dd63eea5f4ce5d80d3ad33b724ef5353f59dcefb14bea2b1a51a742` | 66,432,345 B |
-| Release RC (unsigned) | `961b4a5a61a42218b2d09dcb8a1d071c75e4181801056d393d803ed0e6e3d4b5` | 66,420,045 B |
+| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `a0bc98a268065f8890fb0cec7d7041ee97d0edc1dfbffb90c23edc9cc5819949` | 66,432,345 B |
+| Release RC (unsigned) | `3e63fc6fd2f89cab4a61b125339d9144ed02bb5addb96a2961803ac4d7f8b42f` | 66,420,045 B |
+
+These are the artifacts of build `c299f89`, which the package ships. The
+acceptance run was executed against `09e3866c…`, the build of review target
+`e22e88a`; the two commits have identical build inputs, so the shipped APKs and
+the exercised one are the same product. `09e3866c…` remains valid evidence for
+`e22e88a` and is cited as such in the acceptance record.
 
 The QA APK's signature was re-verified from the packaged copy with `apksigner
 verify --print-certs`: `C=US, O=Android, CN=Android Debug`, certificate SHA-256

@@ -58,6 +58,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import acceptance_record  # noqa: E402  (path must be set up first)
+from build_delivery import product_code_identical  # noqa: E402
 
 DOC = os.path.join(ROOT, "docs", "release", "V21_DELIVERY_ACCEPTANCE.md")
 QA_MANIFEST = os.path.join(ROOT, "INTERNAL_QA_MANIFEST.json")
@@ -173,12 +174,13 @@ class ArtifactIntegrityTest(unittest.TestCase):
         self.assertEqual(os.path.getsize(QA_APK), manifest["size"])
 
     def test_the_record_matches_the_shipped_artifact(self):
-        """Contract 1 and contract 2 meet here, and only here.
+        """The record's table must describe the artifact the steps ran against.
 
-        This is the currency check: the acceptance record must describe the APK
-        that is actually being shipped. It is skipped when no APK is on disk,
-        because then there is no artifact to be current about — that skip is
-        about build state, not about the document being allowed to drift.
+        Not the shipped one: those differ whenever a later commit rebuilds from
+        identical source, because `GIT_SHA` is baked in at configure time. What
+        the text can check is that a differing digest is accompanied by a stated
+        delta naming its source; `test_a_stated_delta_is_provenance_equivalent`
+        checks the part that needs git.
         """
         if not os.path.exists(QA_APK):
             self.skipTest("no Internal QA APK built; run assembleInternalQa")
@@ -189,6 +191,38 @@ class ArtifactIntegrityTest(unittest.TestCase):
             artifact_size=manifest["size"],
         )
         self.assertEqual(problems, [], "\n".join(problems))
+
+    def test_a_stated_delta_is_provenance_equivalent(self):
+        """A delta may explain a different digest, never a different product.
+
+        The text validator cannot tell a genuine rebuild from a fabricated
+        digest -- both look like "a different SHA plus a delta sentence". This
+        test closes that gap with the one thing text cannot supply: git. The
+        commit the exercised binary was built from must have identical build
+        inputs to the commit the shipped APK came from. `build_delivery.py`
+        applies the same rule to the gate receipt, so the record and the package
+        are held to one standard.
+        """
+        if not os.path.exists(QA_APK):
+            self.skipTest("no Internal QA APK built; run assembleInternalQa")
+        body = acceptance_record._current_body(read(DOC))
+        exercised_sha = acceptance_record.SHA_ROW_RE.search(body).group(1)
+        shipped_sha = load(QA_MANIFEST)["apk"]["sha256"]
+        if exercised_sha == shipped_sha:
+            self.skipTest("the record describes the shipped artifact directly")
+
+        exercised_commit = acceptance_record.BUILT_FROM_RE.search(body)
+        self.assertIsNotNone(
+            exercised_commit,
+            "the record certifies a digest the package does not ship and names "
+            "no source commit, so nothing ties the exercised binary to this tree")
+        shipped_commit = load(QA_MANIFEST)["source"]["commit"]
+
+        self.assertTrue(
+            product_code_identical(exercised_commit.group(1), shipped_commit),
+            f"the record's run was against a build of {exercised_commit.group(1)[:12]} "
+            f"whose build inputs differ from the shipped {shipped_commit[:12]}; the "
+            "delta explains a rebuild, not a different product")
 
     def test_the_manifest_records_a_verified_signature(self):
         signing = load(QA_MANIFEST)["apk"]["signing"]
@@ -370,6 +404,28 @@ class AcceptanceRegressionTest(unittest.TestCase):
                      "All steps passed. A later rebuild was not re-run through "
                      "this procedure.")
         self.assertOk(doc, artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
+
+    def test_a_stated_delta_must_name_the_source_commit(self):
+        """The hole the real record exposed.
+
+        `DELTA_PHRASE` lives in an unconditional paragraph of the record, so
+        requiring only the phrase let *any* digest through -- including a
+        fabricated one. The suite never caught it because its fixtures had no
+        such paragraph, and the shipped record did.
+
+        The fix cannot be "name the shipped digest": `GIT_SHA` is a
+        configure-time field, so every recording commit yields a new APK and the
+        document would have to name a digest that does not exist yet -- the
+        rebind treadmill this project already escaped once. What a delta owes a
+        reader is the *source* the exercised binary came from.
+        """
+        doc = record(STEP_RUN.format(verdict="PASS"),
+                     "All steps passed. A later rebuild was not re-run through "
+                     "this procedure.")
+        no_commit = NL.join(line for line in doc.split(NL)
+                            if "Built from commit" not in line)
+        self.assertRejected(no_commit, "names no `Built from commit`",
+                            artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
 
     def test_a_silent_rebuild_delta_is_rejected(self):
         """Naming no explanation is the failure; the digest is not the point."""

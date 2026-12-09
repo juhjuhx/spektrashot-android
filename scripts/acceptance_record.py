@@ -148,31 +148,25 @@ def validate(doc: str, *, artifact_sha: str | None = None,
             f"'{SUPERSEDED_HEADING}'")
 
     if artifact_sha is not None and shas:
+        # The table describes the artifact the STEPS ran against, not the one the
+        # package ships. Those are different files whenever a later commit
+        # rebuilds from the same source, which is unavoidable here: `GIT_SHA` is a
+        # configure-time `buildConfigField`, so the commit that records a green run
+        # is itself a new HEAD and the next build bakes a new digest.
+        #
+        # So the digest is allowed to differ -- but only against a STATED delta,
+        # and only when the record also names the source the exercised binary came
+        # from. Silence is the failure this check exists to catch.
+        #
+        # This function cannot judge whether the two builds are the same product:
+        # that needs git, and it is enforced where git is available -- see
+        # `ArtifactIntegrityTest.test_a_stated_delta_is_provenance_equivalent` and
+        # `scripts/build_delivery.py:resolve_receipt`, which applies the same
+        # `product_code_identical` rule to the gate receipt. A fabricated digest
+        # that also carries a delta sentence is not detectable from text alone, and
+        # pretending otherwise is how the previous version of this check passed a
+        # record that named a binary the package did not ship.
         if shas[0] != artifact_sha:
-            # A mismatch is not automatically a lie, and demanding equality is
-            # not satisfiable: `BuildConfig.GIT_SHA` is baked in at configure
-            # time, so the commit that records a green run moves HEAD and the
-            # next build produces different bytes from identical source. A rule
-            # that only accepts equality therefore goes red on every honest
-            # commit that records a passing run — the treadmill that produced
-            # six rebind commits and one script written to make the suite skip.
-            #
-            # What must hold instead is that the drift is *stated*: the record
-            # names the digest actually being shipped, and says in so many words
-            # that the steps were not re-run against it. Silence is the failure
-            # this check exists to catch; a named, explained delta is a fact.
-            # The requirement is that the delta is STATED, not that the two
-            # digests are equal. Demanding equality cannot be met: the commit
-            # that records a green run is itself a new HEAD, and the next build
-            # bakes that new `GIT_SHA`, so the shipped bytes always move one
-            # step ahead of the document. Requiring the record to name the
-            # newest digest would demand a doc edit after every build — the
-            # treadmill this project already escaped once (bb935c7), and the
-            # reason a helper script was once written to make this suite skip.
-            #
-            # What the record owes a reader is one sentence saying the run
-            # happened against an earlier build and was not repeated. That is
-            # checkable, stable, and cannot be satisfied by silence.
             if DELTA_PHRASE not in body.lower():
                 problems.append(
                     f"record certifies {shas[0][:16]}… but the shipped artifact is "
@@ -180,6 +174,12 @@ def validate(doc: str, *, artifact_sha: str | None = None,
                     f"steps were not re-run against it (required phrase: "
                     f"{DELTA_PHRASE!r}); without that sentence a reader concludes "
                     "the shipped binary was the one exercised")
+            elif not BUILT_FROM_RE.search(body):
+                problems.append(
+                    f"record certifies {shas[0][:16]}… and claims a rebuild delta, "
+                    "but names no `Built from commit`; without it a reader cannot "
+                    "tell which source the exercised binary came from, so the "
+                    "delta could license any artifact at all")
 
     if artifact_size is not None:
         sizes = SIZE_ROW_RE.findall(body)

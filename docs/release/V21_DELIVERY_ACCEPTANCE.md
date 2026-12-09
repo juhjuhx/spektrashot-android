@@ -16,12 +16,23 @@ command that ran against *this* artifact.
 > changes the APK must repeat this run and update this record — see
 > **Superseded runs** below.
 
-> **This run was performed against the artifact the package ships.** The digest
-> and size in the table below are the ones `INTERNAL_QA_MANIFEST.json` records for
-> this build, and `BuildConfig.GIT_SHA` inside the APK reads
-> `e22e88a9b340d637a77d1b195f77bcec7afb593c`, so the artifact names its own source
-> commit and the binding is checkable from the binary rather than only asserted
-> here.
+> **This run was performed against a different build of the same product code.**
+> The steps below ran against `09e3866c…`, built from `e22e88a`, which is the
+> binary that was installed on the device and pulled back off it to be hashed.
+> The package ships `a0bc98a2…`, built from `c299f89`. They are not the same
+> file and this record does not claim they are.
+>
+> What makes the delta harmless is checkable rather than asserted: the two
+> commits differ only outside the build inputs, so `product_code_identical`
+> returns true for the pair, and `BuildConfig.GIT_SHA` — read out of each APK's
+> own `classes*.dex`, not from this document — names `e22e88a` in the exercised
+> binary and `c299f89` in the shipped one. `scripts/build_delivery.py` enforces
+> exactly this equivalence between a gate receipt and the commit being packaged;
+> the acceptance record is held to the same standard here.
+>
+> An earlier revision of this block said the run was performed against the
+> shipped artifact. That was false: it described the exercised binary and called
+> it the shipped one. The digests were never wrong; the sentence was.
 
 ## Rebuild delta
 
@@ -35,8 +46,9 @@ relabelling a fresh one.
 
 ## Artifact under test
 
-The artifact the package actually ships (`app/internal-qa-INTERNAL_TEST_ONLY.apk`,
-identical to `app/build/outputs/apk/internalQa/app-internalQa.apk`):
+The artifact these steps ran against — installed with `adb install -r`, then
+pulled back off the device and hashed to confirm the installed bytes are the
+ones described here:
 
 | Property | Value |
 |---|---|

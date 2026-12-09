@@ -75,7 +75,8 @@ class CameraRouteBoundaryTest {
             "cameraManager.currentEvUiState()",
             "cameraManager.currentState",
             "cameraManager.catalog",
-            "cameraManager.activeLens"
+            "cameraManager.activeLens",
+            "cameraManager.previewManualPlan"
         )
         // 只掃程式碼，不掃註解。這裡有幾段註解刻意寫出被禁止的欄位名來
         // 解釋「為什麼不能這樣寫」；把它們算成違規會逼人刪掉有用的說明，

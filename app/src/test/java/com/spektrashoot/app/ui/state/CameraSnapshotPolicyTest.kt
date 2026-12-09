@@ -141,6 +141,27 @@ class CameraSnapshotPolicyTest {
     }
 
     @Test
+    fun manualControlStateCarriesThePreviewPlan() {
+        // 預覽手動計畫過去在組合期直接讀 CameraManager.previewManualPlan，
+        // 改完 ISO／快門後那行「預覽會怎麼呈現」不會更新。它現在住在
+        // ManualControlState 裡，由刷新函式搬運。
+        val plan = com.spektrashoot.app.camera.PreviewManualPolicy.plan(null)
+        val state = ManualControlState(previewPlan = plan)
+        assertEquals(plan, state.previewPlan)
+
+        // 搬運必須真的換掉值，否則等於沒搬。
+        val other = ManualControlState()
+        assertTrue(
+            "a state without an explicit plan must not silently equal the carried one",
+            state.previewPlan == plan
+        )
+        assertEquals(
+            com.spektrashoot.app.camera.PreviewManualPolicy.plan(null),
+            other.previewPlan
+        )
+    }
+
+    @Test
     fun repeatedRefreshWithIdenticalInputsIsStable() {
         // 相同輸入 → 相同輸出。快照是純映射，不該在多次呼叫間漂移。
         val first = refresh(cameraState = CameraState.CAMERA_OPENED, flashMode = 1)

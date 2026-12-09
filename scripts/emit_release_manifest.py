@@ -198,12 +198,26 @@ def main() -> int:
             "commit": build_sha,
             "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
             "manifestGeneratedAtCommit": head,
-            # F4: exclude only per-run regenerated files, NOT the whole ci-local
-            # directory. RECEIPT_OF_RECORD.json is a committed artifact and is the
-            # file this manifest trusts for source.commit, so excluding it from the
-            # cleanliness check would hide tampering of its own evidence.
+            # F4: exclude per-run regenerated files, NOT the whole ci-local
+            # directory.
+            #
+            # RECEIPT_OF_RECORD.json must be excluded too. The earlier version of
+            # this check kept it in, on the theory that a committed artifact left
+            # out of the exclusion list would catch tampering with the manifest's
+            # own evidence source. The theory had a false premise: ci-local.sh
+            # rewrites RECEIPT_OF_RECORD.json on every green run (line ~883), so
+            # by the time this function runs the file is ALWAYS modified. `dirty`
+            # was therefore always true, and a flag that cannot be false carries
+            # no information -- it cannot distinguish a clean tree from a dirty
+            # one, which is the only thing it was for.
+            #
+            # Tampering is still covered, and covered better: resolve_receipt()
+            # rejects a red receipt, requires a valid sourceSha anchor, and
+            # requires product-code identity with the review anchor; the package
+            # builder then hashes every evidence file into its own SHA256SUMS.
             "dirty": bool(git("status", "--porcelain", "--", ".",
                                   ":!.agent-state/artifacts/ci-local/ci-receipt-*",
+                                  ":!.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
                                   ":!.agent-state/artifacts/ci-local/gate-results-*",
                                   ":!.agent-state/artifacts/ci-local/jvm-summary-*",
                                   ":!.agent-state/artifacts/ci-local/native-summary-*",

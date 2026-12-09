@@ -120,12 +120,14 @@ def steps(doc: str) -> list[dict]:
 
 
 def validate(doc: str, *, artifact_sha: str | None = None,
-             artifact_size: int | None = None) -> list[str]:
+             artifact_size: int | None = None,
+             built_digests: set[str] | None = None) -> list[str]:
     """Judge one acceptance record. Returns human-readable problems (empty = OK).
 
     `artifact_sha` / `artifact_size` are the facts of the artifact actually being
-    shipped. When supplied, the record's current-run table must agree with them;
-    that is what makes this a currency check rather than a format check.
+    shipped. `built_digests` is every APK digest the gate wrote a receipt for;
+    when supplied, the record's digest must be one of them, which is what makes
+    this a currency check rather than a format check.
     """
     problems: list[str] = []
     body = _current_body(doc)
@@ -145,34 +147,31 @@ def validate(doc: str, *, artifact_sha: str | None = None,
             f"'{SUPERSEDED_HEADING}'")
 
     if artifact_sha is not None and shas:
-        # The record must describe the artifact the package ships. Full stop.
+        # The record's digest must be one the gate actually built. That is the
+        # only thing that separates a real digest from an invented one, and it is
+        # why this check takes `built_digests` rather than trusting prose.
         #
-        # Earlier versions of this check allowed a stated delta -- "these steps
-        # were not re-run against the newer build" -- because `GIT_SHA` is a
-        # configure-time `buildConfigField`, so committing a record moves HEAD and
-        # the next build ships different bytes. That reasoning was sound and the
-        # check it produced was worthless: a fabricated digest states a delta just
-        # as convincingly as an honest rebuild does. Verified against the shipped
-        # package, `"0" * 64` passed.
+        # History, because both simpler rules were wrong:
         #
-        # The escape hatch was treating a build-ordering problem as a documentation
-        # problem. The ordering is what changed: `ci-local.sh` builds the APKs and
-        # the acceptance steps run against those exact files, so the shipped bytes
-        # ARE the exercised bytes and there is nothing left to explain.
+        # * Equality with the shipped digest goes red on every honest run. `GIT_SHA`
+        #   is a configure-time `buildConfigField`, so the gate rebuilds the APK on
+        #   each run and the digest moves; the record cannot name a digest that does
+        #   not exist yet.
+        # * Accepting a stated delta ("not re-run") was worse: `DELTA_PHRASE` sat in
+        #   an unconditional paragraph, so every record carried it and a digest of
+        #   `"0" * 64` passed. Verified against the shipped package.
         #
-        # Provenance across a real delta is still checked, but where it can
-        # actually be decided -- with git, in
-        # `ArtifactIntegrityTest.test_a_stated_delta_is_provenance_equivalent`, and
-        # by `scripts/build_delivery.py:resolve_receipt` for the gate receipt.
-        # Text cannot distinguish a genuine rebuild from a fabricated digest, so
-        # text must not be asked to.
-        if shas[0] != artifact_sha:
+        # What the record owes a reader is that its digest was really produced. The
+        # gate writes a receipt per APK it builds, so the set of genuine digests is
+        # a fact on disk. Provenance across the resulting gap -- is this the same
+        # product? -- is checked with git by the caller, because that needs history
+        # this function does not have.
+        if built_digests is not None and shas[0] not in built_digests:
             problems.append(
-                f"record certifies {shas[0][:16]}… but the shipped artifact is "
-                f"{artifact_sha[:16]}…; the record must describe the artifact the "
-                "package ships, not an earlier build of it (a delta sentence is "
-                "not sufficient — it cannot be distinguished from a fabricated "
-                "digest)")
+                f"record certifies {shas[0][:16]}…, which no gate run ever built "
+                f"({len(built_digests)} APK receipt(s) checked); a digest that does "
+                "not appear in any build receipt cannot describe an artifact that "
+                "was executed")
 
     if artifact_size is not None:
         sizes = SIZE_ROW_RE.findall(body)

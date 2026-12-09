@@ -47,10 +47,12 @@ false whole-package claim over an unexecuted step is rejected.
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 import io
 import json
 import os
+import re
 import sys
 import unittest
 
@@ -64,6 +66,29 @@ QA_MANIFEST = os.path.join(ROOT, "INTERNAL_QA_MANIFEST.json")
 RELEASE_MANIFEST = os.path.join(ROOT, "RELEASE_MANIFEST.json")
 QA_APK = os.path.join(ROOT, "app", "build", "outputs", "apk", "internalQa",
                       "app-internalQa.apk")
+
+RECEIPT_GLOB = os.path.join(ROOT, ".agent-state", "artifacts", "ci-local",
+                            "apk-receipt-internal-qa-*.json")
+
+
+def built_apk_digests():
+    """Every Internal QA APK digest some gate run actually produced.
+
+    This is the only honest source for "did this digest ever exist?". The record
+    cannot be trusted for it (that is the thing under test) and the manifest only
+    describes the latest build, so a real-but-older digest would look fabricated
+    if judged against the manifest alone.
+    """
+    digests = set()
+    for path in glob.glob(RECEIPT_GLOB):
+        try:
+            with io.open(path, encoding="utf-8") as fh:
+                value = json.load(fh).get("sha256")
+        except (OSError, ValueError):
+            continue
+        if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value):
+            digests.add(value)
+    return digests
 
 HEX64 = r"\b[0-9a-f]{64}\b"
 SUPERSEDED = "## Superseded runs"
@@ -172,21 +197,27 @@ class ArtifactIntegrityTest(unittest.TestCase):
             "disk; regenerate the manifest from the built artifact")
         self.assertEqual(os.path.getsize(QA_APK), manifest["size"])
 
-    def test_the_record_matches_the_shipped_artifact(self):
-        """The record's table must describe the artifact the steps ran against.
+    def test_the_record_certifies_a_digest_a_build_produced(self):
+        """The record must name an APK that some gate run really built.
 
-        The gate builds the APKs at the commit being packaged, so the shipped
-        bytes are the exercised bytes and the two digests must be equal. Earlier
-        versions allowed a "not re-run" delta here; that let a fabricated digest
-        through, so the allowance is gone.
+        Equality with the shipped digest is not the rule, and cannot be: `GIT_SHA`
+        is a configure-time `buildConfigField`, so the gate rebuilds the APK on
+        every run and the shipped digest moves. Demanding equality went red on
+        every honest run; accepting a "not re-run" sentence instead let a digest of
+        `"0" * 64` through. The durable rule is that the digest appears in a build
+        receipt, which is a fact on disk rather than a claim in prose.
         """
         if not os.path.exists(QA_APK):
             self.skipTest("no Internal QA APK built; run assembleInternalQa")
+        built = built_apk_digests()
+        if not built:
+            self.skipTest("no APK receipts yet; run scripts/ci-local.sh")
         manifest = load(QA_MANIFEST)["apk"]
         problems = acceptance_record.validate(
             read(DOC),
             artifact_sha=manifest["sha256"],
             artifact_size=manifest["size"],
+            built_digests=built,
         )
         self.assertEqual(problems, [], "\n".join(problems))
 
@@ -350,35 +381,42 @@ class AcceptanceRegressionTest(unittest.TestCase):
 
     # ── rejected shapes ───────────────────────────────────────────────
 
-    def test_a_wrong_artifact_digest_is_rejected(self):
-        """The drift this suite exists to catch: the record certifies a binary
-        the package does not ship."""
-        self.assertRejected(
-            record(STEP_RUN.format(verdict="PASS"), "All steps passed."),
-            "but the shipped artifact is",
-            artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
+    def test_a_digest_no_build_produced_is_rejected(self):
+        """The hole that survived two attempts at fixing it.
 
-    def test_a_delta_sentence_cannot_excuse_a_different_digest(self):
-        """The escape hatch that made this suite useless, pinned shut.
+        First rule: the digest must equal the shipped one. Unsatisfiable — the
+        gate rebuilds on every run and `GIT_SHA` is baked in, so the record would
+        have to name a digest that does not exist yet.
+        Second rule: a stated delta ("not re-run") excuses a mismatch. Worthless —
+        the phrase sat in an unconditional paragraph, so every record carried it
+        and `"0" * 64` passed.
 
-        A previous version accepted a differing digest whenever the record said
-        the steps were "not re-run" against it. That sentence is trivially
-        written -- and `DELTA_PHRASE` sat in an unconditional paragraph, so every
-        record already carried it. Run against the shipped package, a digest of
-        `"0" * 64` passed. The requirement is now identity: the record describes
-        the artifact the package ships, or it is wrong.
+        Third rule, here: the digest must appear in some APK receipt the gate
+        actually wrote. That is checkable, stable across rebuilds, and cannot be
+        satisfied by prose.
         """
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        self.assertRejected(
+            doc, "which no gate run ever built",
+            artifact_sha=GOOD_SHA, artifact_size=GOOD_SIZE,
+            built_digests={"f" * 64})
+
+    def test_a_digest_a_build_produced_is_accepted(self):
+        """A rebuild moves the digest; it does not make the record a lie."""
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        self.assertOk(
+            doc, artifact_sha="e" * 64, artifact_size=GOOD_SIZE,
+            built_digests={GOOD_SHA, "e" * 64})
+
+    def test_a_delta_sentence_alone_does_not_license_a_digest(self):
+        """Prose is not evidence, however plainly it is written."""
         doc = record(STEP_RUN.format(verdict="PASS"),
                      "All steps passed. A later rebuild was not re-run through "
                      "this procedure.")
-        self.assertRejected(doc, "must describe the artifact the package ships",
-                            artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
-
-    def test_a_fabricated_digest_is_rejected(self):
-        """The concrete failure: a digest no build ever produced."""
-        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
-        self.assertRejected(doc, "must describe the artifact the package ships",
-                            artifact_sha="0" * 64, artifact_size=GOOD_SIZE)
+        self.assertRejected(
+            doc, "which no gate run ever built",
+            artifact_sha="e" * 64, artifact_size=GOOD_SIZE,
+            built_digests={"f" * 64})
 
     def test_a_wrong_artifact_size_is_rejected(self):
         self.assertRejected(

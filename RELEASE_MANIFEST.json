@@ -6,14 +6,14 @@
   "channel": "COMMERCIAL_RC",
   "applicationId": "com.spektrashoot.app",
   "source": {
-    "commit": "68e69a9e3db66b7b156156872912a38de3b0ddc9",
+    "commit": "35461fb5909ff85a12a1c29246f8fc3d8a48d3d0",
     "branch": "HEAD",
-    "manifestGeneratedAtCommit": "50f6cd51de57e9b747ff1fa47ae8168f64742f50",
+    "manifestGeneratedAtCommit": "35461fb5909ff85a12a1c29246f8fc3d8a48d3d0",
     "dirty": false
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "d09c0836403d39db7060c8cbeaebaba4f26e78a3a7c04c0cffa68342adf69160",
+    "sha256": "d5285666bc4d5dcc46aa8b9da750c7df0d91e18829d06d6cc64f650ab87ef43d",
     "size": 66420045,
     "signing": {
       "state": "UNSIGNED_SIGNING_READY",
@@ -27,7 +27,7 @@
   "gateReceipt": {
     "path": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
     "exitCode": 0,
-    "sourceSha": "68e69a9e3db66b7b156156872912a38de3b0ddc9",
+    "sourceSha": "35461fb5909ff85a12a1c29246f8fc3d8a48d3d0",
     "jvmTests": 1258,
     "jvmFailures": 0
   },

@@ -68,7 +68,7 @@
     "folderTree": "artifacts/reviews/R06_workspace/FOLDER_TREE.txt",
     "currentPointer": "artifacts/reviews/R04_workspace/CURRENT.json"
   },
-  "nextExactAction": "Request independent review of 933b37ec4717fd142a9ebce3bef700a8867308b4 (PR #38, ready for review; candidate head d32cef2 carries only the documents that cite it). Merge only on a CODE_APPROVED_INTERNAL_QA naming that SHA, via a normal SHA-pinned PR merge. Do not re-run the build loop for evidence-only commits.",
+  "nextExactAction": "Request independent review of 933b37ec4717fd142a9ebce3bef700a8867308b4. PR #38 is ready for review; commits after that SHA touch only docs/ and evidence, and build_delivery's product_code_identical confirms the application build inputs are unchanged, so they need no new build. Merge only on a CODE_APPROVED_INTERNAL_QA naming 933b37e, via a normal SHA-pinned PR merge — never a direct main push, ff-only bypass, force push, or admin bypass.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
   "candidateZipReceipt": "delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip.sha256 (outside the archive)",
   "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",
@@ -81,10 +81,10 @@
     "internalQaApkSha256": "856bca2e5cd913b4d3c3e92e84a098f0c49b79beeee3b2b4be99b714adbbe11e",
     "releaseCandidateApkSha256": "74396c33ee58436867b5b276c607ad4b8c8ec73a43549974ce5a74e0edfa2607",
     "note": "The candidate is stored separately from the R07 FINAL_MAIN baseline. CURRENT.json keeps baseline and candidate in separate objects so a candidate can never overwrite the delivered baseline. The archive is named by the BUILD sha, not the branch tip: evidence-only commits advance the tip without changing the APK, so a tip-named archive would rename itself on every commit that records state. The digest lives in the external .sha256 file and TRANSPORT_RECEIPT_R99A.json, never here: this document travels inside that archive.",
-    "zipDigestReceipt": "delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip.sha256 (outside the archive)",
-    "zipSha256": "ff22c623517a9fd5711ed5ee32f446c395aedff608d2a23faa206fb4179a3530",
-    "candidateHead": "d32cef2ece4d7946af427ede958159de7a01924e",
-    "gateRun": "ci-local-20261210-032548"
+    "zipDigestReceipt": "delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip.sha256 (outside the archive — the archive cannot hold its own digest)",
+    "candidateHead": null,
+    "gateRun": "ci-local-20261210-032548",
+    "candidateHeadNote": "Not stated here. This file travels INSIDE the archive, so any commit SHA or digest naming the archive is necessarily stale the moment the archive is cut — the same self-staleness the engineering report refuses to paper over. The exact HEAD and the archive digest are recorded outside it: delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip.sha256 and delivery/current/TRANSPORT_RECEIPT_R99A.json, plus B_source/source-identity.txt inside the archive, which the packager writes from git at build time."
   },
   "scopeDelivered": {
     "B01_cameraRevisionPropagation": "DONE",

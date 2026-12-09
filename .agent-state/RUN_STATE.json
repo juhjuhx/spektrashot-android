@@ -1,7 +1,7 @@
 {
   "mission": "SPEKTRASHOT_R8_FULL_ENGINEERING",
   "schemaVersion": 2,
-  "updatedAt": "2026-11-04T21:20:00+08:00",
+  "updatedAt": "2026-12-09T17:12:00+08:00",
   "currentHeadSha": "09ef5d92f00185bdf0317ec5c16e739ad9f6b06d",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
@@ -215,7 +215,7 @@
     "m5Ci": "PR #6 run 41830724114 = SUCCESS (12/12); merged to main as 09ef5d92f00185bdf0317ec5c16e739ad9f6b06d."
   },
   "nextAction": "X200 Pro real-device acceptance (Vulkan first-frame/reprint, RAW DNG colour, batch-develop perf); then Instrumentation/E2E tests, linear RAW ISP, R9 backlog. All code milestones M0-M5 are DONE + CI GREEN.",
-  "nextExactAction": "Read docs/START_HERE.md and docs/R8_FINAL_REPORT.md; on a machine with the X200 Pro, install dist/SpektraShot-R8-Full-Engineering-debug.apk and execute the two target user paths (135 36-frame roll -> batch development -> Contact Sheet -> export; 120 6x6 12-frame roll). No further code work is required to reach code-complete; remaining work is DEVICE_PENDING / R9.",
+  "nextExactAction": "Wait for external CODE_APPROVED_INTERNAL_QA naming e22e88a9b340d637a77d1b195f77bcec7afb593c on PR #38, then SHA-pinned normal PR merge. Do not push to main directly, do not force, do not bypass branch protection.",
   "finalReport": {
     "document": "docs/R8_FINAL_REPORT.md",
     "missionFormat": "COMPLETE",
@@ -239,5 +239,38 @@
     "r8Apk": "dist/SpektraShot-R8-Full-Engineering-debug.apk",
     "r8ApkSha256": "e2ca2da4773262e4d375084aeac9440ec0da6c37be8435c4f0468d5b54a30c40",
     "nextAction": "X200 Pro real-device acceptance; add Instrumentation/E2E tests; linear RAW custom ISP; R9 backlog"
-  }
+  },
+  "taskId": "R9.9-A",
+  "branch": "feat/r9-9-a-camera-state-holder",
+  "headSha": "928cb30a356d7b94d564e148bcf86687242235bf",
+  "buildCertifiedSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
+  "gatedTreeSha": "c299f8996689191d882d59e48dfd5d40226ff1c0",
+  "mainSha": "be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a",
+  "pullRequest": 38,
+  "status": "REVIEW_READY_NOT_APPROVED",
+  "gates": {
+    "passed": 7,
+    "total": 7,
+    "exitCode": 0,
+    "receiptSourceSha": "c299f8996689191d882d59e48dfd5d40226ff1c0"
+  },
+  "tests": {
+    "jvmClasses": 134,
+    "jvmTests": 1264,
+    "jvmFailures": 0,
+    "tooling": 99,
+    "toolingSkipped": 1
+  },
+  "candidate": {
+    "zip": "delivery/current/SpektraShot_R99A_e22e88a_CANDIDATE.zip",
+    "sha256": "a9997b98daff47dc1bd6d46ad680358fde6228a2d402c3d05c3cd562676f7bc7",
+    "size": 86935127,
+    "entries": 359
+  },
+  "blockers": [
+    "Independent CODE_APPROVED_INTERNAL_QA for e22e88a does not exist; the Builder must not issue one.",
+    "Hosted CI workflow 404744943 is disabled_manually; local 7-gate run is authoritative and is not hosted CI.",
+    "FC-07 historical token revocation requires an owner statement.",
+    "Physical device X200 Pro / MIAD01 not attached — DEVICE_PENDING."
+  ]
 }

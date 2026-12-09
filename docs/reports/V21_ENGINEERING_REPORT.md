@@ -406,12 +406,20 @@ asserting on source text:
 | `lifecycleStopInvalidatesManualState` | pre-existing invalidation contract still holds |
 
 On device the contract is observable as probe counts: cold start 5, after
-`KEYCODE_HOME` 0, after return 3 (recorded in
-`.agent-state/evidence/r99a_856bca2e/05_cold.txt`, `06_stopped.txt`,
-`07_resumed.txt`). Only the zero is a contract; the resume count varies with how
-many bindings the resumed session settles on.
+`KEYCODE_HOME` 0, after return 3. The transcripts are `05_cold.txt`,
+`06_stopped.txt`, `07_resumed.txt` — in the repository under
+`.agent-state/evidence/r99a_856bca2e/`, and in this package under
+`evidence/adaptive/r99a_f02_*` (the packager only reads
+`.agent-state/evidence/adaptive/`, so they are copied there under that prefix).
+Only the zero is a contract; the resume count varies with how many bindings the
+resumed session settles on.
 
 ### F02 — the acceptance validator skipped two rules it was given (DONE)
+
+Verified independently of the gate that produced both: importing the shipped
+`scripts/acceptance_record.py` and running it against the shipped document and
+shipped QA manifest returns `ACCEPTED`, while `artifact_sha="0"*64` and a
+`NOT_RUN` heading under a `PASS` table row are both rejected.
 
 The three-way split of verification responsibility (historical runtime
 acceptance / shipped-artifact integrity / source CI) was already in place and is
@@ -492,7 +500,7 @@ rather than against the build directory, so an archived package can still be
 verified after a rebuild. Five new probes pin this, including one that tampers
 with a recorded digest to prove the check recomputes instead of trusting the file.
 
-This is what `evidence/` in the package is: 133 raw JUnit XML files, the full gate
+This is what `evidence/` in the package is: 134 raw JUnit XML files, the full gate
 log, both Lint reports, and a manifest of their digests.
 
 ### Verification actually executed

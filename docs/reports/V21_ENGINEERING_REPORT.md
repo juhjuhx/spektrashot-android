@@ -37,10 +37,11 @@ for a customer release:
 | internalQa | `…app.internalqa` | Android Debug | `INTERNAL_TEST_ONLY` |
 | release | `…app` | none present | `UNSIGNED_SIGNING_READY` / `SIGNING_PENDING` |
 
-## 2. Delivery Status
+## 2. Delivery Status (historical, pre-R9.9 — superseded by 2e)
 
 | Item | Status |
 |---|---|
+| **Read 2e for the current values.** This table is the R9.8 build and its digests are not the artifacts in this package. | |
 | Source branch | `feat/r9-8-c4-engineering` |
 | Product source SHA | `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` |
 | Gate receipt | `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`, exit 0 |
@@ -276,11 +277,18 @@ rebuilding the same work.
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
 | Gated tree / receipt of record (`receipt.sourceSha`) | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
 | Build-certified SHA (**the review target**) | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
-| Branch tip / package contents | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
-| Draft PR | #38, base `main` |
-| Release (unsigned RC) APK SHA | `5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404` (66,420,045 B) |
+| PR | #38, base `main`, ready for review |
+| Release (unsigned RC) APK SHA | `7a16326e5130cb4f582703d6807e64022d39e3698fc4512a9375fdf58e393e49` (66,420,045 B) |
 | Internal QA APK SHA | `9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7` (66,432,345 B) |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
+
+**Why no "package contents" SHA is listed.** It cannot be stated without going
+stale: assembling the package copies these documents, so the commit that carries
+the package is always one past the commit the package describes. Earlier
+revisions listed one anyway and were wrong within a single commit. The gated SHA
+is the durable anchor; every commit after it in this branch touches only
+`docs/`, `.agent-state/` and the manifests, which is checkable with
+`git diff --name-only c856edc..HEAD`.
 
 **One SHA.** The gate built the APKs at `c856edc` and the receipt of record names
 that commit, so the gated tree, the build anchor and the review target are the

@@ -44,7 +44,7 @@
     "Local CI 7/7 gates PASS at c856edc on a clean tree: NDK health 1s, Room schema assets 0s, APK package 129s, JVM unit tests 58s, Lint 100s, Repository tooling 370s, Native build 17s.",
     "JVM suite 134 classes / 1264 tests / 0 failures / 0 errors / 0 skipped, counted from raw JUnit XML rather than Gradle's actionable-tasks line.",
     "Repository tooling suite 99 tests / 0 failures / 1 skip, including the 31 acceptance-currency tests.",
-    "The gate built the APKs at the commit it certifies: QA 9fc1a639... (66,432,345 B) and RC 5e8f4121... (66,420,045 B) both carry GIT_SHA c856edc, and the receipt of record names the same commit.",
+    "The gate built the APKs at the commit it certifies: QA 9fc1a639... (66,432,345 B) and RC 7a16326e... (66,420,045 B) both carry GIT_SHA c856edc, and the receipt of record names the same commit.",
     "Device acceptance executed on emulator-5554 against the shipped QA artifact 9fc1a639... : install, launch (1333 ms), camera open, preview, manual probe, capture (60,071 B), darkroom, export (36,639 B), lifecycle STOP/START (5 cold / 0 stopped / 3 resumed probes), restart reconciliation (703 ms, orphans=0).",
     "build_delivery.py --check returns DELIVERY CHECK OK against c856edc and its gate receipt; every product file is re-derived from git and release/SHA256SUMS recomputed independently."
   ],
@@ -77,7 +77,7 @@
     "zip": "delivery/current/SpektraShot_R99A_c856edc_CANDIDATE.zip",
     "transportReceipt": "delivery/current/TRANSPORT_RECEIPT_R99A.json",
     "internalQaApkSha256": "9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7",
-    "releaseCandidateApkSha256": "5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404",
+    "releaseCandidateApkSha256": "7a16326e5130cb4f582703d6807e64022d39e3698fc4512a9375fdf58e393e49",
     "note": "The candidate is stored separately from the R07 FINAL_MAIN baseline. CURRENT.json keeps baseline and candidate in separate objects so a candidate can never overwrite the delivered baseline. The archive is named by the BUILD sha, not the branch tip: evidence-only commits advance the tip without changing the APK, so a tip-named archive would rename itself on every commit that records state. The digest lives in the external .sha256 file and TRANSPORT_RECEIPT_R99A.json, never here: this document travels inside that archive.",
     "zipDigestReceipt": "delivery/current/SpektraShot_R99A_c856edc_CANDIDATE.zip.sha256 (outside the archive)"
   },

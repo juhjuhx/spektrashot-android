@@ -103,7 +103,7 @@ Artifacts, hashed from disk after the run:
 | Artifact | SHA-256 | Size |
 |---|---|---|
 | Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7` | 66,432,345 B |
-| Release RC (unsigned) | `5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404` | 66,420,045 B |
+| Release RC (unsigned) | `7a16326e5130cb4f582703d6807e64022d39e3698fc4512a9375fdf58e393e49` | 66,420,045 B |
 
 These are the artifacts of build `c856edc`, which is also the commit the gate
 certified and the commit the acceptance steps ran against — one build, one

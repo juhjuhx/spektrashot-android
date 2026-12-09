@@ -275,11 +275,11 @@ rebuilding the same work.
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
-| Gated tree / receipt of record (`receipt.sourceSha`) | `e9174b2833a50190c46e07b7423af653480e31c9` |
-| Build-certified SHA (**the review target**) | `e9174b2833a50190c46e07b7423af653480e31c9` |
+| Gated tree / receipt of record (`receipt.sourceSha`) | `933b37ec4717fd142a9ebce3bef700a8867308b4` |
+| Build-certified SHA (**the review target**) | `933b37ec4717fd142a9ebce3bef700a8867308b4` |
 | PR | #38, base `main`, ready for review |
-| Release (unsigned RC) APK SHA | `c9269cf405ca53a801cf007c2d314c362d7e209fb5387ef1077efdc71efdda5e` (66,420,045 B) |
-| Internal QA APK SHA | `c17f63fcc85866b30674cec6455a95d8c738f9018b7ad81988045403fb0495cd` (66,432,345 B) |
+| Release (unsigned RC) APK SHA | `74396c33ee58436867b5b276c607ad4b8c8ec73a43549974ce5a74e0edfa2607` (66,420,045 B) |
+| Internal QA APK SHA | `856bca2e5cd913b4d3c3e92e84a098f0c49b79beeee3b2b4be99b714adbbe11e` (66,432,345 B) |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
 **Why no "package contents" SHA is listed.** It cannot be stated without going
@@ -288,11 +288,11 @@ the package is always one past the commit the package describes. Earlier
 revisions listed one anyway and were wrong within a single commit. The gated SHA
 is the durable anchor; every commit after it in this branch touches only
 `docs/`, `.agent-state/` and the manifests, which is checkable with
-`git diff --name-only e9174b2..HEAD`.
+`git diff --name-only 933b37e..HEAD`.
 
-**One SHA.** The gate built the APKs at `e9174b2` and the receipt of record names
+**One SHA.** The gate built the APKs at `933b37e` and the receipt of record names
 that commit, so the gated tree, the build anchor and the review target are the
-same value. `BuildConfig.GIT_SHA` inside the shipped QA APK reads `e9174b2…`,
+same value. `BuildConfig.GIT_SHA` inside the shipped QA APK reads `933b37e…`,
 which is checkable from the binary rather than asserted here.
 
 Earlier revisions of this table carried two SHAs and a paragraph explaining that
@@ -321,8 +321,8 @@ already computing.
 The pre-existing seven JVM tests exercised policy functions that this slice did
 not change; they were kept. New tests cover what the refactor actually altered:
 state propagation through the holder, callback install/restore, lifecycle, and
-stale results. JVM suite at the gated tree: **1247 tests / 0 failures / 0 errors**
-across 133 test classes, from raw JUnit XML — not from Gradle's "actionable tasks"
+stale results. JVM suite at the gated tree: **1264 tests / 0 failures / 0 errors**
+across 134 test classes, from raw JUnit XML — not from Gradle's "actionable tasks"
 line.
 
 ### B03 — camera state ownership (PARTIAL; "pure screen" still not claimed)
@@ -337,8 +337,8 @@ non-observable camera fields directly: `qualityDecision`, `focusStatus`,
 hardware doing". Both are refreshed from `CameraRoute` on every `cameraRevision`
 change.
 
-Verified on `emulator-5554` at APK `c17f63fc…` — the build of the review target
-`e9174b2`, installed and pulled back off the device to be hashed — (crash buffer
+Verified on `emulator-5554` at APK `856bca2e…` — the build of the review target
+`933b37e`, installed and pulled back off the device to be hashed — (crash buffer
 empty, 0 `FATAL EXCEPTION`). `單一光學鏡頭 · 主鏡 35mm` renders, which requires
 `lens.catalogReady == true` and a non-null `mainBackLensLabel` — both default to
 false/null, so an unfilled `cameraUiState` cannot produce that string. Tapping to
@@ -364,6 +364,99 @@ The event half is not done: the screen still invokes `cameraManager` commands an
 still reads `viewModel` for recipe, roll and export state. It is therefore **not**
 claimed as a pure screen. MainActivity, `CameraRoute` structure, Native, Room,
 Gradle modules and the framework set were left untouched.
+
+### F01 — a pending probe must not outlive ON_STOP (DONE)
+
+`CameraRouteController.onLifecycleStop()` invalidated `manualState` but left the
+in-flight probe round valid. `CameraManager` answers a capability probe through an
+`Executor` plus `mainHandler`, so the response arrives after the caller has
+already gone to the background and was applied to state nobody was watching. The
+`stopped` flag existed and was consulted before *starting* a probe, but nothing
+invalidated a round that had already started.
+
+The fix reuses the mechanism the class already had. `probeRound` is bumped in
+`onLifecycleStop()`, so a response carrying a stale round is discarded by the
+guard that already existed for the restore path:
+
+```kotlin
+fun onLifecycleStop() {
+    stopped = true
+    // 讓飛行中的探測作廢：STOP 之後回來的結果不屬於任何還有效的 owner。
+    probeRound += 1
+    setManualState(ManualControlTransitions.invalidate(manualState()))
+}
+```
+
+`probe()` keeps its `if (stopped) return`, so a revision bump during STOP does
+not start a new round; `onLifecycleStart()` clears `stopped` and probes once,
+which is the resumption. `restore()` still bumps `probeRound` as before. No event
+bus, no lifecycle framework, no new abstraction — one counter that was already
+load-bearing now covers the case it was missing.
+
+Six controller tests pin the behaviour, all driving the real callbacks rather than
+asserting on source text:
+
+| Test | What it proves |
+|---|---|
+| `probeResultArrivingAfterStopIsIgnored` | pending probe → STOP → response leaves `manualState` untouched |
+| `probeResultAfterStopDoesNotSendAManualRequest` | the stale response does not reach the host either |
+| `cameraChangeWhileStoppedDoesNotProbe` | a revision bump during STOP starts no probe |
+| `startAfterStopResumesExactlyOneValidProbe` | START issues exactly one probe |
+| `probeFromBeforeStopCannotOverwriteTheResumedRound` | the pre-STOP response cannot overwrite the resumed round |
+| `lifecycleStopInvalidatesManualState` | pre-existing invalidation contract still holds |
+
+On device the contract is observable as probe counts: cold start 5, after
+`KEYCODE_HOME` 0, after return 3 (recorded in
+`.agent-state/evidence/r99a_856bca2e/05_cold.txt`, `06_stopped.txt`,
+`07_resumed.txt`). Only the zero is a contract; the resume count varies with how
+many bindings the resumed session settles on.
+
+### F02 — the acceptance validator skipped two rules it was given (DONE)
+
+The three-way split of verification responsibility (historical runtime
+acceptance / shipped-artifact integrity / source CI) was already in place and is
+unchanged. What was missing is that the *shared validator* did not enforce two of
+the rules the contract states, and the regression test only exercised fixture
+strings, so neither hole was visible.
+
+Probed rather than re-read, both reproduced:
+
+1. **`artifact_sha` was accepted and never compared.** `validate(doc,
+   artifact_sha='0'*64)` returned exactly what the real digest returned, so a
+   record could name a genuine build that is not the artifact in the package.
+2. **A `NOT_RUN` step passed as long as the `## Verdict` table still said
+   `PASS`.** Only the `### <step> — <VERDICT>` headings were parsed, so flipping
+   a heading left the validator green.
+
+Both are now enforced in `scripts/acceptance_record.py`, which the real acceptance
+run and the tests call through the same entry point:
+
+```python
+VERDICT_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(PASS|PARTIAL|FAIL|NOT_RUN)(?![A-Z_])",
+                            re.MULTILINE)
+```
+
+The digest comparison reports `...the record describes a different build`, and a
+table/heading disagreement reports `step '<name>' is <a> under Results but <b> in
+the Verdict table; one of the two claims is false`.
+
+Turning the second rule on immediately caught **the real document contradicting
+itself**: `### Export artifact checks — FAIL` under Results while the Verdict table
+read `PASS for structure`. The table was wrong and was corrected rather than
+exempted; correcting it also surfaced three stale figures in the same table
+(capture size, render time, export size) left over from an earlier run.
+
+Regression coverage now drives the shared validator, not fixture text:
+
+| Test | What it proves |
+|---|---|
+| `test_a_record_naming_the_shipped_artifact_is_accepted` | correct digest passes |
+| `test_the_record_must_name_the_artifact_actually_shipped` | a real-but-not-shipped digest is rejected |
+| `test_a_verdict_table_row_that_contradicts_its_step_is_rejected` | table/heading disagreement is rejected |
+| `test_a_legitimate_not_run_is_accepted` | honest `NOT_RUN` still passes |
+
+No `skip`, no swallowed error, no fake `PASS`, and no historical SHA was rebound:
+the carried-forward observations keep the SHA and date they were measured under.
 
 ### C — the acceptance contract was conflating three different things (DONE)
 
@@ -409,17 +502,17 @@ log, both Lint reports, and a manifest of their digests.
 | NDK | PASS |
 | Room schema | PASS |
 | APK (QA + RC present, signature state, identity, ABI) | PASS |
-| JVM | PASS — 1247 tests, 0 failures, 0 errors |
+| JVM | PASS — 1264 tests, 0 failures, 0 errors |
 | Lint | PASS — 0 errors |
-| Tooling (all `scripts/tests`) | PASS — 442 s |
+| Tooling (all `scripts/tests`) | PASS — 425 s, 101 tests / 0 failures / 1 skip |
 | Native (`libspektrafilm_engine.so` symbols) | PASS |
 
-Full Local CI at `35461fb`: **ALL GATES PASSED**, receipt exit code 0,
-`gateLog ci-local-20261209-081028.log` (NDK 1 s, Room 1 s, APK 216 s, JVM 109 s,
-Lint 212 s / 0 errors / 94 warnings, tooling 794 s, native 37 s). Both manifests
-now report `dirty: false` — see the always-true defect below.
+Full Local CI at `933b37e`: **ALL GATES PASSED**, receipt exit code 0,
+`gateLog ci-local-20261210-032548.log` (NDK 1 s, Room 1 s, APK 37 s, JVM 41 s,
+Lint 30 s, native 22 s, tooling 425 s). Both manifests report `dirty: false` on
+the committed tree — see the always-true defect below.
 `build_delivery --check` → `DELIVERY CHECK OK — package agrees with
-150524b2e144 and its gate receipt`.
+b721f0a33233 and its gate receipt`.
 
 **Hosted CI is `BLOCKED`, not green.** Workflow `404744943` is
 `disabled_manually` (confirmed via the API on 2026-12-09), so no hosted minutes
@@ -443,7 +536,7 @@ information at all — it could not distinguish a clean tree from a dirty one, w
 is its only job. Fixed in `1cabe2f` by excluding it, with tampering still covered
 by `resolve_receipt()` (rejects a red receipt, requires a valid `sourceSha` anchor,
 requires product-code identity with the review anchor) and by the package
-builder's per-file `SHA256SUMS`. `35461fb` is the first run where both manifests
+builder's per-file `SHA256SUMS`. `1cabe2f` is the commit that fixed it, and the
 report `dirty: false` on a genuinely clean tree.
 
 The same reasoning was already recorded in

@@ -1,0 +1,3 @@
+12-09 18:52:53.067  7310  7310 I SpektraCameraManager: State -> CAPTURE_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=拍照成功: spektra_raw_1796842372625_1.jpg (59027 bytes)
+12-09 18:52:53.074  7310  7336 I RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=1536, exportMaxPixels=24000000, lowRam=false, memMb=2474, vulkan=true, gpu=Intel(R) Arc(TM) A380 Graphics
+12-09 18:52:53.117  7310  7310 I SpektraCameraManager: State -> RENDER_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=底片模擬渲染成功 (FAST, 9ms)

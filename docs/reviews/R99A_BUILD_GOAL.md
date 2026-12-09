@@ -84,7 +84,7 @@ manual exposure, HAL capability judgement, shutter, and the
 
 ## 4. Verification
 
-Local CI, 7 gates, all PASS at `2f4b96d` (the tree this candidate's evidence
+Local CI, 7 gates, all PASS at `35461fb` (the tree this candidate's evidence
 describes):
 
 | Gate | Result |
@@ -101,8 +101,16 @@ Artifacts, hashed from disk after the run:
 
 | Artifact | SHA-256 | Size |
 |---|---|---|
-| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `c15ef24e18c95b15da0d1b532e5d3ecf89344f558705d0708255e3e12b6cb4e0` | 66,432,345 B |
-| Release RC (unsigned) | `5a652189f941cdc915335fbc387ab38523e4c1ad6c04afd520c37fff0484fe9a` | 66,420,045 B |
+| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `e48333b85cc019c01ed564c15e512da5d2dd6a729d996cf25330d6f7f4ec7447` | 66,432,345 B |
+| Release RC (unsigned) | `d5285666bc4d5dcc46aa8b9da750c7df0d91e18829d06d6cc64f650ab87ef43d` | 66,420,045 B |
+
+The QA APK's signature was re-verified from the packaged copy with `apksigner
+verify --print-certs`: `C=US, O=Android, CN=Android Debug`, certificate SHA-256
+`9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`, matching the
+`INTERNAL_QA_MANIFEST.json` record. The RC APK is deliberately unsigned
+(`SIGNING_PENDING`); `apksigner verify` on it reports `DOES NOT VERIFY —
+Missing META-INF/MANIFEST.MF`, which is the correct result for an unsigned
+artifact and is recorded rather than suppressed.
 
 ## 5. Honest limitations
 

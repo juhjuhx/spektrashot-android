@@ -274,12 +274,12 @@ rebuilding the same work.
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
-| Gated tree (`receipt.sourceSha`) | `0778097e940d3bb5bef06bbff4788954e02532a8` |
-| Build-certified SHA (**the review target**) | `d9fda29333c7dd04e9ac4ce3319cb39d99aa9f25` |
-| Branch tip / package contents | `7c55e6700cc3bd0efef919ac1c6d32d85e50673f` |
+| Gated tree (`receipt.sourceSha`) | `35461fb5909ff85a12a1c29246f8fc3d8a48d3d0` |
+| Build-certified SHA (**the review target**) | `35461fb5909ff85a12a1c29246f8fc3d8a48d3d0` |
+| Branch tip / package contents | `150524b2e144d4589f22f4f9e7166b20eb987fdc` |
 | Draft PR | #38, base `main`, `isDraft: true` |
-| Release (unsigned RC) APK SHA | `dadb105d7b90dc2d724a645e6f6dfc8eae6773d454822e0a094195e408c0c1c2` (66,420,045 B) |
-| Internal QA APK SHA | `50b1d03459caae5b0e5766684a1cea4f1645848ec0d41efb3792597066ba8fe2` (66,432,345 B) |
+| Release (unsigned RC) APK SHA | `d5285666bc4d5dcc46aa8b9da750c7df0d91e18829d06d6cc64f650ab87ef43d` (66,420,045 B) |
+| Internal QA APK SHA | `e48333b85cc019c01ed564c15e512da5d2dd6a729d996cf25330d6f7f4ec7447` (66,432,345 B) |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
 **Three SHAs, one product.** `gatedTreeSha` is the tree the seven gates certified.
@@ -387,10 +387,12 @@ log, both Lint reports, and a manifest of their digests.
 | Tooling (all `scripts/tests`) | PASS — 442 s |
 | Native (`libspektrafilm_engine.so` symbols) | PASS |
 
-Full Local CI at `0778097`: **ALL GATES PASSED**, receipt exit code 0,
-`gateLog ci-local-20261209-013357.log`. `emit_release_manifest --check` OK with
-`dirty: false` on both manifests. `build_delivery --check` → `DELIVERY CHECK OK —
-package agrees with 7c55e6700cc3 and its gate receipt`.
+Full Local CI at `35461fb`: **ALL GATES PASSED**, receipt exit code 0,
+`gateLog ci-local-20261209-081028.log` (NDK 1 s, Room 1 s, APK 216 s, JVM 109 s,
+Lint 212 s / 0 errors / 94 warnings, tooling 794 s, native 37 s). Both manifests
+now report `dirty: false` — see the always-true defect below.
+`build_delivery --check` → `DELIVERY CHECK OK — package agrees with
+150524b2e144 and its gate receipt`.
 
 **Hosted CI is `BLOCKED`, not green.** Workflow `404744943` is
 `disabled_manually` (confirmed via the API on 2026-12-09), so no hosted minutes
@@ -399,11 +401,30 @@ hosted SUCCESS.
 
 ### Two defects this round produced, and how they were caught
 
-`dirty: true` in the release manifests. `emit_release_manifest.py` ran while
-`RECEIPT_OF_RECORD.json` was still uncommitted, so both manifests recorded a dirty
-tree — an FC-05 violation that a summary-only delivery would have hidden. Fixed by
-committing the receipt first and re-emitting; both manifests are now `dirty:
-false` and the APK digests are unchanged.
+`dirty: true` in the release manifests — and the first explanation was wrong.
+The initial reading was "the receipt was still uncommitted when the manifest ran",
+fixed by committing it. That made the field false for one commit and it came back
+true on the next green run, which is the tell: the value was **always** true.
+
+`ci-local.sh` rewrites `RECEIPT_OF_RECORD.json` at the end of every green run, and
+`emit_release_manifest.py` runs after that — yet the receipt was the one
+gate-written file left out of the dirty check's exclusion list. The old comment
+justified keeping it in, arguing that excluding it would hide tampering with the
+manifest's own evidence source. The premise was false: the file is rewritten by
+design on every run, so `dirty` could never be false and therefore carried no
+information at all — it could not distinguish a clean tree from a dirty one, which
+is its only job. Fixed in `1cabe2f` by excluding it, with tampering still covered
+by `resolve_receipt()` (rejects a red receipt, requires a valid `sourceSha` anchor,
+requires product-code identity with the review anchor) and by the package
+builder's per-file `SHA256SUMS`. `35461fb` is the first run where both manifests
+report `dirty: false` on a genuinely clean tree.
+
+The same reasoning was already recorded in
+`scripts/tests/test_workspace_host_validation.py`: counting gate-written artifacts
+in a cleanliness check makes the check circular. The lesson generalises — a
+verification flag that cannot take both values is not a check, and the honest
+response to finding one is to fix the check, not to keep a comment explaining why
+the constant is acceptable.
 
 A fixture that had been telling the truth. Making evidence mandatory broke nine
 delivery-regression probes at once, all with

@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-12-09T13:41:48.193063",
+  "timestamp": "2026-12-09T15:04:01.534515",
   "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
   "branch": "HEAD",
-  "sourceSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
+  "sourceSha": "c299f8996689191d882d59e48dfd5d40226ff1c0",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,7 +11,7 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 1
+      "duration": 2
     },
     {
       "gate": "Room schema assets",
@@ -23,31 +23,31 @@
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 58
+      "duration": 258
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 95
+      "duration": 116
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 198
+      "duration": 233
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 669
+      "duration": 576
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 42
+      "duration": 34
     }
   ],
   "jvmSummary": {
@@ -1012,7 +1012,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r07-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "961b4a5a61a42218b2d09dcb8a1d071c75e4181801056d393d803ed0e6e3d4b5",
+    "sha256": "3e63fc6fd2f89cab4a61b125339d9144ed02bb5addb96a2961803ac4d7f8b42f",
     "size": 66420045,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -1034,6 +1034,6 @@
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },
-  "treeStatus": "6 uncommitted files",
-  "gateLog": "ci-local-20261209-132326.log"
+  "treeStatus": "2 uncommitted files",
+  "gateLog": "ci-local-20261209-144305.log"
 }

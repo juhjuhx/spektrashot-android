@@ -68,18 +68,18 @@
   },
   "nextExactAction": "Submit c856edc724a53999be9caacc08fe707ff8c52d0d (draft PR #38) plus the external transport receipt and SpektraShot_R99A_c856edc_CANDIDATE.zip to ChatGPT / RepoGuard. The gate certified that same commit, so the build anchor and the branch tip are one SHA.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
-  "candidateZipReceipt": "delivery/current/SpektraShot_R99A_e22e88a_CANDIDATE.zip.sha256 (outside the archive)",
+  "candidateZipReceipt": "delivery/current/SpektraShot_R99A_c856edc_CANDIDATE.zip.sha256 (outside the archive)",
   "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",
   "sourceArchiveReceipt": "B_source/source-identity.txt and the outer .sha256 receipt. The archive is built from this commit, so this file cannot record its digest: it is inside it.",
   "gatedTreeSha": "c856edc724a53999be9caacc08fe707ff8c52d0d",
   "baseSha": "be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a",
   "candidateDelivery": {
-    "zip": "delivery/current/SpektraShot_R99A_e22e88a_CANDIDATE.zip",
+    "zip": "delivery/current/SpektraShot_R99A_c856edc_CANDIDATE.zip",
     "transportReceipt": "delivery/current/TRANSPORT_RECEIPT_R99A.json",
     "internalQaApkSha256": "9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7",
     "releaseCandidateApkSha256": "5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404",
     "note": "The candidate is stored separately from the R07 FINAL_MAIN baseline. CURRENT.json keeps baseline and candidate in separate objects so a candidate can never overwrite the delivered baseline. The archive is named by the BUILD sha, not the branch tip: evidence-only commits advance the tip without changing the APK, so a tip-named archive would rename itself on every commit that records state. The digest lives in the external .sha256 file and TRANSPORT_RECEIPT_R99A.json, never here: this document travels inside that archive.",
-    "zipDigestReceipt": "delivery/current/SpektraShot_R99A_e22e88a_CANDIDATE.zip.sha256 (outside the archive)"
+    "zipDigestReceipt": "delivery/current/SpektraShot_R99A_c856edc_CANDIDATE.zip.sha256 (outside the archive)"
   },
   "scopeDelivered": {
     "B01_cameraRevisionPropagation": "DONE",

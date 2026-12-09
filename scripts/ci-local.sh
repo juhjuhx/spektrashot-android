@@ -414,18 +414,6 @@ run_gate "Lint (:app:lintDebug)" \
   "$GRADLE_CMD" :app:lintDebug --no-daemon
 fi
 
-# Repository tooling tests (scripts/tests).
-# These never ran in this gate before, which is how a stale NEXT_AGENT_HANDOFF.json
-# (naming a superseded build SHA and forbidding a merge on a precondition that had
-# since become false) shipped inside a package that passed every check: the delivery
-# verifier compares the handoff byte-for-byte against its own git blob, so an
-# internally consistent but factually stale document always passed. These suites
-# check the tooling and the handoff against other committed evidence instead.
-if gate_selected tooling; then
-run_gate "Repository tooling tests (scripts/tests)" \
-  bash -c 'cd "$1" && "$PYTHON_CMD" -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
-fi
-
 # Native build
 if ! gate_selected native; then
   :
@@ -756,6 +744,25 @@ elif [[ $SKIP_APK -eq 1 ]]; then
 else
   echo "WARN: APK not found" | tee -a "$GATE_LOG"
   echo '{"overall":"NOT_FOUND"}' > "$APK_RECEIPT_FILE"
+fi
+
+# Repository tooling tests (scripts/tests).
+#
+# These run AFTER the APK receipt block on purpose. The acceptance record is judged
+# against the set of digests that gate runs actually built, which is read from
+# `apk-receipt-internal-qa-*.json`; a tooling gate placed before the receipt is
+# written can never see this run's own APK and fails the record for a digest the
+# same run just produced. That is ordering, not leniency — the receipt is still
+# required to exist and to match the artifact on disk.
+#
+# The suite also checks the tooling and the handoff against other committed
+# evidence. It exists because a stale NEXT_AGENT_HANDOFF.json once shipped inside a
+# package that passed every check: the delivery verifier compares the handoff
+# byte-for-byte against its own git blob, so an internally consistent but
+# factually stale document always passed.
+if gate_selected tooling; then
+run_gate "Repository tooling tests (scripts/tests)" \
+  bash -c 'cd "$1" && "$PYTHON_CMD" -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
 fi
 
 # Cross-check summaries against gates. A gate can exit 0 while its summary says the

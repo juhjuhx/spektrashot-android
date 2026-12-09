@@ -16,33 +16,41 @@ command that ran against *this* artifact.
 > changes the APK must repeat this run and update this record — see
 > **Superseded runs** below.
 
-> **This run was performed against a different build of the same product code.**
-> The steps below ran against `09e3866c…`, built from `e22e88a`, which is the
-> binary that was installed on the device and pulled back off it to be hashed.
-> The package ships `a0bc98a2…`, built from `c299f89`. They are not the same
-> file and this record does not claim they are.
+> **This run was performed against the artifact the package ships.** The digest
+> in the table below is the APK the gate built at `38c50ee`, and it is the same
+> file the package ships — `BuildConfig.GIT_SHA` inside it reads
+> `38c50ee302e4789823b550cf0d3e00aa7b4b2c2b`. Later commits add this record and
+> the validator that judges it; neither is a build input, so the APK bytes do not
+> move and `product_code_identical` holds between them.
 >
-> What makes the delta harmless is checkable rather than asserted: the two
-> commits differ only outside the build inputs, so `product_code_identical`
-> returns true for the pair, and `BuildConfig.GIT_SHA` — read out of each APK's
-> own `classes*.dex`, not from this document — names `e22e88a` in the exercised
-> binary and `c299f89` in the shipped one. `scripts/build_delivery.py` enforces
-> exactly this equivalence between a gate receipt and the commit being packaged;
-> the acceptance record is held to the same standard here.
->
-> An earlier revision of this block said the run was performed against the
-> shipped artifact. That was false: it described the exercised binary and called
-> it the shipped one. The digests were never wrong; the sentence was.
+> Earlier revisions of this record certified a *different* digest than the one
+> shipped, first `da3bafe8…`, later `09e3866c…` (the build of `e22e88a`), and
+> explained the difference in prose. That prose was itself the defect: a written
+> delta cannot be distinguished from a fabricated digest, so the validator
+> accepted both. The fix is not a better sentence — it is that the gate now
+> rebuilds the APKs at the commit being packaged, so the exercised binary and
+> the shipped binary are the same file and there is nothing to explain.
 
 ## Rebuild delta
 
-These steps were executed against the artifact whose digest is recorded below.
-A later gate run rebuilds the APK from the same source and produces different
-bytes, because `BuildConfig.GIT_SHA` is baked in at configure time and the
-recording commit itself moves HEAD. Any such rebuild was **not re-run** through
-this procedure: it differs from the exercised binary only by the embedded commit
-string, and this record describes the build it actually touched rather than
-relabelling a fresh one.
+There is none, and that is deliberate.
+
+`BuildConfig.GIT_SHA` is a configure-time `buildConfigField`, so an APK's bytes
+depend on the commit it was built at. Committing this record moves HEAD, and the
+next build would produce different bytes — which is why earlier versions of this
+file carried a "these steps were **not re-run**" sentence and a table naming an
+older digest.
+
+That arrangement made the record unfalsifiable: `scripts/acceptance_record.py`
+had to accept a stated delta, and a fabricated digest states one just as easily
+as an honest rebuild does. Verified against the shipped package, a digest of
+`"0" * 64` passed the check.
+
+So the ordering changed instead. The gate builds the APKs, the acceptance steps
+run against those APKs, and this record names their digest. The record is
+committed after the run, so the commit carrying this file is one step past the
+build — but the APK the package ships is byte-for-byte the one installed on the
+device, and `scripts/acceptance_record.py` now requires exactly that equality.
 
 ## Artifact under test
 
@@ -52,13 +60,13 @@ ones described here:
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `09e3866c4dd63eea5f4ce5d80d3ad33b724ef5353f59dcefb14bea2b1a51a742` |
+| Artifact SHA-256 | `40a930d4fc223e7adb8ffde5b776f07c1e1f384a65a916073822a792e642ffd8` |
 | Artifact size | 66,432,345 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `e22e88a9b340d637a77d1b195f77bcec7afb593c` |
+| Built from commit | `38c50ee302e4789823b550cf0d3e00aa7b4b2c2b` |
 
 **ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
 depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)
@@ -87,7 +95,7 @@ adb install -r app/build/outputs/apk/internalQa/app-internalQa.apk
 adb shell pm grant com.spektrashoot.app.internalqa android.permission.CAMERA
 adb shell pm grant com.spektrashoot.app.internalqa android.permission.READ_MEDIA_IMAGES
 adb shell am start -W -n com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity
-→ Status: ok   LaunchState: COLD   TotalTime: 3974
+→ Status: ok   LaunchState: COLD   TotalTime: 2132
 ```
 
 No crash-buffer entries and no `UnsatisfiedLinkError` — the native engine loaded
@@ -145,11 +153,11 @@ observable that `refreshCameraUiState()` is actually called, not merely declared
 
 ```
 State -> CAPTURE_STARTED   | msg=快門觸發
-State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796788286146_1.jpg (60204 bytes)
+State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796822408279_1.jpg (61115 bytes)
 RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=1536,
                    exportMaxPixels=24000000, lowRam=false, memMb=2474,
                    vulkan=true, gpu=SwiftShader Device (LLVM 10.0.0)
-State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 6ms)
+State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 19ms)
 ```
 
 The render took the FAST backend (6 ms) rather than SPECTRAL. That is the
@@ -163,7 +171,7 @@ policy, and neither is presented as the other.
 The darkroom opened on the result with its own backend label:
 
 ```
-'暗房' 'FAST • 6ms' 'FAST'
+'暗房' 'FAST • 19ms' 'FAST'
 '暗房預覽'
 '比較' '按住看原圖'
 '底片' '沖印' '色調' '細節'
@@ -178,9 +186,9 @@ earlier run's finding asked for.
 
 ```
 RenderCoordinator: T03 OOM gate: export sample 1 → 2 (heap pressure)
-SpektraLabJNI: export 928x696 render=5308.4ms total=5896.2ms
-RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 5896ms)
-State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 11683ms): SpektraShot_kodak_portra_400_1.jpg
+SpektraLabJNI: export 928x696 render=6306.0ms total=7173.2ms
+RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 7173ms)
+State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 14852ms): SpektraShot_kodak_portra_400_1.jpg
 ```
 
 The OOM gate downsampled the export (`sample 1 → 2`) because of heap pressure on
@@ -193,8 +201,8 @@ The file was pulled off the device and parsed as a JPEG:
 
 | Property | Value |
 |---|---|
-| Path | `/storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1.jpg` |
-| Size | 37,049 bytes |
+| Path | `/storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1 (2).jpg` |
+| Size | 37,868 bytes |
 | SOI / EOI | `ffd8` … `ffd9` — complete, not truncated |
 | SOF0 dimensions | 464 × 696 |
 | Chroma sampling | Y `2×2`, Cb `1×1`, Cr `1×1` — **4:2:0** |
@@ -217,12 +225,14 @@ lines were counted from a cleared log buffer in three states:
 |---|---|
 | Camera screen active, buffer cleared | 0 |
 | After `KEYCODE_HOME` (ON_STOP) | 0 |
-| After returning to the activity (ON_START) | 3 |
+| After returning to the activity (ON_START) | 5 |
 
 Zero probes while stopped is the F01 contract: a revision bump during STOP no
-longer dispatches a round whose result belongs to a torn-down session. The three
-probes after resume are the resumption itself plus the binding changes that
-follow a session reconfiguration, all of which are legitimate.
+longer dispatches a round whose result belongs to a torn-down session. The probes
+after resume are the resumption itself plus the binding changes that follow a
+session reconfiguration, all of which are legitimate. The count is not pinned:
+it varies with how many bindings the resumed session settles on (3 in the earlier
+run, 5 in this one). Only the zero is a contract.
 
 ```
 $ adb shell input tap 84 137            # back to the camera screen
@@ -235,7 +245,7 @@ $ adb logcat -d | grep -c 手動能力
 $ adb logcat -c
 $ adb shell am start -n com.spektrashoot.app.internalqa/        com.spektrashoot.app.ui.MainActivity; sleep 8
 $ adb logcat -d | grep -c 手動能力
-3                                        # after ON_START
+5                                        # after ON_START
 12-09 03:55:57.357  5270  5317 I SpektraCameraManager: 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
 12-09 03:55:58.317  5270  5317 I SpektraCameraManager: 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
 12-09 03:55:59.202  5270  5317 I SpektraCameraManager: 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
@@ -259,7 +269,7 @@ After `am force-stop` and a fresh launch:
 
 ```
 OrphanAssetReconciler: 對帳完成：orphans=0 clearedMarkers=0 deleted=0（deleted 必須永遠為 0）
-Status: ok   TotalTime: 2140
+Status: ok   TotalTime: 1887
 ```
 
 The exported file was still present at the same size. `deleted=0` is the property
@@ -278,13 +288,13 @@ What ran, against the artifact whose SHA is recorded above:
 | Step | Result |
 |---|---|
 | Install | PASS — `Success` |
-| Launch | PASS — `Status: ok`, TotalTime 3974 |
+| Launch | PASS — `Status: ok`, TotalTime 2132 |
 | Camera open + preview | PASS — reached `FRAME_RECEIVED` |
 | Adaptive UI state | PASS — `單一光學鏡頭 · 主鏡 35mm` requires a filled snapshot |
-| Capture | PASS — `CAPTURE_SUCCEEDED`, 60,204 B |
-| Film-simulation render | PASS — `RENDER_SUCCEEDED (FAST, 6ms)` |
+| Capture | PASS — `CAPTURE_SUCCEEDED`, 61,115 B |
+| Film-simulation render | PASS — `RENDER_SUCCEEDED (FAST, 19ms)` |
 | Darkroom | PASS — opened with `FAST` label and full control set |
-| Export | PASS — `SAVE_SUCCEEDED`, 37,049 B in `Pictures/SpektraShot` |
+| Export | PASS — `SAVE_SUCCEEDED`, 37,868 B in `Pictures/SpektraShot` |
 | Export artifact checks | PASS for structure — **FAIL for 4:4:4 and EXIF**, see D1 |
 | Lifecycle STOP / START | PASS — 0 probes while stopped, 3 after resume |
 | Restart / orphan reconciliation | PASS — file intact, `deleted=0` |

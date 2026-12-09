@@ -1,0 +1,3 @@
+12-09 13:21:01.103  9645  9671 I SpektraLabJNI: export 928x696 render=6306.0ms total=7173.2ms
+12-09 13:21:01.104  9645  9671 I RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 7173ms)
+12-09 13:21:02.924  9645  9645 I SpektraCameraManager: State -> SAVE_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=成片已儲存 (SPECTRAL, 14852ms): SpektraShot_kodak_portra_400_1.jpg

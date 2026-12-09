@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-12-09T15:04:01.534515",
+  "timestamp": "2026-12-09T20:54:25.794738",
   "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
   "branch": "HEAD",
-  "sourceSha": "c299f8996689191d882d59e48dfd5d40226ff1c0",
+  "sourceSha": "38c50ee302e4789823b550cf0d3e00aa7b4b2c2b",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,7 +11,7 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 2
+      "duration": 3
     },
     {
       "gate": "Room schema assets",
@@ -23,31 +23,31 @@
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 258
+      "duration": 373
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 116
+      "duration": 152
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 233
+      "duration": 299
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 576
+      "duration": 612
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 34
+      "duration": 41
     }
   ],
   "jvmSummary": {
@@ -1012,7 +1012,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r07-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "3e63fc6fd2f89cab4a61b125339d9144ed02bb5addb96a2961803ac4d7f8b42f",
+    "sha256": "5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404",
     "size": 66420045,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -1035,5 +1035,5 @@
     "overall": "PASS_UNSIGNED"
   },
   "treeStatus": "2 uncommitted files",
-  "gateLog": "ci-local-20261209-144305.log"
+  "gateLog": "ci-local-20261209-202901.log"
 }

@@ -1,0 +1,6 @@
+12-09 13:09:08.366  8662  8662 D ProcessingRequest: onCaptureStarted: request ID = 0
+12-09 13:09:08.518  8662  8662 D CaptureNode: OnImageAvailableListener: mCurrentRequest ID = 0, image.isNull = false
+12-09 13:09:08.519  8662  8662 I ProcessingRequest: onImageCaptured: request ID = 0
+12-09 13:09:08.522  8662  9088 D ProcessingNode: processOnDiskCapture: request ID = 0
+12-09 13:09:08.665  8662  8662 I SpektraCameraManager: State -> CAPTURE_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=拍照成功: spektra_raw_1796821747916_1.jpg (59833 bytes)
+12-09 13:09:08.780  8662  8662 I SpektraShotViewModel: 單張模式：照片不加入底片卷

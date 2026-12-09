@@ -1,0 +1,5 @@
+Activity: com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity
+TotalTime: 2518
+WaitTime: 2549
+Complete
+12-09 13:13:30.583  9236  9269 I OrphanAssetReconciler: 對帳完成：orphans=0 clearedMarkers=0 deleted=0（deleted 必須永遠為 0）

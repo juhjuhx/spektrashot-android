@@ -56,9 +56,6 @@ HEADING_RE = re.compile(r"^###\s+(.+)$", re.MULTILINE)
 
 NEWLINE = chr(10)
 
-#: Required sentence when the record's digest differs from the shipped one.
-DELTA_PHRASE = "not re-run"
-
 ALLOWED_STEP_VERDICTS = {"PASS", "PARTIAL", "FAIL", "NOT_RUN"}
 
 #: Phrases that assert the whole package was exercised. Only legal when every
@@ -148,38 +145,34 @@ def validate(doc: str, *, artifact_sha: str | None = None,
             f"'{SUPERSEDED_HEADING}'")
 
     if artifact_sha is not None and shas:
-        # The table describes the artifact the STEPS ran against, not the one the
-        # package ships. Those are different files whenever a later commit
-        # rebuilds from the same source, which is unavoidable here: `GIT_SHA` is a
-        # configure-time `buildConfigField`, so the commit that records a green run
-        # is itself a new HEAD and the next build bakes a new digest.
+        # The record must describe the artifact the package ships. Full stop.
         #
-        # So the digest is allowed to differ -- but only against a STATED delta,
-        # and only when the record also names the source the exercised binary came
-        # from. Silence is the failure this check exists to catch.
+        # Earlier versions of this check allowed a stated delta -- "these steps
+        # were not re-run against the newer build" -- because `GIT_SHA` is a
+        # configure-time `buildConfigField`, so committing a record moves HEAD and
+        # the next build ships different bytes. That reasoning was sound and the
+        # check it produced was worthless: a fabricated digest states a delta just
+        # as convincingly as an honest rebuild does. Verified against the shipped
+        # package, `"0" * 64` passed.
         #
-        # This function cannot judge whether the two builds are the same product:
-        # that needs git, and it is enforced where git is available -- see
-        # `ArtifactIntegrityTest.test_a_stated_delta_is_provenance_equivalent` and
-        # `scripts/build_delivery.py:resolve_receipt`, which applies the same
-        # `product_code_identical` rule to the gate receipt. A fabricated digest
-        # that also carries a delta sentence is not detectable from text alone, and
-        # pretending otherwise is how the previous version of this check passed a
-        # record that named a binary the package did not ship.
+        # The escape hatch was treating a build-ordering problem as a documentation
+        # problem. The ordering is what changed: `ci-local.sh` builds the APKs and
+        # the acceptance steps run against those exact files, so the shipped bytes
+        # ARE the exercised bytes and there is nothing left to explain.
+        #
+        # Provenance across a real delta is still checked, but where it can
+        # actually be decided -- with git, in
+        # `ArtifactIntegrityTest.test_a_stated_delta_is_provenance_equivalent`, and
+        # by `scripts/build_delivery.py:resolve_receipt` for the gate receipt.
+        # Text cannot distinguish a genuine rebuild from a fabricated digest, so
+        # text must not be asked to.
         if shas[0] != artifact_sha:
-            if DELTA_PHRASE not in body.lower():
-                problems.append(
-                    f"record certifies {shas[0][:16]}… but the shipped artifact is "
-                    f"{artifact_sha[:16]}…, and the record does not state that the "
-                    f"steps were not re-run against it (required phrase: "
-                    f"{DELTA_PHRASE!r}); without that sentence a reader concludes "
-                    "the shipped binary was the one exercised")
-            elif not BUILT_FROM_RE.search(body):
-                problems.append(
-                    f"record certifies {shas[0][:16]}… and claims a rebuild delta, "
-                    "but names no `Built from commit`; without it a reader cannot "
-                    "tell which source the exercised binary came from, so the "
-                    "delta could license any artifact at all")
+            problems.append(
+                f"record certifies {shas[0][:16]}… but the shipped artifact is "
+                f"{artifact_sha[:16]}…; the record must describe the artifact the "
+                "package ships, not an earlier build of it (a delta sentence is "
+                "not sufficient — it cannot be distinguished from a fabricated "
+                "digest)")
 
     if artifact_size is not None:
         sizes = SIZE_ROW_RE.findall(body)

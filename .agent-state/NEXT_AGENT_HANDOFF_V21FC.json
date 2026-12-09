@@ -1,14 +1,14 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-12-09T16:50:00+08:00",
+  "generatedAt": "2026-12-09T23:27:00+08:00",
   "status": "R99A_CANDIDATE_REVIEW_READY_NOT_APPROVED",
   "honestState": "R9.9-A candidate on branch feat/r9-9-a-camera-state-holder, opened as draft PR #38 against main. B01 is done: the state holder returns its revision and CameraScreen passes it to QualityModeChip and CameraControlStrip, so lens, quality-mode and focus changes now repaint even when manualState is unchanged. B02 is done: behavioural tests cover what this refactor altered, and writing them found real probe-lifecycle defects. F01 fixed the last of those this round: an in-flight manual-capability probe survived route STOP and applied capabilities belonging to a torn-down session, and could send setManualCaptureRequest(NONE) against a stopped owner. F02 made scripts/acceptance_record.py the single validator used by the gate and its tests, and fixed two holes in it that only showed up against the real record. B03 is NOT done: CameraScreen.kt remains large with 28 viewModel. and 31 cameraManager. call sites and is not a pure screen. 7/7 local gates PASS at the gated tree; no independent review exists for this SHA; nothing is merged.",
   "mainSha": "be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a",
   "mainMoved": true,
   "candidateBranch": "feat/r9-9-a-camera-state-holder",
   "candidatePullRequest": 38,
-  "buildCertifiedSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
-  "buildCertifiedTree": "c80f49b927595bfff44672fc24faa3ed512e8a23",
+  "buildCertifiedSha": "c856edc724a53999be9caacc08fe707ff8c52d0d",
+  "buildCertifiedTree": "b39cec93aa92aa5c95434b1501de50a3f7fe5096",
   "baseIsAncestorOfCandidate": true,
   "commitsAheadOfMain": 40,
   "commitsBehindMain": 0,
@@ -19,11 +19,11 @@
   },
   "reviewRequest": "artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md",
   "reviewTarget": "ChatGPT / RepoGuard independent",
-  "reviewTargetSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
+  "reviewTargetSha": "c856edc724a53999be9caacc08fe707ff8c52d0d",
   "blockers": [
     "FC-07: no owner statement that the historically leaked token was revoked. The Builder must not revoke it, rewrite history, or output any credential.",
     "Hosted CI is BLOCKED: workflow 404744943 is disabled_manually. The local 7-gate run is the authoritative verification and must not be reported as hosted CI.",
-    "Independent CODE_APPROVED for d9fda29333c7dd04e9ac4ce3319cb39d99aa9f25 does not exist yet."
+    "Independent CODE_APPROVED for c856edc724a53999be9caacc08fe707ff8c52d0d does not exist yet."
   ],
   "doNot": [
     "merge main without an independent CODE_APPROVED for this exact SHA",
@@ -41,11 +41,12 @@
     "The previous handoff pointed reviewTargetSha at cd6dc5f and candidateSha at null. Both are superseded by buildCertifiedSha above; candidateSha is now absent by design, because naming the branch tip advances it."
   ],
   "verified": [
-    "Local CI 7/7 gates PASS at c299f89 on a clean tree: NDK health 2s, Room schema assets 1s, APK package 258s, JVM unit tests 116s, Lint 233s, Repository tooling 576s, Native build 34s.",
+    "Local CI 7/7 gates PASS at c856edc on a clean tree: NDK health 1s, Room schema assets 0s, APK package 129s, JVM unit tests 58s, Lint 100s, Repository tooling 370s, Native build 17s.",
     "JVM suite 134 classes / 1264 tests / 0 failures / 0 errors / 0 skipped, counted from raw JUnit XML rather than Gradle's actionable-tasks line.",
     "Repository tooling suite 99 tests / 0 failures / 1 skip, including the 31 acceptance-currency tests.",
-    "Device acceptance executed on emulator-5554 against the shipped QA artifact a0bc98a2... (66,432,345 B): install, launch, camera open, preview, manual probe, capture, darkroom, export, lifecycle STOP/START, restart reconciliation.",
-    "build_delivery.py --check returns DELIVERY CHECK OK against 54506c7e4a32 and its gate receipt; every product file is re-derived from git and release/SHA256SUMS recomputed independently."
+    "The gate built the APKs at the commit it certifies: QA 9fc1a639... (66,432,345 B) and RC 5e8f4121... (66,420,045 B) both carry GIT_SHA c856edc, and the receipt of record names the same commit.",
+    "Device acceptance executed on emulator-5554 against the shipped QA artifact 9fc1a639... : install, launch (1333 ms), camera open, preview, manual probe, capture (60,071 B), darkroom, export (36,639 B), lifecycle STOP/START (5 cold / 0 stopped / 3 resumed probes), restart reconciliation (703 ms, orphans=0).",
+    "build_delivery.py --check returns DELIVERY CHECK OK against c856edc and its gate receipt; every product file is re-derived from git and release/SHA256SUMS recomputed independently."
   ],
   "notVerified": [
     "No independent review of this SHA. ChatGPT/RepoGuard CODE_APPROVED is the outstanding gate and the Builder must not issue it.",
@@ -65,18 +66,18 @@
     "folderTree": "artifacts/reviews/R06_workspace/FOLDER_TREE.txt",
     "currentPointer": "artifacts/reviews/R04_workspace/CURRENT.json"
   },
-  "nextExactAction": "Submit e22e88a9b340d637a77d1b195f77bcec7afb593c (draft PR #38) plus the external transport receipt and SpektraShot_R99A_54506c7_CANDIDATE.zip to ChatGPT / RepoGuard. Review buildCertifiedSha, not the branch tip: the tip carries evidence-only commits whose product code is identical.",
+  "nextExactAction": "Submit c856edc724a53999be9caacc08fe707ff8c52d0d (draft PR #38) plus the external transport receipt and SpektraShot_R99A_c856edc_CANDIDATE.zip to ChatGPT / RepoGuard. The gate certified that same commit, so the build anchor and the branch tip are one SHA.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
   "candidateZipReceipt": "delivery/current/SpektraShot_R99A_e22e88a_CANDIDATE.zip.sha256 (outside the archive)",
   "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",
   "sourceArchiveReceipt": "B_source/source-identity.txt and the outer .sha256 receipt. The archive is built from this commit, so this file cannot record its digest: it is inside it.",
-  "gatedTreeSha": "c299f8996689191d882d59e48dfd5d40226ff1c0",
+  "gatedTreeSha": "c856edc724a53999be9caacc08fe707ff8c52d0d",
   "baseSha": "be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a",
   "candidateDelivery": {
     "zip": "delivery/current/SpektraShot_R99A_e22e88a_CANDIDATE.zip",
     "transportReceipt": "delivery/current/TRANSPORT_RECEIPT_R99A.json",
-    "internalQaApkSha256": "a0bc98a268065f8890fb0cec7d7041ee97d0edc1dfbffb90c23edc9cc5819949",
-    "releaseCandidateApkSha256": "3e63fc6fd2f89cab4a61b125339d9144ed02bb5addb96a2961803ac4d7f8b42f",
+    "internalQaApkSha256": "9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7",
+    "releaseCandidateApkSha256": "5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404",
     "note": "The candidate is stored separately from the R07 FINAL_MAIN baseline. CURRENT.json keeps baseline and candidate in separate objects so a candidate can never overwrite the delivered baseline. The archive is named by the BUILD sha, not the branch tip: evidence-only commits advance the tip without changing the APK, so a tip-named archive would rename itself on every commit that records state. The digest lives in the external .sha256 file and TRANSPORT_RECEIPT_R99A.json, never here: this document travels inside that archive.",
     "zipDigestReceipt": "delivery/current/SpektraShot_R99A_e22e88a_CANDIDATE.zip.sha256 (outside the archive)"
   },
@@ -107,7 +108,7 @@
     }
   ],
   "verifiedThisRun": [
-    "Installed the delivered Internal QA APK (a0bc98a2..., 66,432,345 B) on emulator-5554 and executed the acceptance steps against it.",
+    "Installed the delivered Internal QA APK (9fc1a639..., 66,432,345 B) on emulator-5554 and executed the acceptance steps against it.",
     "Install PASS, launch PASS (TotalTime 3974), camera reached FRAME_RECEIVED (session id=1, 主鏡 35mm), manual probe PASS (manualSensor=true), capture PASS (60,204 B), render PASS (FAST 6 ms), darkroom PASS, export PASS (37,049 B, OOM gate downsampled sample 1 to 2), lifecycle STOP/START PASS (0 probes while stopped, 3 after resume), restart PASS with OrphanAssetReconciler orphans=0 clearedMarkers=0 deleted=0."
   ]
 }

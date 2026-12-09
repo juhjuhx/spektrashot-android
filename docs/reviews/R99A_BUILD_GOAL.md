@@ -2,7 +2,7 @@
 
 **Branch:** `feat/r9-9-a-camera-state-holder`
 **Base:** `main` @ `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a`
-**Candidate SHA:** `e22e88a9b340d637a77d1b195f77bcec7afb593c`
+**Candidate SHA:** `c856edc724a53999be9caacc08fe707ff8c52d0d`
 **Status:** `REVIEW_READY` — not approved, not merged
 
 ---
@@ -84,10 +84,9 @@ manual exposure, HAL capability judgement, shutter, and the
 
 ## 4. Verification
 
-Local CI, 7 gates, all PASS at `19a6adc` on a clean tree. The product code is
-`e22e88a`'s — `19a6adc` changes only the acceptance validator and the documents
-that cite it, so the certified artifact and the reviewed build are the same
-application:
+Local CI, 7 gates, all PASS at `c856edc` on a clean tree. The APKs the package
+ships are the ones that gate built — the receipt of record names the same commit,
+so the certified artifact and the reviewed build are the same bytes:
 
 | Gate | Result |
 |---|---|
@@ -103,14 +102,12 @@ Artifacts, hashed from disk after the run:
 
 | Artifact | SHA-256 | Size |
 |---|---|---|
-| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `a0bc98a268065f8890fb0cec7d7041ee97d0edc1dfbffb90c23edc9cc5819949` | 66,432,345 B |
-| Release RC (unsigned) | `3e63fc6fd2f89cab4a61b125339d9144ed02bb5addb96a2961803ac4d7f8b42f` | 66,420,045 B |
+| Internal QA APK (signed, `INTERNAL_TEST_ONLY`) | `9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7` | 66,432,345 B |
+| Release RC (unsigned) | `5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404` | 66,420,045 B |
 
-These are the artifacts of build `c299f89`, which the package ships. The
-acceptance run was executed against `09e3866c…`, the build of review target
-`e22e88a`; the two commits have identical build inputs, so the shipped APKs and
-the exercised one are the same product. `09e3866c…` remains valid evidence for
-`e22e88a` and is cited as such in the acceptance record.
+These are the artifacts of build `c856edc`, which is also the commit the gate
+certified and the commit the acceptance steps ran against — one build, one
+digest, nothing to reconcile.
 
 The QA APK's signature was re-verified from the packaged copy with `apksigner
 verify --print-certs`: `C=US, O=Android, CN=Android Debug`, certificate SHA-256
@@ -125,12 +122,12 @@ artifact and is recorded rather than suppressed.
 | Item | State | Why |
 |---|---|---|
 | Physical-device validation | `DEVICE_PENDING` | X200 Pro / MIAD01 not attached this round |
-| Export on emulator | **PASS** | `SAVE_SUCCEEDED`, 37,049 B in `Pictures/SpektraShot`, atomic pending-rename visible. The OOM gate downsampled it (`export sample 1 → 2`). An earlier run on a different build blocked in `vkQueueWaitIdle`; that is kept as latent hazard D2 because it did not reproduce here. The delivered file is 4:2:0 without EXIF (defect D1) |
+| Export on emulator | **PASS** | `SAVE_SUCCEEDED`, 36,639 B in `Pictures/SpektraShot`, atomic pending-rename visible. The OOM gate downsampled it (`export sample 1 → 2`). An earlier run on a different build blocked in `vkQueueWaitIdle`; that is kept as latent hazard D2 because it did not reproduce here. The delivered file is 4:2:0 without EXIF (defect D1) |
 | Hosted CI | `BLOCKED` | Workflow `404744943` is `disabled_manually`; local 7-gate run is the authoritative verification |
 | Independent review | `PENDING` | ChatGPT / RepoGuard must approve this exact SHA before merge |
 | FC-07 token revocation | `BLOCKED` | Requires an owner statement; the Builder must not revoke, rewrite history, or output any credential |
 
 ## 6. Next exact action
 
-Request independent review of `e22e88a9b340d637a77d1b195f77bcec7afb593c`. Do not
+Request independent review of `c856edc724a53999be9caacc08fe707ff8c52d0d`. Do not
 merge before a real `CODE_APPROVED` for that exact SHA.

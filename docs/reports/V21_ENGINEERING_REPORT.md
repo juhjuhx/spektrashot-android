@@ -274,29 +274,23 @@ rebuilding the same work.
 | SHA kind | Value |
 |---|---|
 | `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
-| Gated tree (`receipt.sourceSha`) | `c299f8996689191d882d59e48dfd5d40226ff1c0` |
-| Build-certified SHA (**the review target**) | `e22e88a9b340d637a77d1b195f77bcec7afb593c` |
-| Branch tip / package contents | `3e34fc8f69539a4d2cdfbcb7890544c75a4cfbbb` |
-| Draft PR | #38, base `main`, `isDraft: true` |
-| Release (unsigned RC) APK SHA | `3e63fc6fd2f89cab4a61b125339d9144ed02bb5addb96a2961803ac4d7f8b42f` (66,420,045 B) |
-| Internal QA APK SHA | `a0bc98a268065f8890fb0cec7d7041ee97d0edc1dfbffb90c23edc9cc5819949` (66,432,345 B) |
-| Candidate ZIP | `SpektraShot_R99A_e22e88a_CANDIDATE.zip`, `72dba09d…`, 359 entries |
-
-The two APK digests above belong to builds of `c299f89`; the review target is
-`e22e88a`, whose own build produced `09e3866c…` for QA. Those two commits have
-identical build inputs (`product_code_identical` is true for the pair), so the
-product under review and the product in the package are the same code. The
-acceptance record documents the run against `09e3866c…` and says so.
+| Gated tree / receipt of record (`receipt.sourceSha`) | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
+| Build-certified SHA (**the review target**) | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
+| Branch tip / package contents | `c856edc724a53999be9caacc08fe707ff8c52d0d` |
+| Draft PR | #38, base `main` |
+| Release (unsigned RC) APK SHA | `5e8f4121b7410c717a68e4dcddf8873e964f3a24ada09e68dec49f6e1e472404` (66,420,045 B) |
+| Internal QA APK SHA | `9fc1a639b2400b19be120719dd9dea97866b33dec17b1d038e0719c38ead40e7` (66,432,345 B) |
 | Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
 
-**Two SHAs, one product.** `buildSha` is the commit whose `GIT_SHA` was baked into
-the APKs (`app/build.gradle.kts:137` is a `buildConfigField`), so those APK bytes
-belong to it and no later commit can reproduce them. The gated tree is `19a6adc`,
-which follows it with the acceptance-validator fix and the documents that cite
-it — `build_delivery.product_code_identical` returns `True` for that pair, so the
-application code the gate exercised and the application code under review are
-identical. The review target is `buildSha`, because that is what the APK bytes
-prove.
+**One SHA.** The gate built the APKs at `c856edc` and the receipt of record names
+that commit, so the gated tree, the build anchor and the review target are the
+same value. `BuildConfig.GIT_SHA` inside the shipped QA APK reads `c856edc…`,
+which is checkable from the binary rather than asserted here.
+
+Earlier revisions of this table carried two SHAs and a paragraph explaining that
+they were the same product. That explanation was true but unnecessary: it existed
+because the APK had been built at one commit and the record written at another.
+The gate now builds at the commit it certifies, so the split is gone.
 
 ### B01 — `cameraRevision` reaches the consumer (DONE)
 
@@ -335,10 +329,9 @@ non-observable camera fields directly: `qualityDecision`, `focusStatus`,
 hardware doing". Both are refreshed from `CameraRoute` on every `cameraRevision`
 change.
 
-Verified on `emulator-5554` at APK `09e3866c…` — the build of the review
-target `e22e88a`, installed and pulled back off the device to be hashed — (crash
-buffer empty, 0 `FATAL
-EXCEPTION`). `單一光學鏡頭 · 主鏡 35mm` renders, which requires
+Verified on `emulator-5554` at APK `9fc1a639…` — the build of the review target
+`c856edc`, installed and pulled back off the device to be hashed — (crash buffer
+empty, 0 `FATAL EXCEPTION`). `單一光學鏡頭 · 主鏡 35mm` renders, which requires
 `lens.catalogReady == true` and a non-null `mainBackLensLabel` — both default to
 false/null, so an unfilled `cameraUiState` cannot produce that string. Tapping to
 focus flips `對焦就緒` → `本鏡頭不支援對焦` while `manualState` does not change,

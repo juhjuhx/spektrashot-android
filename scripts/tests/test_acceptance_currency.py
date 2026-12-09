@@ -303,6 +303,9 @@ def record(steps, verdict, sha=GOOD_SHA, size=GOOD_SIZE, commit="b" * 40):
                               steps=steps, verdict=verdict)
 
 
+NL = chr(10)
+
+
 class AcceptanceRegressionTest(unittest.TestCase):
     """Pin the ways a record can lie, using the validator the gate itself runs.
 
@@ -355,6 +358,25 @@ class AcceptanceRegressionTest(unittest.TestCase):
             "but the shipped artifact is",
             artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
 
+    def test_a_stated_rebuild_delta_is_accepted(self):
+        """A record may predate a rebuild, provided it says so.
+
+        Demanding digest equality is unsatisfiable: the commit recording a green
+        run is a new HEAD, so the next build bakes a new `GIT_SHA` and ships
+        different bytes. What must hold is that the difference is stated, not
+        that it does not exist.
+        """
+        doc = record(STEP_RUN.format(verdict="PASS"),
+                     "All steps passed. A later rebuild was not re-run through "
+                     "this procedure.")
+        self.assertOk(doc, artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
+
+    def test_a_silent_rebuild_delta_is_rejected(self):
+        """Naming no explanation is the failure; the digest is not the point."""
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        self.assertRejected(doc, "does not state that the steps were not re-run",
+                            artifact_sha="e" * 64, artifact_size=GOOD_SIZE)
+
     def test_a_wrong_artifact_size_is_rejected(self):
         self.assertRejected(
             record(STEP_RUN.format(verdict="PASS"), "All steps passed."),
@@ -396,6 +418,40 @@ class AcceptanceRegressionTest(unittest.TestCase):
         self.assertRejected(
             record(STEP_RUN.format(verdict="PROBABLY_OK"), "All steps passed."),
             "has verdict 'PROBABLY_OK'")
+
+    # ── headings the step parser cannot read ──────────────────────────
+    #
+    # These are not hypothetical. `### Lifecycle STOP / START — PASS, and this
+    # is what F01 fixed` was written into the real record and parsed as
+    # nothing: the step vanished from the list and `validate` returned [] while
+    # the run's most important evidence went unreported. A heading that carries
+    # a claim but does not match the step grammar must be a problem, not a skip.
+
+    def test_a_results_heading_with_no_verdict_is_rejected(self):
+        doc = record(STEP_RUN.format(verdict="PASS")
+                     + "### Export" + NL + NL + "```" + NL
+                     + "native export ok" + NL + "```" + NL,
+                     "All steps passed.")
+        self.assertRejected(doc, "does not match '### <step> — <VERDICT>'")
+
+    def test_a_verdict_word_followed_by_prose_is_rejected(self):
+        """The exact shape that hid the F01 evidence."""
+        doc = record(STEP_RUN.format(verdict="PASS")
+                     + "### Lifecycle STOP / START — PASS, and this is what F01 fixed"
+                     + NL + NL + "```" + NL + "probes while stopped: 0" + NL
+                     + "```" + NL,
+                     "All steps passed.")
+        self.assertRejected(doc, "does not match '### <step> — <VERDICT>'")
+
+    def test_a_defect_heading_outside_the_results_section_is_not_a_step(self):
+        """`### D1 — …` under `## Open defects` is prose, not an unreadable step."""
+        doc = record(STEP_RUN.format(verdict="PASS"), "All steps passed.")
+        doc = doc.replace(
+            "## Verdict",
+            "## Open defects this run found" + NL + NL
+            + "### D1 — composition re-encode discards 4:4:4 chroma" + NL + NL
+            + "Re-encoding subsamples." + NL + NL + "## Verdict", 1)
+        self.assertOk(doc)
 
 
 if __name__ == "__main__":

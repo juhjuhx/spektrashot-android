@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-12-09T10:37:00.206616",
+  "timestamp": "2026-12-09T13:41:48.193063",
   "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
   "branch": "HEAD",
-  "sourceSha": "3169c2d5748b7945b22539b5097add8bbaf494d3",
+  "sourceSha": "e22e88a9b340d637a77d1b195f77bcec7afb593c",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -11,48 +11,48 @@
       "gate": "NDK health check",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 2
+      "duration": 1
     },
     {
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 2
+      "duration": 1
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 299
+      "duration": 58
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 127
+      "duration": 95
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 225
+      "duration": 198
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 726
+      "duration": 669
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 43
+      "duration": 42
     }
   ],
   "jvmSummary": {
     "totalClasses": 134,
-    "totalTests": 1259,
+    "totalTests": 1264,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -822,7 +822,7 @@
       },
       {
         "file": "TEST-com.spektrashoot.app.ui.CameraRouteControllerTest.xml",
-        "tests": 19,
+        "tests": 24,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -996,7 +996,7 @@
         "skipped": 0
       }
     ],
-    "executed": 1259,
+    "executed": 1264,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -1012,7 +1012,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r07-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "eb440272c23709b4244c74efc0edcd471276bb63f3d51b9ec5119ff69c608202",
+    "sha256": "961b4a5a61a42218b2d09dcb8a1d071c75e4181801056d393d803ed0e6e3d4b5",
     "size": 66420045,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -1034,6 +1034,6 @@
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },
-  "treeStatus": "2 uncommitted files",
-  "gateLog": "ci-local-20261209-101209.log"
+  "treeStatus": "6 uncommitted files",
+  "gateLog": "ci-local-20261209-132326.log"
 }

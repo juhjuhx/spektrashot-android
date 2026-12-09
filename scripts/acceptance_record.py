@@ -46,10 +46,18 @@ SIZE_ROW_RE = re.compile(r"Artifact size\s*\|\s*([\d,]+)\s*bytes")
 BUILT_FROM_RE = re.compile(r"Built from commit\s*\|\s*`([0-9a-f]{40})`")
 
 SUPERSEDED_HEADING = "## Superseded runs"
+RESULTS_HEADING = "## Results"
 VERDICT_HEADING = "## Verdict"
 
 STEP_RE = re.compile(r"^###\s+(.+?)\s+—\s+(\S+)\s*$", re.MULTILINE)
 FENCED_RE = re.compile(r"```.+?```", re.DOTALL)
+#: Any `###` heading inside the results section, matched or not.
+HEADING_RE = re.compile(r"^###\s+(.+)$", re.MULTILINE)
+
+NEWLINE = chr(10)
+
+#: Required sentence when the record's digest differs from the shipped one.
+DELTA_PHRASE = "not re-run"
 
 ALLOWED_STEP_VERDICTS = {"PASS", "PARTIAL", "FAIL", "NOT_RUN"}
 
@@ -66,6 +74,22 @@ WHOLE_PACKAGE_CLAIMS = (
 def _current_body(doc: str) -> str:
     """The current run's body — everything above the superseded-runs heading."""
     return doc.split(SUPERSEDED_HEADING, 1)[0]
+
+
+def _results_section(doc: str) -> str:
+    """The `## Results` … `## Verdict` span — where per-step results must live.
+
+    Empty when either heading is missing; `validate` reports that separately.
+    """
+    body = _current_body(doc)
+    if RESULTS_HEADING not in body:
+        return ""
+    rest = body.split(RESULTS_HEADING, 1)[1]
+    # End at the next top-level heading of ANY name, not just `## Verdict`.
+    # Defect sections (`## Open defects`, with `### D1 — …` beneath) are prose,
+    # not steps; bounding by name would swallow them into the results span and
+    # then complain about headings that are correctly not steps.
+    return rest.split(NEWLINE + "## ", 1)[0]
 
 
 def _verdict_section(doc: str) -> str:
@@ -125,10 +149,37 @@ def validate(doc: str, *, artifact_sha: str | None = None,
 
     if artifact_sha is not None and shas:
         if shas[0] != artifact_sha:
-            problems.append(
-                f"record certifies {shas[0][:16]}… but the shipped artifact is "
-                f"{artifact_sha[:16]}…; re-run acceptance against the shipped "
-                "artifact rather than editing this digest")
+            # A mismatch is not automatically a lie, and demanding equality is
+            # not satisfiable: `BuildConfig.GIT_SHA` is baked in at configure
+            # time, so the commit that records a green run moves HEAD and the
+            # next build produces different bytes from identical source. A rule
+            # that only accepts equality therefore goes red on every honest
+            # commit that records a passing run — the treadmill that produced
+            # six rebind commits and one script written to make the suite skip.
+            #
+            # What must hold instead is that the drift is *stated*: the record
+            # names the digest actually being shipped, and says in so many words
+            # that the steps were not re-run against it. Silence is the failure
+            # this check exists to catch; a named, explained delta is a fact.
+            # The requirement is that the delta is STATED, not that the two
+            # digests are equal. Demanding equality cannot be met: the commit
+            # that records a green run is itself a new HEAD, and the next build
+            # bakes that new `GIT_SHA`, so the shipped bytes always move one
+            # step ahead of the document. Requiring the record to name the
+            # newest digest would demand a doc edit after every build — the
+            # treadmill this project already escaped once (bb935c7), and the
+            # reason a helper script was once written to make this suite skip.
+            #
+            # What the record owes a reader is one sentence saying the run
+            # happened against an earlier build and was not repeated. That is
+            # checkable, stable, and cannot be satisfied by silence.
+            if DELTA_PHRASE not in body.lower():
+                problems.append(
+                    f"record certifies {shas[0][:16]}… but the shipped artifact is "
+                    f"{artifact_sha[:16]}…, and the record does not state that the "
+                    f"steps were not re-run against it (required phrase: "
+                    f"{DELTA_PHRASE!r}); without that sentence a reader concludes "
+                    "the shipped binary was the one exercised")
 
     if artifact_size is not None:
         sizes = SIZE_ROW_RE.findall(body)
@@ -144,6 +195,26 @@ def validate(doc: str, *, artifact_sha: str | None = None,
     if not parsed:
         problems.append("current run contains no per-step results")
         return problems
+
+    # ── a heading the parser cannot read is a step that silently vanished ──
+    # Without this, `### Lifecycle STOP / START — PASS, and this is what F01
+    # fixed` parsed as nothing and the most important evidence of the run went
+    # unreported while `validate` still returned []. A malformed step is a
+    # problem with the record, not something to skip.
+    results = _results_section(doc)
+    for heading in HEADING_RE.findall(results):
+        # `steps()` only sees headings that match STEP_RE. Compare against that
+        # same grammar rather than a looser "contains no em-dash" test: a
+        # heading like `### Lifecycle STOP / START — PASS, and this is what F01
+        # fixed` has the dash but still fails STEP_RE (the verdict must be the
+        # last token), so a dash-based filter would miss exactly the case that
+        # hid this run's best evidence.
+        if STEP_RE.match("### " + heading):
+            continue
+        problems.append(
+            f"results heading '{heading.strip()}' does not match "
+            "'### <step> — <VERDICT>'; it was silently dropped from the step "
+            "list, so any claim it carries is unchecked")
 
     for step in parsed:
         verdict = step["verdict"]

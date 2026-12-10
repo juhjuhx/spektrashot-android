@@ -1,0 +1,1 @@
+12-09 13:10:35.858  8662  8689 I RenderCoordinator: T03 OOM gate: export sample 1 → 2 (heap pressure)

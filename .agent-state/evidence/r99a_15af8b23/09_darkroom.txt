@@ -1,0 +1,8 @@
+text="暗房"
+text="FAST"
+text="FAST • 12ms"
+text="FAST"
+text="按住看原圖"
+text="Portra 400"
+text="400"
+text="Gold 200"

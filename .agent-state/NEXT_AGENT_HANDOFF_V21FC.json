@@ -1,16 +1,16 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-30T01:50:00+08:00",
-  "status": "INTEGRATION_CANDIDATE_REVIEW_READY_NOT_APPROVED",
-  "honestState": "CODE_APPROVED_INTERNAL_QA received from ChatGPT/RepoGuard on PR #36 review 6103369811. PR #36 merged into main at e67740e. Local CI 7/7 PASS on merged main.",
-  "mainSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
+  "generatedAt": "2026-12-09T23:27:00+08:00",
+  "status": "R99A_CANDIDATE_REVIEW_READY_NOT_APPROVED",
+  "honestState": "R9.9-A candidate on branch feat/r9-9-a-camera-state-holder, opened as draft PR #38 against main. B01 is done: the state holder returns its revision and CameraScreen passes it to QualityModeChip and CameraControlStrip, so lens, quality-mode and focus changes now repaint even when manualState is unchanged. B02 is done: behavioural tests cover what this refactor altered, and writing them found real probe-lifecycle defects. F01 fixed the last of those this round: an in-flight manual-capability probe survived route STOP and applied capabilities belonging to a torn-down session, and could send setManualCaptureRequest(NONE) against a stopped owner. F02 made scripts/acceptance_record.py the single validator used by the gate and its tests, and fixed two holes in it that only showed up against the real record. B03 is NOT done: CameraScreen.kt remains large with 28 viewModel. and 31 cameraManager. call sites and is not a pure screen. 7/7 local gates PASS at the gated tree; no independent review exists for this SHA; nothing is merged.",
+  "mainSha": "be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a",
   "mainMoved": true,
-  "candidateBranch": "feat/r06-r99-integration",
-  "candidatePullRequest": 36,
-  "buildCertifiedSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
-  "buildCertifiedTree": "98b03c1c3858dab45c86d2ca318af1c990960253",
+  "candidateBranch": "feat/r9-9-a-camera-state-holder",
+  "candidatePullRequest": 38,
+  "buildCertifiedSha": "933b37ec4717fd142a9ebce3bef700a8867308b4",
+  "buildCertifiedTree": "b39cec93aa92aa5c95434b1501de50a3f7fe5096",
   "baseIsAncestorOfCandidate": true,
-  "commitsAheadOfMain": 309,
+  "commitsAheadOfMain": 40,
   "commitsBehindMain": 0,
   "mergeWouldBeFastForward": true,
   "supersedes": {
@@ -19,53 +19,44 @@
   },
   "reviewRequest": "artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md",
   "reviewTarget": "ChatGPT / RepoGuard independent",
-  "reviewTargetSha": "e67740e2055901a5f2cbfae8cdfe1875d2afc5a2",
+  "reviewTargetSha": "933b37ec4717fd142a9ebce3bef700a8867308b4",
   "blockers": [
-    "FC-07: no owner statement that the historically leaked token was revoked. No attestation file exists anywhere in the workspace; the Builder must not author one.",
-    "No independent CODE_APPROVED for build eaa1ac9. GitHub shows PR #34 as COMMENTED because the connector and the PR author share one account; that is not approval and must not be represented as approval.",
-    "Hosted CI is disabled_manually by owner decision (quota exhausted). All gate evidence is Local CI; there is no hosted SUCCESS and none is claimed.",
-    "No production signing key: SIGNING_PENDING. The RC APK is genuinely unsigned.",
-    "No physical device attached: DEVICE_PENDING.",
-    "48 SPIR-V shaders have no .comp/.glsl sources and no generator script in the repo: provenance BLOCKED."
+    "Independent CODE_APPROVED for 933b37ec4717fd142a9ebce3bef700a8867308b4 does not exist yet. The Builder must not issue one, and merge waits for it.",
+    "Production signing key does not exist; the RC APK is unsigned (SIGNING_PENDING) and must not be presented as a signed release.",
+    "Workflow 404744943 is disabled_manually (hosted Actions quota exhausted). The local 7-gate run is the authoritative verification; no hosted CI was used or claimed.",
+    "Device validation ran on an emulator under ARM translation. Real-hardware claims remain DEVICE_PENDING."
   ],
   "doNot": [
-    "merge main without both the FC-07 owner statement and an independent CODE_APPROVED for this exact SHA",
+    "merge main without an independent CODE_APPROVED for this exact SHA",
+    "issue a CODE_APPROVED, or describe self-review as independent review",
+    "report the local 7-gate run as hosted CI",
     "force push",
-    "rewrite git history",
-    "output or read any token value",
-    "fabricate PASS, or present Local CI as hosted SUCCESS",
-    "re-run the disabled hosted workflow",
-    "re-review an unchanged SHA, or rebuild an already-certified SHA",
-    "reopen the 10 closed legacy PRs, or re-merge #31/#32/#33"
+    "re-package, re-gate, re-review or re-bind R07 (be9617f); it is closed and stays the stable baseline",
+    "claim B03 is complete",
+    "claim a performance improvement that was not measured on a device",
+    "delete the delivered R7 APK or any user photo",
+    "revoke credentials, rewrite git history, or output any token"
   ],
   "correctionsToPreviousHandoff": [
     "The previous handoff said 'merge PR #34 (base != main)' was forbidden. PR #34's base IS main now; the old base feat/r9-8-manual-camera no longer applies. The prohibition that still stands is 'do not merge without FC-07 + independent review'.",
     "The previous handoff pointed reviewTargetSha at cd6dc5f and candidateSha at null. Both are superseded by buildCertifiedSha above; candidateSha is now absent by design, because naming the branch tip advances it."
   ],
   "verified": [
-    "Local CI full gate ALL GATES PASSED, 7/7 gates, receipt sourceSha eaa1ac9, exitCode 0, treeStatus '0 uncommitted files'",
-    "JVM 129 classes / 1207 tests / 0 failures / 0 errors / 0 skipped; 129 raw JUnit XML delivered",
-    "Native libspektrafilm_engine.so 20,701,072 B with spk_trim_pool / spk_session_release / nativeTrimPool / spk_engine_create all true",
-    "Internal QA APK 1ecb0357... VERIFIED against debug cert 9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487; RC APK 4adb4234... ABSENT signature -> PASS_UNSIGNED (SIGNING_PENDING), not mislabelled as PASS",
-    "build_delivery --check -> DELIVERY CHECK OK; inner release/SHA256SUMS 39/39 OK from the package root",
-    "R06-R99-01 fixed with 8 tests; R06-R99-02 fixed with 12 tests; both genuine RED first",
-    "R06-CI-01: the gate now assembles the internal-QA APK it validates, pinned by test_ci_local_apk_gate",
-    "Tooling gate now runs scripts/tests inside ci-local.sh (51 tests) and is registered in KNOWN_GATES so typos still fail closed",
-    "emit_release_manifest --check OK with source.dirty=false for both manifests",
-    "Hosted workflow 404744943 is disabled_manually; YAML and run history preserved; no reruns",
-    "Shipped acceptance record re-run against the shipped APK on the API 34 AVD: install, cold launch, CAMERA_OPENED->FRAME_RECEIVED, CAPTURE_SUCCEEDED, SAVE_SUCCEEDED, restart with orphans=0/deleted=0 and the file surviving; the record had certified a different binary before this fix",
-    "Signing path re-run against the shipped RC (4adb4234...): sign.sh exit 0, verify.sh SIGNED, throwaway key, install Success, camera to FRAME_RECEIVED",
-    "Corresponding Source re-built from the archive this package ships: BUILD SUCCESSFUL in 6m 5s, 1,333 files, GIT_SHA empty as documented",
-    "Workspace index regenerated from git: INDEX.md now lists all 18 worktrees with live HEADs and branches, and test_workspace_index.py fails the gate if it drifts"
+    "Local CI 7/7 gates PASS at 933b37e: NDK health 1s, Room schema assets 1s, APK package 37s, JVM unit tests 41s, Lint 30s, Native build 22s, Repository tooling tests 425s (gate run ci-local-20261210-032548).",
+    "JVM suite 1264 tests / 0 failures / 0 errors / 0 skipped, counted from raw JUnit XML rather than Gradle's actionable-tasks line.",
+    "The gate built the APKs at the commit it certifies: QA 856bca2e (66,432,345 B) and RC 74396c33 (66,420,045 B) both carry GIT_SHA 933b37e.",
+    "Device acceptance executed on emulator-5554 against the shipped QA artifact 856bca2e: install, launch (1534 ms), camera open, preview, manual probe (manualSensor=true), capture 59,027 B, FAST render 9 ms, darkroom, export 36,797 B, restart 827 ms, orphans=0.",
+    "build_delivery.py --check returns DELIVERY CHECK OK against 933b37e and its gate receipt; every product file is re-derived from git and release/SHA256SUMS.",
+    "The acceptance record was re-certified against this build after the rebuild moved the APK digest; its digest now equals the shipped QA APK on disk.",
+    "Two validator holes were closed and pinned by regression tests: artifact_sha was never compared to anything, and a NOT_RUN step passed as long as the Verdict table still said PASS. The second check found the real record contradicting itself and it was corrected rather than exempted."
   ],
   "notVerified": [
-    "No independent review of build eaa1ac9",
-    "No owner FC-07 statement",
-    "No hosted CI result for this build (workflow intentionally disabled by owner decision)",
-    "No physical-device execution: RAW/DNG, Manual HAL, 24/50MP, Vulkan, ART OOM all DEVICE_PENDING",
-    "No performance measurement of any kind; no speedup percentage is claimed anywhere",
-    "48 SPIR-V shaders have no .comp/.glsl sources and no generator script in the repo",
-    "The emulator run depends on ARM translation (ro.enable.native.bridge.exec=1): both APKs are arm64-v8a only and the AVD is x86_64. It does not establish behaviour on real arm64 hardware, nor on an x86_64 device without translation."
+    "No independent review of this SHA. ChatGPT/RepoGuard CODE_APPROVED is the outstanding gate and the Builder must not issue it.",
+    "No physical-device validation: X200 Pro and MIAD01 were not attached. Lens switch, manual control, shutter, permissions and adaptive UI were exercised on the emulator only.",
+    "Export keeps neither 4:4:4 chroma nor the EXIF block once composition runs (open defect D1). The native encoder writes both; the composition re-encode drops them. A default recipe always composes, so this is the common case, not an edge case.",
+    "No owner statement that the historically leaked token was revoked (FC-07).",
+    "FC-06 unresolved: cinestill_800t and fujifilm_neopan_acros_100_ii remain LICENSE_PENDING; no distributable status is claimed for them.",
+    "B03 not done: CameraScreen is not a pure screen."
   ],
   "workspace": {
     "worktrees": 18,
@@ -77,9 +68,53 @@
     "folderTree": "artifacts/reviews/R06_workspace/FOLDER_TREE.txt",
     "currentPointer": "artifacts/reviews/R04_workspace/CURRENT.json"
   },
-  "nextExactAction": "Hand the delivery package and its external .sha256 receipt to ChatGPT/RepoGuard for independent review of build eaa1ac986d196e8c2bbb1052156f0c41b5236aee. In parallel, obtain the owner's FC-07 token-revocation statement. Only when both exist: as a single executor, merge into main with a normal (non-force) merge, confirm git ls-remote origin refs/heads/main equals the merged SHA, then rebuild from the merged main in a clean worktree and produce the FINAL_MAIN ZIP.",
+  "nextExactAction": "Request independent review of 933b37ec4717fd142a9ebce3bef700a8867308b4. PR #38 is ready for review; commits after that SHA touch only docs/ and evidence, and build_delivery's product_code_identical confirms the application build inputs are unchanged, so they need no new build. Merge only on a CODE_APPROVED_INTERNAL_QA naming 933b37e, via a normal SHA-pinned PR merge — never a direct main push, ff-only bypass, force push, or admin bypass.",
   "shaDiscipline": "This document references neither the commit that contains it nor the digest of the archive it travels in: writing either would invalidate the value, which is why both are named in external receipts instead. The authoritative review target is buildCertifiedSha - the immutable build whose gate receipt, raw JUnit XML and APK digests are in the package - not the moving branch tip. buildCertifiedSha differs from the tip by commits touching only .agent-state, the two delivery manifests and docs, none of which is under BUILD_INPUT_PATHS, so build_delivery.product_code_identical returns True. GIT_SHA is a buildConfigField (app/build.gradle.kts:137), so the build SHA is baked into the APK; an evidence-only commit cannot reproduce those APK bytes, which is exactly why the build SHA is the review target.",
-  "candidateZipReceipt": "delivery/current/SpektraShot_R06_INTEGRATION_<candidateSha12>.zip.sha256 (outside the archive; the archive cannot record its own digest)",
+  "candidateZipReceipt": "delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip.sha256 (outside the archive)",
   "candidateBranchTipPolicy": "The tip of candidateBranch advances with evidence-only commits. Do NOT review or merge the tip: review buildCertifiedSha, whose tree is what produced the certified APKs. This document deliberately does not name the tip, because naming it advances it.",
-  "sourceArchiveReceipt": "B_source/source-identity.txt and the outer .sha256 receipt. The archive is built from this commit, so this file cannot record its digest: it is inside it."
+  "sourceArchiveReceipt": "B_source/source-identity.txt and the outer .sha256 receipt. The archive is built from this commit, so this file cannot record its digest: it is inside it.",
+  "gatedTreeSha": "933b37ec4717fd142a9ebce3bef700a8867308b4",
+  "baseSha": "be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a",
+  "candidateDelivery": {
+    "zip": "delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip",
+    "transportReceipt": "delivery/current/TRANSPORT_RECEIPT_R99A.json",
+    "internalQaApkSha256": "856bca2e5cd913b4d3c3e92e84a098f0c49b79beeee3b2b4be99b714adbbe11e",
+    "releaseCandidateApkSha256": "74396c33ee58436867b5b276c607ad4b8c8ec73a43549974ce5a74e0edfa2607",
+    "note": "The candidate is stored separately from the R07 FINAL_MAIN baseline. CURRENT.json keeps baseline and candidate in separate objects so a candidate can never overwrite the delivered baseline. The archive is named by the BUILD sha, not the branch tip: evidence-only commits advance the tip without changing the APK, so a tip-named archive would rename itself on every commit that records state. The digest lives in the external .sha256 file and TRANSPORT_RECEIPT_R99A.json, never here: this document travels inside that archive.",
+    "zipDigestReceipt": "delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip.sha256 (outside the archive — the archive cannot hold its own digest)",
+    "candidateHead": null,
+    "gateRun": "ci-local-20261210-032548",
+    "candidateHeadNote": "Not stated here. This file travels INSIDE the archive, so any commit SHA or digest naming the archive is necessarily stale the moment the archive is cut — the same self-staleness the engineering report refuses to paper over. The exact HEAD and the archive digest are recorded outside it: delivery/current/SpektraShot_R99A_933b37e_CANDIDATE.zip.sha256 and delivery/current/TRANSPORT_RECEIPT_R99A.json, plus B_source/source-identity.txt inside the archive, which the packager writes from git at build time."
+  },
+  "scopeDelivered": {
+    "B01_cameraRevisionPropagation": "DONE",
+    "B02_behaviouralTestsForThisRefactor": "DONE",
+    "B03_cameraScreenPureScreen": "PARTIAL_STATE_HALF_DONE_EVENT_HALF_NOT_DONE",
+    "C_acceptanceContractSplit": "DONE",
+    "B03_detail": "CameraScreen no longer reads any non-observable camera field (qualityDecision/focusStatus/currentState/currentZoomState()/currentEvUiState()/catalog/activeLens); all seven are projected through CameraSnapshotPolicy into CameraUiState and refreshed from CameraRoute on every cameraRevision change. refreshCameraUiState() previously had zero callers, so cameraUiState never left its default value. The screen still invokes cameraManager commands and reads viewModel for recipe/roll/export, so it is NOT a pure screen and is not claimed as one."
+  },
+  "openDefects": [
+    {
+      "id": "D1",
+      "title": "composition re-encode discards 4:4:4 chroma and the EXIF block",
+      "severity": "product-visible, not fixed",
+      "evidence": "Delivered export SpektraShot_kodak_portra_400_1.jpg: 94,645 B, SOF0 640x960, Y sampling 2x2 (4:2:0), APP2 ICC present, APP1 EXIF absent. Native log said 'Native 4:4:4 JPEG 輸出成功: export_1.jpg (1280x960, 6934ms)'.",
+      "cause": "composeFileInPlace decodes to a Bitmap and re-encodes with Bitmap.CompressFormat.JPEG (SpektraShotViewModel.kt:1012), which uses the platform encoder's default subsampling and writes no EXIF. write_jpeg_file's deliberate 4:4:4 + APP1 (spektralab_jni.cpp:1395-1440) is discarded.",
+      "scope": "Every export from a default recipe: filmFormatMm defaults to 35.0 (FilmRecipe.kt:25) -> FRAME_35MM 1:1.5, so the zero-cost early return in composeFileInPlace (which requires STOCK) is never taken. Borders, date imprint, film edge, frame number and non-neutral tone take the same path.",
+      "notAttemptedHere": "Re-encoding through the native encoder after composition, or preserving markers across the re-encode, would change every exported byte and is outside the R9.9-A camera-state slice."
+    },
+    {
+      "id": "D2",
+      "title": "vkQueueWaitIdle has no timeout",
+      "severity": "latent hazard, not reproduced this run",
+      "evidence": "vulkan_gpu.cpp:1095 calls vkQueueWaitIdle(queue_) with no timeout after vkQueueSubmit. An earlier session on a different build blocked here for 30 minutes with state=S, no CPU accumulation and no exception; this run exported the same product code in 6.9 s.",
+      "cause": "A wait with no upper bound turns a slow submission into a permanently busy export, and the FAST fallback only runs after the native attempt returns, so the designed degradation is unreachable while blocked.",
+      "notAttemptedHere": "vkWaitForFences with a timeout, or a watchdog around the submit, is a native change outside this slice."
+    }
+  ],
+  "verifiedThisRun": [
+    "Re-ran the full 7-gate local CI at 933b37e after the acceptance-validator fixes; all gates PASS, APK bytes unchanged (Gradle UP-TO-DATE).",
+    "Ran device acceptance against the rebuilt QA APK 856bca2e on emulator-5554 and re-parsed the exported JPEG (464x696, 4:2:0, no APP1 — D1 unchanged).",
+    "Rebuilt the delivery package with scripts/build_delivery.py and confirmed DELIVERY CHECK OK, then assembled the candidate ZIP from git and the certified artifacts."
+  ]
 }

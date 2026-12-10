@@ -5,10 +5,16 @@ Generated: 2026-11-26 · Candidate SHA `3d696fc72293cd60c76a65eb6caf620c7f695eb8
 This report follows the owner's 13-section schema. Several tables below still
 record the **historical** V21 review state (commit `e54d7ed`, 1124 JVM tests,
 an emulator run); those are kept as history. The **current** status is the
-authoritative `## 2d. R06 Final-Main and R9.9 Integration Update` block added in
-section 2, which supersedes 2a/2b/2c. No number in that block is claimed without
-an executed command recorded in the R06 engineering report at
-`artifacts/reviews/R06_workspace/R06_ENGINEERING_REPORT.md`.
+authoritative `## 2e. R9.9-A Camera Feature State Ownership` block added in
+section 2, which supersedes 2d, which in turn superseded 2a/2b/2c. No number in
+that block is claimed without an executed command recorded in the R9.9-A gate
+receipt shipped at `release/GATE_RECEIPT_OF_RECORD.json` and the raw logs under
+`evidence/`.
+
+**Path convention.** Paths written `evidence/...`, `release/...` and `app/...` in
+this file are relative to the root of the delivered package, not to this file's
+own directory: this report ships as `A_product/engineering/V21_ENGINEERING_REPORT.md`,
+so from here those are `../evidence/...`, `../release/...`, `../app/...`.
 
 ---
 
@@ -36,10 +42,11 @@ for a customer release:
 | internalQa | `…app.internalqa` | Android Debug | `INTERNAL_TEST_ONLY` |
 | release | `…app` | none present | `UNSIGNED_SIGNING_READY` / `SIGNING_PENDING` |
 
-## 2. Delivery Status
+## 2. Delivery Status (historical, pre-R9.9 — superseded by 2e)
 
 | Item | Status |
 |---|---|
+| **Read 2e for the current values.** This table is the R9.8 build and its digests are not the artifacts in this package. | |
 | Source branch | `feat/r9-8-c4-engineering` |
 | Product source SHA | `e54d7ed0f12b406eeee0b2b513af9917e5b5d342` |
 | Gate receipt | `.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json`, exit 0 |
@@ -255,6 +262,352 @@ device validation (`DEVICE_PENDING`), reproducible provenance for the 48 SPIR-V
 shaders (no `.comp`/`.glsl` sources or generator script in the repo), and the
 licensing of `cinestill_800t` / `fujifilm_neopan_acros_100_ii`
 (`EXCLUDED_LICENSE_PENDING` — excluded, not shipped).
+
+## 2e. R9.9-A Camera Feature State Ownership (authoritative, 2026-12-09)
+
+This section supersedes 2d as the current state of the tree. Sections 2a–2d are
+retained as history and still name the anchors that were authoritative when they
+were written.
+
+R07 closed formally as
+`R07_CLOSED_INTERNAL_QA_WITH_DOCUMENTED_LIMITATIONS` (ACP ruling:
+<https://github.com/juhjuhx/spektrashot-android/pull/36#issuecomment-7275200370>,
+`NEXT=R99A_RESUME_EXISTING_BRANCH`). The R07 FINAL_MAIN APK at `be9617f` remains
+the stable delivery baseline and was **not** re-packaged, rebuilt, re-reviewed or
+re-bound by this slice. R9.9-A builds on the existing branch rather than
+rebuilding the same work.
+
+| SHA kind | Value |
+|---|---|
+| `main` SHA (unchanged by this slice) | `be9617fa6fc284d5f293cdc88c1fc1ad5b26cf3a` |
+| Gated tree / receipt of record (`receipt.sourceSha`) | `933b37ec4717fd142a9ebce3bef700a8867308b4` |
+| Build-certified SHA (**the review target**) | `933b37ec4717fd142a9ebce3bef700a8867308b4` |
+| PR | #38, base `main`, ready for review |
+| Release (unsigned RC) APK SHA | `74396c33ee58436867b5b276c607ad4b8c8ec73a43549974ce5a74e0edfa2607` (66,420,045 B) |
+| Internal QA APK SHA | `856bca2e5cd913b4d3c3e92e84a098f0c49b79beeee3b2b4be99b714adbbe11e` (66,432,345 B) |
+| Independent review SHA | none — no `CODE_APPROVED` exists for this candidate |
+
+**Why no "package contents" SHA is listed.** It cannot be stated without going
+stale: assembling the package copies these documents, so the commit that carries
+the package is always one past the commit the package describes. Earlier
+revisions listed one anyway and were wrong within a single commit. The gated SHA
+is the durable anchor; every commit after it in this branch touches only
+`docs/`, `.agent-state/` and the manifests, which is checkable with
+`git diff --name-only 933b37e..HEAD`.
+
+**One SHA.** The gate built the APKs at `933b37e` and the receipt of record names
+that commit, so the gated tree, the build anchor and the review target are the
+same value. `BuildConfig.GIT_SHA` inside the shipped QA APK reads `933b37e…`,
+which is checkable from the binary rather than asserted here.
+
+Earlier revisions of this table carried two SHAs and a paragraph explaining that
+they were the same product. That explanation was true but unnecessary: it existed
+because the APK had been built at one commit and the record written at another.
+The gate now builds at the commit it certifies, so the split is gone.
+
+### B01 — `cameraRevision` reaches the consumer (DONE)
+
+`CameraScreen` read six plain `var`s straight off `CameraManager` (`catalog`,
+`activeLens`, `qualityDecision`, `currentLensFacing`, `currentFlashMode`,
+`focusStatus`). None are observable, so `cameraRevision` was the only possible
+recomposition signal — and `CameraRouteStateHolder` kept it in an internal
+`remember` and never returned it. Lens switches, quality-mode changes and focus
+updates therefore did not repaint whenever `manualState` happened to be unchanged.
+Two chips even carried comments asserting "revision drives recomposition" while
+reading nothing that revision could invalidate.
+
+The holder now returns the revision as part of the route state, and the screen
+consumes it. No second callback, no event bus, no compatibility shim, no extra
+framework: the existing single owner simply hands over the one value it was
+already computing.
+
+### B02 — behavioural tests for this refactor (DONE)
+
+The pre-existing seven JVM tests exercised policy functions that this slice did
+not change; they were kept. New tests cover what the refactor actually altered:
+state propagation through the holder, callback install/restore, lifecycle, and
+stale results. JVM suite at the gated tree: **1264 tests / 0 failures / 0 errors**
+across 134 test classes, from raw JUnit XML — not from Gradle's "actionable tasks"
+line.
+
+### B03 — camera state ownership (PARTIAL; "pure screen" still not claimed)
+
+The state half is done. `CameraScreen` no longer reads any of the eight
+non-observable camera fields directly: `qualityDecision`, `focusStatus`,
+`currentState`, `currentZoomState()`, `currentEvUiState()`, `catalog`,
+`activeLens`, `previewManualPlan`. Seven are projected into `CameraUiState` by
+`CameraSnapshotPolicy.refresh()`; `previewManualPlan` is carried into
+`ManualControlState.previewPlan`, which is the same context as `exposure` and
+`focus` — the field answers "how will these numbers render", not "what is the
+hardware doing". Both are refreshed from `CameraRoute` on every `cameraRevision`
+change.
+
+Verified on `emulator-5554` at APK `856bca2e…` — the build of the review target
+`933b37e`, installed and pulled back off the device to be hashed — (crash buffer
+empty, 0 `FATAL EXCEPTION`). `單一光學鏡頭 · 主鏡 35mm` renders, which requires
+`lens.catalogReady == true` and a non-null `mainBackLensLabel` — both default to
+false/null, so an unfilled `cameraUiState` cannot produce that string. Tapping to
+focus flips `對焦就緒` → `本鏡頭不支援對焦` while `manualState` does not change,
+which is the B01 defect itself: under the old code that label could only update by
+coincidence. Evidence in `.agent-state/evidence/adaptive/r99a_b03_*` (UI XML,
+screenshots, README).
+
+That evidence records what it does **not** prove: no screenshot was viewed (the
+running model declares no image input, so all claims come from the accessibility
+tree), only the 411dp width was exercised, and rotation remains pinned to portrait
+by `AndroidManifest.xml:35`, so the ≥600dp layout rows are unreachable on device.
+
+The defect this closed was not a typo. `SpektraShotViewModel.refreshCameraUiState()`
+had existed since R97-07 with the comment "now filled from the real CameraManager"
+and **zero callers**, so `cameraUiState` never left its default constructor value.
+Two layers each looked correct in isolation — a declared observable snapshot, and
+a revision counter that fired — and nothing connected them. `CameraSnapshotPolicy`
+is a pure function precisely so this connection is testable without an emulator;
+a mutation test that deletes one field from the mapping fails two of its tests.
+
+The event half is not done: the screen still invokes `cameraManager` commands and
+still reads `viewModel` for recipe, roll and export state. It is therefore **not**
+claimed as a pure screen. MainActivity, `CameraRoute` structure, Native, Room,
+Gradle modules and the framework set were left untouched.
+
+### F01 — a pending probe must not outlive ON_STOP (DONE)
+
+`CameraRouteController.onLifecycleStop()` invalidated `manualState` but left the
+in-flight probe round valid. `CameraManager` answers a capability probe through an
+`Executor` plus `mainHandler`, so the response arrives after the caller has
+already gone to the background and was applied to state nobody was watching. The
+`stopped` flag existed and was consulted before *starting* a probe, but nothing
+invalidated a round that had already started.
+
+The fix reuses the mechanism the class already had. `probeRound` is bumped in
+`onLifecycleStop()`, so a response carrying a stale round is discarded by the
+guard that already existed for the restore path:
+
+```kotlin
+fun onLifecycleStop() {
+    stopped = true
+    // 讓飛行中的探測作廢：STOP 之後回來的結果不屬於任何還有效的 owner。
+    probeRound += 1
+    setManualState(ManualControlTransitions.invalidate(manualState()))
+}
+```
+
+`probe()` keeps its `if (stopped) return`, so a revision bump during STOP does
+not start a new round; `onLifecycleStart()` clears `stopped` and probes once,
+which is the resumption. `restore()` still bumps `probeRound` as before. No event
+bus, no lifecycle framework, no new abstraction — one counter that was already
+load-bearing now covers the case it was missing.
+
+Six controller tests pin the behaviour, all driving the real callbacks rather than
+asserting on source text:
+
+| Test | What it proves |
+|---|---|
+| `probeResultArrivingAfterStopIsIgnored` | pending probe → STOP → response leaves `manualState` untouched |
+| `probeResultAfterStopDoesNotSendAManualRequest` | the stale response does not reach the host either |
+| `cameraChangeWhileStoppedDoesNotProbe` | a revision bump during STOP starts no probe |
+| `startAfterStopResumesExactlyOneValidProbe` | START issues exactly one probe |
+| `probeFromBeforeStopCannotOverwriteTheResumedRound` | the pre-STOP response cannot overwrite the resumed round |
+| `lifecycleStopInvalidatesManualState` | pre-existing invalidation contract still holds |
+
+On device the contract is observable as probe counts: cold start 5, after
+`KEYCODE_HOME` 0, after return 3. The transcripts are `05_cold.txt`,
+`06_stopped.txt`, `07_resumed.txt` — in the repository under
+`.agent-state/evidence/r99a_856bca2e/`, and in this package under
+`evidence/adaptive/r99a_f02_*` — i.e. `../evidence/adaptive/` from this file (the packager only reads
+`.agent-state/evidence/adaptive/`, so they are copied there under that prefix).
+Only the zero is a contract; the resume count varies with how many bindings the
+resumed session settles on.
+
+### F02 — the acceptance validator skipped two rules it was given (DONE)
+
+Verified independently of the gate that produced both: importing the shipped
+`scripts/acceptance_record.py` and running it against the shipped document and
+shipped QA manifest returns `ACCEPTED`, while `artifact_sha="0"*64` and a
+`NOT_RUN` heading under a `PASS` table row are both rejected.
+
+The three-way split of verification responsibility (historical runtime
+acceptance / shipped-artifact integrity / source CI) was already in place and is
+unchanged. What was missing is that the *shared validator* did not enforce two of
+the rules the contract states, and the regression test only exercised fixture
+strings, so neither hole was visible.
+
+Probed rather than re-read, both reproduced:
+
+1. **`artifact_sha` was accepted and never compared.** `validate(doc,
+   artifact_sha='0'*64)` returned exactly what the real digest returned, so a
+   record could name a genuine build that is not the artifact in the package.
+2. **A `NOT_RUN` step passed as long as the `## Verdict` table still said
+   `PASS`.** Only the `### <step> — <VERDICT>` headings were parsed, so flipping
+   a heading left the validator green.
+
+Both are now enforced in `scripts/acceptance_record.py`, which the real acceptance
+run and the tests call through the same entry point:
+
+```python
+VERDICT_ROW_RE = re.compile(r"^\|\s*([^|]+?)\s*\|\s*(PASS|PARTIAL|FAIL|NOT_RUN)(?![A-Z_])",
+                            re.MULTILINE)
+```
+
+The digest comparison reports `...the record describes a different build`, and a
+table/heading disagreement reports `step '<name>' is <a> under Results but <b> in
+the Verdict table; one of the two claims is false`.
+
+Turning the second rule on immediately caught **the real document contradicting
+itself**: `### Export artifact checks — FAIL` under Results while the Verdict table
+read `PASS for structure`. The table was wrong and was corrected rather than
+exempted; correcting it also surfaced three stale figures in the same table
+(capture size, render time, export size) left over from an earlier run.
+
+Regression coverage now drives the shared validator, not fixture text:
+
+| Test | What it proves |
+|---|---|
+| `test_a_record_naming_the_shipped_artifact_is_accepted` | correct digest passes |
+| `test_the_record_must_name_the_artifact_actually_shipped` | a real-but-not-shipped digest is rejected |
+| `test_a_verdict_table_row_that_contradicts_its_step_is_rejected` | table/heading disagreement is rejected |
+| `test_a_legitimate_not_run_is_accepted` | honest `NOT_RUN` still passes |
+
+No `skip`, no swallowed error, no fake `PASS`, and no historical SHA was rebound:
+the carried-forward observations keep the SHA and date they were measured under.
+
+### C — the acceptance contract was conflating three different things (DONE)
+
+`test_acceptance_currency.py` failed 2 of 5 in an isolated environment: the
+acceptance document named SHA `667a9ad2` while the actual QA manifest named
+`3c0e5912`. The root cause was not a stale hash; it was one document asserting
+three unrelated contracts at once — a historical runtime acceptance of an APK that
+was really measured, the integrity of the currently shipped artifact, and the
+source CI of the tree. Any one of them moving invalidated all three.
+
+The contract is now split:
+
+- The historical runtime acceptance keeps its original APK, date and SHA. Those
+  are facts about a measurement that happened and are not rewritten.
+- A new version that has not been measured is marked `NOT_RUN`, not given the old
+  verdict.
+- A runtime acceptance may only claim `PASS` when it matches the actual APK.
+- Artifact integrity checks the bytes actually packaged.
+- Source CI does not depend on a final APK digest that does not exist yet.
+
+Regression tests were added for both directions: a legitimate `NOT_RUN` must be
+accepted, and an illegitimate `PASS` must be rejected. No `skip`, no swallowed
+error, no fake pass, no SHA rebinding.
+
+### Delivery evidence is now shipped, not summarised
+
+The gate receipt used to summarise evidence it did not carry. `build_delivery.py`
+now copies the gate log, the Lint text and XML reports, and every `TEST-*.xml`
+into `evidence/`, and writes `evidence/EVIDENCE_MANIFEST.json` with each file's
+`sha256` and size. The build **fails** if the gate log or any JUnit XML is
+missing. `check()` verifies each evidence file against the digest in the manifest
+rather than against the build directory, so an archived package can still be
+verified after a rebuild. Five new probes pin this, including one that tampers
+with a recorded digest to prove the check recomputes instead of trusting the file.
+
+This is what `evidence/` in the package is: 134 raw JUnit XML files, the full gate
+log, both Lint reports, and a manifest of their digests.
+
+### Verification actually executed
+
+| Gate | Result |
+|---|---|
+| NDK | PASS |
+| Room schema | PASS |
+| APK (QA + RC present, signature state, identity, ABI) | PASS |
+| JVM | PASS — 1264 tests, 0 failures, 0 errors |
+| Lint | PASS — 0 errors |
+| Tooling (all `scripts/tests`) | PASS — 425 s, 101 tests / 0 failures / 1 skip |
+| Native (`libspektrafilm_engine.so` symbols) | PASS |
+
+Full Local CI at `933b37e`: **ALL GATES PASSED**, receipt exit code 0,
+`gateLog ci-local-20261210-032548.log` (NDK 1 s, Room 1 s, APK 37 s, JVM 41 s,
+Lint 30 s, native 22 s, tooling 425 s). Both manifests report `dirty: false` on
+the committed tree — see the always-true defect below.
+`build_delivery --check` → `DELIVERY CHECK OK — package agrees with
+b721f0a33233 and its gate receipt`.
+
+**Hosted CI is `BLOCKED`, not green.** Workflow `404744943` is
+`disabled_manually` (confirmed via the API on 2026-12-09), so no hosted minutes
+were consumed. Every gate claim above is Local CI and must never be reported as a
+hosted SUCCESS.
+
+### Two defects this round produced, and how they were caught
+
+`dirty: true` in the release manifests — and the first explanation was wrong.
+The initial reading was "the receipt was still uncommitted when the manifest ran",
+fixed by committing it. That made the field false for one commit and it came back
+true on the next green run, which is the tell: the value was **always** true.
+
+`ci-local.sh` rewrites `RECEIPT_OF_RECORD.json` at the end of every green run, and
+`emit_release_manifest.py` runs after that — yet the receipt was the one
+gate-written file left out of the dirty check's exclusion list. The old comment
+justified keeping it in, arguing that excluding it would hide tampering with the
+manifest's own evidence source. The premise was false: the file is rewritten by
+design on every run, so `dirty` could never be false and therefore carried no
+information at all — it could not distinguish a clean tree from a dirty one, which
+is its only job. Fixed in `1cabe2f` by excluding it, with tampering still covered
+by `resolve_receipt()` (rejects a red receipt, requires a valid `sourceSha` anchor,
+requires product-code identity with the review anchor) and by the package
+builder's per-file `SHA256SUMS`. `1cabe2f` is the commit that fixed it, and the
+report `dirty: false` on a genuinely clean tree.
+
+The same reasoning was already recorded in
+`scripts/tests/test_workspace_host_validation.py`: counting gate-written artifacts
+in a cleanliness check makes the check circular. The lesson generalises — a
+verification flag that cannot take both values is not a check, and the honest
+response to finding one is to fix the check, not to keep a comment explaining why
+the constant is acceptable.
+
+A fixture that had been telling the truth. Making evidence mandatory broke nine
+delivery-regression probes at once, all with
+`the receipt does not name its gate log`. The fixture built a synthetic repo with
+no gate log and no JUnit XML, so the new rule correctly refused it. The fixture was
+fixed (it now writes the log and XML it claims), not the rule.
+
+### Not done, and not claimed
+
+Production signing (`SIGNING_PENDING` — no production key exists), physical-device
+validation (`DEVICE_PENDING` — X200 Pro and MIAD01 were not attached; lens switch,
+manual control, shutter, permissions and adaptive UI were exercised on the
+emulator only), on-device export (`NOT_RUN` — `vkQueueWaitIdle` has no timeout
+under SwiftShader, so the FAST fallback is unreachable and export blocks; this
+reproduces on the unmodified base in AUTO mode, so it predates this slice),
+reproducible provenance for the 48 SPIR-V shaders, licensing of `cinestill_800t`
+and `fujifilm_neopan_acros_100_ii` (`LICENSE_PENDING` — excluded, not shipped),
+and FC-07 historical token revocation (`BLOCKED` — requires an owner statement;
+the Builder must not revoke credentials, rewrite history, or output any token).
+
+`B03` above is the one item inside this slice's own scope that is explicitly
+incomplete.
+
+### Emulator acceptance of the delivered APK
+
+The candidate APK was installed and exercised on `emulator-5554` (API 34,
+x86_64 with ARM translation) in a single session: install, launch, camera open
+→ `FRAME_RECEIVED`, lens switch, manual mode, capture (118,213 B), spectral
+render (`SPECTRAL, 18787ms`), export (`SAVE_SUCCEEDED`, 94,645 B), and a
+force-stop/relaunch with the file intact and `OrphanAssetReconciler` reporting
+`deleted=0`. Full trace in `engineering/V21_DELIVERY_ACCEPTANCE.md`.
+
+Two defects that run found, recorded rather than smoothed over:
+
+**D1 — composition re-encode discards 4:4:4 chroma and the EXIF block.** The
+native encoder writes both deliberately (`spektralab_jni.cpp:1395-1440`), and
+the log says `Native 4:4:4 JPEG 輸出成功`. But `composeFileInPlace` decodes to a
+`Bitmap` and re-encodes with `Bitmap.CompressFormat.JPEG`
+(`SpektraShotViewModel.kt:1012`), which subsamples to 4:2:0 and writes no EXIF.
+The delivered file confirms it: `SOF0` declares Y sampling `2×2`, `APP2` (ICC)
+is present, `APP1` is absent. A default recipe always composes — `filmFormatMm`
+defaults to `35.0` (`FilmRecipe.kt:25`) → `FRAME_35MM` at 1:1.5, and the
+zero-cost early return requires `STOCK` — so this is the common case. Not fixed
+here: it changes every exported byte and is outside the camera-state slice.
+
+**D2 — `vkQueueWaitIdle` has no timeout** (`vulkan_gpu.cpp:1095`). It did not
+reproduce this run (export took 6.9 s), so it is recorded as a latent hazard, not
+a blocker. An earlier session on a different build blocked there for 30 minutes
+with `state=S`, no CPU accumulation and no exception; the FAST fallback is
+unreachable while blocked because it only runs after the native attempt returns.
 
 ## 3. Architecture
 

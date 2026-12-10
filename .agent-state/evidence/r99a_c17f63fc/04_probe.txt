@@ -1,0 +1,1 @@
+12-09 17:14:39.132  6570  6604 I SpektraCameraManager: 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0

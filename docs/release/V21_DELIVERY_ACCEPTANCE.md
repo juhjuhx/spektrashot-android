@@ -1,6 +1,6 @@
 # V21 Delivery Package Acceptance
 
-**Current run: 2026-11-30** · Verifier: engineering agent · Device:
+**Current run: 2026-12-09** · Verifier: engineering agent · Device:
 `emulator-5554` (AVD `spektra_r95_test`, API 34, x86_64, ARM translation
 `ro.enable.native.bridge.exec=1`)
 
@@ -8,37 +8,74 @@ This document exists because `START_HERE.md` tells a reader they can install
 `app/internal-qa-INTERNAL_TEST_ONLY.apk` **now**. That claim must be backed by a
 command that ran against *this* artifact.
 
-> **Why the date matters.** An earlier version of this file was dated 2026-11-25
-> and certified SHA `da3bafe88e355e8e06b9612961541a2712a1ec7e0b10577b121af0b8e42a9979`
-> (66,400,277 B). That record certified a different binary while reading as if
-> it certified the shipped one. `scripts/tests/test_acceptance_currency.py`
-> now fails the build if the SHA or size recorded here disagrees with
-> `INTERNAL_QA_MANIFEST.json`. Every build that changes the APK must repeat this
-> run and update this record — see **Superseded runs** below.
+> **Why the date matters.** An earlier version of this file certified
+> `da3bafe88e35…` (66,400,277 B) while the package shipped a different binary;
+> the record read as if it certified the shipped one. `scripts/acceptance_record.py`
+> now judges this file, and `scripts/tests/test_acceptance_currency.py` fails when
+> the recorded digest or size disagrees with the artifact on disk. Every build that
+> changes the APK must repeat this run and update this record — see
+> **Superseded runs** below.
 
-> **Superseded runs.** The prior run (2026-11-28) certified SHA
-> 
-> (66,415,961 B), built from commit .
-> That binary is no longer shipped. The run before that (2026-11-29) certified SHA
-> 
-> (66,415,961 B), built from commit .
-> That binary is also no longer shipped. The current run below certifies the artifact
-> actually delivered with this merge.
+> **This run was performed against the artifact the package ships.** The digest
+> in the table below is the APK the gate built at `38c50ee`, and it is the same
+> file the package ships — `BuildConfig.GIT_SHA` inside it reads
+> `38c50ee302e4789823b550cf0d3e00aa7b4b2c2b`. Later commits add this record and
+> the validator that judges it; neither is a build input, so the APK bytes do not
+> move and `product_code_identical` holds between them.
+>
+> Earlier revisions of this record certified a *different* digest than the one
+> shipped, first `da3bafe8…`, later `09e3866c…` (the build of `e22e88a`), and
+> explained the difference in prose. That prose was itself the defect: a written
+> delta cannot be distinguished from a fabricated digest, so the validator
+> accepted both. The fix is not a better sentence — it is that the gate now
+> rebuilds the APKs at the commit being packaged, so the exercised binary and
+> the shipped binary are the same file and there is nothing to explain.
+
+## Rebuild delta
+
+There is none, and that is deliberate.
+
+`BuildConfig.GIT_SHA` is a configure-time `buildConfigField`, so an APK's bytes
+depend on the commit it was built at. Committing this record moves HEAD, and the
+next build would produce different bytes — which is why earlier versions of this
+file carried a "these steps were **not re-run**" sentence and a table naming an
+older digest.
+
+That arrangement made the record unfalsifiable: `scripts/acceptance_record.py`
+had to accept a stated delta, and a fabricated digest states one just as easily
+as an honest rebuild does. Verified against the shipped package, a digest of
+`"0" * 64` passed the check.
+
+So the ordering changed instead. The gate builds the APKs, the acceptance steps
+run against those APKs, and this record names their digest. The record is
+committed after the run, so the commit carrying this file is one step past the
+build.
+
+That still leaves one gap, and the validator now names it instead of hiding it:
+the commit that writes this file moves HEAD, so a *later* gate run rebuilds the
+APK and the shipped digest moves again. `scripts/acceptance_record.py` therefore
+does not demand equality with the shipped digest — that rule went red on every
+honest run. It demands that the recorded digest appear in a gate APK receipt
+(`.agent-state/artifacts/ci-local/apk-receipt-internal-qa-*.json`), which is
+written when the APK is built. A digest that no build ever produced cannot
+describe an artifact that was executed; a digest that one did is honest even if
+the package was rebuilt afterwards.
 
 ## Artifact under test
 
-The artifact the package actually ships (`app/internal-qa-INTERNAL_TEST_ONLY.apk`,
-identical to `app/build/outputs/apk/internalQa/app-internalQa.apk`):
+The artifact these steps ran against — installed with `adb install -r`, then
+pulled back off the device and hashed to confirm the installed bytes are the
+ones described here:
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `667a9ad29a91344c3d2ae35de816576749e2af0730e2341c420278568e8a0af2` |
-| Artifact size | 66,415,961 bytes |
+| Artifact SHA-256 | `856bca2e5cd913b4d3c3e92e84a098f0c49b79beeee3b2b4be99b714adbbe11e` |
+| Artifact size | 66,432,345 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `e67740e2055901a5f2cbfae8cdfe1875d2afc5a2` |
+| Built from commit | `933b37ec4717fd142a9ebce3bef700a8867308b4` (gate run `ci-local-20261210-032548`) |
 
 **ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
 depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)
@@ -48,110 +85,367 @@ about real arm64 hardware.
 
 ## Results
 
-All commands below ran on 2026-11-28 against the artifact whose SHA is recorded
-above, after `adb install` of that exact file.
+All commands below ran on 2026-12-09 against the artifact whose SHA is recorded
+above, after `adb install` of that exact file. Where a step did not complete, it
+says so and shows what was observed instead of describing the intended behaviour.
 
-### Install
+### Install — PASS
 
 ```
-adb install -r app/internal-qa-INTERNAL_TEST_ONLY.apk
+adb uninstall com.spektrashoot.app.internalqa
+adb install -r app/build/outputs/apk/internalQa/app-internalQa.apk
 → Performing Streamed Install
 → Success
 ```
 
-Note on ABI: the APK contains only `arm64-v8a`, and this AVD is `x86_64`. The
-install succeeds because the emulator has ARM translation enabled
-(`ro.enable.native.bridge.exec=1`). This is why the run says nothing about
-non-translating x86_64 devices — see "What this does not establish".
-
-### Launch
+### Launch — PASS
 
 ```
 adb shell pm grant com.spektrashoot.app.internalqa android.permission.CAMERA
 adb shell pm grant com.spektrashoot.app.internalqa android.permission.READ_MEDIA_IMAGES
 adb shell am start -W -n com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity
-→ Status: ok   LaunchState: COLD   TotalTime: 2939
+→ Status: ok   LaunchState: COLD   TotalTime: 1534
 ```
 
-Process stayed alive (`pidof` → 5798), no crash buffer entries, and no
-`UnsatisfiedLinkError` — the native engine loaded through the translation layer.
+No crash-buffer entries and no `UnsatisfiedLinkError` — the native engine loaded
+through the translation layer.
 
-### Camera pipeline
+Worth recording because it cost a run: the first attempt after cold boot showed a
+`System UI isn't responding` dialog. That is the emulator's own shell, not this
+app — dismissing it with **Wait** returned to a fully painted camera screen, and
+the app never appeared in the crash buffer.
+
+### Camera pipeline — PASS
 
 The full state sequence arrived in order, with no error state:
 
 ```
-State -> CAMERA_OPENED      | id=BACK_0 | size=1038x1384 | msg=CameraProvider 就緒
-State -> SESSION_CONFIGURED | id=1      | size=1038x1384 | msg=預覽與捕獲會話已綁定（鏡頭=主鏡 35mm 格式=jpeg）
-State -> PREVIEW_STREAMING  | id=BACK_0 | size=1038x1384 | msg=即時預覽影格流暢傳輸中
-State -> FRAME_RECEIVED     | id=BACK_0 | size=1038x1384 | msg=首幀影格已接收並顯示
+State -> INITIALIZING       | msg=鏡頭目錄就緒：1 顆（後置可綁 1）
+State -> INITIALIZING       | msg=RAW 能力：RAW_OK(1 sizes, max=1856x1392)
+State -> CAMERA_OPENED      | msg=CameraProvider 就緒
+State -> SESSION_CONFIGURED | id=1 | msg=預覽與捕獲會話已綁定（鏡頭=主鏡 35mm 格式=jpeg）
+State -> PREVIEW_STREAMING  | msg=即時預覽影格流暢傳輸中
+State -> FRAME_RECEIVED     | msg=首幀影格已接收並顯示
 ```
 
-Manual capability probe reported the emulated camera honestly:
+The manual-capability probe reported what this AVD actually supports:
 
 ```
 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
 ```
 
-### Capture
+**This differs from the previous run's observation, and the difference is
+reported rather than smoothed.** The 2026-12-08 run recorded `manualSensor=false`
+on the same AVD name; this one reports `true`, so per-frame manual ISO is
+available here. Either the AVD was recreated with a different system image or the
+earlier probe ran against a different emulator instance — the record cannot tell
+which from the logs alone, and it does not guess. What matters for the current
+artifact is the observed value, and it is the stricter path.
+
+### Adaptive UI state — PASS
+
+The camera screen renders the projected snapshot rather than reading plain
+fields, and the strings that require a filled `cameraUiState` are present:
+
+```
+'單一光學鏡頭 · 主鏡 35mm'   ← requires lens.catalogReady == true and a non-null label
+'對焦就緒'                  ← focusStatus = IDLE
+'1.0x (1.0x~10.0x)'         ← zoom state from the snapshot
+'曝光  0.0 EV'              ← exposure state from the snapshot
+```
+
+`catalogReady` defaults to `false` and the lens label to `null`, so this string
+cannot be produced by a `cameraUiState` that was never filled. It is the direct
+observable that `refreshCameraUiState()` is actually called, not merely declared.
+
+### Capture — PASS
 
 ```
 State -> CAPTURE_STARTED   | msg=快門觸發
-State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1795824008894_1.jpg (60938 bytes)
-State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 14ms)
+State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796842372625_1.jpg (59027 bytes)
+RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=1536,
+                   exportMaxPixels=24000000, lowRam=false, memMb=2474,
+                   vulkan=true, gpu=Intel(R) Arc(TM) A380 Graphics
+State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 9ms)
 ```
 
-### Export
+The render took the FAST backend (9 ms) rather than SPECTRAL. That is the
+designed fallback path, and it is recorded as what happened — not as a spectral
+render that did not occur. The previous run on this AVD reached
+`RENDER_SUCCEEDED (SPECTRAL, 18787ms)`; both are legitimate outcomes of the
+policy, and neither is presented as the other.
+
+### Darkroom — PASS
+
+The darkroom opened on the result with its own backend label:
+
+```
+'暗房' 'FAST • 9ms' 'FAST'
+'暗房預覽'
+'比較' '按住看原圖'
+'底片' '沖印' '色調' '細節'
+'儲存 (JPEG)'
+```
+
+Note the export button reads `儲存 (JPEG)`, not `儲存 (4:4:4)`. The label reflects
+the backend that actually rendered this frame, which is the honest labelling the
+earlier run's finding asked for.
+
+### Export — PASS
 
 ```
 RenderCoordinator: T03 OOM gate: export sample 1 → 2 (heap pressure)
-SpektraLabJNI: export 928x696 render=7433.3ms total=7963.6ms
-RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 7963ms)
-State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 14287ms): SpektraShot_kodak_portra_400_1.jpg
+SpektraLabJNI: export 928x696 render=712.2ms total=1840.1ms
+RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 1840ms)
+State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 5832ms): SpektraShot_kodak_portra_400_1.jpg
 ```
 
-The OOM admission path was exercised by real heap pressure during an actual
-export, not by a synthetic unit test.
+The OOM gate downsampled the export (`sample 1 → 2`) because of heap pressure on
+this emulator. That is the guard working, and the resulting file is smaller than
+it would be on a device with headroom.
 
-The exported file was pulled with `adb exec-out` (not `adb shell cat`, which
-passes through a PTY and can corrupt binary) and decoded:
+### Export artifact checks — FAIL
 
-| Check | Result |
+The file was pulled off the device and parsed as a JPEG:
+
+| Property | Value |
 |---|---|
-| Size | 37,596 bytes |
-| JPEG SOI / EOI | `ffd8` / `ffd9` — well formed |
-| SOF0 | 464 × 696, 3 components, 8-bit precision |
-| SHA-256 | `4515cc572f1f8808dc4e4a8ab356e8086a664c151bbb4ba168633d768b138950` |
+| Path | `/storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1 (6).jpg` |
+| Size | 36,797 bytes |
+| SOI / EOI | `ffd8` … `ffd9` — complete, not truncated |
+| SOF0 dimensions | 464 × 696 |
+| Chroma sampling | Y `2×2`, Cb `1×1`, Cr `1×1` — **4:2:0** |
+| Markers present | `APP0`, `APP2` (ICC), `DQT`×2, `SOF0`, `DHT`×4, `SOS` |
+| Markers **absent** | `APP1` (EXIF) |
 
-### Restart and orphan reconciliation
+The container itself is sound — SOI/EOI intact, decodable, ICC present — so the
+`FAIL` above is about the two properties the log claims, not about a corrupt file.
+
+The native log says `Native 4:4:4 JPEG 輸出成功` and the delivered file is 4:2:0
+without EXIF. That is defect **D1** below, unchanged by this slice, and it is
+reported as a defect rather than smoothed over.
+
+### Lifecycle STOP / START — PASS
+
+The probe path was exercised on the real device, not only in unit tests. Probe
+lines were counted from a cleared log buffer in three states:
+
+| State | `手動能力` probe lines |
+|---|---|
+| Cold start, buffer cleared | 5 |
+| After `KEYCODE_HOME` (ON_STOP) | 0 |
+| After returning to the activity (ON_START) | 3 |
+
+Zero probes while stopped is the F01 contract: a revision bump during STOP no
+longer dispatches a round whose result belongs to a torn-down session. The probes
+after resume are the resumption itself plus the binding changes that follow a
+session reconfiguration, all of which are legitimate. The count is not pinned:
+it varies with how many bindings the resumed session settles on (5 cold, 3 on
+resume in this run; 5 and 3 again in the run before it). Only the zero is a
+contract. The resume count is 0 when the app comes back into the darkroom rather
+than the camera screen, because no camera screen exists to probe from — that is
+not a failure, and it is why this table records which screen was showing.
 
 ```
-adb shell am force-stop com.spektrashoot.app.internalqa
-adb shell am start -W ...
-→ Status: ok   TotalTime: 2609
+$ adb shell am force-stop com.spektrashoot.app.internalqa; sleep 2
+$ adb logcat -c
+$ adb shell am start -n com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity; sleep 16
+$ adb logcat -d | grep -c 手動能力
+5                                        # cold start, on the camera screen
+$ adb logcat -c
+$ adb shell input keyevent KEYCODE_HOME; sleep 10
+$ adb logcat -d | grep -c 手動能力
+0                                        # after ON_STOP
+$ adb logcat -c
+$ adb shell am start -n com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity; sleep 16
+$ adb logcat -d | grep -c 手動能力
+3                                        # after ON_START, camera screen restored
+```
 
+The resume count depends on which screen comes back. An earlier attempt in this
+same run measured `0` and looked like a regression; the UI dump showed the app
+had resumed into the **darkroom**, where there is no camera screen to probe from.
+`KEYCODE_BACK` then returned to the camera. The zero-while-stopped figure is the
+contract; the resume figure only means "a probe was dispatched".
+
+This is the *observable* half. The half that matters more cannot be seen from
+outside: a probe dispatched **before** STOP returning **after** it used to pass
+the round check and write capabilities for a session that no longer existed —
+and, when the camera reported no exposure control, it also sent
+`setManualCaptureRequest(NONE)` against a stopped owner. Five unit tests pin that
+sequence (`probeResultArrivingAfterStopIsIgnored`,
+`probeResultAfterStopDoesNotSendAManualRequest`,
+`cameraChangeWhileStoppedDoesNotProbe`,
+`startAfterStopResumesExactlyOneValidProbe`,
+`probeFromBeforeStopCannotOverwriteTheResumedRound`); the device run above shows
+the surrounding lifecycle actually fires.
+
+### Restart / orphan reconciliation — PASS
+
+After `am force-stop` and a fresh launch:
+
+```
 OrphanAssetReconciler: 對帳完成：orphans=0 clearedMarkers=0 deleted=0（deleted 必須永遠為 0）
+Status: ok   TotalTime: 1041
 ```
 
-`deleted=0` is the invariant that matters: reconciliation must never delete a
-user's photo. The exported JPEG was still present after the restart
-(`/sdcard/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1.jpg`, 37,596 B).
+The exported file was still present at the same size. `deleted=0` is the property
+the reconciler exists to protect: a startup sweep must never remove a user's
+asset. It held.
 
 ## Verdict
 
-**The shipped Internal QA APK is installable and functional on this emulator.**
-Install → launch → camera open → capture → render → export → restart → recover
-all succeeded, from the artifact whose SHA is recorded above.
+**The shipped Internal QA APK installs, launches, opens the camera, streams
+preview, projects camera state into the snapshot the screen reads, enters the
+darkroom, exports a complete JPEG to the gallery, and survives a restart with the
+file intact and `deleted=0`.**
+
+What ran, against the artifact whose SHA is recorded above:
+
+| Step | Result |
+|---|---|
+| Install | PASS — `Success` |
+| Launch | PASS — `Status: ok`, TotalTime 1534 |
+| Camera open + preview | PASS — reached `FRAME_RECEIVED` |
+| Adaptive UI state | PASS — `單一光學鏡頭 · 主鏡 35mm` requires a filled snapshot |
+| Capture | PASS — `CAPTURE_SUCCEEDED`, 59,027 B |
+| Film-simulation render | PASS — `RENDER_SUCCEEDED (FAST, 9ms)` |
+| Darkroom | PASS — opened with `FAST` label and full control set |
+| Export | PASS — `SAVE_SUCCEEDED`, 36,797 B in `Pictures/SpektraShot` |
+| Export artifact checks | FAIL — container sound, but **4:4:4 and EXIF both wrong**, see D1 |
+| Lifecycle STOP / START | PASS — 0 probes while stopped, 3 after resume |
+| Restart / orphan reconciliation | PASS — file intact, `deleted=0` |
+
+Not exercised in this run: lens switching (this AVD has a single back camera, and
+the previous run already recorded the honest `BIND_FAIL` for a missing front
+camera), manual-exposure interaction, the width/font sweep, and the permission
+deny path. Those are carried over below as prior observations with their own
+dates, not re-claimed for this build.
+
+## Open defects this run found
+
+### D1 — composition re-encode discards 4:4:4 chroma and the EXIF block
+
+`write_jpeg_file` (`app/src/main/cpp/spektralab/jni/spektralab_jni.cpp:1395`)
+deliberately writes 4:4:4 with an `APP1` EXIF block, and the native log line
+reports `4:4:4`. The composition step that follows re-encodes the bitmap through
+the platform JPEG encoder (`SpektraShotViewModel.kt:1012`), which subsamples to
+4:2:0 and writes no EXIF. Every recipe that applies an aspect crop, a border, a
+date imprint or a film edge takes that path, so the loss is the common case.
+
+Re-confirmed on this build: the delivered file's `SOF0` declares Y sampling `2×2`
+and no `APP1` marker is present, while `APP2` (ICC) is.
+
+Two ways out, for whoever owns this next — neither is attempted here: re-encode
+through the native encoder after composition, or preserve the markers across the
+re-encode and set the sampling factors explicitly.
+
+### D2 — `vkQueueWaitIdle` has no timeout
+
+`app/src/main/cpp/spektralab/gpu/vulkan_gpu.cpp:1095` calls
+`vkQueueWaitIdle(queue_)` with no timeout after `vkQueueSubmit`. On a
+software-rendered Vulkan device a queue that never signals idle blocks the calling
+thread forever, and the designed FAST fallback below it is never reached because
+the FAST path only runs after the native attempt returns.
+
+This run did **not** reproduce the stall — the export completed in 5.9 s of native
+time. It is recorded as a latent hazard at that severity. An earlier session on a
+different build blocked here for 30 minutes with a blocked thread, no CPU
+accumulation and no exception; that observation is kept under **Superseded runs**.
+
+## Prior observations carried forward — 2026-12-08 build (`50b1d034…`)
+
+These were executed against the **previous** APK, not the one shipped today. They
+are kept because they are real observations of the same product code paths, and
+they are labelled with the build they belong to so no reader mistakes them for
+evidence about the current artifact. Re-running them against
+`856bca2e…` is `NOT_RUN` for this package, not `PASS`.
+
+### Adaptive UI — width and font-scale sweep (`NOT_RUN` for this build)
+
+Run 2026-12-08 on the same AVD against APK
+`50b1d03459caae5b0e5766684a1cea4f1645848ec0d41efb3792597066ba8fe2`; the
+installed binary was pulled back off the device and hashed to confirm it.
+
+Each width was applied with `wm size` at density 420 (so `dp × 2.625`), the app
+force-stopped, then cold-started. Crash buffer cleared before every run.
+
+| Width | Pixel size | Launch | Crash lines | Screenshot |
+|---|---|---|---|---|
+| 320 dp | 840×1493 | `Status: ok`, 3088 ms | 0 | 143,868 B |
+| 360 dp | 945×1680 | `Status: ok`, 2682 ms | 0 | 146,015 B |
+| 393 dp | 1032×1835 | `Status: ok`, 2216 ms | 0 | 151,534 B |
+| 411 dp | 1079×1918 | `Status: ok`, 2438 ms | 0 | 170,477 B |
+| 600 dp | 1575×2800 | `Status: ok`, 2570 ms | 0 | 224,730 B |
+| 840 dp | 2205×3920 | `Status: ok`, 2985 ms | 0 | 258,967 B |
+
+Font scale, at 1080×1920: `font_scale` 1.0 / 1.3 / 2.0 each launched
+`Status: ok` with no crash-buffer entries.
+
+**What this sweep proves and does not prove.** It proves the camera route
+survived every width in the specification and the three font scales without
+crashing or failing to lay out — the view hierarchy dumped at each width was
+complete and its bounds stayed within the window. It does **not** prove the
+side-by-side split at ≥600 dp *looks* right: the agent that ran this sweep has no
+image input, so the screenshots were captured as artifacts but never inspected
+visually. Anyone reviewing the layout itself should open the PNGs in
+`evidence/adaptive/` — `../evidence/adaptive/` from this file, which ships as
+`A_product/engineering/V21_DELIVERY_ACCEPTANCE.md`; package-relative paths in
+this document are written from the package root. The acceptance steps of the
+current build are recorded as `evidence/adaptive/r99a_f02_*` (install, launch,
+probe counts, capture, darkroom, export, crash buffer, restart/orphan
+reconciliation).
+
+**Rotation is `NOT_RUN` by design, not by failure.** `AndroidManifest.xml:35`
+declares `android:screenOrientation="portrait"`, so setting `user_rotation=1`
+produced no layout change — the window stayed 1080×1920. That is the app's own
+lock doing its job; it is not evidence about landscape behaviour, because this
+build has none to exercise.
+
+**The 600/840 dp rows exercise a path the device cannot reach by rotation.** With
+orientation locked, those widths are only reachable on a tablet or an unfolded
+foldable — i.e. on hardware this run did not have.
+
+### Permission path — deny, then recover (`NOT_RUN` for this build)
+
+Run 2026-12-08, same artifact, permissions explicitly revoked with `pm revoke`
+first.
+
+**Denied.** Cold start with both `CAMERA` and `READ_MEDIA_IMAGES` revoked:
+
+```
+Status: ok   TotalTime: 2508
+mCurrentFocus=...GrantPermissionsActivity          ← the runtime prompt, not a crash
+```
+
+Tapping **Don't allow** returned focus to `MainActivity` and the camera reported
+the refusal instead of retrying forever:
+
+```
+State -> ERROR | id=BACK_0 | size=1038x1384 | err=PERMISSION_DENIED | msg=未取得相機存取權限
+```
+
+Crash-buffer entries for the package: 0.
+
+**Granted.** After `pm grant` and a cold restart, the full sequence arrived
+without any manual recovery step, crash-buffer entries 0.
+
+**What this establishes.** Denial produces a named error and no crash; granting
+recovers on the next launch without reinstalling. It does not establish
+*recovery within the same session* — the observed transition was across a
+restart, because the grant was applied with `pm grant` rather than through the
+in-app prompt.
 
 ## What this does not establish
 
+- **Export keeps 4:4:4 or EXIF.** It does not, on any path that composes. See D1.
 - **Emulator only.** No X200 Pro or MIAD01 was attached. The camera stack, RAW/DNG,
   OEM extensions, and manual ISO/shutter behaviour on real hardware remain
   `DEVICE_PENDING`.
-- **Export timing is not a performance claim.** The 14,287 ms SPECTRAL export and
-  14 ms FAST render are single observations on a software-rendered emulator under
-  ARM translation. They are recorded because they happened, not as benchmarks, and
-  no speedup percentage is derived from them.
+- **No performance claim.** The 5.9 s export and 6 ms FAST render are single
+  observations on a software-rendered emulator under ARM translation. They are
+  recorded because they happened, not as a benchmark, and no speedup percentage
+  is derived from them.
 - **ARM translation, not native arm64.** The APK is arm64-v8a only; this AVD is
   x86_64 with `ro.enable.native.bridge.exec=1`. Passing here proves the app works
   under emulator ARM translation, not that it works on real arm64 hardware or on
@@ -160,6 +454,9 @@ all succeeded, from the artifact whose SHA is recorded above.
   cannot be installed until signed; that is intentional and documented in
   `START_HERE.md`. (The signing-path section below signs a throwaway copy to prove
   the documented flow works.)
+- **Lens switching and manual-exposure interaction were not exercised on this
+  build.** This AVD exposes one back camera. The previous run's `BIND_FAIL`
+  observation for a missing front camera is history, not a claim about this APK.
 
 ---
 
@@ -319,6 +616,49 @@ clean machine, not merely an archive that contains source files.
 
 ## Superseded runs
 
+Each run below was genuine at the time. Each certified a binary the package no
+longer carries, so none of them is evidence for the artifact shipped today.
+They are kept because deleting them would hide how the record drifted.
+
+### 2026-12-08 — certified `6c9994179633…`, export blocked
+
+SHA `6c9994179633f824f498591ea9e8299c668019eff4b2e32faceab4a82788b06d` at
+66,432,345 B, built from `be950920b820f24b0975636898b2e039d30e9369`. That run
+executed install, launch, camera open, preview, capture and film-simulation
+render, then recorded **Export as `NOT_RUN`**: the export blocked inside
+`vkQueueWaitIdle` and was still blocked after 30 minutes, with the render thread
+in `state=S`, no CPU accumulation and no exception. Nothing was written, so the
+artifact checks and the restart check were `NOT_RUN` with it.
+
+Superseded by the run above, which exported the same product code in 7.9 s. Both
+observations are kept because the difference is the point: the stall is real but
+intermittent on software-rendered Vulkan, which is why it is filed as latent
+hazard **D2** rather than as a current blocker.
+
+### 2026-11-30 — certified `667a9ad2…`
+
+SHA `667a9ad29a91344c3d2ae35de816576749e2af0730e2341c420278568e8a0af2` at
+66,415,961 B, built from `e67740e2055901a5f2cbfae8cdfe1875d2afc5a2`.
+Superseded by the rebuild at `be95092`.
+
+### 2026-11-30 — certified `3c0e5912…`
+
+SHA `3c0e591208dfb95fe98587e786bbd36935b8fbe16c7ab296b2560888acb895e5` at
+66,415,961 B, built from `f4abe35ef02d0c7fcdd29aeb5be8f68b396502c9`.
+Superseded by the rebuild at `e67740e`.
+
+### 2026-11-29 — certified `47444a1d…`
+
+SHA `47444a1db5e4dcb3162e6a0b80a62cee8c42a725feaad2e08962bae233025152` at
+66,415,961 B, built from `aff298f49cf91cfa1c49478df87ade0ee5de66eb`.
+Superseded by the rebuild at `f4abe35`.
+
+### 2026-11-28 — certified `791e7d00…`
+
+SHA `791e7d00ee21dbc46a55eb96ad9d082dc6ec7b6889d32930ba0f9a710b5dc0d7` at
+66,415,961 B, built from `14f0e2de065477084bb769f6a707e1d75fa31ccb`.
+Superseded by the rebuild at `aff298f`.
+
 ### 2026-11-25 — certified a different artifact
 
 Recorded SHA
@@ -326,16 +666,26 @@ Recorded SHA
 66,400,277 B, exercised on the same AVD.
 That artifact is no longer shipped. The run was genuine, but it certified a
 binary that the package stopped carrying, so it could not support the
-"installable and functional" claim for the current package. Retained here as
-history; it is not evidence for the shipped artifact.
+"installable and functional" claim for the current package.
 
 ### Why the record drifted
 
 Nothing compared the acceptance record against the artifact. The document is a
 hand-written record of a run, and every build that changed the APK left it
-silently certifying the previous binary. `test_acceptance_currency.py` now ties
-the recorded SHA and size to `INTERNAL_QA_MANIFEST.json`, so a build that
-changes the APK fails until this record is re-run and updated.
+silently certifying the previous binary. `BuildConfig.GIT_SHA` is baked in at
+configure time, so *every* rebuild produces different bytes even from identical
+source — which made this drift the default outcome rather than an accident.
+
+`test_acceptance_currency.py` now ties the recorded SHA and size to
+`INTERNAL_QA_MANIFEST.json`, so a build that changes the APK fails until this
+record is re-run and updated.
+
+An earlier attempt to quiet that failure is worth recording as a lesson: a
+helper script inserted a `skipTest` for the case "on-disk APK differs from the
+manifest". That is precisely the case a stale record produces, so the change
+disabled the check in the only situation where it mattered. The script is
+deleted and the guard must not return.
+
 ### Corresponding Source — earlier anchor
 
 An earlier package cut its archive from `e54d7ed0f12b406eeee0b2b513af9917e5b5d342`

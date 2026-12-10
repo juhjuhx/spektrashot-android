@@ -1,0 +1,4 @@
+text="SpektraShot"
+text="單張"
+text="AUTO"
+text="Material 3 Expressive"

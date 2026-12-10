@@ -1,5 +1,8 @@
 *.iml
 .gradle
+# Kotlin incremental-compilation scratch written next to the build by Gradle
+# 8+/Kotlin 2.x. It appears on every build and is never source.
+.kotlin/
 /local.properties
 /.idea
 .DS_Store
@@ -33,3 +36,8 @@ __pycache__/
 .agent-state/artifacts/ci-local/native-summary-*.json
 .agent-state/artifacts/ci-local/smoke-test-report-*.md
 .agent-state/logs/ci-local-*.log
+
+# Adaptive-UI sweep artifacts (screenshots + uiautomator dumps). Raw run output,
+# same rule as the gate log and JUnit XML: they ship in the delivery package from
+# disk, hashed into its evidence manifest, not committed as binaries.
+.agent-state/evidence/adaptive/

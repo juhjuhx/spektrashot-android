@@ -41,6 +41,8 @@ COPY_MAP = {
         "docs/release/V21_DELIVERY_ACCEPTANCE.md",
         "docs/reports/V21_ENGINEERING_REPORT.md",
         "docs/handoff/CLAUDE_TO_ASTRA_V20.md",
+        "docs/reviews/R99A_BUILD_GOAL.md",
+        "docs/reviews/R99A_ARCHITECTURE.md",
         "requirements-assets.txt",
     ],
     "licenses": [
@@ -112,6 +114,20 @@ SINGLE_FILES = [
     ("release/RELEASE_MANIFEST.json", "RELEASE_MANIFEST.json"),
     ("release/INTERNAL_QA_MANIFEST.json", "INTERNAL_QA_MANIFEST.json"),
     ("NEXT_AGENT_HANDOFF.json", ".agent-state/NEXT_AGENT_HANDOFF_V21FC.json"),
+]
+
+# Raw run evidence, copied from disk rather than from git.
+#
+# These are the primary records behind the gate receipt: the gate log, the JUnit
+# XML the test counts are actually parsed from, and the lint report. They are
+# gitignored (they are build output), so a git-only package could never contain
+# them -- which is how earlier deliveries ended up with a summary that had no
+# evidence behind it. Copying them from disk is the only way to ship them, so
+# each one is hashed into the package's own SHA256SUMS like any other file.
+EVIDENCE_SPECS = [
+    ("evidence/gate.log", ".agent-state/logs/{log}"),
+    ("evidence/lint-results-debug.txt", "app/build/reports/lint-results-debug.txt"),
+    ("evidence/lint-results-debug.xml", "app/build/reports/lint-results-debug.xml"),
 ]
 
 SUMS_REL = "release/SHA256SUMS"
@@ -317,6 +333,119 @@ def apk_bytes(commit: str, receipt: dict, kind: str) -> bytes:
     return data
 
 
+EVIDENCE_MANIFEST_REL = "evidence/EVIDENCE_MANIFEST.json"
+
+# Screenshots and uiautomator dumps from the Adaptive-UI sweep, when present.
+ADAPTIVE_EVIDENCE_REL = ".agent-state/evidence/adaptive"
+
+
+def copy_evidence(root: str, receipt: dict) -> None:
+    """Copy the raw run evidence this receipt summarises, plus a digest manifest.
+
+    The gate log and JUnit XML are gitignored build output, so they can only come
+    from disk. That makes them non-reproducible by `git archive`, which is why
+    they get their own manifest: `check()` verifies each file against the digest
+    recorded here rather than against whatever happens to be on disk now. A later
+    `--check` of an archived package therefore stays valid even after the
+    developer rebuilds and overwrites the originals.
+    """
+    entries = []
+    for dest, template in EVIDENCE_SPECS:
+        src_rel = template.format(log=_gate_log_name(receipt))
+        src = os.path.join(repo_root(), *src_rel.split("/"))
+        if not os.path.isfile(src):
+            raise DeliveryError(
+                f"raw evidence missing: {src_rel}. The package must not ship a "
+                "summary with no evidence behind it; re-run the gate that produces it")
+        full = os.path.join(root, *dest.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        shutil.copyfile(src, full)
+        entries.append({
+            "path": dest,
+            "source": src_rel,
+            "sha256": _file_sha256(full),
+            "size": os.path.getsize(full),
+        })
+
+    # JUnit XML: every test result the gate parsed, one entry per class.
+    junit_dir = os.path.join(repo_root(), "app", "build", "test-results",
+                             "testDebugUnitTest")
+    junit_entries = []
+    if os.path.isdir(junit_dir):
+        for name in sorted(os.listdir(junit_dir)):
+            if not (name.startswith("TEST-") and name.endswith(".xml")):
+                continue
+            src = os.path.join(junit_dir, name)
+            dest = "evidence/junit/" + name
+            full = os.path.join(root, *dest.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            shutil.copyfile(src, full)
+            junit_entries.append({
+                "path": dest,
+                "sha256": _file_sha256(full),
+                "size": os.path.getsize(src),
+            })
+    if not junit_entries:
+        raise DeliveryError(
+            "no JUnit XML found under app/build/test-results/testDebugUnitTest; "
+            "the package must carry the results the test counts came from")
+
+    # Adaptive-UI sweep: screenshots and view-hierarchy dumps from the run
+    # recorded in V21_DELIVERY_ACCEPTANCE.md. Optional on purpose -- a package
+    # built before that sweep existed should not fail -- but when the directory
+    # is present it ships whole, because the acceptance record points a reviewer
+    # at these files by name and a dangling pointer is worse than no pointer.
+    adaptive_dir = os.path.join(repo_root(), ADAPTIVE_EVIDENCE_REL)
+    adaptive_entries = []
+    if os.path.isdir(adaptive_dir):
+        for name in sorted(os.listdir(adaptive_dir)):
+            src = os.path.join(adaptive_dir, name)
+            if not os.path.isfile(src):
+                continue
+            dest = "evidence/adaptive/" + name
+            full = os.path.join(root, *dest.split("/"))
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            shutil.copyfile(src, full)
+            adaptive_entries.append({
+                "path": dest,
+                "sha256": _file_sha256(full),
+                "size": os.path.getsize(src),
+            })
+
+    manifest = {
+        "schemaVersion": 1,
+        "note": (
+            "Raw evidence behind the gate receipt. Digests are of the copies in "
+            "this package, so a later --check stays valid even after the build "
+            "directory is regenerated."
+        ),
+        "receiptSourceSha": receipt.get("sourceSha"),
+        "files": entries,
+        "junit": junit_entries,
+        "adaptive": adaptive_entries,
+    }
+    path = os.path.join(root, *EVIDENCE_MANIFEST_REL.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with io.open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(json.dumps(manifest, indent=2) + "\n")
+
+
+def _gate_log_name(receipt: dict) -> str:
+    """The gate log this receipt summarises.
+
+    Read from `receipt.gateLog`, not derived. The receipt's `timestamp` is written
+    at the END of the run while the log is named at the START, so deriving the name
+    from the timestamp is wrong by however long the gates took -- it looked correct
+    only because a 15-minute run keeps the same date.
+    """
+    name = receipt.get("gateLog")
+    if not name:
+        raise DeliveryError(
+            "the receipt does not name its gate log; re-run the gate with a "
+            "ci-local.sh that records `gateLog`")
+    return name
+
+
 def write_sums(root: str) -> None:
     """LF endings, explicitly: a CRLF sums file fails `sha256sum -c`."""
     lines = []
@@ -355,6 +484,7 @@ def _populate(staging: str, commit: str, receipt: dict) -> None:
         with open(full, "wb") as fh:
             fh.write(apk_bytes(commit, receipt, kind))
 
+    copy_evidence(staging, receipt)
     write_sums(staging)
 
 
@@ -497,6 +627,33 @@ def check(root: str, commit: str) -> int:
             problems.append(f"{rel} has no certified SHA-256")
         elif not _file_sha256(full) == certified:
             problems.append(f"{rel} is not the APK its receipt/manifest certifies")
+
+    # Raw evidence: verified against the digests recorded in the package's own
+    # manifest, not against the build directory. The originals are gitignored build
+    # output, so they are the one part of the package that cannot be re-derived
+    # from git -- which is exactly why the manifest must travel with them.
+    expected_files.add(EVIDENCE_MANIFEST_REL)
+    manifest_path = os.path.join(root, *EVIDENCE_MANIFEST_REL.split("/"))
+    if not os.path.isfile(manifest_path):
+        problems.append(f"missing {EVIDENCE_MANIFEST_REL} (raw evidence manifest)")
+    else:
+        try:
+            ev = json.loads(_file_bytes(manifest_path).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            problems.append(f"{EVIDENCE_MANIFEST_REL} is not valid JSON: {exc}")
+            ev = None
+        if ev is not None:
+            for entry in (ev.get("files", []) + ev.get("junit", [])
+                          + ev.get("adaptive", [])):
+                rel = entry.get("path", "")
+                expected_files.add(rel)
+                full = os.path.join(root, *rel.split("/"))
+                if not os.path.isfile(full):
+                    problems.append(f"missing evidence file {rel}")
+                elif _file_sha256(full) != entry.get("sha256"):
+                    problems.append(f"evidence file {rel} does not match its recorded digest")
+            if not ev.get("junit"):
+                problems.append("the evidence manifest records no JUnit results")
 
     expected_files.add(SUMS_REL)
     sums_path = os.path.join(root, *SUMS_REL.split("/"))

@@ -1,5 +1,7 @@
 package com.spektrashoot.app.ui.state
 
+import com.spektrashoot.app.camera.CameraControlPolicy
+import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CaptureQualityDecision
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.LensDescriptor
@@ -64,7 +66,22 @@ data class LensState(
     val confirmedCameraId: String? = null,
     val availableLenses: List<LensDescriptor> = emptyList(),
     val isBackFacing: Boolean = true,
-    val mainEquivalentMm: Float? = null
+    val mainEquivalentMm: Float? = null,
+    /**
+     * R9.9-A / B03 — 目錄是否已掃描完成。
+     *
+     * 畫面需要區分「還沒掃到鏡頭」與「掃到了但只有一顆」：前者不該顯示
+     * 任何焦距標籤，後者要誠實顯示單一光學焦距。`cameraManager.catalog`
+     * 是 plain var，這個布林值是它的可觀察投影。
+     */
+    val catalogReady: Boolean = false,
+    /**
+     * R9.9-A / B03 — 主後置鏡的短標籤（例如 "1.0×"）。
+     *
+     * 單鏡頭機種要顯示「單一光學鏡頭 · <標籤>」。標籤的換算留在
+     * [LensDescriptor.shortLabel]，這裡只帶結果，畫面不需要碰 catalog。
+     */
+    val mainBackLensLabel: String? = null
 )
 
 data class CameraUiState(
@@ -77,6 +94,20 @@ data class CameraUiState(
     val captureMode: CaptureMode = CaptureMode.SingleShot,
     val currentRoll: FilmRollEntity? = null,
     val qualityDecision: CaptureQualityDecision? = null,
+    /**
+     * R9.9-A / B03 — 對焦狀態。
+     *
+     * `CameraManager.focusStatus` 是 plain var，畫面過去直接讀它、靠 revision
+     * 變化硬逼重組。改成放進這個可觀察快照後，對焦狀態的變化本身就是重組
+     * 訊號，不需要「先變 revision 再重畫」這種間接約定。
+     */
+    val focusStatus: CameraControlPolicy.FocusStatus = CameraControlPolicy.FocusStatus.IDLE,
+    /**
+     * R9.9-A / B03 — 相機狀態機的當前值。
+     *
+     * 權限未授權時畫面要顯示替代視圖，判斷依據就是它。同樣原本是 plain var。
+     */
+    val cameraState: CameraState = CameraState.INITIALIZING,
     val flashMode: Int = 0,
     val captureFeedback: CaptureQueuePolicy.Feedback = CaptureQueuePolicy.Feedback.IDLE,
     val errorMessage: String? = null,

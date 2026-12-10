@@ -3,6 +3,7 @@ package com.spektrashoot.app.ui.state
 import com.spektrashoot.app.camera.ManualCameraCapabilities
 import com.spektrashoot.app.camera.ManualExposurePolicy
 import com.spektrashoot.app.camera.ManualStartValuePolicy
+import com.spektrashoot.app.camera.PreviewManualPolicy
 
 /**
  * R9.8-C3-02 — 手動曝光/對焦的狀態機。
@@ -83,7 +84,19 @@ data class ManualControlState(
     val mode: ManualMode = ManualMode.AUTO,
     val capabilities: ManualCameraCapabilities? = null,
     val exposure: ManualExposureUi = ManualExposureUi(),
-    val focus: ManualFocusUi = ManualFocusUi()
+    val focus: ManualFocusUi = ManualFocusUi(),
+    /**
+     * R9.9-A / B03 — 預覽實際會套用什麼。
+     *
+     * `CameraManager.previewManualPlan` 是 plain var（`@Volatile` 但不可觀察），
+     * `CameraScreen` 過去在組合期直接讀它，於是手動設定改變後這塊說明不會
+     * 更新，除非剛好有別的 revision 變化順帶重畫。
+     *
+     * 它屬於這裡而不是相機層的公開狀態：它回答的是「這個面板上的數字會怎樣
+     * 呈現在畫面上」，與 [exposure] / [focus] 是同一個語境。相機層仍保有
+     * 真值，這個欄位是投影。
+     */
+    val previewPlan: PreviewManualPolicy.Plan = PreviewManualPolicy.plan(null)
 ) {
     val exposureAvailability: ManualExposurePolicy.Availability
         get() = capabilities?.let { ManualExposurePolicy.exposureAvailability(it) }

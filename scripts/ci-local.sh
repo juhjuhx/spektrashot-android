@@ -375,6 +375,30 @@ run_gate "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInte
   "$GRADLE_CMD" :app:assembleDebug :app:assembleRelease :app:assembleInternalQa --no-daemon
 fi
 
+# Regenerate the artifact manifests from the APKs just built, BEFORE the tooling
+# gate reads them.
+#
+# This ordering is the whole point. `INTERNAL_QA_MANIFEST.json` names the SHA-256
+# of the Internal QA APK, and `BuildConfig.GIT_SHA` is a configure-time
+# `buildConfigField`, so the same source at a different commit produces different
+# APK bytes. The manifest was previously written only at the very end of the run
+# (after the receipt), which meant the tooling gate -- which runs earlier --
+# always compared today's freshly built APK against yesterday's manifest. It
+# failed on every run that changed application code, and the failure looked like
+# a manifest bug rather than a step-ordering bug.
+#
+# Writing the manifest here is safe: it describes only the APK bytes, which are
+# final at this point. The end-of-run rebind still updates `source.commit` from
+# the receipt of record once that receipt exists; both writes agree on the
+# digest, so the committed manifest stays self-consistent either way.
+if gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
+    echo "Artifact manifests regenerated from this run's APKs" | tee -a "$GATE_LOG"
+  else
+    echo "WARNING: emit_release_manifest.py failed before the tooling gate; artifact checks may compare against a stale manifest" | tee -a "$GATE_LOG"
+  fi
+fi
+
 # JVM unit tests.
 # Gradle marks :app:testDebugUnitTest UP-TO-DATE when inputs are unchanged, so the gate
 # could print PASS while the JVM summary below was parsed from XML left by an older run.
@@ -388,18 +412,6 @@ fi
 if gate_selected lint; then
 run_gate "Lint (:app:lintDebug)" \
   "$GRADLE_CMD" :app:lintDebug --no-daemon
-fi
-
-# Repository tooling tests (scripts/tests).
-# These never ran in this gate before, which is how a stale NEXT_AGENT_HANDOFF.json
-# (naming a superseded build SHA and forbidding a merge on a precondition that had
-# since become false) shipped inside a package that passed every check: the delivery
-# verifier compares the handoff byte-for-byte against its own git blob, so an
-# internally consistent but factually stale document always passed. These suites
-# check the tooling and the handoff against other committed evidence instead.
-if gate_selected tooling; then
-run_gate "Repository tooling tests (scripts/tests)" \
-  bash -c 'cd "$1" && "$PYTHON_CMD" -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
 fi
 
 # Native build
@@ -734,6 +746,25 @@ else
   echo '{"overall":"NOT_FOUND"}' > "$APK_RECEIPT_FILE"
 fi
 
+# Repository tooling tests (scripts/tests).
+#
+# These run AFTER the APK receipt block on purpose. The acceptance record is judged
+# against the set of digests that gate runs actually built, which is read from
+# `apk-receipt-internal-qa-*.json`; a tooling gate placed before the receipt is
+# written can never see this run's own APK and fails the record for a digest the
+# same run just produced. That is ordering, not leniency — the receipt is still
+# required to exist and to match the artifact on disk.
+#
+# The suite also checks the tooling and the handoff against other committed
+# evidence. It exists because a stale NEXT_AGENT_HANDOFF.json once shipped inside a
+# package that passed every check: the delivery verifier compares the handoff
+# byte-for-byte against its own git blob, so an internally consistent but
+# factually stale document always passed.
+if gate_selected tooling; then
+run_gate "Repository tooling tests (scripts/tests)" \
+  bash -c 'cd "$1" && "$PYTHON_CMD" -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
+fi
+
 # Cross-check summaries against gates. A gate can exit 0 while its summary says the
 # artifact was never produced (the exact V18-02/V18-03 defect class). Treat that as a
 # failure so the receipt can never claim an overall PASS on unverified evidence.
@@ -798,7 +829,7 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo UNKNOWN)
 SOURCE_SHA=$(git rev-parse HEAD 2>/dev/null || echo UNKNOWN)
 TREE_STATUS=$(git status --porcelain=v1 -uall | wc -l)
 
-"$PYTHON_CMD" - "$RECEIPT_FILE" "$ROOT_DIR" "$BRANCH" "$SOURCE_SHA" "$FAILURES" "$GATE_RESULTS_FILE" "$JVM_SUMMARY_FILE" "$NATIVE_SUMMARY_FILE" "$APK_RECEIPT_FILE" "$TREE_STATUS" << 'PYEOF'
+"$PYTHON_CMD" - "$RECEIPT_FILE" "$ROOT_DIR" "$BRANCH" "$SOURCE_SHA" "$FAILURES" "$GATE_RESULTS_FILE" "$JVM_SUMMARY_FILE" "$NATIVE_SUMMARY_FILE" "$APK_RECEIPT_FILE" "$TREE_STATUS" "$GATE_LOG" << 'PYEOF'
 import json, datetime, os, sys
 receipt_file = sys.argv[1]
 worktree = sys.argv[2]
@@ -810,6 +841,7 @@ jvm_summary_file = sys.argv[7]
 native_summary_file = sys.argv[8]
 apk_summary_file = sys.argv[9]
 tree_status = sys.argv[10]
+gate_log = sys.argv[11]
 
 with open(gate_results_file) as f:
     gates = json.load(f)
@@ -832,7 +864,12 @@ receipt = {
     "jvmSummary": jvm_summary,
     "nativeSummary": native_summary,
     "apkSummary": apk_summary,
-    "treeStatus": f"{tree_status} uncommitted files"
+    "treeStatus": f"{tree_status} uncommitted files",
+    # The receipt must be able to name the evidence behind it. Without this the
+    # packaging step had to guess the log filename from a timestamp, and the
+    # receipt's timestamp is written at the END of the run while the log is named
+    # at the START -- so the guess was wrong by however long the gates took.
+    "gateLog": os.path.basename(gate_log),
 }
 with open(receipt_file, "w") as f:
     json.dump(receipt, f, indent=2)

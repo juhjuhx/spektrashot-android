@@ -51,7 +51,15 @@ data class CameraStateRecord(
     val message: String? = null
 )
 
-class CameraManager(private val context: Context) {
+/**
+ * R9.9-A：`CameraManager` 本身就是路線層回呼槽的實作者。
+ *
+ * 這不是新抽象層 —— [CameraCallbackHost] 只宣告這裡本來就已經存在的四個
+ * `var` 回呼、能力探測與手動請求入口。抽出來的唯一理由是讓
+ * `CameraRouteController` 的註冊／還原／結果比對能在純 JVM 測試裡驗證，
+ * 不必為了測「回呼有沒有裝回去」而去啟動一個 Android `Context`。
+ */
+class CameraManager(private val context: Context) : CameraCallbackHost {
 
     companion object {
         private const val TAG = "SpektraCameraManager"
@@ -282,7 +290,7 @@ class CameraManager(private val context: Context) {
      * 單一資料來源：DeviceDiagnostics 與 DiagnosticsDialog 都讀這一份。
      */
     @Volatile
-    var boundCameraFacts: BoundCameraFacts = BoundCameraFacts()
+    override var boundCameraFacts: BoundCameraFacts = BoundCameraFacts()
         private set
 
     /** 從 bindToLifecycle 回傳的 Camera 讀回 Camera2 ID；失敗誠實回 null。 */
@@ -295,7 +303,7 @@ class CameraManager(private val context: Context) {
     }
 
     val stateHistory = mutableListOf<CameraStateRecord>()
-    var onStateChanged: ((CameraState) -> Unit)? = null
+    override var onStateChanged: ((CameraState) -> Unit)? = null
 
     /**
      * R9.8-C3-04: 手動控制結果回報。
@@ -312,10 +320,10 @@ class CameraManager(private val context: Context) {
      * 舊結果就會被確認到新值上。帶上 context 之後，呼叫端不需要（也不該）
      * 去讀自己的當下狀態。
      */
-    var onManualCaptureReport: ((ManualCaptureReport) -> Unit)? = null
+    override var onManualCaptureReport: ((ManualCaptureReport) -> Unit)? = null
 
     @Deprecated("Use onManualCaptureReport; this one cannot prove which capture a result belongs to")
-    var onManualCaptureResult: ((ManualCaptureOutcome) -> Unit)? = null
+    override var onManualCaptureResult: ((ManualCaptureOutcome) -> Unit)? = null
 
     /** 目前最新一次快門的 context；沒有等待中的快門時為 null。 */
     @Volatile
@@ -338,7 +346,7 @@ class CameraManager(private val context: Context) {
     /** 擷取回饋狀態（與 SPECTRAL / 檔案存檔狀態分離）；Compose 透過 callback 觀察。 */
     @Volatile var captureFeedback: CaptureQueuePolicy.Feedback = CaptureQueuePolicy.Feedback.IDLE
         private set
-    var onCaptureFeedbackChanged: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
+    override var onCaptureFeedbackChanged: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
 
     private fun setCaptureFeedback(state: CaptureQueuePolicy.Feedback) {
         captureFeedback = state
@@ -1290,7 +1298,7 @@ class CameraManager(private val context: Context) {
         }
     }
 
-    fun setManualCaptureRequest(request: ManualCaptureRequest) {
+    override fun setManualCaptureRequest(request: ManualCaptureRequest) {
         manualCaptureRequest = request
         Log.i(TAG, "手動擷取要求已設定: iso=${request.iso} exp=${request.exposureTimeNs}ns " +
             "focus=${request.focusDiopters}")
@@ -1372,7 +1380,7 @@ class CameraManager(private val context: Context) {
      * 走 Camera2 `getCameraCharacteristics`，不經過 CameraX —— CameraX
      * 沒有公開手動感測器範圍的 API。結果快取在 [manualCapabilities]。
      */
-    fun probeManualCapabilities(onResult: (ManualCameraCapabilities?) -> Unit) {
+    override fun probeManualCapabilities(onResult: (ManualCameraCapabilities?) -> Unit) {
         val preferredId = activeLens?.cameraId
         val facing = currentLensFacing
         executor.execute {

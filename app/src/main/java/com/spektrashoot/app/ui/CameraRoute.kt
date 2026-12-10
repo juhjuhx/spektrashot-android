@@ -18,6 +18,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
+import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.OemCamera
 
 /**
@@ -41,6 +42,7 @@ fun CameraRoute(
 ) {
     val context = LocalContext.current
     var oemCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var captureFeedback by remember { mutableStateOf(CaptureQueuePolicy.Feedback.IDLE) }
 
     // 權限請求 Launcher
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -88,10 +90,34 @@ fun CameraRoute(
         }
     }
 
+    // B01：holder 回傳的 cameraRevision 必須真的傳到消費相機狀態的地方。
+    // 它不在 holder 內部自用 —— 否則 CameraScreen 讀的那些非 observable
+    // plain var（catalog / activeLens / qualityDecision / focusStatus）
+    // 沒有任何東西會通知它們重組。
+    val cameraRevision = CameraRouteStateHolder(
+        viewModel = viewModel,
+        host = cameraManager,
+        lifecycleOwner = lifecycleOwner,
+        onCaptureFeedbackChanged = { captureFeedback = it }
+    )
+
+    // R9.9-A / B03：把 revision 變成「快照刷新」的觸發點，而不是讓畫面
+    // 自己去讀 plain var 再靠 revision 硬逼重組。revision 一變，ViewModel
+    // 就把 CameraManager 的當下值複製進可觀察的 cameraUiState；畫面讀的是
+    // 那個快照，因此 Compose 的 skippability 不會把更新剪掉。
+    //
+    // revision 0 是初始值，此時 cameraManager 尚未綁定，刷新只會寫入
+    // INITIALIZING 等預設值；照樣刷新，讓畫面與真實狀態一致。
+    LaunchedEffect(cameraRevision) {
+        viewModel.refreshCameraUiState(cameraManager)
+    }
+
     CameraScreen(
         viewModel = viewModel,
         cameraManager = cameraManager,
         windowSizeClass = windowSizeClass,
+        captureFeedback = captureFeedback,
+        cameraRevision = cameraRevision,
         onPickGallery = { pickGalleryLauncher.launch("image/*") },
         onLaunchOem = {
             try {

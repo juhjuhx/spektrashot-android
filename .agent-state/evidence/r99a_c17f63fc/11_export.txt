@@ -1,0 +1,3 @@
+12-09 17:16:28.614  6570  6596 I RenderCoordinator: T03 OOM gate: export sample 1 → 2 (heap pressure)
+12-09 17:16:34.848  6570  6596 I SpektraLabJNI: export 928x696 render=812.3ms total=2223.0ms
+12-09 17:16:35.036  6570  6570 I SpektraCameraManager: State -> SAVE_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=成片已儲存 (SPECTRAL, 6258ms): SpektraShot_kodak_portra_400_1.jpg

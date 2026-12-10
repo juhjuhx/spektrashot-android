@@ -1,0 +1,5 @@
+12-09 16:26:54.986  5794  6115 D ProcessingNode: processOnDiskCapture: request ID = 0
+12-09 16:26:55.003  5794  5794 I SpektraCameraManager: State -> CAPTURE_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=拍照成功: spektra_raw_1796833614586_1.jpg (59125 bytes)
+12-09 16:26:55.008  5794  5820 I RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=1536, exportMaxPixels=24000000, lowRam=false, memMb=2474, vulkan=true, gpu=Intel(R) Arc(TM) A380 Graphics
+12-09 16:26:55.009  5794  5820 I RenderCoordinator: T03 OOM gate: preview sample 1 → 2 (heap pressure)
+12-09 16:26:55.038  5794  5794 I SpektraCameraManager: State -> RENDER_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=底片模擬渲染成功 (FAST, 12ms)

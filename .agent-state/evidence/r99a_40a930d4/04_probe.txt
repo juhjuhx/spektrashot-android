@@ -1,0 +1,3 @@
+12-09 13:18:23.293  9645  9680 I SpektraCameraManager: 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
+12-09 13:18:24.875  9645  9680 I SpektraCameraManager: 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
+12-09 13:18:24.979  9645  9680 I SpektraCameraManager: 手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0

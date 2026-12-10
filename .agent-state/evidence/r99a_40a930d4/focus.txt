@@ -1,0 +1,1 @@
+  mCurrentFocus=Window{fc3a112 u0 com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity}

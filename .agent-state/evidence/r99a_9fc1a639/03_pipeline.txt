@@ -1,0 +1,7 @@
+12-09 15:09:38.338  4547  4547 I SpektraCameraManager: State -> INITIALIZING | id=BACK_0 | size=0x0 | err=null | msg=CameraManager 初始化
+12-09 15:09:39.123  4547  4547 I SpektraCameraManager: State -> INITIALIZING | id=BACK_0 | size=1038x1384 | err=null | msg=鏡頭目錄就緒：1 顆（後置可綁 1）
+12-09 15:09:39.123  4547  4547 I SpektraCameraManager: State -> INITIALIZING | id=BACK_0 | size=1038x1384 | err=null | msg=RAW 能力：RAW_OK(1 sizes, max=1856x1392)
+12-09 15:09:45.092  4547  4547 I SpektraCameraManager: State -> CAMERA_OPENED | id=BACK_0 | size=1038x1384 | err=null | msg=CameraProvider 就緒
+12-09 15:09:45.143  4547  4547 I SpektraCameraManager: State -> SESSION_CONFIGURED | id=1 | size=1038x1384 | err=null | msg=預覽與捕獲會話已綁定（鏡頭=主鏡 35mm 格式=jpeg）
+12-09 15:09:45.595  4547  4547 I SpektraCameraManager: State -> PREVIEW_STREAMING | id=BACK_0 | size=1038x1384 | err=null | msg=即時預覽影格流暢傳輸中
+12-09 15:09:45.596  4547  4547 I SpektraCameraManager: State -> FRAME_RECEIVED | id=BACK_0 | size=1038x1384 | err=null | msg=首幀影格已接收並顯示

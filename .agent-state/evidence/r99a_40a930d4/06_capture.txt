@@ -1,0 +1,4 @@
+12-09 13:20:08.277  9645  9645 I SpektraCameraManager: State -> CAPTURE_STARTED | id=BACK_0 | size=1038x1384 | err=null | msg=快門觸發
+12-09 13:20:08.954  9645  9645 I SpektraCameraManager: State -> CAPTURE_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=拍照成功: spektra_raw_1796822408279_1.jpg (61115 bytes)
+12-09 13:20:08.969  9645  9671 I RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=1536, exportMaxPixels=24000000, lowRam=false, memMb=2474, vulkan=true, gpu=SwiftShader Device (LLVM 10.0.0)
+12-09 13:20:09.070  9645  9645 I SpektraCameraManager: State -> RENDER_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=底片模擬渲染成功 (FAST, 19ms)

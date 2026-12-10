@@ -55,6 +55,64 @@ class CameraRouteBoundaryTest {
         assertTrue("route must still render the pure screen", cameraRoute.contains("CameraScreen("))
     }
 
+    /**
+     * R9.9-A / B03 — 畫面不得再直接讀那幾個非 observable 的相機欄位。
+     *
+     * 這是 B01 缺陷的結構性防線。B01 的成因不是某個運算式寫錯，而是
+     * 「畫面讀 plain var、靠外部整數硬逼重組」這個模式本身：它編譯得過、
+     * 既有測試全綠，只是畫面不會更新。只要允許畫面直接讀 `qualityDecision`
+     * 或 `focusStatus`，同樣的缺陷就能再長回來。
+     *
+     * 允許的例外只有 ViewModel 的刷新函式（它就是搬運者本人）與
+     * CameraManager 自己的檔案。
+     */
+    @Test
+    fun cameraScreenDoesNotReadPlainCameraVarsDirectly() {
+        val forbidden = listOf(
+            "cameraManager.qualityDecision",
+            "cameraManager.focusStatus",
+            "cameraManager.currentZoomState()",
+            "cameraManager.currentEvUiState()",
+            "cameraManager.currentState",
+            "cameraManager.catalog",
+            "cameraManager.activeLens",
+            "cameraManager.previewManualPlan"
+        )
+        // 只掃程式碼，不掃註解。這裡有幾段註解刻意寫出被禁止的欄位名來
+        // 解釋「為什麼不能這樣寫」；把它們算成違規會逼人刪掉有用的說明，
+        // 而真正該擋的是程式碼裡的讀取。
+        val code = cameraScreen.lineSequence()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString(separator = " ")
+        val offenders = forbidden.filter { code.contains(it) }
+        assertTrue(
+            "CameraScreen must read the observable snapshot, not these plain vars: $offenders",
+            offenders.isEmpty()
+        )
+    }
+
+    /** 畫面必須真的讀快照，否則上面的禁止清單可以用「什麼都不讀」通過。 */
+    @Test
+    fun cameraScreenReadsTheObservableSnapshot() {
+        assertTrue(
+            "CameraScreen must consume viewModel.cameraUiState",
+            cameraScreen.contains("viewModel.cameraUiState")
+        )
+    }
+
+    /** 快照必須在 revision 變化時被刷新 —— 否則它永遠停在初始值。 */
+    @Test
+    fun routeRefreshesTheSnapshotWhenRevisionChanges() {
+        assertTrue(
+            "CameraRoute must refresh the snapshot on revision change",
+            cameraRoute.contains("refreshCameraUiState")
+        )
+        assertTrue(
+            "the refresh must be keyed on cameraRevision",
+            cameraRoute.contains("LaunchedEffect(cameraRevision)")
+        )
+    }
+
     @Test
     fun cameraScreenRemainsFreeOfLaunchers() {
         assertFalse(

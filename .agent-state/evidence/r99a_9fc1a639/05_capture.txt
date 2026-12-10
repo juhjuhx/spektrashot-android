@@ -1,0 +1,2 @@
+12-09 15:10:22.480  4547  4547 I SpektraCameraManager: State -> CAPTURE_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=拍照成功: spektra_raw_1796829022034_1.jpg (60071 bytes)
+12-09 15:10:22.513  4547  4547 I SpektraCameraManager: State -> RENDER_SUCCEEDED | id=BACK_0 | size=1038x1384 | err=null | msg=底片模擬渲染成功 (FAST, 5ms)

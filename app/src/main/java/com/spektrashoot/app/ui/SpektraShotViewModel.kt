@@ -53,6 +53,7 @@ import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.RenderCoordinator
 import com.spektrashoot.app.render.SpectralEngine
+import com.spektrashoot.app.ui.state.CameraSnapshotPolicy
 import com.spektrashoot.app.ui.state.CameraUiState
 import com.spektrashoot.app.ui.state.ControlStatus
 import com.spektrashoot.app.ui.state.DarkroomUiState
@@ -517,10 +518,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * UNSUPPORTED 顯示明確停用說明，絕不把要求值當成已達成。
      */
     fun refreshCameraUiState(cameraManager: CameraManager) {
-        val lens = cameraManager.activeLens
         val catalog = cameraManager.catalog
         val bound = cameraManager.boundCameraFacts
-        cameraUiState = cameraUiState.copy(
+        // R9.9-A / B03：映射本身在純函式裡，這裡只負責取 CameraManager 的值。
+        // 過去這個函式宣告了卻沒有任何呼叫點，cameraUiState 因此永遠停在
+        // 預設值 —— 一個「看起來接好了、其實從沒被填充」的死狀態。
+        cameraUiState = CameraSnapshotPolicy.refresh(
+            previous = cameraUiState,
             zoom = cameraManager.currentZoomState(),
             exposure = cameraManager.currentEvUiState(),
             lens = com.spektrashoot.app.ui.state.LensState(
@@ -532,21 +536,26 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 ) catalog?.uiZoomStops() ?: emptyList() else emptyList(),
                 isBackFacing = cameraManager.currentLensFacing ==
                     android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK,
-                mainEquivalentMm = catalog?.mainBackLens?.equivalentFocalLengthMm
+                mainEquivalentMm = catalog?.mainBackLens?.equivalentFocalLengthMm,
+                // B03：catalog 是 plain var，這兩個是它畫面真正需要的投影。
+                catalogReady = catalog != null,
+                mainBackLensLabel = catalog?.mainBackLens?.shortLabel()
             ),
+            qualityDecision = cameraManager.qualityDecision,
+            focusStatus = cameraManager.focusStatus,
+            cameraState = cameraManager.currentState,
+            flashMode = cameraManager.currentFlashMode,
+            captureFeedback = cameraManager.captureFeedback,
             selectedAspectRatio = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(
                 currentRecipe.outputAspectRatio
             ),
             activePreset = currentPreset,
             captureMode = captureMode,
-            flashMode = cameraManager.currentFlashMode,
-            captureFeedback = cameraManager.captureFeedback,
             currentRoll = currentRoll
         )
-        // lens 變數保留給未來裁切幾何用，避免未使用警告時被誤刪。
-        if (lens == null && catalog == null) {
-            // 尚未掃描到鏡頭目錄：保持其餘欄位原值，不捏造。
-        }
+        // B03：預覽手動計畫也是 plain var，畫面的手動面板要跟著刷新，
+        // 否則改完 ISO／快門後那行「預覽會怎麼呈現」停在舊值。
+        manualState = manualState.copy(previewPlan = cameraManager.previewManualPlan)
     }
 
     /** R9.1：切換輸出畫幅比例；寫入配方（含 Snapshot）並持久化偏好。 */

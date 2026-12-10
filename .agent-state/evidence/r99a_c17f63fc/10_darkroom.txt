@@ -1,0 +1,4 @@
+text="暗房"
+text="FAST"
+text="FAST • 14ms"
+text="FAST"

@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "product": "SpektraShot",
+  "versionName": "R9.8.0-rc",
+  "versionCode": 14,
+  "channel": "COMMERCIAL_RC",
+  "artifactClass": "INTERNAL_TEST_ONLY",
+  "distribution": "Internal QA only - NOT a customer release",
+  "applicationId": "com.spektrashoot.app.internalqa",
+  "apk": {
+    "path": "app/build/outputs/apk/internalQa/app-internalQa.apk",
+    "sha256": "cf5e98728a65fafcaa9e97c41858db9b5a3f303dcb5c2b5387003a083f773722",
+    "size": 66432345,
+    "signing": {
+      "state": "INTERNAL_TEST_ONLY",
+      "verified": true,
+      "certificateDn": "C=US, O=Android, CN=Android Debug",
+      "certificateSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
+      "verifier": "apksigner"
+    }
+  },
+  "source": {
+    "commit": "b93a550f48de590471ca91e1f7f038fa29d22d64",
+    "branch": "feat/r08-a2-camera-route-controller",
+    "manifestGeneratedAtCommit": "b93a550f48de590471ca91e1f7f038fa29d22d64",
+    "dirty": true
+  }
+}

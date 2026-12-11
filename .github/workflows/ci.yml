@@ -71,6 +71,20 @@ jobs:
             echo "PR_BASE_SHA=" >> $GITHUB_ENV
           fi
 
+      # D05 — QA certificate pin: preserved. If the QA signing key is not
+      # authorized (no QA_SIGNING_KEY secret), mark QA_KEY_PENDING, skip the
+      # expensive APK build/sign gates, but never remove signature verification.
+      - name: Check QA signing key authorization
+        id: qa_key
+        run: |
+          if [[ "${{ secrets.QA_SIGNING_KEY }}" != "" ]]; then
+            echo "QA_KEY_AUTHORIZED=true" >> $GITHUB_OUTPUT
+            echo "QA key authorized — QA APK build will proceed"
+          else
+            echo "QA_KEY_AUTHORIZED=false" >> $GITHUB_OUTPUT
+            echo "::warning::QA signing key not authorized — QA_KEY_PENDING, QA APK build skipped"
+          fi
+
       - name: Cache Gradle
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
@@ -80,7 +94,13 @@ jobs:
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle/wrapper/gradle-wrapper.properties') }}
 
       - name: Run 7-gate CI (ci-local.sh)
-        run: bash scripts/ci-local.sh
+        run: |
+          if [[ "${{ steps.qa_key.outputs.QA_KEY_AUTHORIZED }}" == "true" ]]; then
+            bash scripts/ci-local.sh
+          else
+            echo "QA_KEY_PENDING=1" >> $GITHUB_ENV
+            CI_LOCAL_ONLY_GATES="ndk,room,jvm,lint,native,tooling" bash scripts/ci-local.sh
+          fi
 
       - name: Upload verified artifacts (fail if required missing)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

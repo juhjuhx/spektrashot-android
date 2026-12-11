@@ -5,12 +5,18 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  # D03 — manual bootstrap only. workflow_dispatch requires the repo default branch
+  # to host this workflow; this branch is not default, so it is deferred until the
+  # workflow lands on main or CI budget/QA provisioning explicitly authorizes it.
+  # workflow_dispatch:
 
 # Least privilege: top-level contents:read only. Jobs add nothing beyond defaults.
 permissions:
   contents: read
 
 # One workflow run per ref at a time; never auto-cancel (CI evidence must survive).
+# Manual bootstrap: keep the same bounded group but do not cancel in-progress;
+# a later manual trigger queues behind any run that already produced evidence.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: false
@@ -28,10 +34,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Configure git for fixture CRLF stability (program-scoped)
+      - name: Configure git for fixture CRLF stability (process-scoped)
         run: |
-          git config core.autocrlf false
-          git config core.filemode true
+          export GIT_CONFIG_COUNT=2
+          export GIT_CONFIG_KEY_0=core.autocrlf
+          export GIT_CONFIG_VALUE_0=false
+          export GIT_CONFIG_KEY_1=core.filemode
+          export GIT_CONFIG_VALUE_1=true
+          git config --list | grep -E '^core\.(autocrlf|filemode)=' || true
 
       - name: Set up JDK 17
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
@@ -48,17 +58,7 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Cache Gradle
-        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle/wrapper/gradle-wrapper.properties') }}
-
-      - name: Run 7-gate CI (ci-local.sh)
-        run: bash scripts/ci-local.sh
-
+      # D03 — record precise checkout SHA/tree BEFORE the build binds evidence to it.
       - name: Record checkout identity (precise SHA + tree)
         run: |
           echo "CHECKOUT_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
@@ -70,6 +70,17 @@ jobs:
             echo "PR_HEAD_SHA=" >> $GITHUB_ENV
             echo "PR_BASE_SHA=" >> $GITHUB_ENV
           fi
+
+      - name: Cache Gradle
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Run 7-gate CI (ci-local.sh)
+        run: bash scripts/ci-local.sh
 
       - name: Upload verified artifacts (fail if required missing)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -90,26 +101,35 @@ jobs:
             app/build/outputs/apk/release/app-release-unsigned.apk
             app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+          if-no-files-found: error
         if: always()
 
       - name: Verify required artifacts exist
         if: success()
         run: |
           set -euo pipefail
+          shopt -s nullglob
           missing=0
-          for f in \
-            ".agent-state/artifacts/ci-local/ci-receipt-"*.json \
-            ".agent-state/artifacts/ci-local/apk-receipt-internal-qa-"*.json \
-            ".agent-state/artifacts/ci-local/jvm-summary-"*.json \
-            "app/build/reports/lint-results-debug.xml" \
-            "app/build/test-results/testDebugUnitTest/TEST-*.xml" \
-            "RELEASE_MANIFEST.json" \
-            "INTERNAL_QA_MANIFEST.json" \
-            "app/build/outputs/apk/internalQa/app-internalQa.apk" \
-            "app/build/outputs/apk/release/app-release-unsigned.apk"; do
-            ls $f 2>/dev/null | head -1 | read -r path || { echo "MISSING: $f"; missing=1; }
-            echo "FOUND: $path"
+          declare -a patterns=(
+            ".agent-state/artifacts/ci-local/ci-receipt-"*.json
+            ".agent-state/artifacts/ci-local/apk-receipt-internal-qa-"*.json
+            ".agent-state/artifacts/ci-local/jvm-summary-"*.json
+            "app/build/reports/lint-results-debug.xml"
+            "app/build/test-results/testDebugUnitTest/TEST-*.xml"
+            "RELEASE_MANIFEST.json"
+            "INTERNAL_QA_MANIFEST.json"
+            "app/build/outputs/apk/internalQa/app-internalQa.apk"
+            "app/build/outputs/apk/release/app-release-unsigned.apk"
+          )
+          for f in "${patterns[@]}"; do
+            if [[ -f "$f" ]]; then
+              echo "FOUND: $f"
+            else
+              echo "MISSING: $f"
+              missing=1
+            fi
           done
+          shopt -u nullglob
           if [[ $missing -eq 1 ]]; then
             echo "FAIL: required artifact(s) missing"
             exit 1

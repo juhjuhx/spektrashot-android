@@ -94,15 +94,12 @@ fun CameraRoute(
     // 它不在 holder 內部自用 —— 否則 CameraScreen 讀的那些非 observable
     // plain var（catalog / activeLens / qualityDecision / focusStatus）
     // 沒有任何東西會通知它們重組。
-    val cameraRouteOutput = CameraRouteStateHolder(
+    val cameraRevision = CameraRouteStateHolder(
         viewModel = viewModel,
-        cameraManager = cameraManager,
         host = cameraManager,
         lifecycleOwner = lifecycleOwner,
         onCaptureFeedbackChanged = { captureFeedback = it }
     )
-    val cameraRevision = cameraRouteOutput.revision
-    val cameraController = cameraRouteOutput.controller
 
     // R9.9-A / B03：把 revision 變成「快照刷新」的觸發點，而不是讓畫面
     // 自己去讀 plain var 再靠 revision 硬逼重組。revision 一變，ViewModel
@@ -118,7 +115,6 @@ fun CameraRoute(
     CameraScreen(
         viewModel = viewModel,
         cameraManager = cameraManager,
-        cameraController = cameraController,
         windowSizeClass = windowSizeClass,
         captureFeedback = captureFeedback,
         cameraRevision = cameraRevision,

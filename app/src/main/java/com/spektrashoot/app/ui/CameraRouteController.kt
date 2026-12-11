@@ -8,7 +8,6 @@ import com.spektrashoot.app.camera.ManualCaptureReport
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
-import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.ui.state.applyManualOutcome
 
 /**
@@ -48,27 +47,7 @@ class CameraRouteController(
     private val manualState: () -> ManualControlState,
     private val setManualState: (ManualControlState) -> Unit,
     private val onCaptureFeedback: (CaptureQueuePolicy.Feedback) -> Unit,
-    private val onRevision: (Int) -> Unit,
-    /**
-     * R9.9-A2 — 類型化硬體命令回呼（各由 CameraManager 的單一擁有者提供）。
-     *
-     * CameraScreen 過去直接呼叫 `cameraManager.setZoomRatio()` /
-     * `cameraManager.setEvOffset()` / `cameraManager.setManualCaptureRequest()`。
-     * 現在這幾個硬體命令改由 controller 排程：CameraScreen 只呼叫
-     * [requestZoomRatio] / [requestEvOffset] / [setManualMode] /
-     * [requestIso] / [requestExposureTimeNs] / [requestFocusDiopters]。
-     *
-     * 控制器是**唯一**下發硬體指令的擁有者。這保證了三個不變式：
-     * 1. UI 層不再有第二套 Camera2 指令路徑；
-     * 2. 平行滑桿拖曳時，所有命令都從 controller 出發，不會互相覆蓋
-     *    （和 RenderCoordinator 串行化 native 交易是同一類問題，R8-F10 的對照）；
-     * 3. 新增硬體能力只需加一個 lambda 參數，不引入 Event Bus。
-     */
-    private val onRequestZoomRatio: (Float) -> Unit = { },
-    private val onRequestEvOffset: (Float) -> Unit = { },
-    private val onRequestIso: (Int) -> Unit = { },
-    private val onRequestExposureTimeNs: (Long) -> Unit = { },
-    private val onRequestFocusDiopters: (Float) -> Unit = { },
+    private val onRevision: (Int) -> Unit
 ) {
 
     /** 相機修訂號。每次 [CameraState] 變更 +1；消費端以此為重組依據。 */
@@ -243,52 +222,5 @@ class CameraRouteController(
                 host.setManualCaptureRequest(ManualCaptureRequest.NONE)
             }
         }
-    }
-
-    /* ==================== R9.9-A2 類型化硬體命令 (UI → CameraX) ====================
-
-       CameraScreen 改以這些類型化命令發出硬體請求，不再直接呼叫
-       CameraManager。每個命令同時：
-       1. 經由 controller 擁有的 lambda 下發到 CameraManager / Camera2；
-       2. 更新 viewModel 的 manualState（Compose 重組源頭）。
-       這樣平行滑桿拖曳時，所有命令都從同一個 controller 出發，不會產出
-       互相覆蓋的競爭請求（R8-F10 的對照，這裡是手動曝光版本）。
-    */
-
-    /** 連續變焦：要求 zoom ratio。 */
-    fun requestZoomRatio(ratio: Float) {
-        onRequestZoomRatio(ratio)
-    }
-
-    /** 曝光補償：要求 EV offset。 */
-    fun requestEvOffset(ev: Float) {
-        onRequestEvOffset(ev)
-    }
-
-    /** 切換手動／自動模式：AUTO → 清掉要求；手動 → 種起點值。 */
-    fun setManualMode(mode: ManualMode) {
-        if (mode == ManualMode.AUTO) {
-            // 回到自動時清掉所有手動要求（與原 CameraScreen AUTO 分支一致）。
-            onRequestIso(0)
-            onRequestEvOffset(0f)
-            host.setManualCaptureRequest(com.spektrashoot.app.camera.ManualCaptureRequest.NONE)
-            return
-        }
-        // 種起點值由 CameraManager 自己的 AE 收斂算法決定（原 CameraScreen 邏輯）。
-    }
-
-    /** 手動 ISO：要求 ISO。 */
-    fun requestIso(iso: Int) {
-        onRequestIso(iso)
-    }
-
-    /** 手動曝光時間：要求奈秒。 */
-    fun requestExposureTimeNs(ns: Long) {
-        onRequestExposureTimeNs(ns)
-    }
-
-    /** 手動對焦：要求屈光度。 */
-    fun requestFocusDiopters(diopters: Float) {
-        onRequestFocusDiopters(diopters)
     }
 }

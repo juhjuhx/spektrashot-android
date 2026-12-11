@@ -162,7 +162,6 @@ import java.io.File
 fun CameraScreen(
     viewModel: SpektraShotViewModel,
     cameraManager: CameraManager,
-    cameraController: CameraRouteController,
     windowSizeClass: WindowSizeClass,
     captureFeedback: CaptureQueuePolicy.Feedback,
     /**
@@ -577,7 +576,7 @@ fun CameraScreen(
             }
 
             // R9.1 / P1：對焦結果 + 連續變焦 + EV 控制（皆來自真實 CameraX 能力）。
-            CameraControlStrip(cameraManager = cameraManager, cameraController = cameraController, skin = skin, revision = cameraRevision,
+            CameraControlStrip(cameraManager = cameraManager, skin = skin, revision = cameraRevision,
                 focusStatus = cameraUi.focusStatus, zoom = cameraUi.zoom, exposure = cameraUi.exposure)
 
             // R9.8-C3-04：手動曝光／對焦。選項全部由硬體能力產生；
@@ -587,7 +586,49 @@ fun CameraScreen(
                 previewPlan = viewModel.manualState.previewPlan,
                 onModeChange = { mode ->
                     viewModel.manualState = ManualControlTransitions.setMode(viewModel.manualState, mode)
-                    cameraController.setManualMode(mode)
+                    if (mode == ManualMode.AUTO) {
+                        cameraManager.setManualCaptureRequest(ManualCaptureRequest.NONE)
+                    } else {
+                        // 切到手動時把要求值種在能力區間上，否則滑桿停在
+                        // 起點、讀數卻是「—」，兩者互相矛盾。
+                        //
+                        // R9.8-C3-04 (V13)：起點不再取能力下限。舊版用
+                        // isoRange.first / exposureTimeRangeNs.first，在
+                        // 模擬器上那是 ISO 100 + 1000ns（1/1000000 秒）——
+                        // 一張全黑的照片。下限是能力邊界，不是合理的曝光。
+                        // 現在優先採用相機自己算出來的收斂曝光值。
+                        val caps = viewModel.manualState.capabilities
+                        val start = ManualStartValuePolicy.resolve(
+                            caps,
+                            observation = cameraManager.lastTrustedAutoExposure()
+                        )
+                        if (start != null) {
+                            // R9.8-C3-04b：用 seedExposure 而不是 requestExposure，
+                            // 讓「這個起點是量出來的還是我們挑的」一路帶到 UI。
+                            // 只寫進 log 不算交代。
+                            viewModel.manualState = ManualControlTransitions.seedExposure(viewModel.manualState, start)
+                            cameraManager.setManualCaptureRequest(
+                                ManualCaptureRequest(
+                                    iso = start.iso,
+                                    exposureTimeNs = start.exposureTimeNs,
+                                    // R9.8-C3-04：對焦能力獨立判斷。只有曝光不
+                                    // 可用時不得清掉整個請求，否則有 MF 但沒有
+                                    // 手動曝光的機器會連對焦一起失去。
+                                    focusDiopters = cameraManager
+                                        .currentManualCaptureRequest().focusDiopters
+                                )
+                            )
+                            Log.i(
+                                "MainActivity",
+                                "手動起始值: iso=${start.iso} exp=${start.exposureTimeNs}ns " +
+                                    "source=${start.source} — ${start.explanation}"
+                            )
+                        } else {
+                            // 連曝光能力都沒有（例如只有 MF）。此時只種對焦，
+                            // 不假裝有曝光可用。
+                            Log.i("MainActivity", "手動起始值: 無曝光能力，僅保留對焦")
+                        }
+                    }
                 },
                 onIsoChange = { iso ->
                     viewModel.manualState = ManualControlTransitions.requestExposure(
@@ -595,7 +636,9 @@ fun CameraScreen(
                         iso = iso,
                         exposureTimeNs = viewModel.manualState.exposure.requestedExposureTimeNs
                     )
-                    cameraController.requestIso(iso)
+                    cameraManager.setManualCaptureRequest(
+                        cameraManager.currentManualCaptureRequest().copy(iso = iso)
+                    )
                 },
                 onExposureChange = { ns ->
                     viewModel.manualState = ManualControlTransitions.requestExposure(
@@ -603,11 +646,15 @@ fun CameraScreen(
                         iso = viewModel.manualState.exposure.requestedIso,
                         exposureTimeNs = ns
                     )
-                    cameraController.requestExposureTimeNs(ns)
+                    cameraManager.setManualCaptureRequest(
+                        cameraManager.currentManualCaptureRequest().copy(exposureTimeNs = ns)
+                    )
                 },
                 onFocusChange = { diopters ->
                     viewModel.manualState = ManualControlTransitions.requestFocus(viewModel.manualState, diopters)
-                    cameraController.requestFocusDiopters(diopters)
+                    cameraManager.setManualCaptureRequest(
+                        cameraManager.currentManualCaptureRequest().copy(focusDiopters = diopters)
+                    )
                 }
             )
 
@@ -699,7 +746,6 @@ private fun QualityModeChip(
 @Composable
 private fun CameraControlStrip(
     cameraManager: CameraManager,
-    cameraController: CameraRouteController,
     skin: CameraSkin,
     revision: Int,
     focusStatus: CameraControlPolicy.FocusStatus,
@@ -762,7 +808,7 @@ private fun CameraControlStrip(
         if (zoomUsable) {
             Slider(
                 value = CameraControlDisplayPolicy.zoomSliderValue(zoomUi),
-                onValueChange = { cameraController.requestZoomRatio(it) },
+                onValueChange = { cameraManager.setZoomRatio(it) },
                 valueRange = zoomMin..zoomMax,
                 colors = SliderDefaults.colors(
                     thumbColor = skin.primaryColor,
@@ -786,7 +832,7 @@ private fun CameraControlStrip(
                 )
                 Slider(
                     value = CameraControlDisplayPolicy.evSliderValue(evUi),
-                    onValueChange = { cameraController.requestEvOffset(it) },
+                    onValueChange = { cameraManager.setEvOffset(it) },
                     valueRange = evUi.minEv..evUi.maxEv,
                     colors = SliderDefaults.colors(
                         thumbColor = skin.accentColor,

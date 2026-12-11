@@ -484,4 +484,140 @@ class CameraRouteControllerTest {
         assertEquals("舊的一輪不得覆蓋恢復後的能力", "cam0", h.state.capabilities?.cameraId)
         assertEquals("也不得因此送出請求", emptyList<ManualCaptureRequest>(), h.host.manualRequests)
     }
+
+    // ── R9.9-A2：類型化硬體命令回呼（UI → CameraX，不再由 CameraScreen 直呼 cameraManager）──
+
+    /** requestZoomRatio 必須經過 controller 下發的 onRequestZoomRatio 回呼。 */
+    @Test
+    fun requestZoomRatioRoutesThroughControllerCallback() {
+        var gotRatio: Float? = null
+        val controller = CameraRouteController(
+            host = FakeHost(),
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestZoomRatio = { gotRatio = it }
+        )
+        controller.requestZoomRatio(2.3f)
+        assertEquals(2.3f, gotRatio)
+    }
+
+    /** requestEvOffset 必須經過 controller 下發的 onRequestEvOffset 回呼。 */
+    @Test
+    fun requestEvOffsetRoutesThroughControllerCallback() {
+        var gotEv: Float? = null
+        val controller = CameraRouteController(
+            host = FakeHost(),
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestEvOffset = { gotEv = it }
+        )
+        controller.requestEvOffset(-1.5f)
+        assertEquals(-1.5f, gotEv)
+    }
+
+    /** requestIso 必須經過 controller 下發的 onRequestIso 回呼。 */
+    @Test
+    fun requestIsoRoutesThroughControllerCallback() {
+        var gotIso: Int? = null
+        val controller = CameraRouteController(
+            host = FakeHost(),
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestIso = { gotIso = it }
+        )
+        controller.requestIso(800)
+        assertEquals(800, gotIso)
+    }
+
+    /** requestExposureTimeNs 必須經過 controller 下發的 onRequestExposureTimeNs 回呼。 */
+    @Test
+    fun requestExposureTimeNsRoutesThroughControllerCallback() {
+        var gotNs: Long? = null
+        val controller = CameraRouteController(
+            host = FakeHost(),
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestExposureTimeNs = { gotNs = it }
+        )
+        controller.requestExposureTimeNs(16_666_667L)
+        assertEquals(16_666_667L, gotNs)
+    }
+
+    /** requestFocusDiopters 必須經過 controller 下發的 onRequestFocusDiopters 回呼。 */
+    @Test
+    fun requestFocusDioptersRoutesThroughControllerCallback() {
+        var gotDiopters: Float? = null
+        val controller = CameraRouteController(
+            host = FakeHost(),
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestFocusDiopters = { gotDiopters = it }
+        )
+        controller.requestFocusDiopters(2.5f)
+        assertEquals(2.5f, gotDiopters)
+    }
+
+    /** setManualMode(AUTO) 必須送 NONE 並回呼 iso=0 / ev=0f（與舊 CameraScreen AUTO 分支一致）。 */
+    @Test
+    fun setManualModeAutoSendsNoneAndZerosManual() {
+        val host = FakeHost()
+        var gotIso: Int? = null
+        var gotEv: Float? = null
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestIso = { gotIso = it },
+            onRequestEvOffset = { gotEv = it }
+        )
+        controller.setManualMode(ManualMode.AUTO)
+
+        assertEquals(listOf(ManualCaptureRequest.NONE), host.manualRequests)
+        assertEquals(0, gotIso)
+        assertEquals(0f, gotEv)
+    }
+
+    /** setManualMode(MANUAL) 不得直接送出手動要求（種起點值由 CameraManager 的 AE 收斂決定）。 */
+    @Test
+    fun setManualModeManualDoesNotSendHardwareRequest() {
+        val host = FakeHost()
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestIso = { },
+            onRequestEvOffset = { }
+        )
+        controller.setManualMode(ManualMode.MANUAL)
+
+        assertEquals(emptyList<ManualCaptureRequest>(), host.manualRequests)
+    }
 }

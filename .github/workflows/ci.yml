@@ -5,22 +5,6 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
-  # Manual, approval-gated production signing. Runs ONLY on workflow_dispatch.
-  # Never triggered by push/PR; never part of the untrusted PR validation path.
-  workflow_dispatch:
-    inputs:
-      source_sha:
-        description: 'Full 40-char commit SHA of the verified build'
-        required: true
-        type: string
-      expected_unsigned_sha256:
-        description: 'SHA256 of app-release-unsigned.apk from the trusted build run'
-        required: true
-        type: string
-      trusted_run_id:
-        description: 'Successful main build run ID that produced the artifact'
-        required: true
-        type: string
 
 # Least privilege: top-level contents:read only. Jobs add nothing beyond defaults.
 permissions:
@@ -41,6 +25,13 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Configure git for fixture CRLF stability (program-scoped)
+        run: |
+          git config core.autocrlf false
+          git config core.filemode true
 
       - name: Set up JDK 17
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
@@ -65,63 +56,64 @@ jobs:
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle/wrapper/gradle-wrapper.properties') }}
 
-      - name: Run local 7-gate CI (ci-local.sh)
-        run: ./scripts/ci-local.sh
+      - name: Run 7-gate CI (ci-local.sh)
+        run: bash scripts/ci-local.sh
 
-      - name: Upload gate receipt and logs (concise retention)
+      - name: Record checkout identity (precise SHA + tree)
+        run: |
+          echo "CHECKOUT_SHA=$(git rev-parse HEAD)" >> $GITHUB_ENV
+          echo "CHECKOUT_TREE=$(git rev-parse HEAD^{tree})" >> $GITHUB_ENV
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            echo "PR_HEAD_SHA=${{ github.event.pull_request.head.sha }}" >> $GITHUB_ENV
+            echo "PR_BASE_SHA=${{ github.event.pull_request.base.sha }}" >> $GITHUB_ENV
+          else
+            echo "PR_HEAD_SHA=" >> $GITHUB_ENV
+            echo "PR_BASE_SHA=" >> $GITHUB_ENV
+          fi
+
+      - name: Upload verified artifacts (fail if required missing)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: spektrashot-ci-receipt-${{ github.sha }}
+          name: spektrashot-ci-artifacts-${{ github.sha }}
           path: |
             .agent-state/artifacts/ci-local/ci-receipt-*.json
             .agent-state/logs/ci-local-*.log
+            .agent-state/artifacts/ci-local/apk-receipt-*.json
+            .agent-state/artifacts/ci-local/jvm-summary-*.json
+            .agent-state/artifacts/ci-local/native-summary-*.json
+            app/build/reports/lint-results-debug.xml
+            app/build/reports/lint-results-debug.txt
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+            RELEASE_MANIFEST.json
+            INTERNAL_QA_MANIFEST.json
+            app/build/outputs/apk/internalQa/app-internalQa.apk
+            app/build/outputs/apk/release/app-release-unsigned.apk
+            app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
         if: always()
 
-  # Manual, approval-gated production signing. Runs ONLY on workflow_dispatch.
-  # It downloads the exact artifact published by a trusted build run and re-verifies
-  # its SHA256 before any key material is used. Never triggered by untrusted PRs.
-  # Production signing keystore/password/alias/key-password are NOT in this file and
-  # NOT in Git. They must be provisioned externally (repo secrets). Until an
-  # authorised, secure QA key provisioning exists, this path stays QA_KEY_PENDING
-  # and the Release Candidate remains UNSIGNED_SIGNING_READY.
-  production-signing:
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    needs: []
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      SOURCE_SHA: ${{ inputs.source_sha }}
-      EXPECTED_SHA256: ${{ inputs.expected_unsigned_sha256 }}
-      TRUSTED_RUN_ID: ${{ inputs.trusted_run_id }}
-      SPEKTRASHOT_KEYSTORE_BASE64: ${{ secrets.SPEKTRASHOT_KEYSTORE_BASE64 }}
-      SPEKTRASHOT_STORE_PASSWORD: ${{ secrets.SPEKTRASHOT_STORE_PASSWORD }}
-      SPEKTRASHOT_KEY_ALIAS: ${{ secrets.SPEKTRASHOT_KEY_ALIAS }}
-      SPEKTRASHOT_KEY_PASSWORD: ${{ secrets.SPEKTRASHOT_KEY_PASSWORD }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Validate manual inputs
+      - name: Verify required artifacts exist
+        if: success()
         run: |
           set -euo pipefail
-          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "INVALID source_sha"; exit 1; }
-          [[ "$EXPECTED_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "INVALID expected_unsigned_sha256"; exit 1; }
-          [[ "$TRUSTED_RUN_ID" =~ ^[0-9]+$ ]] || { echo "INVALID trusted_run_id"; exit 1; }
+          missing=0
+          for f in \
+            ".agent-state/artifacts/ci-local/ci-receipt-"*.json \
+            ".agent-state/artifacts/ci-local/apk-receipt-internal-qa-"*.json \
+            ".agent-state/artifacts/ci-local/jvm-summary-"*.json \
+            "app/build/reports/lint-results-debug.xml" \
+            "app/build/test-results/testDebugUnitTest/TEST-*.xml" \
+            "RELEASE_MANIFEST.json" \
+            "INTERNAL_QA_MANIFEST.json" \
+            "app/build/outputs/apk/internalQa/app-internalQa.apk" \
+            "app/build/outputs/apk/release/app-release-unsigned.apk"; do
+            ls $f 2>/dev/null | head -1 | read -r path || { echo "MISSING: $f"; missing=1; }
+            echo "FOUND: $path"
+          done
+          if [[ $missing -eq 1 ]]; then
+            echo "FAIL: required artifact(s) missing"
+            exit 1
+          fi
+          echo "All required artifacts present"
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
-        with:
-          distribution: temurin
-          java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
-
-      # Placeholder: the real download/verify/sign steps are implemented only after
-      # an authorised production key is provisioned. Until then this job documents
-      # the intended manual, approval-gated flow and does not touch any key.
-      - name: Record QA_KEY_PENDING / SIGNING_PENDING
-        run: |
-          echo "QA_KEY_PENDING: no authorised production key provisioned in repo secrets."
-          echo "SIGNING_PENDING: Release Candidate stays UNSIGNED_SIGNING_READY."
-          echo "The debug-cert pin (9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487)"
-          echo "is enforced by ci-local.sh and is NOT replaced by any hosted-runner debug key."

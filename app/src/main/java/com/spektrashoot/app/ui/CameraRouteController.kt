@@ -64,11 +64,11 @@ class CameraRouteController(
      *    （和 RenderCoordinator 串行化 native 交易是同一類問題，R8-F10 的對照）；
      * 3. 新增硬體能力只需加一個 lambda 參數，不引入 Event Bus。
      */
-    private val onRequestZoomRatio: (Float) -> Unit = { },
-    private val onRequestEvOffset: (Float) -> Unit = { },
-    private val onRequestIso: (Int) -> Unit = { },
-    private val onRequestExposureTimeNs: (Long) -> Unit = { },
-    private val onRequestFocusDiopters: (Float) -> Unit = { },
+    private val onRequestZoomRatio: (Float) -> Unit,
+    private val onRequestEvOffset: (Float) -> Unit,
+    private val onRequestIso: (Int) -> Unit,
+    private val onRequestExposureTimeNs: (Long) -> Unit,
+    private val onRequestFocusDiopters: (Float) -> Unit,
 ) {
 
     /** 相機修訂號。每次 [CameraState] 變更 +1；消費端以此為重組依據。 */
@@ -268,9 +268,7 @@ class CameraRouteController(
     /** 切換手動／自動模式：AUTO → 清掉要求；手動 → 種起點值。 */
     fun setManualMode(mode: ManualMode) {
         if (mode == ManualMode.AUTO) {
-            // 回到自動時清掉所有手動要求（與原 CameraScreen AUTO 分支一致）。
-            onRequestIso(0)
-            onRequestEvOffset(0f)
+            // AUTO 只送 NONE，不額外重設 EV（不呼叫 onRequestIso/onRequestEvOffset）。
             host.setManualCaptureRequest(com.spektrashoot.app.camera.ManualCaptureRequest.NONE)
             return
         }

@@ -109,7 +109,12 @@ class CameraRouteControllerTest {
             manualState = { state },
             setManualState = { state = it },
             onCaptureFeedback = { feedbacks += it },
-            onRevision = { revisions += it }
+            onRevision = { revisions += it },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { }
         )
     }
 
@@ -499,7 +504,11 @@ class CameraRouteControllerTest {
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
-            onRequestZoomRatio = { gotRatio = it }
+            onRequestZoomRatio = { gotRatio = it },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { }
         )
         controller.requestZoomRatio(2.3f)
         assertEquals(2.3f, gotRatio)
@@ -517,7 +526,11 @@ class CameraRouteControllerTest {
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
-            onRequestEvOffset = { gotEv = it }
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { gotEv = it },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { }
         )
         controller.requestEvOffset(-1.5f)
         assertEquals(-1.5f, gotEv)
@@ -535,7 +548,11 @@ class CameraRouteControllerTest {
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
-            onRequestIso = { gotIso = it }
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { gotIso = it },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { }
         )
         controller.requestIso(800)
         assertEquals(800, gotIso)
@@ -553,7 +570,11 @@ class CameraRouteControllerTest {
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
-            onRequestExposureTimeNs = { gotNs = it }
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { gotNs = it },
+            onRequestFocusDiopters = { }
         )
         controller.requestExposureTimeNs(16_666_667L)
         assertEquals(16_666_667L, gotNs)
@@ -571,15 +592,19 @@ class CameraRouteControllerTest {
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
             onRequestFocusDiopters = { gotDiopters = it }
         )
         controller.requestFocusDiopters(2.5f)
         assertEquals(2.5f, gotDiopters)
     }
 
-    /** setManualMode(AUTO) 必須送 NONE 並回呼 iso=0 / ev=0f（與舊 CameraScreen AUTO 分支一致）。 */
+    /** setManualMode(AUTO) 必須只送 NONE，不額外重設 EV/ISO（AUTO 只送 NONE）。 */
     @Test
-    fun setManualModeAutoSendsNoneAndZerosManual() {
+    fun setManualModeAutoSendsOnlyNoneNoExtraCallbacks() {
         val host = FakeHost()
         var gotIso: Int? = null
         var gotEv: Float? = null
@@ -591,14 +616,17 @@ class CameraRouteControllerTest {
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
+            onRequestZoomRatio = { },
             onRequestIso = { gotIso = it },
-            onRequestEvOffset = { gotEv = it }
+            onRequestEvOffset = { gotEv = it },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { }
         )
         controller.setManualMode(ManualMode.AUTO)
 
         assertEquals(listOf(ManualCaptureRequest.NONE), host.manualRequests)
-        assertEquals(0, gotIso)
-        assertEquals(0f, gotEv)
+        assertNull("AUTO 僅送 NONE，不重設 ISO", gotIso)
+        assertNull("AUTO 僅送 NONE，不重設 EV", gotEv)
     }
 
     /** setManualMode(MANUAL) 不得直接送出手動要求（種起點值由 CameraManager 的 AE 收斂決定）。 */
@@ -613,8 +641,11 @@ class CameraRouteControllerTest {
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
             onRequestIso = { },
-            onRequestEvOffset = { }
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { }
         )
         controller.setManualMode(ManualMode.MANUAL)
 

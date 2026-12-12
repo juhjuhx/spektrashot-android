@@ -6,14 +6,14 @@
   "channel": "COMMERCIAL_RC",
   "applicationId": "com.spektrashoot.app",
   "source": {
-    "commit": "b93a550f48de590471ca91e1f7f038fa29d22d64",
+    "commit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
     "branch": "feat/r08-a2-camera-route-controller",
-    "manifestGeneratedAtCommit": "1514ca56ae0d9c2cbd4f870213fcd53ca69b53ba",
-    "dirty": false
+    "manifestGeneratedAtCommit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
+    "dirty": true
   },
   "apk": {
     "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "b8303d30b06c50b7fb8e5c62263da1da3af25b5a9f2538221c74645bd0937613",
+    "sha256": "2420ea3c172019579b546f912147710ad1cfe26af861785e6b40f902a348fd0b",
     "size": 66420045,
     "signing": {
       "state": "UNSIGNED_SIGNING_READY",
@@ -27,8 +27,8 @@
   "gateReceipt": {
     "path": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
     "exitCode": 0,
-    "sourceSha": "b93a550f48de590471ca91e1f7f038fa29d22d64",
-    "jvmTests": 1271,
+    "sourceSha": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
+    "jvmTests": 1275,
     "jvmFailures": 0
   },
   "externalGates": {

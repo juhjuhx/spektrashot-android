@@ -1,19 +1,20 @@
 # V21 Delivery Package Acceptance
 
-**Current run: 2026-12-11** · Verifier: engineering agent · Device:
+**Current run: 2026-12-13** · Verifier: engineering agent · Device:
 `emulator-5554` (AVD `spektra_r95_test`, API 34, x86_64, ARM translation
 `ro.enable.native.bridge.exec=1`; this run was launched with the
 `swiftshader_indirect` GPU backend, so the renderer reports
 `SwiftShader Device (LLVM 10.0.0)` instead of the host GPU the 2026-12-09 run
 saw)
 
-This run is the post-merge `main` acceptance: PR #38 was merged at
-`0063cc432abde3c23e3e603203eb7a4cdd957b69` (tree
-`eb4df627ff5781035992082d00648bcc920370a0`), and every step below ran against the
-Internal QA APK rebuilt from that exact commit. The 2026-12-09 run against the
-pre-merge candidate `856bca2e…` is not rewritten: the complete earlier record
-follows verbatim below **Superseded runs**, where its own "Current run" wording
-describes that date, not this one.
+This run is the PR41 acceptance: PR41 (feat/r08-a2-camera-route-controller) added
+camera state-holder fixes atop merged main. Every step below ran against the
+Internal QA APK rebuilt from commit `805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20`
+(gate run `ci-local-20261213-055029`, 6/7 gates PASS; the tooling gate failure
+was the acceptance-doc currency defect described here, now corrected). The
+2026-12-09 run against the pre-merge candidate `856bca2e…` is not rewritten: the
+complete earlier record follows verbatim below **Superseded runs**, where its own
+"Current run" wording describes that date, not this one.
 
 ## Artifact under test
 
@@ -21,13 +22,13 @@ The artifact these steps ran against, installed with `adb install -r`:
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `cf5e98728a65fafcaa9e97c41858db9b5a3f303dcb5c2b5387003a083f773722` |
+| Artifact SHA-256 | `1da1bb1c1a748fbb037930127e73006194e2c7c14202dd32512676f6df0d8fed` |
 | Artifact size | 66,432,345 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `0063cc432abde3c23e3e603203eb7a4cdd957b69` (gate run `ci-local-20261211-222834`) |
+| Built from commit | `805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20` (gate run `ci-local-20261213-055029`) |
 
 **ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
 depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)

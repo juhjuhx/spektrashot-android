@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-12-11T23:20:54.098376",
+  "timestamp": "2026-12-13T07:25:43.810186",
   "worktree": "D:/666/SpectraShot/worktrees/r99a-main",
   "branch": "feat/r08-a2-camera-route-controller",
-  "sourceSha": "b93a550f48de590471ca91e1f7f038fa29d22d64",
+  "sourceSha": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -17,7 +17,7 @@
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 0
+      "duration": 1
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
@@ -29,30 +29,30 @@
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 36
+      "duration": 35
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 29
+      "duration": 26
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 25
+      "duration": 18
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 407
+      "duration": 412
     }
   ],
   "jvmSummary": {
     "totalClasses": 134,
-    "totalTests": 1271,
+    "totalTests": 1275,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -822,7 +822,7 @@
       },
       {
         "file": "TEST-com.spektrashoot.app.ui.CameraRouteControllerTest.xml",
-        "tests": 31,
+        "tests": 35,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -996,7 +996,7 @@
         "skipped": 0
       }
     ],
-    "executed": 1271,
+    "executed": 1275,
     "overall": "PASS"
   },
   "nativeSummary": {
@@ -1012,7 +1012,7 @@
   },
   "apkSummary": {
     "path": "D:/666/SpectraShot/worktrees/r99a-main/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "b8303d30b06c50b7fb8e5c62263da1da3af25b5a9f2538221c74645bd0937613",
+    "sha256": "2420ea3c172019579b546f912147710ad1cfe26af861785e6b40f902a348fd0b",
     "size": 66420045,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -1034,6 +1034,6 @@
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },
-  "treeStatus": "5 uncommitted files",
-  "gateLog": "ci-local-20261211-231137.log"
+  "treeStatus": "4 uncommitted files",
+  "gateLog": "ci-local-20261213-071638.log"
 }

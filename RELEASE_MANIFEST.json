@@ -7,8 +7,8 @@
   "applicationId": "com.spektrashoot.app",
   "source": {
     "commit": "933b37ec4717fd142a9ebce3bef700a8867308b4",
-    "branch": "HEAD",
-    "manifestGeneratedAtCommit": "d74b65cc6cc12571c07be092677338f4f2054f11",
+    "branch": "feat/r08-ci-migration-7gates",
+    "manifestGeneratedAtCommit": "42db7eee8127f1cfee8d5450e4a7cfb22b3a8884",
     "dirty": false
   },
   "apk": {

@@ -1,0 +1,25 @@
+# Repo-level line-ending normalization (P0-B: repo/program-level, not global git config).
+# Text files normalized to LF on checkout; CRLF tolerated on Windows working trees.
+*.kts text eol=lf
+*.kt text eol=lf
+*.java text eol=lf
+*.toml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.properties text eol=lf
+*.txt text eol=lf
+*.xml text eol=lf
+
+# Binary assets — never normalize.
+*.apk binary
+*.zip binary
+*.jar binary
+*.dex binary
+*.so binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.spv binary

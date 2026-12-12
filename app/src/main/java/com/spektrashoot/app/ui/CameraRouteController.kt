@@ -79,10 +79,10 @@ class CameraRouteController(
      * 種起點時必須兩個值同時到位，否則 AE 會因只收到一半手動要求而
      * 無法關閉；這個 callback 直接組成完整的 `ManualCaptureRequest(iso, exposureTimeNs)`。
      */
-    private val onManualSeed: (iso: Int, exposureTimeNs: Long) -> Unit = { _, _ -> },
+    private val onManualSeed: (iso: Int, exposureTimeNs: Long) -> Unit,
 
     /** 最近一次可信的自動曝光結果；null 代表沒有實測，退回 DEFAULT / CAPABILITY_FLOOR。 */
-    private val latestTrustedAutoExposure: () -> ManualStartValuePolicy.AeObservation? = { null }
+    private val latestTrustedAutoExposure: () -> ManualStartValuePolicy.AeObservation?
 ) {
 
     /** 相機修訂號。每次 [CameraState] 變更 +1；消費端以此為重組依據。 */

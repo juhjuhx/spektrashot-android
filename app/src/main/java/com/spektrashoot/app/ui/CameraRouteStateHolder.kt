@@ -84,9 +84,10 @@ fun CameraRouteStateHolder(
                 )
             },
             // R9.9-A2：手動模式起點落定後一次下發 ISO + 曝光時間（不留半套手動要求）。
+            // 使用 currentManualCaptureRequest().copy() 保留既有的 focusDiopters。
             onManualSeed = { iso, exposureTimeNs ->
                 cameraManager.setManualCaptureRequest(
-                    com.spektrashoot.app.camera.ManualCaptureRequest(
+                    cameraManager.currentManualCaptureRequest().copy(
                         iso = iso,
                         exposureTimeNs = exposureTimeNs
                     )

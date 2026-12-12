@@ -95,7 +95,9 @@ class CameraRouteControllerTest {
     )
 
     private class Harness(
-        val host: FakeHost = FakeHost()
+        val host: FakeHost = FakeHost(),
+        onManualSeed: (Int, Long) -> Unit = { _, _ -> },
+        latestTrustedAutoExposure: () -> ManualStartValuePolicy.AeObservation? = { null }
     ) {
         var latest: CaptureContext? = null
         var state: ManualControlState = ManualControlTransitions.initial()
@@ -116,8 +118,8 @@ class CameraRouteControllerTest {
             onRequestIso = { },
             onRequestExposureTimeNs = { },
             onRequestFocusDiopters = { },
-            onManualSeed = { _, _ -> },
-            latestTrustedAutoExposure = { null }
+            onManualSeed = onManualSeed,
+            latestTrustedAutoExposure = latestTrustedAutoExposure
         )
     }
 
@@ -511,7 +513,9 @@ class CameraRouteControllerTest {
             onRequestEvOffset = { },
             onRequestIso = { },
             onRequestExposureTimeNs = { },
-            onRequestFocusDiopters = { }
+            onRequestFocusDiopters = { },
+            onManualSeed = { _, _ -> },
+            latestTrustedAutoExposure = { null }
         )
         controller.requestZoomRatio(2.3f)
         assertEquals(2.3f, gotRatio)
@@ -533,7 +537,9 @@ class CameraRouteControllerTest {
             onRequestEvOffset = { gotEv = it },
             onRequestIso = { },
             onRequestExposureTimeNs = { },
-            onRequestFocusDiopters = { }
+            onRequestFocusDiopters = { },
+            onManualSeed = { _, _ -> },
+            latestTrustedAutoExposure = { null }
         )
         controller.requestEvOffset(-1.5f)
         assertEquals(-1.5f, gotEv)
@@ -555,7 +561,9 @@ class CameraRouteControllerTest {
             onRequestEvOffset = { },
             onRequestIso = { gotIso = it },
             onRequestExposureTimeNs = { },
-            onRequestFocusDiopters = { }
+            onRequestFocusDiopters = { },
+            onManualSeed = { _, _ -> },
+            latestTrustedAutoExposure = { null }
         )
         controller.requestIso(800)
         assertEquals(800, gotIso)
@@ -577,7 +585,9 @@ class CameraRouteControllerTest {
             onRequestEvOffset = { },
             onRequestIso = { },
             onRequestExposureTimeNs = { gotNs = it },
-            onRequestFocusDiopters = { }
+            onRequestFocusDiopters = { },
+            onManualSeed = { _, _ -> },
+            latestTrustedAutoExposure = { null }
         )
         controller.requestExposureTimeNs(16_666_667L)
         assertEquals(16_666_667L, gotNs)
@@ -599,7 +609,9 @@ class CameraRouteControllerTest {
             onRequestEvOffset = { },
             onRequestIso = { },
             onRequestExposureTimeNs = { },
-            onRequestFocusDiopters = { gotDiopters = it }
+            onRequestFocusDiopters = { gotDiopters = it },
+            onManualSeed = { _, _ -> },
+            latestTrustedAutoExposure = { null }
         )
         controller.requestFocusDiopters(2.5f)
         assertEquals(2.5f, gotDiopters)
@@ -774,5 +786,75 @@ class CameraRouteControllerTest {
         assertFalse("AUTO 不得種起點", sentSeed)
         assertNull("AUTO 僅送 NONE，不重設 ISO", gotIso)
         assertNull("AUTO 僅送 NONE，不重設 EV", gotEv)
+    }
+
+    /** 生產請求路徑：非 null focusDiopters 必須保留、狀態轉移正確、硬體請求與狀態一致。 */
+    @Test
+    fun productionRequestPathRetainsFocusDioptersAndConsistentHardwareRequest() {
+        val host = FakeHost()
+        var seededIso: Int? = null
+        var seededNs: Long? = null
+        var state = ManualControlTransitions.initial().copy(
+            capabilities = caps("cam0"),
+            mode = ManualMode.MANUAL,
+            exposure = ManualControlTransitions.initial().exposure.copy(
+                startSource = null,
+                startExplanation = null
+            )
+        )
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { state },
+            setManualState = { state = it },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { },
+            onManualSeed = { iso, ns ->
+                seededIso = iso
+                seededNs = ns
+                host.setManualCaptureRequest(ManualCaptureRequest(iso, ns))
+            },
+            latestTrustedAutoExposure = { null }
+        )
+        controller.setManualMode(ManualMode.MANUAL)
+
+        // 種起點：完整 ISO + 曝光時間（不留半套手動要求）。
+        assertEquals(400, seededIso)
+        assertEquals(16_666_667L, seededNs)
+        assertEquals(1, host.manualRequests.size)
+        assertEquals(ManualCaptureRequest(iso = 400, exposureTimeNs = 16_666_667L), host.manualRequests.last())
+        // 狀態已種下起點，source 標為 DEFAULT、status PENDING。
+        assertEquals(ManualStartValuePolicy.Source.DEFAULT, state.exposure.startSource)
+        assertEquals(ControlStatus.PENDING, state.exposure.status)
+
+        // 對焦請求只走類型化 callback，不送新的手動曝光請求（focus 與 exposure 分開）。
+        val sentDiopters = mutableListOf<Float>()
+        val focusController = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { state },
+            setManualState = { state = it },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { sentDiopters += it },
+            onManualSeed = { _, _ -> },
+            latestTrustedAutoExposure = { null }
+        )
+        focusController.requestFocusDiopters(2.5f)
+
+        assertEquals(listOf(2.5f), sentDiopters)
+        // Focus 只透過 callback 下發，不觸發新的 onManualSeed。
+        assertEquals(1, host.manualRequests.size)
     }
 }

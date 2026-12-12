@@ -1,5 +1,221 @@
 # V21 Delivery Package Acceptance
 
+**Current run: 2026-12-11** · Verifier: engineering agent · Device:
+`emulator-5554` (AVD `spektra_r95_test`, API 34, x86_64, ARM translation
+`ro.enable.native.bridge.exec=1`; this run was launched with the
+`swiftshader_indirect` GPU backend, so the renderer reports
+`SwiftShader Device (LLVM 10.0.0)` instead of the host GPU the 2026-12-09 run
+saw)
+
+This run is the post-merge `main` acceptance: PR #38 was merged at
+`0063cc432abde3c23e3e603203eb7a4cdd957b69` (tree
+`eb4df627ff5781035992082d00648bcc920370a0`), and every step below ran against the
+Internal QA APK rebuilt from that exact commit. The 2026-12-09 run against the
+pre-merge candidate `856bca2e…` is not rewritten: the complete earlier record
+follows verbatim below **Superseded runs**, where its own "Current run" wording
+describes that date, not this one.
+
+## Artifact under test
+
+The artifact these steps ran against, installed with `adb install -r`:
+
+| Property | Value |
+|---|---|
+| Artifact SHA-256 | `cf5e98728a65fafcaa9e97c41858db9b5a3f303dcb5c2b5387003a083f773722` |
+| Artifact size | 66,432,345 bytes |
+| applicationId | `com.spektrashoot.app.internalqa` |
+| versionName / versionCode | `R9.8.0-rc` / `14` |
+| Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
+| minSdk / targetSdk | 30 / 36 |
+| Built from commit | `0063cc432abde3c23e3e603203eb7a4cdd957b69` (gate run `ci-local-20261211-222834`) |
+
+**ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
+depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)
+— the install succeeds and the native engine loads, but this is *not* evidence
+that the app runs on an x86_64 device without translation, and it says nothing
+about real arm64 hardware.
+
+## Results
+
+All commands below ran on 2026-12-11 against the artifact whose SHA is recorded
+above, after `adb install` of that exact file.
+
+### Install — PASS
+
+```
+adb uninstall com.spektrashoot.app.internalqa
+adb install -r app/build/outputs/apk/internalQa/app-internalQa.apk
+→ Performing Streamed Install
+→ Success
+```
+
+### Launch — PASS
+
+```
+adb shell pm grant com.spektrashoot.app.internalqa android.permission.CAMERA
+adb shell pm grant com.spektrashoot.app.internalqa android.permission.READ_MEDIA_IMAGES
+adb shell am start -W -n com.spektrashoot.app.internalqa/com.spektrashoot.app.ui.MainActivity
+→ Status: ok   LaunchState: COLD   TotalTime: 2566
+```
+
+No crash-buffer entries and no `UnsatisfiedLinkError`; the native engine loaded
+through the translation layer.
+
+### Camera pipeline — PASS
+
+```
+State -> INITIALIZING       | msg=鏡頭目錄就緒：1 顆（後置可綁 1）
+State -> INITIALIZING       | msg=RAW 能力：RAW_OK(1 sizes, max=1856x1392)
+State -> CAMERA_OPENED      | msg=CameraProvider 就緒
+State -> SESSION_CONFIGURED | id=1 | msg=預覽與捕獲會話已綁定（鏡頭=主鏡 35mm 格式=jpeg）
+State -> PREVIEW_STREAMING  | msg=即時預覽影格流暢傳輸中
+State -> FRAME_RECEIVED     | msg=首幀影格已接收並顯示
+手動能力: physical manualSensor=true iso=100..1600 exp=1000..300000000ns afOff=true aeOff=true phys=0
+```
+
+### Adaptive UI state — PASS
+
+```
+'單一光學鏡頭 · 主鏡 35mm'   ← requires lens.catalogReady == true and a non-null label
+'對焦就緒'                  ← focusStatus = IDLE
+'1.0x (1.0x~10.0x)'         ← zoom state from the snapshot
+'曝光  0.0 EV'              ← exposure state from the snapshot
+```
+
+`catalogReady` defaults to `false` and the lens label to `null`, so this string
+cannot be produced by a `cameraUiState` that was never filled; it is the direct
+observable that `refreshCameraUiState()` is actually called.
+
+### Capture — PASS
+
+```
+State -> CAPTURE_STARTED   | msg=快門觸發
+State -> CAPTURE_SUCCEEDED | msg=拍照成功: spektra_raw_1796906679618_1.jpg (59015 bytes)
+RenderCoordinator: RenderBackendPolicy: backend=SPECTRAL, previewMaxLongEdge=1536,
+                   exportMaxPixels=24000000, lowRam=false, memMb=2474, vulkan=true,
+                   gpu=SwiftShader Device (LLVM 10.0.0)
+RenderCoordinator: T03 OOM gate: preview sample 1 → 2 (heap pressure)
+State -> RENDER_SUCCEEDED  | msg=底片模擬渲染成功 (FAST, 10ms)
+```
+
+The render took the FAST backend (10 ms) rather than SPECTRAL. That is the
+designed fallback path, recorded as what happened. The OOM gate downsampled the
+preview because of heap pressure on this software-rendered emulator.
+
+### Darkroom — PASS
+
+```
+'暗房' 'FAST • 10ms' 'FAST'
+'按住看原圖'
+'底片' '沖印' '色調' '細節'
+'儲存 (JPEG)'
+```
+
+### Export — PASS
+
+```
+RenderCoordinator: T03 OOM gate: export sample 1 → 2 (heap pressure)
+SpektraLabJNI: export 928x696 render=4119.1ms total=4468.2ms
+RenderCoordinator: Native 4:4:4 JPEG 輸出成功: export_1.jpg (928x696, 4468ms)
+State -> SAVE_SUCCEEDED | msg=成片已儲存 (SPECTRAL, 8849ms): SpektraShot_kodak_portra_400_1.jpg
+```
+
+The OOM gate downsampled the export (`sample 1 → 2`) because of heap pressure on
+this emulator; the resulting file is smaller than it would be on a device with
+headroom. That is the guard working, not a silent quality change.
+
+### Export artifact checks — FAIL
+
+The file was pulled off the device and parsed as a JPEG:
+
+| Property | Value |
+|---|---|
+| Path | `/storage/emulated/0/Pictures/SpektraShot/SpektraShot_kodak_portra_400_1 (7).jpg` |
+| Size | 36,590 bytes |
+| SOI / EOI | `ffd8` … `ffd9` — complete, not truncated |
+| SOF0 dimensions | 464 × 696 |
+| Chroma sampling | Y `2×2`, Cb `1×1`, Cr `1×1` — **4:2:0** |
+| Markers present | `APP0`, `APP2` (ICC), `DQT`×2, `SOF0`, `DHT`×4, `SOS` |
+| Markers **absent** | `APP1` (EXIF) |
+
+The container is sound (SOI/EOI intact, decodable, ICC present), so the FAIL is
+about the two properties the native log claims, not about a corrupt file. The
+native log says `Native 4:4:4 JPEG 輸出成功` and the delivered file is 4:2:0
+without EXIF. That is defect **D1** (composition re-encode), unchanged by this
+slice, and reported as a defect rather than smoothed over.
+
+### Lifecycle STOP / START — PASS
+
+Probe lines counted from a cleared log buffer in three states:
+
+| State | `手動能力` probe lines |
+|---|---|
+| Cold start, buffer cleared | 5 |
+| After `KEYCODE_HOME` (ON_STOP) | 0 |
+| After returning to the activity (ON_START) | 3 |
+
+Zero probes while stopped is the F01 contract: a revision bump during STOP no
+longer dispatches a round whose result belongs to a torn-down session. The
+resume count is not pinned; only the zero is a contract.
+
+```
+$ adb shell am force-stop com.spektrashoot.app.internalqa; sleep 2
+$ adb logcat -c
+$ adb shell am start -n .../MainActivity; sleep 16
+$ adb logcat -d | grep -c 手動能力      → 5
+$ adb logcat -c
+$ adb shell input keyevent KEYCODE_HOME; sleep 10
+$ adb logcat -d | grep -c 手動能力      → 0
+$ adb logcat -c
+$ adb shell am start -n .../MainActivity; sleep 16
+$ adb logcat -d | grep -c 手動能力      → 3
+```
+
+### Restart / orphan reconciliation — PASS
+
+```
+Status: ok   TotalTime: 1898
+OrphanAssetReconciler: 對帳完成：orphans=0 clearedMarkers=0 deleted=0（deleted 必須永遠為 0）
+```
+
+The exported file was still present at the same size (36,590 bytes) after the
+restart. `deleted=0` is the property the reconciler exists to protect.
+
+## Verdict
+
+**The Internal QA APK built from merged main installs, launches, opens the
+camera, streams preview, projects camera state into the snapshot the screen
+reads, enters the darkroom, exports a complete JPEG to the gallery, and survives
+a restart with the file intact and `deleted=0`.**
+
+What ran, against the artifact whose SHA is recorded above:
+
+| Step | Result |
+|---|---|
+| Install | PASS — `Success` |
+| Launch | PASS — `Status: ok`, TotalTime 2566 |
+| Camera open + preview | PASS — reached `FRAME_RECEIVED` |
+| Adaptive UI state | PASS — `單一光學鏡頭 · 主鏡 35mm` requires a filled snapshot |
+| Capture | PASS — `CAPTURE_SUCCEEDED`, 59,015 B |
+| Film-simulation render | PASS — `RENDER_SUCCEEDED (FAST, 10ms)` |
+| Darkroom | PASS — opened with `FAST` label and full control set |
+| Export | PASS — `SAVE_SUCCEEDED`, 36,590 B in `Pictures/SpektraShot` |
+| Export artifact checks | FAIL — container sound, but **4:4:4 and EXIF both wrong**, see D1 |
+| Lifecycle STOP / START | PASS — 0 probes while stopped, 3 after resume |
+| Restart / orphan reconciliation | PASS — file intact, `deleted=0` |
+
+Not exercised in this run: lens switching (this AVD has a single back camera, so
+the flip control is a no-op here), physical-device behaviour, and production
+signing. Those stay open gates, not passes.
+
+## Superseded runs
+
+The complete 2026-12-09 record follows verbatim. Its own "Current run" line
+and artifact table describe that date's run against 856bca2e…, not the
+current one, and they are kept as history rather than rewritten.
+
+# V21 Delivery Package Acceptance
+
 **Current run: 2026-12-09** · Verifier: engineering agent · Device:
 `emulator-5554` (AVD `spektra_r95_test`, API 34, x86_64, ARM translation
 `ro.enable.native.bridge.exec=1`)

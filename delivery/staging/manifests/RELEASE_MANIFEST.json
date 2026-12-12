@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "product": "SpektraShot",
+  "versionName": "R9.8.0-rc",
+  "versionCode": 14,
+  "channel": "COMMERCIAL_RC",
+  "applicationId": "com.spektrashoot.app",
+  "source": {
+    "commit": "b93a550f48de590471ca91e1f7f038fa29d22d64",
+    "branch": "feat/r08-a2-camera-route-controller",
+    "manifestGeneratedAtCommit": "b93a550f48de590471ca91e1f7f038fa29d22d64",
+    "dirty": true
+  },
+  "apk": {
+    "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
+    "sha256": "b8303d30b06c50b7fb8e5c62263da1da3af25b5a9f2538221c74645bd0937613",
+    "size": 66420045,
+    "signing": {
+      "state": "UNSIGNED_SIGNING_READY",
+      "verified": false,
+      "certificateDn": null,
+      "certificateSha256": null,
+      "verifier": "apksigner"
+    },
+    "source": "gate receipt apkSummary (the certified build)"
+  },
+  "gateReceipt": {
+    "path": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
+    "exitCode": 0,
+    "sourceSha": "b93a550f48de590471ca91e1f7f038fa29d22d64",
+    "jvmTests": 1271,
+    "jvmFailures": 0
+  },
+  "externalGates": {
+    "githubActions": "BLOCKED_BILLING",
+    "device": "DEVICE_PENDING",
+    "independentReview": "SELF_REVIEW_ONLY",
+    "productionSigning": "SIGNING_PENDING"
+  }
+}

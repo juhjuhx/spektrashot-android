@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "timestamp": "2026-12-10T03:35:31.894256",
-  "worktree": "D:/666/SpectraShot/worktrees/r07-main-final",
-  "branch": "HEAD",
-  "sourceSha": "933b37ec4717fd142a9ebce3bef700a8867308b4",
+  "timestamp": "2026-12-11T23:20:54.098376",
+  "worktree": "D:/666/SpectraShot/worktrees/r99a-main",
+  "branch": "feat/r08-a2-camera-route-controller",
+  "sourceSha": "b93a550f48de590471ca91e1f7f038fa29d22d64",
   "command": "ci-local.sh",
   "exitCode": 0,
   "gates": [
@@ -17,42 +17,42 @@
       "gate": "Room schema assets",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 1
+      "duration": 0
     },
     {
       "gate": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 37
+      "duration": 29
     },
     {
       "gate": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 41
+      "duration": 36
     },
     {
       "gate": "Lint (:app:lintDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 30
+      "duration": 29
     },
     {
       "gate": "Native build (:app:externalNativeBuildDebug)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 22
+      "duration": 25
     },
     {
       "gate": "Repository tooling tests (scripts/tests)",
       "status": "PASS",
       "exitCode": 0,
-      "duration": 425
+      "duration": 407
     }
   ],
   "jvmSummary": {
     "totalClasses": 134,
-    "totalTests": 1264,
+    "totalTests": 1271,
     "totalFailures": 0,
     "totalErrors": 0,
     "totalSkipped": 0,
@@ -822,7 +822,7 @@
       },
       {
         "file": "TEST-com.spektrashoot.app.ui.CameraRouteControllerTest.xml",
-        "tests": 24,
+        "tests": 31,
         "failures": 0,
         "errors": 0,
         "skipped": 0
@@ -996,12 +996,12 @@
         "skipped": 0
       }
     ],
-    "executed": 1264,
+    "executed": 1271,
     "overall": "PASS"
   },
   "nativeSummary": {
     "library": "libspektrafilm_engine.so",
-    "size": 20699464,
+    "size": 20697864,
     "symbols": {
       "spk_trim_pool": true,
       "spk_session_release": true,
@@ -1011,8 +1011,8 @@
     "overall": "PASS"
   },
   "apkSummary": {
-    "path": "D:/666/SpectraShot/worktrees/r07-main-final/app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "74396c33ee58436867b5b276c607ad4b8c8ec73a43549974ce5a74e0edfa2607",
+    "path": "D:/666/SpectraShot/worktrees/r99a-main/app/build/outputs/apk/release/app-release-unsigned.apk",
+    "sha256": "b8303d30b06c50b7fb8e5c62263da1da3af25b5a9f2538221c74645bd0937613",
     "size": 66420045,
     "signature_verified": 0,
     "signaturePolicy": "optional",
@@ -1034,6 +1034,6 @@
     "signingState": "SIGNING_PENDING",
     "overall": "PASS_UNSIGNED"
   },
-  "treeStatus": "17 uncommitted files",
-  "gateLog": "ci-local-20261210-032548.log"
+  "treeStatus": "5 uncommitted files",
+  "gateLog": "ci-local-20261211-231137.log"
 }

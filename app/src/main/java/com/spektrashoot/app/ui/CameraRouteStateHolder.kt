@@ -11,13 +11,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraCallbackHost
+import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 
 /**
  * R9.9-A — 路線層相機狀態持有者（Compose 轉接層）。
  *
  * 這裡只做三件事：把 Compose 的訂閱生命週期接到 [CameraRouteController]、
- * 把 `cameraRevision` 變成可觀察狀態、以及把 revision 交回呼叫端。
+ * 把 `cameraRevision` 變成可觀察狀態、以及把 revision 與 controller 交回呼叫端。
  * 所有決策都在 controller 裡（純 Kotlin、可 JVM 測試）。
  *
  * ## B01：revision 必須真的交出去
@@ -30,15 +31,23 @@ import com.spektrashoot.app.camera.CaptureQueuePolicy
  * 現在 revision 由 holder 回傳，呼叫端再往下傳給真正消費相機狀態的地方，
  * 訂閱關係因此是顯式的、不會被 Compose 的 skippability 剪掉。
  *
- * @return 目前相機修訂號；每次 `CameraState` 變更 +1。
+ * @return 目前相機修訂號與 controller；每次 `CameraState` 變更 +1。
  */
+data class CameraRouteOutput(
+    /** 目前相機修訂號；每次 `CameraState` 變更 +1。 */
+    val revision: Int,
+    /** R9.9-A2 — 唯一下發硬體指令的擁有者。 */
+    val controller: CameraRouteController
+)
+
 @Composable
 fun CameraRouteStateHolder(
     viewModel: SpektraShotViewModel,
+    cameraManager: CameraManager,
     host: CameraCallbackHost,
     lifecycleOwner: LifecycleOwner?,
     onCaptureFeedbackChanged: (CaptureQueuePolicy.Feedback) -> Unit
-): Int {
+): CameraRouteOutput {
     var revision by remember { mutableIntStateOf(0) }
 
     // controller 需要讀寫 ViewModel 的狀態；用 lambda 取得「當下值」而不是
@@ -55,7 +64,36 @@ fun CameraRouteStateHolder(
             manualState = { viewModel.manualState },
             setManualState = { viewModel.manualState = it },
             onCaptureFeedback = onCaptureFeedbackChanged,
-            onRevision = { revision = it }
+            onRevision = { revision = it },
+            // R9.9-A2 — UI → CameraX 硬體命令，唯一所有者：CameraManager。
+            onRequestZoomRatio = { cameraManager.setZoomRatio(it) },
+            onRequestEvOffset = { cameraManager.setEvOffset(it) },
+            onRequestIso = { iso ->
+                cameraManager.setManualCaptureRequest(
+                    cameraManager.currentManualCaptureRequest().copy(iso = iso)
+                )
+            },
+            onRequestExposureTimeNs = { ns ->
+                cameraManager.setManualCaptureRequest(
+                    cameraManager.currentManualCaptureRequest().copy(exposureTimeNs = ns)
+                )
+            },
+            onRequestFocusDiopters = { diopters ->
+                cameraManager.setManualCaptureRequest(
+                    cameraManager.currentManualCaptureRequest().copy(focusDiopters = diopters)
+                )
+            },
+            // R9.9-A2：手動模式起點落定後一次下發 ISO + 曝光時間（不留半套手動要求）。
+            onManualSeed = { iso, exposureTimeNs ->
+                cameraManager.setManualCaptureRequest(
+                    com.spektrashoot.app.camera.ManualCaptureRequest(
+                        iso = iso,
+                        exposureTimeNs = exposureTimeNs
+                    )
+                )
+            },
+            // 最近一次可信的自動曝光結果；沒有時退回 DEFAULT / CAPABILITY_FLOOR。
+            latestTrustedAutoExposure = { cameraManager.lastTrustedAutoExposure() }
         )
     }
 
@@ -89,5 +127,5 @@ fun CameraRouteStateHolder(
         if (revision > 0) controller.onCameraChanged()
     }
 
-    return revision
+    return CameraRouteOutput(revision = revision, controller = controller)
 }

@@ -6,8 +6,10 @@ import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.ManualCaptureReport
 import com.spektrashoot.app.camera.ManualCaptureRequest
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
+import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.ui.state.applyManualOutcome
 
 /**
@@ -47,7 +49,40 @@ class CameraRouteController(
     private val manualState: () -> ManualControlState,
     private val setManualState: (ManualControlState) -> Unit,
     private val onCaptureFeedback: (CaptureQueuePolicy.Feedback) -> Unit,
-    private val onRevision: (Int) -> Unit
+    private val onRevision: (Int) -> Unit,
+    /**
+     * R9.9-A2 — 類型化硬體命令回呼（各由 CameraManager 的單一擁有者提供）。
+     *
+     * CameraScreen 過去直接呼叫 `cameraManager.setZoomRatio()` /
+     * `cameraManager.setEvOffset()` / `cameraManager.setManualCaptureRequest()`。
+     * 現在這幾個硬體命令改由 controller 排程：CameraScreen 只呼叫
+     * [requestZoomRatio] / [requestEvOffset] / [setManualMode] /
+     * [requestIso] / [requestExposureTimeNs] / [requestFocusDiopters]。
+     *
+     * 控制器是**唯一**下發硬體指令的擁有者。這保證了三個不變式：
+     * 1. UI 層不再有第二套 Camera2 指令路徑；
+     * 2. 平行滑桿拖曳時，所有命令都從 controller 出發，不會互相覆蓋
+     *    （和 RenderCoordinator 串行化 native 交易是同一類問題，R8-F10 的對照）；
+     * 3. 新增硬體能力只需加一個 lambda 參數，不引入 Event Bus。
+     */
+    private val onRequestZoomRatio: (Float) -> Unit,
+    private val onRequestEvOffset: (Float) -> Unit,
+    private val onRequestIso: (Int) -> Unit,
+    private val onRequestExposureTimeNs: (Long) -> Unit,
+    private val onRequestFocusDiopters: (Float) -> Unit,
+
+    /**
+     * 手動模式起點落定後，將 ISO + 曝光時間一次下發給 CameraManager。
+     *
+     * 與 `onRequestIso` / `onRequestExposureTimeNs` 不同：那些只改一個欄位，
+     * 並經由 `currentManualCaptureRequest().copy(...)` 保留另一欄位的舊值。
+     * 種起點時必須兩個值同時到位，否則 AE 會因只收到一半手動要求而
+     * 無法關閉；這個 callback 直接組成完整的 `ManualCaptureRequest(iso, exposureTimeNs)`。
+     */
+    private val onManualSeed: (iso: Int, exposureTimeNs: Long) -> Unit = { _, _ -> },
+
+    /** 最近一次可信的自動曝光結果；null 代表沒有實測，退回 DEFAULT / CAPABILITY_FLOOR。 */
+    private val latestTrustedAutoExposure: () -> ManualStartValuePolicy.AeObservation? = { null }
 ) {
 
     /** 相機修訂號。每次 [CameraState] 變更 +1；消費端以此為重組依據。 */
@@ -222,5 +257,66 @@ class CameraRouteController(
                 host.setManualCaptureRequest(ManualCaptureRequest.NONE)
             }
         }
+    }
+
+    /* ==================== R9.9-A2 類型化硬體命令 (UI → CameraX) ====================
+
+       CameraScreen 改以這些類型化命令發出硬體請求，不再直接呼叫
+       CameraManager。每個命令同時：
+       1. 經由 controller 擁有的 lambda 下發到 CameraManager / Camera2；
+       2. 更新 viewModel 的 manualState（Compose 重組源頭）。
+       這樣平行滑桿拖曳時，所有命令都從同一個 controller 出發，不會產出
+       互相覆蓋的競爭請求（R8-F10 的對照，這裡是手動曝光版本）。
+    */
+
+    /** 連續變焦：要求 zoom ratio。 */
+    fun requestZoomRatio(ratio: Float) {
+        onRequestZoomRatio(ratio)
+    }
+
+    /** 曝光補償：要求 EV offset。 */
+    fun requestEvOffset(ev: Float) {
+        onRequestEvOffset(ev)
+    }
+
+    /** 切換手動／自動模式：AUTO → 清掉要求；手動 → 種起點值。 */
+    fun setManualMode(mode: ManualMode) {
+        if (mode == ManualMode.AUTO) {
+            // AUTO 只送 NONE，不額外重設 EV（不呼叫 onRequestIso/onRequestEvOffset）。
+            host.setManualCaptureRequest(com.spektrashoot.app.camera.ManualCaptureRequest.NONE)
+            return
+        }
+        // MANUAL：從「上一次可信的自動曝光」或合理預設/硬體下限種起點，
+        // 再一次下發 ISO + 曝光時間，讓 AE 收斂算法知道手動偏好的起點。
+        val observation = latestTrustedAutoExposure()
+        val start = ManualStartValuePolicy.resolve(
+            caps = manualState().capabilities,
+            observation = observation
+        )
+        if (start != null) {
+            // 種下起點：狀態移轉（請 PENDING、標 provenance），並下發硬體請求。
+            setManualState(
+                ManualControlTransitions.seedExposure(
+                    state = manualState(),
+                    start = start
+                )
+            )
+            onManualSeed(start.iso, start.exposureTimeNs)
+        }
+    }
+
+    /** 手動 ISO：要求 ISO。 */
+    fun requestIso(iso: Int) {
+        onRequestIso(iso)
+    }
+
+    /** 手動曝光時間：要求奈秒。 */
+    fun requestExposureTimeNs(ns: Long) {
+        onRequestExposureTimeNs(ns)
+    }
+
+    /** 手動對焦：要求屈光度。 */
+    fun requestFocusDiopters(diopters: Float) {
+        onRequestFocusDiopters(diopters)
     }
 }

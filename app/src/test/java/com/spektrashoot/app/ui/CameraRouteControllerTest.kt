@@ -15,6 +15,7 @@ import com.spektrashoot.app.ui.state.ControlStatus
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ManualMode
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -114,7 +115,9 @@ class CameraRouteControllerTest {
             onRequestEvOffset = { },
             onRequestIso = { },
             onRequestExposureTimeNs = { },
-            onRequestFocusDiopters = { }
+            onRequestFocusDiopters = { },
+            onManualSeed = { _, _ -> },
+            latestTrustedAutoExposure = { null }
         )
     }
 
@@ -602,42 +605,60 @@ class CameraRouteControllerTest {
         assertEquals(2.5f, gotDiopters)
     }
 
-    /** setManualMode(AUTO) 必須只送 NONE，不額外重設 EV/ISO（AUTO 只送 NONE）。 */
+    /** setManualMode(MANUAL) 與真實能力資訊：種起點值、送一次硬體請求、焦點保留。 */
     @Test
-    fun setManualModeAutoSendsOnlyNoneNoExtraCallbacks() {
+    fun setManualModeManualSeedsAndSendsHardwareRequest() {
         val host = FakeHost()
-        var gotIso: Int? = null
-        var gotEv: Float? = null
+        var seededIso: Int? = null
+        var seededNs: Long? = null
+        var state = ManualControlTransitions.initial().copy(
+            capabilities = caps("cam0"),
+            exposure = ManualControlTransitions.initial().exposure.copy(
+                startSource = null,
+                startExplanation = null
+            )
+        )
         val controller = CameraRouteController(
             host = host,
             latestCapture = { null },
             clearLatestCapture = { },
-            manualState = { ManualControlTransitions.initial() },
-            setManualState = { },
+            manualState = { state },
+            setManualState = { state = it },
             onCaptureFeedback = { },
             onRevision = { },
             onRequestZoomRatio = { },
-            onRequestIso = { gotIso = it },
-            onRequestEvOffset = { gotEv = it },
+            onRequestEvOffset = { },
+            onRequestIso = { },
             onRequestExposureTimeNs = { },
-            onRequestFocusDiopters = { }
+            onRequestFocusDiopters = { },
+            onManualSeed = { iso, ns ->
+                seededIso = iso
+                seededNs = ns
+                host.setManualCaptureRequest(ManualCaptureRequest(iso, ns))
+            },
+            latestTrustedAutoExposure = { null }
         )
-        controller.setManualMode(ManualMode.AUTO)
+        controller.setManualMode(ManualMode.MANUAL)
 
-        assertEquals(listOf(ManualCaptureRequest.NONE), host.manualRequests)
-        assertNull("AUTO 僅送 NONE，不重設 ISO", gotIso)
-        assertNull("AUTO 僅送 NONE，不重設 EV", gotEv)
+        // 有能力時，種起點並下發一次完整的手動曝光請求（ISO + 曝光時間）。
+        assertEquals(400, seededIso)   // DEFAULT_ISO，在 50..3200 範圍內
+        assertEquals(16_666_667L, seededNs) // DEFAULT_EXPOSURE_TIME_NS，在 1_000L..100_000_000L 範圍內
+        assertEquals(listOf(ManualCaptureRequest(iso = 400, exposureTimeNs = 16_666_667L)), host.manualRequests)
+        // 狀態已種下起點，source 標為 DEFAULT（不是量測值）。
+        assertEquals(ManualStartValuePolicy.Source.DEFAULT, state.exposure.startSource)
+        assertEquals(ControlStatus.PENDING, state.exposure.status)
     }
 
-    /** setManualMode(MANUAL) 不得直接送出手動要求（種起點值由 CameraManager 的 AE 收斂決定）。 */
+    /** MANUAL 但沒有能力資訊：不種起點、不送硬體請求。 */
     @Test
-    fun setManualModeManualDoesNotSendHardwareRequest() {
+    fun setManualModeManualWithoutCapabilitiesSendsNothing() {
         val host = FakeHost()
+        var sentSeed = false
         val controller = CameraRouteController(
             host = host,
             latestCapture = { null },
             clearLatestCapture = { },
-            manualState = { ManualControlTransitions.initial() },
+            manualState = { ManualControlTransitions.initial() }, // capabilities = null
             setManualState = { },
             onCaptureFeedback = { },
             onRevision = { },
@@ -645,10 +666,113 @@ class CameraRouteControllerTest {
             onRequestEvOffset = { },
             onRequestIso = { },
             onRequestExposureTimeNs = { },
-            onRequestFocusDiopters = { }
+            onRequestFocusDiopters = { },
+            onManualSeed = { _, _ -> sentSeed = true },
+            latestTrustedAutoExposure = { null }
         )
         controller.setManualMode(ManualMode.MANUAL)
 
+        assertFalse("沒有能力資訊時不種起點、不送硬體請求", sentSeed)
         assertEquals(emptyList<ManualCaptureRequest>(), host.manualRequests)
+    }
+
+    /** MANUAL 與實測 AE 觀測值：起點來自 MEASURED，並夾進能力範圍。 */
+    @Test
+    fun setManualModeManualUsesMeasuredAeObservation() {
+        val host = FakeHost()
+        var seededIso: Int? = null
+        var seededNs: Long? = null
+        var state = ManualControlTransitions.initial().copy(
+            capabilities = caps("cam0")
+        )
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { state },
+            setManualState = { state = it },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { },
+            onManualSeed = { iso, ns -> seededIso = iso; seededNs = ns },
+            latestTrustedAutoExposure = { ManualStartValuePolicy.AeObservation(iso = 800, exposureTimeNs = 33_333_333L) }
+        )
+        controller.setManualMode(ManualMode.MANUAL)
+
+        // 觀測值 800 / 33ms 均在 50..3200 / 1_000L..100_000_000L 範圍內，不夾限。
+        assertEquals(800, seededIso)
+        assertEquals(33_333_333L, seededNs)
+        assertEquals(ManualStartValuePolicy.Source.MEASURED, state.exposure.startSource)
+    }
+
+    /** MANUAL 與超出能力範圍的實測 AE 觀測值：夾限後仍標 MEASURED。 */
+    @Test
+    fun setManualModeManualClampsMeasuredAeObservation() {
+        val host = FakeHost()
+        var seededIso: Int? = null
+        var seededNs: Long? = null
+        var state = ManualControlTransitions.initial().copy(
+            capabilities = caps("cam0", manual = true).copy(
+                isoRange = 100..1600,
+                exposureTimeRangeNs = 1_000L..16_666_667L
+            )
+        )
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { state },
+            setManualState = { state = it },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { },
+            onManualSeed = { iso, ns -> seededIso = iso; seededNs = ns },
+            latestTrustedAutoExposure = { ManualStartValuePolicy.AeObservation(iso = 6400, exposureTimeNs = 1_000_000_000L) }
+        )
+        controller.setManualMode(ManualMode.MANUAL)
+
+        // ISO 6400 → 夾限到 1600；1s → 夾限到 1/60s。
+        assertEquals(1600, seededIso)
+        assertEquals(16_666_667L, seededNs)
+        assertEquals(ManualStartValuePolicy.Source.MEASURED, state.exposure.startSource)
+    }
+
+    /** setManualMode(AUTO) 必須只送 NONE，不額外重設 EV/ISO（AUTO 只送 NONE）。 */
+    @Test
+    fun setManualModeAutoSendsOnlyNoneNoExtraCallbacks() {
+        val host = FakeHost()
+        var gotIso: Int? = null
+        var gotEv: Float? = null
+        var sentSeed = false
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { ManualControlTransitions.initial() },
+            setManualState = { },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { gotEv = it },
+            onRequestIso = { gotIso = it },
+            onRequestExposureTimeNs = { },
+            onRequestFocusDiopters = { },
+            onManualSeed = { _, _ -> sentSeed = true },
+            latestTrustedAutoExposure = { null }
+        )
+        controller.setManualMode(ManualMode.AUTO)
+
+        assertEquals(listOf(ManualCaptureRequest.NONE), host.manualRequests)
+        assertFalse("AUTO 不得種起點", sentSeed)
+        assertNull("AUTO 僅送 NONE，不重設 ISO", gotIso)
+        assertNull("AUTO 僅送 NONE，不重設 EV", gotEv)
     }
 }

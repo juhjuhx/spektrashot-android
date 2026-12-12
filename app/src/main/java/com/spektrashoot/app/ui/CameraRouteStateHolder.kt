@@ -82,7 +82,18 @@ fun CameraRouteStateHolder(
                 cameraManager.setManualCaptureRequest(
                     cameraManager.currentManualCaptureRequest().copy(focusDiopters = diopters)
                 )
-            }
+            },
+            // R9.9-A2：手動模式起點落定後一次下發 ISO + 曝光時間（不留半套手動要求）。
+            onManualSeed = { iso, exposureTimeNs ->
+                cameraManager.setManualCaptureRequest(
+                    com.spektrashoot.app.camera.ManualCaptureRequest(
+                        iso = iso,
+                        exposureTimeNs = exposureTimeNs
+                    )
+                )
+            },
+            // 最近一次可信的自動曝光結果；沒有時退回 DEFAULT / CAPABILITY_FLOOR。
+            latestTrustedAutoExposure = { cameraManager.lastTrustedAutoExposure() }
         )
     }
 

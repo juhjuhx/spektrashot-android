@@ -6,6 +6,7 @@ import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.ManualCaptureReport
 import com.spektrashoot.app.camera.ManualCaptureRequest
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ManualMode
@@ -69,6 +70,19 @@ class CameraRouteController(
     private val onRequestIso: (Int) -> Unit,
     private val onRequestExposureTimeNs: (Long) -> Unit,
     private val onRequestFocusDiopters: (Float) -> Unit,
+
+    /**
+     * 手動模式起點落定後，將 ISO + 曝光時間一次下發給 CameraManager。
+     *
+     * 與 `onRequestIso` / `onRequestExposureTimeNs` 不同：那些只改一個欄位，
+     * 並經由 `currentManualCaptureRequest().copy(...)` 保留另一欄位的舊值。
+     * 種起點時必須兩個值同時到位，否則 AE 會因只收到一半手動要求而
+     * 無法關閉；這個 callback 直接組成完整的 `ManualCaptureRequest(iso, exposureTimeNs)`。
+     */
+    private val onManualSeed: (iso: Int, exposureTimeNs: Long) -> Unit = { _, _ -> },
+
+    /** 最近一次可信的自動曝光結果；null 代表沒有實測，退回 DEFAULT / CAPABILITY_FLOOR。 */
+    private val latestTrustedAutoExposure: () -> ManualStartValuePolicy.AeObservation? = { null }
 ) {
 
     /** 相機修訂號。每次 [CameraState] 變更 +1；消費端以此為重組依據。 */
@@ -272,7 +286,23 @@ class CameraRouteController(
             host.setManualCaptureRequest(com.spektrashoot.app.camera.ManualCaptureRequest.NONE)
             return
         }
-        // 種起點值由 CameraManager 自己的 AE 收斂算法決定（原 CameraScreen 邏輯）。
+        // MANUAL：從「上一次可信的自動曝光」或合理預設/硬體下限種起點，
+        // 再一次下發 ISO + 曝光時間，讓 AE 收斂算法知道手動偏好的起點。
+        val observation = latestTrustedAutoExposure()
+        val start = ManualStartValuePolicy.resolve(
+            caps = manualState().capabilities,
+            observation = observation
+        )
+        if (start != null) {
+            // 種下起點：狀態移轉（請 PENDING、標 provenance），並下發硬體請求。
+            setManualState(
+                ManualControlTransitions.seedExposure(
+                    state = manualState(),
+                    start = start
+                )
+            )
+            onManualSeed(start.iso, start.exposureTimeNs)
+        }
     }
 
     /** 手動 ISO：要求 ISO。 */

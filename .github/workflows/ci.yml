@@ -28,16 +28,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # D04 — process-scoped core.autocrlf=false so the ci-local.sh step and any
-      # child git sub-process (incl. temporary fixture repos) inherit CRLF
-      # stability without touching global Git config.
-      - name: Configure git for fixture CRLF stability (process-scoped)
-        run: |
-          export GIT_CONFIG_COUNT=1
-          export GIT_CONFIG_KEY_0=core.autocrlf
-          export GIT_CONFIG_VALUE_0=false
-          git config --list | grep -E '^core\.autocrlf=' || true
-
       # D03 — record precise checkout SHA/tree BEFORE the build binds evidence to it.
       - name: Record checkout identity (precise SHA + tree)
         run: |
@@ -47,8 +37,8 @@ jobs:
           echo "PR_BASE_SHA=" >> $GITHUB_ENV
 
       # D05 — QA certificate pin: preserved. If the QA signing key is not
-      # authorized (no QA_SIGNING_KEY secret), mark QA_KEY_PENDING, skip the
-      # expensive APK build/sign gates, but never remove signature verification.
+      # authorized, stop at QA_KEY_PENDING before SDK/build. Partial gates
+      # never stand in for full PASS (CI-F03).
       - name: Check QA signing key authorization
         id: qa_key
         run: |
@@ -57,44 +47,59 @@ jobs:
             echo "QA key authorized — QA APK build will proceed"
           else
             echo "QA_KEY_AUTHORIZED=false" >> $GITHUB_OUTPUT
-            echo "::warning::QA signing key not authorized — QA_KEY_PENDING, QA APK build skipped"
+            echo "QA_KEY_PENDING=1" >> $GITHUB_ENV
+            echo "::warning::QA signing key not authorized — QA_KEY_PENDING, stopping before SDK/build"
           fi
 
       - name: Set up JDK 17
+        if: env.QA_KEY_PENDING != '1'
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: 17
 
       - name: Set up Android SDK
+        if: env.QA_KEY_PENDING != '1'
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
 
       - name: Install NDK 29.0.14206865 / CMake 3.22.1
+        if: env.QA_KEY_PENDING != '1'
         run: sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-36"
 
       - name: Make gradlew executable
+        if: env.QA_KEY_PENDING != '1'
         run: chmod +x ./gradlew
 
+      # D04 — process-scoped core.autocrlf=false applied inside the ci-local.sh
+      # step so its child git subprocesses (incl. temporary fixture repos)
+      # inherit it (CI-F02).
+      # CI-F01 — run-scoped CI_LOCAL_ARTIFACT_DIR / CI_LOCAL_LOG_DIR so each
+      # run writes to its own directories and never reads historical receipts
+      # to impersonate this run.
       - name: Run 7-gate CI (ci-local.sh)
+        if: env.QA_KEY_PENDING != '1'
         run: |
-          if [[ "${{ steps.qa_key.outputs.QA_KEY_AUTHORIZED }}" == "true" ]]; then
+          CI_LOCAL_ARTIFACT_DIR="$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local/run-${{ github.run_id }}"
+          CI_LOCAL_LOG_DIR="$GITHUB_WORKSPACE/.agent-state/logs/ci-local/run-${{ github.run_id }}"
+          echo "CI_LOCAL_ARTIFACT_DIR=$CI_LOCAL_ARTIFACT_DIR" >> $GITHUB_ENV
+          echo "CI_LOCAL_LOG_DIR=$CI_LOCAL_LOG_DIR" >> $GITHUB_ENV
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false \
             bash scripts/ci-local.sh
-          else
-            echo "QA_KEY_PENDING=1" >> $GITHUB_ENV
-            CI_LOCAL_ONLY_GATES="ndk,room,jvm,lint,native,tooling" bash scripts/ci-local.sh
-          fi
 
-      # D01/D02 — stage verified artifacts into a non-hidden directory, then upload.
-      # Each required category is globbed independently with nullglob; an empty
-      # result is a hard failure (no silent leaks).
+      # D01/D02 — stage verified artifacts into a non-hidden directory, then
+      # upload. Each required category is globbed independently with nullglob;
+      # an empty result is a hard failure (CI-F01: no silent leaks).
       - name: Stage CI artifacts to visible directory
-        if: always()
+        if: always() && env.QA_KEY_PENDING != '1'
         run: |
           set -euo pipefail
           shopt -s nullglob
           STAGING="$GITHUB_WORKSPACE/ci-staging"
           rm -rf "$STAGING"
           mkdir -p "$STAGING/evidence" "$STAGING/apks" "$STAGING/logs" "$STAGING/source"
+
+          ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:-$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local}"
+          LOG_DIR="${CI_LOCAL_LOG_DIR:-$GITHUB_WORKSPACE/.agent-state/logs}"
 
           # --- Source identity (non-artifact, recorded by Record checkout identity) ---
           : "${CHECKOUT_SHA:?CHECKOUT_SHA must be set by Record checkout identity step}"
@@ -118,11 +123,11 @@ jobs:
             done
           }
 
-          copy_if_present ".agent-state/artifacts/ci-local/ci-receipt-*.json" "$STAGING/evidence" "ci-receipt"
-          copy_if_present ".agent-state/logs/ci-local-*.log" "$STAGING/logs" "ci-log"
-          copy_if_present ".agent-state/artifacts/ci-local/apk-receipt-*.json" "$STAGING/evidence" "apk-receipt"
-          copy_if_present ".agent-state/artifacts/ci-local/jvm-summary-*.json" "$STAGING/evidence" "jvm-summary"
-          copy_if_present ".agent-state/artifacts/ci-local/native-summary-*.json" "$STAGING/evidence" "native-summary"
+          copy_if_present "$ARTIFACT_DIR/ci-receipt-*.json" "$STAGING/evidence" "ci-receipt"
+          copy_if_present "$LOG_DIR/ci-local-*.log" "$STAGING/logs" "ci-log"
+          copy_if_present "$ARTIFACT_DIR/apk-receipt-*.json" "$STAGING/evidence" "apk-receipt"
+          copy_if_present "$ARTIFACT_DIR/jvm-summary-*.json" "$STAGING/evidence" "jvm-summary"
+          copy_if_present "$ARTIFACT_DIR/native-summary-*.json" "$STAGING/evidence" "native-summary"
           copy_if_present "app/build/reports/lint-results-debug.xml" "$STAGING/evidence" "lint-xml"
           copy_if_present "app/build/reports/lint-results-debug.txt" "$STAGING/evidence" "lint-txt"
           copy_if_present "app/build/test-results/testDebugUnitTest/TEST-*.xml" "$STAGING/evidence" "junit-xml"
@@ -173,9 +178,8 @@ jobs:
             ci-staging/apks/app-release-unsigned.apk.sha256
           retention-days: 30
           if-no-files-found: error
-        if: always()
+        if: always() && env.QA_KEY_PENDING != '1'
 
-      # D02 — failure logs packaged separately (only when a gate actually failed).
       - name: Upload failure logs (failed runs only)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -184,4 +188,4 @@ jobs:
             ci-staging/logs/ci-local-*.log
           retention-days: 30
           if-no-files-found: error
-        if: failure()
+        if: failure() && env.QA_KEY_PENDING != '1'

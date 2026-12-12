@@ -230,6 +230,16 @@ done
 
 cd "$ROOT_DIR"
 
+# CI-F03: QA_KEY_PENDING — when ci-local.sh is invoked by CI without the QA
+# signing key authorized, the workflow already set QA_KEY_PENDING=1. Stop here
+# before SDK/build so partial gates never stand in for full PASS.
+if [[ "${QA_KEY_PENDING:-0}" == "1" ]]; then
+  echo "QA_KEY_PENDING: QA signing key not authorized — stopping before SDK/build" | tee -a "$GATE_LOG"
+  echo "Only pre-build gates (ndk, room) may run; full PASS is NOT certifiable." | tee -a "$GATE_LOG"
+  ONLY_GATES="ndk,room"
+  SKIP_APK=1
+fi
+
 # Exported so `bash -c` gate subshells (NDK health, Room schemas) can resolve the
 # worktree root. Without this they expanded ROOT_DIR to empty and silently checked
 # `/app/schemas` — the gate then "passed" while verifying nothing.

@@ -22,6 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOG_DIR="${CI_LOCAL_LOG_DIR:-$ROOT_DIR/.agent-state/logs}"
 ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:-$ROOT_DIR/.agent-state/artifacts/ci-local}"
+export CI_LOCAL_LOG_DIR LOG_DIR CI_LOCAL_ARTIFACT_DIR ARTIFACT_DIR
 mkdir -p "$LOG_DIR" "$ARTIFACT_DIR"
 
 # -----------------------------------------------------------------------------

@@ -133,7 +133,16 @@ def newest_receipt() -> Path | None:
 
     Prefer the stable tracked copy: per-run receipts are gitignored, so in a fresh
     clone only RECEIPT_OF_RECORD.json exists and the binding must still resolve.
+
+    When CI_LOCAL_ARTIFACT_DIR is set (GitHub Actions CI-F01), prefer the
+    receipt from the current run's artifact directory so the manifest binds
+    to the receipt produced in this exact run, not a historical one.
     """
+    run_dir = os.environ.get("CI_LOCAL_ARTIFACT_DIR")
+    if run_dir:
+        run_receipts = sorted(Path(run_dir).glob("ci-receipt-*.json"))
+        if run_receipts:
+            return run_receipts[-1]
     record = REPO / RECEIPT_OF_RECORD
     if record.is_file():
         return record

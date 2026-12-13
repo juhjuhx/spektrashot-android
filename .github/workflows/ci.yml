@@ -79,8 +79,8 @@ jobs:
       - name: Run 7-gate CI (ci-local.sh)
         if: env.QA_KEY_PENDING != '1'
         run: |
-          CI_LOCAL_ARTIFACT_DIR="$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local/run-${{ github.run_id }}"
-          CI_LOCAL_LOG_DIR="$GITHUB_WORKSPACE/.agent-state/logs/ci-local/run-${{ github.run_id }}"
+          CI_LOCAL_ARTIFACT_DIR="$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
+          CI_LOCAL_LOG_DIR="$GITHUB_WORKSPACE/.agent-state/logs/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
           echo "CI_LOCAL_ARTIFACT_DIR=$CI_LOCAL_ARTIFACT_DIR" >> $GITHUB_ENV
           echo "CI_LOCAL_LOG_DIR=$CI_LOCAL_LOG_DIR" >> $GITHUB_ENV
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false \

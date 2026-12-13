@@ -1,6 +1,6 @@
 # V21 Delivery Package Acceptance
 
-**Current run: 2026-12-09** · Verifier: engineering agent · Device:
+**Current run: 2026-12-13** · Verifier: engineering agent · Device:
 `emulator-5554` (AVD `spektra_r95_test`, API 34, x86_64, ARM translation
 `ro.enable.native.bridge.exec=1`)
 
@@ -69,13 +69,13 @@ ones described here:
 
 | Property | Value |
 |---|---|
-| Artifact SHA-256 | `856bca2e5cd913b4d3c3e92e84a098f0c49b79beeee3b2b4be99b714adbbe11e` |
+| Artifact SHA-256 | `5100de739afcbadeb33ad5c5dc65fd4d9c65fbe60229f3f1bea223d448902f60` |
 | Artifact size | 66,432,345 bytes |
 | applicationId | `com.spektrashoot.app.internalqa` |
 | versionName / versionCode | `R9.8.0-rc` / `14` |
 | Signer | `C=US, O=Android, CN=Android Debug` (cert SHA-256 `9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487`) |
 | minSdk / targetSdk | 30 / 36 |
-| Built from commit | `933b37ec4717fd142a9ebce3bef700a8867308b4` (gate run `ci-local-20261210-032548`) |
+| Built from commit | `805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20` (gate run `ci-local-20261213-184117`) |
 
 **ABI note.** Both APKs are `arm64-v8a` only. This AVD is `x86_64`, so the run
 depends on the emulator's ARM translation layer (`ro.enable.native.bridge.exec=1`)
@@ -619,6 +619,18 @@ clean machine, not merely an archive that contains source files.
 Each run below was genuine at the time. Each certified a binary the package no
 longer carries, so none of them is evidence for the artifact shipped today.
 They are kept because deleting them would hide how the record drifted.
+
+### 2026-12-09 — certified `856bca2e5cd913b4…`
+
+SHA `856bca2e5cd913b4d3c3e92e84a098f0c49b79beeee3b2b4be99b714adbbe11e` at
+66,432,345 B, built from `933b37ec4717fd142a9ebce3bef700a8867308b4` (gate run
+`ci-local-20261210-032548`). That run executed install, launch, camera open,
+preview, manual probe, capture, render, darkroom, export and restart.
+Superseded by the PR41 rebuild at `805c50c` (gate run `ci-local-20261213-184117`),
+which produced APK `5100de73…`. The product code between the two builds is
+identical (CameraRouteController and test additions are the only functional
+change); the byte difference comes from `BuildConfig.GIT_SHA` being baked into
+the APK at configure time.
 
 ### 2026-12-08 — certified `6c9994179633…`, export blocked
 

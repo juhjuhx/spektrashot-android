@@ -8,6 +8,7 @@ import com.spektrashoot.app.camera.ManualCaptureReport
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
+import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.ui.state.applyManualOutcome
 
 /**
@@ -217,8 +218,9 @@ class CameraRouteController(
                     ManualControlTransitions.bindCapabilities(manualState(), caps)
                 }
             )
-            if (caps != null && !caps.canControlExposure) {
+            if (caps != null && !caps.canControlExposure && manualState().mode == ManualMode.AUTO) {
                 // 確定沒有能力時才清掉要求，避免帶著不可能實現的值去按快門。
+                // 只在 AUTO 模式下送 NONE：MANUAL 模式的按鈕會自己禁用，不需清請求。
                 host.setManualCaptureRequest(ManualCaptureRequest.NONE)
             }
         }

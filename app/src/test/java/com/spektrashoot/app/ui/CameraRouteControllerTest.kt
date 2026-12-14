@@ -5,12 +5,14 @@ import com.spektrashoot.app.camera.CameraCallbackHost
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureQueuePolicy
+import com.spektrashoot.app.camera.CaptureResultIdentity
 import com.spektrashoot.app.camera.CaptureRoute
 import com.spektrashoot.app.camera.ManualCameraCapabilities
 import com.spektrashoot.app.camera.ManualCaptureOutcome
 import com.spektrashoot.app.camera.ManualCaptureReport
 import com.spektrashoot.app.camera.ManualCaptureRequest
 import com.spektrashoot.app.camera.ManualControlVerdicts
+import com.spektrashoot.app.camera.ManualStartValuePolicy
 import com.spektrashoot.app.ui.state.ControlStatus
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
@@ -483,5 +485,460 @@ class CameraRouteControllerTest {
 
         assertEquals("舊的一輪不得覆蓋恢復後的能力", "cam0", h.state.capabilities?.cameraId)
         assertEquals("也不得因此送出請求", emptyList<ManualCaptureRequest>(), h.host.manualRequests)
+    }
+}
+
+class CameraRouteControllerProductionCallPathTest {
+
+    /** 假主機：只實作 [CameraCallbackHost] 的七格，記錄所有呼叫。 */
+    private class FakeHost : CameraCallbackHost {
+        override var onStateChanged: ((CameraState) -> Unit)? = null
+        override var onCaptureFeedbackChanged: ((CaptureQueuePolicy.Feedback) -> Unit)? = null
+        override var onManualCaptureReport: ((ManualCaptureReport) -> Unit)? = null
+        @Suppress("DEPRECATION")
+        override var onManualCaptureResult: ((ManualCaptureOutcome) -> Unit)? = null
+        override var boundCameraFacts: BoundCameraFacts = BoundCameraFacts()
+
+        val probes = mutableListOf<(ManualCameraCapabilities?) -> Unit>()
+        val manualRequests = mutableListOf<ManualCaptureRequest>()
+
+        override fun probeManualCapabilities(onResult: (ManualCameraCapabilities?) -> Unit) {
+            probes += onResult
+        }
+
+        override fun setManualCaptureRequest(request: ManualCaptureRequest) {
+            manualRequests += request
+        }
+
+        /** 回應最後一次探測（模擬 Camera2 讀完 Characteristics）。 */
+        fun answerLastProbe(caps: ManualCameraCapabilities?) {
+            probes.last()(caps)
+        }
+    }
+
+    private val ctxFocusOnly = CaptureContext(
+        captureId = 101L,
+        requestGeneration = 1L,
+        cameraId = "cam0",
+        requestedIso = null,
+        requestedExposureTimeNs = null,
+        requestedFocusDiopters = -2.5f,
+        plannedIso = null,
+        plannedExposureTimeNs = null,
+        plannedFocusDiopters = -2.5f,
+        route = CaptureRoute.DNG
+    )
+
+    private val ctxExposureAndFocus = CaptureContext(
+        captureId = 102L,
+        requestGeneration = 1L,
+        cameraId = "cam0",
+        requestedIso = 400,
+        requestedExposureTimeNs = 16_666_667L,
+        requestedFocusDiopters = -2.5f,
+        plannedIso = 400,
+        plannedExposureTimeNs = 16_666_667L,
+        plannedFocusDiopters = -2.5f,
+        route = CaptureRoute.DNG
+    )
+
+    private fun capsFloor(
+        cameraId: String = "cam0",
+        manual: Boolean = true,
+        isoMin: Int = 100,
+        isoMax: Int = 100,
+        expMin: Long = 1_000_000_000L,
+        expMax: Long = 1_000_000_000L
+    ) = ManualCameraCapabilities(
+        cameraId = cameraId,
+        isLogical = false,
+        physicalCameraIds = emptyList(),
+        supportsManualSensor = manual,
+        isoRange = if (manual) isoMin..isoMax else null,
+        exposureTimeRangeNs = if (manual) expMin..expMax else null,
+        maxFrameDurationNs = null,
+        minFocusDistanceDiopters = 10f,
+        afAvailableModes = if (manual) setOf(ManualCameraCapabilities.AF_MODE_OFF) else emptySet(),
+        aeAvailableModes = if (manual) setOf(ManualCameraCapabilities.AE_MODE_OFF) else emptySet()
+    )
+
+    private fun capsNormal(cameraId: String = "cam0") = capsFloor(
+        cameraId = cameraId,
+        manual = true,
+        isoMin = 50,
+        isoMax = 3200,
+        expMin = 1_000L,
+        expMax = 100_000_000L
+    )
+
+    private fun confirmedFocusOutcome() = ManualCaptureOutcome(
+        applied = true,
+        note = "manual=confirmed focus",
+        perControl = ManualControlVerdicts.PerControl(
+            exposure = ManualControlVerdicts.ControlVerdict.NotRequested,
+            focus = ManualControlVerdicts.ControlVerdict.Confirmed("focus=-2.5")
+        )
+    )
+
+    private fun confirmedExposureAndFocusOutcome() = ManualCaptureOutcome(
+        applied = true,
+        note = "manual=confirmed exposure+focus",
+        perControl = ManualControlVerdicts.PerControl(
+            exposure = ManualControlVerdicts.ControlVerdict.Confirmed("iso=400 exposure=16666667ns"),
+            focus = ManualControlVerdicts.ControlVerdict.Confirmed("focus=-2.5")
+        )
+    )
+
+    private fun confirmedExposureOutcome() = ManualCaptureOutcome(
+        applied = true,
+        note = "manual=confirmed exposure",
+        perControl = ManualControlVerdicts.PerControl(
+            exposure = ManualControlVerdicts.ControlVerdict.Confirmed("iso=400 exposure=16666667ns"),
+            focus = ManualControlVerdicts.ControlVerdict.NotRequested
+        )
+    )
+
+    private class Harness(
+        val host: FakeHost = FakeHost(),
+        val initialState: ManualControlState = ManualControlTransitions.initial()
+    ) {
+        var latest: CaptureContext? = null
+        var state: ManualControlState = initialState
+        val feedbacks = mutableListOf<CaptureQueuePolicy.Feedback>()
+        val revisions = mutableListOf<Int>()
+        val cleared = mutableListOf<Long>()
+
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { latest },
+            clearLatestCapture = { id -> cleared += id; if (latest?.captureId == id) latest = null },
+            manualState = { state },
+            setManualState = { state = it },
+            onCaptureFeedback = { feedbacks += it },
+            onRevision = { revisions += it }
+        )
+    }
+
+    // ── D1: 非空 focus 保留（MF-only 快門） ──────────────────────────────
+
+    /**
+     * R9.9-A2 生產呼叫路徑測試：MF-only 快門後，focus confirmed 值被正確保留。
+     *
+     * 重構前的 bug：只有曝光被處理，focus 結果被丟棄，UI 顯示 IDLE。
+     * 真實流程：使用者只設定對焦距離（如微距模式），按快門，回呼帶 focus=confirmed。
+     * 預期：focus.confirmedDiopters = -2.5，focus.status = CONFIRMED，exposure 維持 IDLE。
+     */
+    @Test
+    fun mfOnlyShutterRetainsFocusConfirmed() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxFocusOnly
+        h.state = h.state.copy(generation = ctxFocusOnly.requestGeneration)
+
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctxFocusOnly, confirmedFocusOutcome()))
+
+        assertEquals(ControlStatus.CONFIRMED, h.state.focus.status)
+        assertEquals(-2.5f, h.state.focus.confirmedDiopters!!, 0.001f)
+        assertEquals(ControlStatus.IDLE, h.state.exposure.status) // 曝光未要求，維持 IDLE
+        assertNull(h.state.exposure.confirmedIso)
+        assertEquals(listOf(101L), h.cleared)
+        assertNull(h.latest)
+    }
+
+    /**
+     * MF-only 快門不得因整體 outcome 的 note 而把曝光標成 INCONCLUSIVE。
+     *
+     * 之前的 applyManualOutcome 邏輯會因為 note 帶 "manual=confirmed" 而判斷 exposure 為 inconclusive，
+     * 但 exposureVerdict = NotRequested 表示根本沒要求手動曝光，不該被汙染。
+     */
+    @Test
+    fun mfOnlyDoesNotContaminateExposureWithInconclusive() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxFocusOnly
+        h.state = h.state.copy(generation = ctxFocusOnly.requestGeneration)
+
+        // outcome.note = "manual=confirmed focus"，exposureVerdict = NotRequested
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctxFocusOnly, confirmedFocusOutcome()))
+
+        assertEquals(ControlStatus.IDLE, h.state.exposure.status)
+        assertNull(h.state.exposure.message)
+    }
+
+    // ── D2: MF-only 時曝光完全不受影響 ────────────────────────────────
+
+    /**
+     * 只有手動對焦要求時，曝光狀態不得被任何方式修改（包括 CONFIRMED/FAILED/INCONCLUSIVE）。
+     * 這是生產呼叫路徑：PreviewView -> CameraRouteController -> applyManualOutcome -> ManualControlTransitions
+     */
+    @Test
+    fun mfOnlyExposureUnaffected() {
+        val h = Harness(initialState = ManualControlTransitions.initial().copy(
+            exposure = ManualControlTransitions.initial().exposure.copy(
+                status = ControlStatus.CONFIRMED, // 預先有確認值
+                confirmedIso = 800
+            )
+        ))
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxFocusOnly
+        h.state = h.state.copy(generation = ctxFocusOnly.requestGeneration)
+
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctxFocusOnly, confirmedFocusOutcome()))
+
+        // 曝光確認值應完整保留，不被 MF-only 結果清除
+        assertEquals(ControlStatus.CONFIRMED, h.state.exposure.status)
+        assertEquals(800, h.state.exposure.confirmedIso)
+    }
+
+    // ── D3: CAPABILITY_FLOOR 起始值來源 ──────────────────────────────
+
+    /**
+     * 當 DEFAULT 值落不進能力範圍時，ManualStartValuePolicy 回傳 CAPABILITY_FLOOR。
+     * 這對應生產路徑：切手動模式 -> bindCapabilities -> requestExposure -> startValue.source
+     * 測試：能力區間極窄（ISO 100..100），DEFAULT_ISO=400 落在區間外 -> CAPABILITY_FLOOR
+     */
+    @Test
+    fun capabilityFloorStartValueWhenDefaultOutsideRange() {
+        // 這是單元測試，不經過 CameraRouteController，直接測 ManualStartValuePolicy
+        val caps = capsFloor(
+            cameraId = "cam0",
+            manual = true,
+            isoMin = 100,
+            isoMax = 100,
+            expMin = 1_000_000_000L, // 1 秒
+            expMax = 1_000_000_000L
+        )
+        val sv = ManualStartValuePolicy.resolve(caps)!!
+
+        assertEquals(ManualStartValuePolicy.Source.CAPABILITY_FLOOR, sv.source)
+        assertEquals(100, sv.iso)
+        assertEquals(1_000_000_000L, sv.exposureTimeNs)
+        assertFalse(sv.confirmed)
+        assertTrue(sv.explanation.contains("下限"))
+    }
+
+    /**
+     * 有實測值時，即使能力區間極窄，仍用 MEASURED（最高優先級）。
+     */
+    @Test
+    fun measuredStartValueWinsOverCapabilityFloor() {
+        val caps = capsFloor(
+            cameraId = "cam0",
+            manual = true,
+            isoMin = 100,
+            isoMax = 3200,
+            expMin = 1_000L,
+            expMax = 100_000_000L
+        )
+        val sv = ManualStartValuePolicy.resolve(
+            caps,
+            ManualStartValuePolicy.AeObservation(800, 16_666_667L)
+        )!!
+
+        assertEquals(ManualStartValuePolicy.Source.MEASURED, sv.source)
+        assertEquals(800, sv.iso)
+        assertEquals(16_666_667L, sv.exposureTimeNs)
+    }
+
+    // ── D4: generation 世代守衛 ────────────────────────────────
+
+    /**
+     * 過期世代（stale generation）的結果被丟棄，不得寫入 confirmed。
+     * 對應生產路徑：CaptureResultIdentity.match -> isApplicable -> applyManualOutcome
+     * 這裡測試 applyManualOutcome 的 generation guard。
+     */
+    @Test
+    fun staleGenerationResultDiscarded() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxExposureAndFocus.copy(captureId = 999L) // 新快門已送出
+        h.state = h.state.copy(generation = ctxExposureAndFocus.requestGeneration + 1) // 世代已推進
+
+        val staleCtx = ctxExposureAndFocus.copy(captureId = 102L)
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(staleCtx, confirmedExposureAndFocusOutcome()))
+
+        // 過期世代不寫入 confirmed
+        assertEquals(ControlStatus.IDLE, h.state.exposure.status)
+        assertEquals(ControlStatus.IDLE, h.state.focus.status)
+        assertNull(h.state.exposure.confirmedIso)
+        assertNull(h.state.focus.confirmedDiopters)
+        // 但自己的 pending capture 會被清掉（不清掉最新的 999L）
+        assertTrue(h.cleared.isEmpty())
+        assertEquals(999L, h.latest?.captureId)
+    }
+
+    /**
+     * 當前世代結果正確寫入 confirmed（正向案例回歸）。
+     */
+    @Test
+    fun currentGenerationResultApplied() {
+        val h = Harness()
+        h.controller.install()
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxExposureAndFocus
+        h.state = h.state.copy(generation = ctxExposureAndFocus.requestGeneration)
+
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctxExposureAndFocus, confirmedExposureAndFocusOutcome()))
+
+        assertEquals(ControlStatus.CONFIRMED, h.state.exposure.status)
+        assertEquals(400, h.state.exposure.confirmedIso)
+        assertEquals(ControlStatus.CONFIRMED, h.state.focus.status)
+        assertEquals(-2.5f, h.state.focus.confirmedDiopters!!, 0.001f)
+        assertEquals(listOf(102L), h.cleared)
+    }
+
+    // ── D5: PENDING / CONFIRMED 狀態轉移 ────────────────────────────
+
+    /**
+     * 切換到手動模式並 bindCapabilities 後，exposure/focus 狀態變為 PENDING（非 IDLE）。
+     * 這是生產路徑：CameraScreen -> setMode(MANUAL) -> bindCapabilities -> PENDING
+     */
+    @Test
+    fun manualModeBindCapabilitiesSetsPending() {
+        val h = Harness(initialState = ManualControlTransitions.initial().copy(mode = ManualMode.MANUAL))
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.host.answerLastProbe(capsNormal("cam0"))
+
+        // 此時狀態是 MANUAL 且 capabilities 綁定完成
+        assertEquals(ManualMode.MANUAL, h.state.mode)
+        assertEquals(ControlStatus.PENDING, h.state.exposure.status)
+        assertEquals(ControlStatus.PENDING, h.state.focus.status)
+    }
+
+    /**
+     * 確認結果回來後，狀態由 PENDING -> CONFIRMED，且保留 requested 值。
+     */
+    @Test
+    fun pendingToConfirmedTransitionsCorrectly() {
+        val h = Harness(initialState = ManualControlTransitions.initial().copy(mode = ManualMode.MANUAL))
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.host.answerLastProbe(capsNormal("cam0"))
+        // bindCapabilities 後是 PENDING
+        assertEquals(ControlStatus.PENDING, h.state.exposure.status)
+
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxExposureAndFocus
+        h.state = h.state.copy(generation = ctxExposureAndFocus.requestGeneration)
+
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctxExposureAndFocus, confirmedExposureAndFocusOutcome()))
+
+        assertEquals(ControlStatus.CONFIRMED, h.state.exposure.status)
+        assertEquals(400, h.state.exposure.confirmedIso)
+        assertEquals(ControlStatus.CONFIRMED, h.state.focus.status)
+        assertEquals(-2.5f, h.state.focus.confirmedDiopters!!, 0.001f)
+    }
+
+    /**
+     * 失敗結果：PENDING -> FAILED，confirmed 清空。
+     */
+    @Test
+    fun pendingToFailedTransitionsCorrectly() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.host.answerLastProbe(capsNormal("cam0"))
+
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxExposureAndFocus
+        h.state = h.state.copy(generation = ctxExposureAndFocus.requestGeneration)
+
+        val failedOutcome = ManualCaptureOutcome(
+            applied = false,
+            note = "manual=failed",
+            perControl = ManualControlVerdicts.PerControl(
+                exposure = ManualControlVerdicts.ControlVerdict.Diverged("硬體拒絕"),
+                focus = ManualControlVerdicts.ControlVerdict.Diverged("對焦失敗")
+            )
+        )
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctxExposureAndFocus, failedOutcome))
+
+        assertEquals(ControlStatus.FAILED, h.state.exposure.status)
+        assertEquals(ControlStatus.FAILED, h.state.focus.status)
+        assertNull(h.state.exposure.confirmedIso)
+        assertNull(h.state.focus.confirmedDiopters)
+    }
+
+    /**
+     * 不確定結果：PENDING -> INCONCLUSIVE，confirmed 清空，message 保留。
+     */
+    @Test
+    fun pendingToInconclusiveTransitionsCorrectly() {
+        val h = Harness()
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.host.answerLastProbe(capsNormal("cam0"))
+
+        h.host.boundCameraFacts = BoundCameraFacts(boundCameraId = "cam0")
+        h.latest = ctxExposureAndFocus
+        h.state = h.state.copy(generation = ctxExposureAndFocus.requestGeneration)
+
+        val inconclusiveOutcome = ManualCaptureOutcome(
+            applied = true,
+            note = "JPEG path - no CaptureResult",
+            perControl = ManualControlVerdicts.PerControl(
+                exposure = ManualControlVerdicts.ControlVerdict.Inconclusive("無 CaptureResult"),
+                focus = ManualControlVerdicts.ControlVerdict.Inconclusive("無 CaptureResult")
+            )
+        )
+        h.host.onManualCaptureReport?.invoke(ManualCaptureReport(ctxExposureAndFocus, inconclusiveOutcome))
+
+        assertEquals(ControlStatus.INCONCLUSIVE, h.state.exposure.status)
+        assertEquals(ControlStatus.INCONCLUSIVE, h.state.focus.status)
+        assertNull(h.state.exposure.confirmedIso)
+        assertNull(h.state.focus.confirmedDiopters)
+        assertNotNull(h.state.exposure.message)
+        assertNotNull(h.state.focus.message)
+    }
+
+    // ── D6: AUTO NONE-only probe ──────────────────────────────────
+
+    /**
+     * 當相機不支援手動曝光（canControlExposure = false）時，probe 會送出 ManualCaptureRequest.NONE。
+     * 這是生產路徑：onLifecycleStart -> probe -> caps.canControlExposure=false -> setManualCaptureRequest(NONE)
+     * 只有 AUTO 模式下這才發生；MANUAL 模式下按鈕會禁用但不送 NONE。
+     */
+    @Test
+    fun autoModeProbeNoExposureCapabilitySendsNone() {
+        val h = Harness(initialState = ManualControlTransitions.initial().copy(mode = ManualMode.AUTO))
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.host.answerLastProbe(capsFloor("cam0", manual = false)) // 不支援手動
+
+        assertEquals(listOf(ManualCaptureRequest.NONE), h.host.manualRequests)
+    }
+
+    /**
+     * 即使不支援手動曝光，如果模式是 MANUAL，probe 也不送 NONE（UI 會自己禁用滑杆）。
+     * 只有 AUTO 模式下才會自動送 NONE 以免帶著不可能的值去按快門。
+     */
+    @Test
+    fun manualModeProbeNoExposureCapabilityDoesNotSendNone() {
+        val h = Harness(initialState = ManualControlTransitions.initial().copy(mode = ManualMode.MANUAL))
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.host.answerLastProbe(capsFloor("cam0", manual = false))
+
+        assertEquals(emptyList<ManualCaptureRequest>(), h.host.manualRequests)
+    }
+
+    /**
+     * Probe 結果 late 回來且在 STOP 期間，不送 NONE（STOP guard 生效）。
+     */
+    @Test
+    fun probeLateAfterStopDoesNotSendNone() {
+        val h = Harness(initialState = ManualControlTransitions.initial().copy(mode = ManualMode.AUTO))
+        h.controller.install()
+        h.controller.onLifecycleStart()
+        h.controller.onLifecycleStop()
+
+        h.host.answerLastProbe(capsFloor("cam0", manual = false))
+
+        assertEquals("STOP 後晚回來的探測不送 NONE", emptyList<ManualCaptureRequest>(), h.host.manualRequests)
     }
 }

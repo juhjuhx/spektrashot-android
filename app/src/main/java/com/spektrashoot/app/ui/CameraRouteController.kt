@@ -281,6 +281,7 @@ class CameraRouteController(
 
     /** 切換手動／自動模式：AUTO → 清掉要求；手動 → 種起點值。 */
     fun setManualMode(mode: ManualMode) {
+        setManualState(ManualControlTransitions.setMode(manualState(), mode))
         if (mode == ManualMode.AUTO) {
             // AUTO 只送 NONE，不額外重設 EV（不呼叫 onRequestIso/onRequestEvOffset）。
             host.setManualCaptureRequest(com.spektrashoot.app.camera.ManualCaptureRequest.NONE)
@@ -307,16 +308,25 @@ class CameraRouteController(
 
     /** 手動 ISO：要求 ISO。 */
     fun requestIso(iso: Int) {
+        val state = manualState()
+        setManualState(ManualControlTransitions.requestExposure(
+            state, iso = iso, exposureTimeNs = state.exposure.requestedExposureTimeNs
+        ))
         onRequestIso(iso)
     }
 
     /** 手動曝光時間：要求奈秒。 */
     fun requestExposureTimeNs(ns: Long) {
+        val state = manualState()
+        setManualState(ManualControlTransitions.requestExposure(
+            state, iso = state.exposure.requestedIso, exposureTimeNs = ns
+        ))
         onRequestExposureTimeNs(ns)
     }
 
     /** 手動對焦：要求屈光度。 */
     fun requestFocusDiopters(diopters: Float) {
+        setManualState(ManualControlTransitions.requestFocus(manualState(), diopters))
         onRequestFocusDiopters(diopters)
     }
 }

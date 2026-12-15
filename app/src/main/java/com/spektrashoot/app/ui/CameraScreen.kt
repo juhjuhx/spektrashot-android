@@ -116,7 +116,6 @@ import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
 import com.spektrashoot.app.ui.state.EvState
 import com.spektrashoot.app.ui.state.ZoomState
 import com.spektrashoot.app.ui.state.ManualControlState
-import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.FlashMode
@@ -585,30 +584,10 @@ fun CameraScreen(
             com.spektrashoot.app.ui.components.ManualControlPanel(
                 state = viewModel.manualState,
                 previewPlan = viewModel.manualState.previewPlan,
-                onModeChange = { mode ->
-                    viewModel.manualState = ManualControlTransitions.setMode(viewModel.manualState, mode)
-                    cameraController.setManualMode(mode)
-                },
-                onIsoChange = { iso ->
-                    viewModel.manualState = ManualControlTransitions.requestExposure(
-                        viewModel.manualState,
-                        iso = iso,
-                        exposureTimeNs = viewModel.manualState.exposure.requestedExposureTimeNs
-                    )
-                    cameraController.requestIso(iso)
-                },
-                onExposureChange = { ns ->
-                    viewModel.manualState = ManualControlTransitions.requestExposure(
-                        viewModel.manualState,
-                        iso = viewModel.manualState.exposure.requestedIso,
-                        exposureTimeNs = ns
-                    )
-                    cameraController.requestExposureTimeNs(ns)
-                },
-                onFocusChange = { diopters ->
-                    viewModel.manualState = ManualControlTransitions.requestFocus(viewModel.manualState, diopters)
-                    cameraController.requestFocusDiopters(diopters)
-                }
+                onModeChange = cameraController::setManualMode,
+                onIsoChange = cameraController::requestIso,
+                onExposureChange = cameraController::requestExposureTimeNs,
+                onFocusChange = cameraController::requestFocusDiopters
             )
 
             }  // end of scrollable section

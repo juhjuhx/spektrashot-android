@@ -857,4 +857,63 @@ class CameraRouteControllerTest {
         // Focus 只透過 callback 下發，不觸發新的 onManualSeed。
         assertEquals(1, host.manualRequests.size)
     }
+
+    @Test
+    fun manualIntentsUpdateStateBeforeHardwareCallbacks() {
+        val host = FakeHost()
+        var state = ManualControlTransitions.initial().copy(capabilities = caps())
+        val events = mutableListOf<String>()
+        val controller = CameraRouteController(
+            host = host,
+            latestCapture = { null },
+            clearLatestCapture = { },
+            manualState = { state },
+            setManualState = { state = it },
+            onCaptureFeedback = { },
+            onRevision = { },
+            onRequestZoomRatio = { },
+            onRequestEvOffset = { },
+            onRequestIso = { iso ->
+                assertEquals(iso, state.exposure.requestedIso)
+                assertEquals(16_666_667L, state.exposure.requestedExposureTimeNs)
+                events += "iso"
+            },
+            onRequestExposureTimeNs = { ns ->
+                assertEquals(ns, state.exposure.requestedExposureTimeNs)
+                assertEquals(800, state.exposure.requestedIso)
+                events += "shutter"
+            },
+            onRequestFocusDiopters = { d ->
+                assertEquals(d, state.focus.requestedDiopters ?: -1f, 0f)
+                assertEquals(800, state.exposure.requestedIso)
+                assertEquals(8_000_000L, state.exposure.requestedExposureTimeNs)
+                events += "focus"
+            },
+            onManualSeed = { iso, ns ->
+                assertEquals(ManualMode.MANUAL, state.mode)
+                assertEquals(1L, state.generation)
+                assertEquals(ControlStatus.PENDING, state.exposure.status)
+                assertEquals(iso, state.exposure.requestedIso)
+                assertEquals(ns, state.exposure.requestedExposureTimeNs)
+                events += "seed"
+            },
+            latestTrustedAutoExposure = {
+                ManualStartValuePolicy.AeObservation(400, 16_666_667L)
+            }
+        )
+        controller.setManualMode(ManualMode.MANUAL)
+        controller.requestIso(800)
+        controller.requestExposureTimeNs(8_000_000L)
+        controller.requestFocusDiopters(2.5f)
+        assertEquals(listOf("seed", "iso", "shutter", "focus"), events)
+        controller.setManualMode(ManualMode.AUTO)
+        assertEquals(ManualMode.AUTO, state.mode)
+        assertEquals(2L, state.generation)
+        assertNull(state.exposure.requestedIso)
+        assertNull(state.exposure.confirmedIso)
+        assertNull(state.focus.requestedDiopters)
+        assertEquals(listOf(ManualCaptureRequest.NONE), host.manualRequests)
+        assertEquals(listOf("seed", "iso", "shutter", "focus"), events)
+    }
+
 }

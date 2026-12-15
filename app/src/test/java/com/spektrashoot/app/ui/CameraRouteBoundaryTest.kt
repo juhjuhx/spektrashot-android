@@ -120,4 +120,16 @@ class CameraRouteBoundaryTest {
             cameraScreen.contains("rememberLauncherForActivityResult")
         )
     }
+
+    @Test
+    fun manualPanelDelegatesAllFourIntentsToController() {
+        val panel = cameraScreen.substringAfter("components.ManualControlPanel(")
+            .substringBefore("// 快門操作列")
+        assertTrue(panel.contains("onModeChange = cameraController::setManualMode"))
+        assertTrue(panel.contains("onIsoChange = cameraController::requestIso"))
+        assertTrue(panel.contains("onExposureChange = cameraController::requestExposureTimeNs"))
+        assertTrue(panel.contains("onFocusChange = cameraController::requestFocusDiopters"))
+        assertFalse(panel.contains("viewModel.manualState ="))
+    }
+
 }

@@ -9,7 +9,7 @@
   "applicationId": "com.spektrashoot.app.internalqa",
   "apk": {
     "path": "app/build/outputs/apk/internalQa/app-internalQa.apk",
-    "sha256": "1da1bb1c1a748fbb037930127e73006194e2c7c14202dd32512676f6df0d8fed",
+    "sha256": "ee2b3f8fcd99682c18e32d07505253fcc6ce159a21216d2c2b92cdd6006c4884",
     "size": 66432345,
     "signing": {
       "state": "INTERNAL_TEST_ONLY",
@@ -20,9 +20,9 @@
     }
   },
   "source": {
-    "commit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
-    "branch": "feat/r08-a2-camera-route-controller",
-    "manifestGeneratedAtCommit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
+    "commit": "0c4ee35e191199f78be7755b508eb7f1212713b4",
+    "branch": "feat/r08-ci-migration-7gates",
+    "manifestGeneratedAtCommit": "0c4ee35e191199f78be7755b508eb7f1212713b4",
     "dirty": true
   }
 }

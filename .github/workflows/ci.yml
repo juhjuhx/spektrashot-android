@@ -37,37 +37,36 @@ jobs:
           echo "PR_BASE_SHA=" >> $GITHUB_ENV
 
       # D05 — QA certificate pin: preserved. If the QA signing key is not
-      # authorized, stop at QA_KEY_PENDING before SDK/build. Partial gates
-      # never stand in for full PASS (CI-F03).
-      - name: Check QA signing key authorization
+      # authorized, FAIL the workflow before SDK/build. Partial gates
+      # never stand in for full PASS (CI-F03). No QA_KEY_PENDING branch —
+      # that was the F07/F08 contamination path.
+      - name: Check QA signing key authorization (fail-closed)
         id: qa_key
         run: |
           if [[ "${{ secrets.QA_SIGNING_KEY }}" != "" ]]; then
             echo "QA_KEY_AUTHORIZED=true" >> $GITHUB_OUTPUT
+            echo "QA_KEY_PENDING=0" >> $GITHUB_ENV
             echo "QA key authorized — QA APK build will proceed"
           else
             echo "QA_KEY_AUTHORIZED=false" >> $GITHUB_OUTPUT
             echo "QA_KEY_PENDING=1" >> $GITHUB_ENV
-            echo "::warning::QA signing key not authorized — QA_KEY_PENDING, stopping before SDK/build"
+            echo "::error::QA signing key not authorized — workflow FAIL exit 78 (partial gates prohibited)"
+            exit 78
           fi
 
       - name: Set up JDK 17
-        if: env.QA_KEY_PENDING != '1'
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: 17
 
       - name: Set up Android SDK
-        if: env.QA_KEY_PENDING != '1'
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
 
       - name: Install NDK 29.0.14206865 / CMake 3.22.1
-        if: env.QA_KEY_PENDING != '1'
         run: sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-36"
 
       - name: Make gradlew executable
-        if: env.QA_KEY_PENDING != '1'
         run: chmod +x ./gradlew
 
       # D04 — process-scoped core.autocrlf=false applied inside the ci-local.sh
@@ -79,18 +78,24 @@ jobs:
       - name: Run 7-gate CI (ci-local.sh)
         if: env.QA_KEY_PENDING != '1'
         run: |
-          CI_LOCAL_ARTIFACT_DIR="$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
-          CI_LOCAL_LOG_DIR="$GITHUB_WORKSPACE/.agent-state/logs/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
-          echo "CI_LOCAL_ARTIFACT_DIR=$CI_LOCAL_ARTIFACT_DIR" >> $GITHUB_ENV
-          echo "CI_LOCAL_LOG_DIR=$CI_LOCAL_LOG_DIR" >> $GITHUB_ENV
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.autocrlf GIT_CONFIG_VALUE_0=false \
-            bash scripts/ci-local.sh
+          set -euo pipefail
+
+          export CI_LOCAL_ARTIFACT_DIR="$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
+          export CI_LOCAL_LOG_DIR="$GITHUB_WORKSPACE/.agent-state/logs/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
+
+          printf 'CI_LOCAL_ARTIFACT_DIR=%s\n' "$CI_LOCAL_ARTIFACT_DIR" >> "$GITHUB_ENV"
+          printf 'CI_LOCAL_LOG_DIR=%s\n' "$CI_LOCAL_LOG_DIR" >> "$GITHUB_ENV"
+
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=core.autocrlf \
+          GIT_CONFIG_VALUE_0=false \
+          bash scripts/ci-local.sh
 
       # D01/D02 — stage verified artifacts into a non-hidden directory, then
       # upload. Each required category is globbed independently with nullglob;
       # an empty result is a hard failure (CI-F01: no silent leaks).
       - name: Stage CI artifacts to visible directory
-        if: always() && env.QA_KEY_PENDING != '1'
+        if: success() && env.QA_KEY_PENDING != '1'
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -98,8 +103,8 @@ jobs:
           rm -rf "$STAGING"
           mkdir -p "$STAGING/evidence" "$STAGING/apks" "$STAGING/logs" "$STAGING/source"
 
-          ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:-$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local}"
-          LOG_DIR="${CI_LOCAL_LOG_DIR:-$GITHUB_WORKSPACE/.agent-state/logs}"
+          : "${ARTIFACT_DIR:?Missing ARTIFACT_DIR}"
+          : "${LOG_DIR:?Missing LOG_DIR}"
 
           # --- Source identity (non-artifact, recorded by Record checkout identity) ---
           : "${CHECKOUT_SHA:?CHECKOUT_SHA must be set by Record checkout identity step}"
@@ -156,11 +161,13 @@ jobs:
         with:
           name: spektrashot-ci-artifacts-${{ github.sha }}
           path: |
-            ci-staging/evidence/ci-receipt-*.json
-            ci-staging/logs/ci-local-*.log
-            ci-staging/evidence/apk-receipt-*.json
-            ci-staging/evidence/jvm-summary-*.json
-            ci-staging/evidence/native-summary-*.json
+            ci-staging/evidence/ci-receipt-${{ github.run_id }}-*.json
+            ci-staging/logs/ci-local-${{ github.run_id }}-*.log
+            ci-staging/evidence/apk-receipt-debug-${{ github.run_id }}-*.json
+            ci-staging/evidence/apk-receipt-internal-qa-${{ github.run_id }}-*.json
+            ci-staging/evidence/apk-receipt-release-${{ github.run_id }}-*.json
+            ci-staging/evidence/jvm-summary-${{ github.run_id }}-*.json
+            ci-staging/evidence/native-summary-${{ github.run_id }}-*.json
             ci-staging/evidence/lint-results-debug.xml
             ci-staging/evidence/lint-results-debug.txt
             ci-staging/evidence/TEST-*.xml
@@ -178,14 +185,14 @@ jobs:
             ci-staging/apks/app-release-unsigned.apk.sha256
           retention-days: 30
           if-no-files-found: error
-        if: always() && env.QA_KEY_PENDING != '1'
+        if: success() && env.QA_KEY_PENDING != '1'
 
       - name: Upload failure logs (failed runs only)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spektrashot-ci-failure-logs-${{ github.sha }}
           path: |
-            ci-staging/logs/ci-local-*.log
+            ci-staging/logs/ci-local-${{ github.run_id }}-*.log
           retention-days: 30
           if-no-files-found: error
-        if: failure() && env.QA_KEY_PENDING != '1'
+        if: failure()

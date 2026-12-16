@@ -5,30 +5,32 @@
   "versionCode": 14,
   "channel": "COMMERCIAL_RC",
   "applicationId": "com.spektrashoot.app",
+  "mode": "finalized",
   "source": {
-    "commit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
-    "branch": "feat/r08-a2-camera-route-controller",
-    "manifestGeneratedAtCommit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
+    "commit": "0c4ee35e191199f78be7755b508eb7f1212713b4",
+    "branch": "feat/r08-ci-migration-7gates",
+    "manifestGeneratedAtCommit": "0c4ee35e191199f78be7755b508eb7f1212713b4",
     "dirty": true
   },
   "apk": {
-    "path": "app/build/outputs/apk/release/app-release-unsigned.apk",
-    "sha256": "2420ea3c172019579b546f912147710ad1cfe26af861785e6b40f902a348fd0b",
-    "size": 66420045,
+    "path": "__fixture_internalQa.apk",
+    "sha256": "0a20717194617682de66e8f0f1e7f75b8ab2509cc1f9551862c6f5cd1290dcc5",
+    "size": 66432345,
     "signing": {
-      "state": "UNSIGNED_SIGNING_READY",
-      "verified": false,
-      "certificateDn": null,
-      "certificateSha256": null,
+      "state": "INTERNAL_TEST_ONLY",
+      "verified": true,
+      "certificateDn": "C=US, O=Android, CN=Android Debug",
+      "certificateSha256": "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487",
       "verifier": "apksigner"
     },
-    "source": "gate receipt apkSummary (the certified build)"
+    "source": "gate receipt apkSummary (the certified build)",
+    "receiptBound": true
   },
   "gateReceipt": {
-    "path": ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
+    "path": "__fixture_ci_receipt.json",
     "exitCode": 0,
-    "sourceSha": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
-    "jvmTests": 1275,
+    "sourceSha": "0c4ee35e191199f78be7755b508eb7f1212713b4",
+    "jvmTests": 100,
     "jvmFailures": 0
   },
   "externalGates": {

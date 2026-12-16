@@ -34,6 +34,7 @@ RECEIPT_GLOB = ".agent-state/artifacts/ci-local/ci-receipt-*.json"
 INTERNAL_QA_APK = "app/build/outputs/apk/internalQa/app-internalQa.apk"
 INTERNAL_QA_MANIFEST = "INTERNAL_QA_MANIFEST.json"
 RECEIPT_OF_RECORD = ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json"
+SEVEN_GATES = ("ndk", "room", "jvm", "lint", "native", "apk", "tooling")
 
 
 def run(cmd, **kw):
@@ -128,26 +129,80 @@ def signing_identity(apk: Path) -> dict:
     return result
 
 
-def newest_receipt() -> Path | None:
+def newest_receipt(run_dir: str | None, explicit_receipt: Path | None) -> Path | None:
     """The receipt the manifest binds to.
 
-    Prefer the stable tracked copy: per-run receipts are gitignored, so in a fresh
-    clone only RECEIPT_OF_RECORD.json exists and the binding must still resolve.
-
-    When CI_LOCAL_ARTIFACT_DIR is set (GitHub Actions CI-F01), prefer the
-    receipt from the current run's artifact directory so the manifest binds
-    to the receipt produced in this exact run, not a historical one.
+    When CI_LOCAL_ARTIFACT_DIR is set (GitHub Actions CI-F01) or --receipt is given,
+    prefer the receipt from the current run's artifact directory so the manifest
+    binds to the receipt produced in this exact run, not a historical one.
+    No fallback to RECEIPT_OF_RECORD.json when an explicit run-scoped source exists.
     """
-    run_dir = os.environ.get("CI_LOCAL_ARTIFACT_DIR")
+    if explicit_receipt is not None:
+        return explicit_receipt if explicit_receipt.is_file() else None
     if run_dir:
         run_receipts = sorted(Path(run_dir).glob("ci-receipt-*.json"))
         if run_receipts:
             return run_receipts[-1]
-    record = REPO / RECEIPT_OF_RECORD
-    if record.is_file():
-        return record
-    receipts = sorted(REPO.glob(RECEIPT_GLOB))
-    return receipts[-1] if receipts else None
+    return None
+
+
+def validate_receipt(receipt_data: dict, head: str) -> None:
+    """Fail-closed receipt validation. Raises SystemExit on any problem."""
+    exit_code = receipt_data.get("exitCode")
+    if exit_code is None or exit_code != 0:
+        raise SystemExit(f"receipt exitCode={exit_code!r} is not 0 — receipt not green")
+    source_sha = receipt_data.get("sourceSha")
+    if not source_sha or source_sha != head:
+        raise SystemExit(f"receipt sourceSha={source_sha!r} != HEAD={head}")
+    gates = receipt_data.get("gateResults") or receipt_data.get("gates") or []
+    gate_statuses = {g.get("gate") for g in gates if isinstance(g, dict)}
+    missing = [g for g in SEVEN_GATES if g not in gate_statuses]
+    if missing:
+        raise SystemExit(f"receipt incomplete — missing gates: {missing}")
+    # Every executed gate must be PASS (or PASS_UNSIGNED for apk receipt)
+    for g in gates:
+        if isinstance(g, dict) and g.get("status") not in ("PASS", "PASS_UNSIGNED"):
+            raise SystemExit(f"receipt gate {g.get('gate')} status={g.get('status')} not PASS")
+
+
+def build_apk_entry(apk: Path, receipt_data: dict | None, head: str, receipt_path: Path | None) -> dict:
+    """Build the manifest apk entry — fail-closed when bound to a receipt."""
+    certified = (receipt_data or {}).get("apkSummary") or {}
+    if certified.get("sha256") and certified.get("size"):
+        # Receipt-bound: certified build. Verify on-disk APK hash matches receipt.
+        if apk.is_file():
+            actual = sha256(apk)
+            if actual != certified["sha256"]:
+                raise SystemExit(f"APK sha256={actual} != receipt certified sha256={certified['sha256']}")
+            actual_size = apk.stat().st_size
+            if actual_size != certified["size"]:
+                raise SystemExit(f"APK size={actual_size} != receipt certified size={certified['size']}")
+        return {
+            "path": apk.relative_to(REPO).as_posix() if apk.is_file() else certified.get("path"),
+            "sha256": certified["sha256"],
+            "size": certified["size"],
+            "signing": signing_identity(apk) if apk.is_file() else {
+                "state": certified.get("signingState", "UNKNOWN"),
+                "verified": certified.get("signature_verified") == 1,
+                "certificateDn": certified.get("signerDn") or None,
+                "certificateSha256": None,
+                "verifier": "apksigner",
+            },
+            "source": "gate receipt apkSummary (the certified build)",
+            "receiptBound": receipt_path is not None,
+        }
+    elif apk.is_file():
+        # Provisional: no certified receipt — hash from disk, no PASS claim.
+        return {
+            "path": apk.relative_to(REPO).as_posix(),
+            "sha256": sha256(apk),
+            "size": apk.stat().st_size,
+            "signing": signing_identity(apk),
+            "source": "APK on disk (provisional — no gate receipt bound)",
+            "receiptBound": False,
+        }
+    else:
+        return {"path": None, "reason": "no APK on disk — run assembleRelease first", "receiptBound": False}
 
 
 def main() -> int:
@@ -157,6 +212,11 @@ def main() -> int:
                     help="permit --check to pass when no APK/receipt is bound "
                          "(for bootstrap trees before the first build)")
     ap.add_argument("--apk", default=None, help="explicit APK path (default: pick the built release APK)")
+    ap.add_argument("--provisional", action="store_true",
+                    help="provisional mode: bind to HEAD + APK bytes only, no gate "
+                         "receipt required, no PASS claim. Cannot enter verified upload.")
+    ap.add_argument("--receipt", type=Path, default=None,
+                    help="explicit gate receipt path (required for finalized mode)")
     args = ap.parse_args()
 
     props = read_version_properties()
@@ -171,26 +231,41 @@ def main() -> int:
         apk = next((c for c in candidates if c.is_file()), candidates[-1])
 
     head = git("rev-parse", "HEAD")
-    # `source.commit` is the tree this APK was built from, which is HEAD at the
-    # moment of the build — NOT the newest receipt on disk.
-    #
-    # Taking it from the receipt made the manifest lag by one run: the receipt is
-    # written after the tests, so a manifest generated before it cited the previous
-    # run's SHA and the two committed artifacts permanently disagreed. Within a
-    # single gate run HEAD does not move, so HEAD is the value that makes all four
-    # bindings (manifest <-> APK bytes <-> HEAD <-> receipt.sourceSha) agree.
-    receipt_path = newest_receipt()
-    # `source.commit` is the tree this APK was built from. Both the manifest and the
-    # receipt are produced inside one gate run, so they must name the same commit —
-    # that equality is what stops a stale APK being relabelled as a fresh build.
-    # Deriving it from the receipt (not from HEAD) keeps the two committed artifacts
-    # consistent even when later docs commits move HEAD forward.
-    build_sha = head
+    run_dir = os.environ.get("CI_LOCAL_ARTIFACT_DIR")
+
+    # Receipt binding rules (T03-D / CI-F01 / CI-F05):
+    #   - --receipt given → use it explicitly (finalized mode).
+    #   - CI_LOCAL_ARTIFACT_DIR set → prefer run-scoped receipt, NO fallback to history.
+    #   - Neither → provisional mode (--provisional required), no receipt.
+    receipt_path: Path | None = None
+    if args.receipt is not None:
+        receipt_path = args.receipt if args.receipt.is_file() else None
+        if receipt_path is None:
+            raise SystemExit(f"--receipt {args.receipt} not found")
+    elif run_dir:
+        run_receipts = sorted(Path(run_dir).glob("ci-receipt-*.json"))
+        receipt_path = run_receipts[-1] if run_receipts else None
+    # else: no receipt source → provisional
+
+    receipt_data = None
     if receipt_path:
         try:
-            build_sha = json.loads(receipt_path.read_text(encoding="utf-8")).get("sourceSha") or head
-        except (json.JSONDecodeError, OSError):
-            build_sha = head
+            receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"receipt {receipt_path} unreadable or invalid JSON: {exc}")
+
+    # Finalized mode: receipt present and not --provisional → fail-closed validation.
+    if receipt_path and not args.provisional:
+        validate_receipt(receipt_data, head)
+        build_sha = receipt_data.get("sourceSha") or head
+        manifest_source_commit = build_sha
+    else:
+        # Provisional mode: HEAD only, no receipt claim.
+        if not args.provisional:
+            raise SystemExit("no gate receipt bound and --provisional not set — refusing to emit "
+                             "a manifest without a certified receipt")
+        build_sha = head
+        manifest_source_commit = head
 
     manifest: dict = {
         "schemaVersion": 1,
@@ -199,31 +274,21 @@ def main() -> int:
         "versionCode": int(props.get("VERSION_CODE", "0")),
         "channel": props.get("VERSION_CHANNEL"),
         "applicationId": "com.spektrashoot.app",
-        # `source.commit` is the commit the ARTIFACT was built from — taken from
-        # the gate receipt, not from HEAD. Recording HEAD here would make the
-        # manifest self-invalidating: every later docs commit would mark the
-        # artifact stale even though the APK bytes never changed.
+        "mode": "finalized" if receipt_path and not args.provisional else "provisional",
+        # `source.commit` is the commit the ARTIFACT was built from. In finalized
+        # mode it comes from the validated receipt.sourceSha; in provisional mode
+        # it is HEAD. Recording HEAD in finalized mode would make the manifest
+        # self-invalidating on later commits; HEAD here is manifestGeneratedAtCommit.
         "source": {
-            "commit": build_sha,
+            "commit": manifest_source_commit,
             "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
             "manifestGeneratedAtCommit": head,
             # F4: exclude per-run regenerated files, NOT the whole ci-local
             # directory.
             #
-            # RECEIPT_OF_RECORD.json must be excluded too. The earlier version of
-            # this check kept it in, on the theory that a committed artifact left
-            # out of the exclusion list would catch tampering with the manifest's
-            # own evidence source. The theory had a false premise: ci-local.sh
-            # rewrites RECEIPT_OF_RECORD.json on every green run (line ~883), so
-            # by the time this function runs the file is ALWAYS modified. `dirty`
-            # was therefore always true, and a flag that cannot be false carries
-            # no information -- it cannot distinguish a clean tree from a dirty
-            # one, which is the only thing it was for.
-            #
-            # Tampering is still covered, and covered better: resolve_receipt()
-            # rejects a red receipt, requires a valid sourceSha anchor, and
-            # requires product-code identity with the review anchor; the package
-            # builder then hashes every evidence file into its own SHA256SUMS.
+            # RECEIPT_OF_RECORD.json must be excluded too. ci-local.sh rewrites it
+            # on every green run, so `dirty` was always true and carried no
+            # information. Tampering is covered by the receipt binding and SHA256SUMS.
             "dirty": bool(git("status", "--porcelain", "--", ".",
                                   ":!.agent-state/artifacts/ci-local/ci-receipt-*",
                                   ":!.agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json",
@@ -235,7 +300,7 @@ def main() -> int:
                                   ":!RELEASE_MANIFEST.json",
                                   ":!INTERNAL_QA_MANIFEST.json")),
         },
-        "apk": None,
+        "apk": build_apk_entry(apk, receipt_data, head, receipt_path),
         "gateReceipt": None,
         "externalGates": {
             "githubActions": "BLOCKED_BILLING",
@@ -245,59 +310,18 @@ def main() -> int:
         },
     }
 
-    # The manifest describes the CERTIFIED build, not whatever is in app/build right
-    # now.
-    #
-    # BuildConfig embeds GIT_SHA, so every rebuild produces different bytes. Taking
-    # the hash from disk therefore guaranteed disagreement with the gate receipt
-    # that certified a different build — the manifest and the receipt are the two
-    # committed artifacts, and they must agree with each other.
-    receipt_data = None
     if receipt_path:
         try:
-            receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            receipt_data = None
-
-    certified = (receipt_data or {}).get("apkSummary") or {}
-    if certified.get("sha256") and certified.get("size"):
-        manifest["apk"] = {
-            "path": apk.relative_to(REPO).as_posix() if apk.is_file() else certified.get("path"),
-            "sha256": certified["sha256"],
-            "size": certified["size"],
-            "signing": signing_identity(apk) if apk.is_file() else {
-                "state": certified.get("signingState", "UNKNOWN"),
-                "verified": certified.get("signature_verified") == 1,
-                "certificateDn": certified.get("signerDn") or None,
-                "certificateSha256": None,
-                "verifier": "apksigner",
-            },
-            "source": "gate receipt apkSummary (the certified build)",
-        }
-    elif apk.is_file():
-        manifest["apk"] = {
-            "path": apk.relative_to(REPO).as_posix(),
-            "sha256": sha256(apk),
-            "size": apk.stat().st_size,
-            "signing": signing_identity(apk),
-            "source": "APK on disk (no gate receipt present)",
-        }
-    else:
-        manifest["apk"] = {"path": None, "reason": "no APK on disk — run assembleRelease first"}
-
-    receipt = receipt_path
-    if receipt:
-        try:
-            data = json.loads(receipt.read_text(encoding="utf-8"))
+            data = json.loads(receipt_path.read_text(encoding="utf-8"))
             manifest["gateReceipt"] = {
-                "path": receipt.relative_to(REPO).as_posix(),
+                "path": receipt_path.relative_to(REPO).as_posix(),
                 "exitCode": data.get("exitCode"),
                 "sourceSha": data.get("sourceSha"),
                 "jvmTests": (data.get("jvmSummary") or {}).get("totalTests"),
                 "jvmFailures": (data.get("jvmSummary") or {}).get("totalFailures"),
             }
         except (json.JSONDecodeError, OSError) as exc:
-            manifest["gateReceipt"] = {"path": receipt.relative_to(REPO).as_posix(), "error": str(exc)}
+            manifest["gateReceipt"] = {"path": str(receipt_path), "error": str(exc)}
 
     text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 

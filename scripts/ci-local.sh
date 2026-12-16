@@ -108,6 +108,17 @@ discover_ndk_llvm_nm() {
 }
 
 ANDROID_SDK_DISCOVERED="$(discover_android_sdk || true)"
+
+# CI-F03: QA_KEY_PENDING fail-closed — evaluated immediately before SDK discovery.
+# When ci-local.sh is invoked by CI without the QA signing key authorized,
+# the workflow sets QA_KEY_PENDING=1. Stop here so partial gates
+# (ndk, room) never stand in for full PASS. No late rewrite of
+# ONLY_GATES/SKIP_APK is permitted — that was the F08 contamination path.
+if [[ "${QA_KEY_PENDING:-0}" == "1" ]]; then
+  echo "QA_KEY_PENDING: pinned QA signing identity unavailable; full gate not executed" >&2
+  exit 78
+fi
+
 if [[ -z "$ANDROID_SDK_DISCOVERED" ]]; then
   echo "FATAL: no Android SDK found (set ANDROID_SDK_ROOT or ANDROID_HOME)" >&2
   exit 1
@@ -245,16 +256,6 @@ RECEIPT_FILE="$ARTIFACT_DIR/ci-receipt-$TIMESTAMP.json"
 JVM_SUMMARY_FILE="$ARTIFACT_DIR/jvm-summary-$TIMESTAMP.json"
 NATIVE_SUMMARY_FILE="$ARTIFACT_DIR/native-summary-$TIMESTAMP.json"
 APK_RECEIPT_FILE="$ARTIFACT_DIR/apk-receipt-$TIMESTAMP.json"
-
-# CI-F03: QA_KEY_PENDING — when ci-local.sh is invoked by CI without the QA
-# signing key authorized, the workflow already set QA_KEY_PENDING=1. Stop here
-# before SDK/build so partial gates never stand in for full PASS.
-if [[ "${QA_KEY_PENDING:-0}" == "1" ]]; then
-  echo "QA_KEY_PENDING: QA signing key not authorized — stopping before SDK/build" | tee -a "$GATE_LOG"
-  echo "Only pre-build gates (ndk, room) may run; full PASS is NOT certifiable." | tee -a "$GATE_LOG"
-  ONLY_GATES="ndk,room"
-  SKIP_APK=1
-fi
 
 echo "============================================================" | tee -a "$GATE_LOG"
 echo "ci-local.sh — SpektraShot R9.8 Local CI Gate" | tee -a "$GATE_LOG"
@@ -406,7 +407,8 @@ if gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; t
   if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
     echo "Artifact manifests regenerated from this run's APKs" | tee -a "$GATE_LOG"
   else
-    echo "WARNING: emit_release_manifest.py failed before the tooling gate; artifact checks may compare against a stale manifest" | tee -a "$GATE_LOG"
+    echo "FATAL: emit_release_manifest.py failed before the tooling gate — run aborted" | tee -a "$GATE_LOG"
+    exit 1
   fi
 fi
 
@@ -799,7 +801,10 @@ if gate_selected jvm; then
 fi
 
 if [[ $SKIP_APK -eq 0 ]]; then
-  for r in "debug:required:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" "release:optional:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
+  for r in \
+    "debug:required:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" \
+    "internal-qa:required:$ARTIFACT_DIR/apk-receipt-internal-qa-$TIMESTAMP.json" \
+    "release:optional:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
     label="${r%%:*}"; rest="${r#*:}"; sig_policy="${rest%%:*}"; path="${rest#*:}"
     sig=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('signature_verified','MISSING'))" "$path" 2>/dev/null || echo MISSING)
     # The per-APK verdict already accounts for signing identity; a non-PASS verdict
@@ -920,7 +925,8 @@ if [[ $FAILURES -eq 0 ]] && gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_r
   if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
     echo "RELEASE_MANIFEST.json rebound to this run's APKs and receipt" | tee -a "$GATE_LOG"
   else
-    echo "WARNING: emit_release_manifest.py failed; manifest may describe an earlier run" | tee -a "$GATE_LOG"
+    echo "FATAL: emit_release_manifest.py failed on end-of-run rebind — run aborted" | tee -a "$GATE_LOG"
+    exit 1
   fi
 fi
 

@@ -86,6 +86,9 @@ jobs:
           printf 'CI_LOCAL_ARTIFACT_DIR=%s\n' "$CI_LOCAL_ARTIFACT_DIR" >> "$GITHUB_ENV"
           printf 'CI_LOCAL_LOG_DIR=%s\n' "$CI_LOCAL_LOG_DIR" >> "$GITHUB_ENV"
 
+          : "${ARTIFACT_DIR:?Missing ARTIFACT_DIR}"
+          : "${LOG_DIR:?Missing LOG_DIR}"
+
           GIT_CONFIG_COUNT=1 \
           GIT_CONFIG_KEY_0=core.autocrlf \
           GIT_CONFIG_VALUE_0=false \

@@ -469,13 +469,15 @@ class HostedCITest(unittest.TestCase):
         (run_dir / f"ci-receipt-{TS}.json").write_text(
             json.dumps(self._gate_receipt()), encoding="utf-8"
         )
+        out_dir = self.tmp / "provisional-out"
         env = self._clean_env(CI_LOCAL_ARTIFACT_DIR=_msys(run_dir))
-        proc = self._emitter("--provisional", env=env)
+        proc = self._emitter("--provisional", "--output-dir", str(out_dir), env=env)
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        manifest = json.loads((self.repo / "RELEASE_MANIFEST.json").read_text(encoding="utf-8"))
+        manifest = json.loads((out_dir / "RELEASE_MANIFEST.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["mode"], "provisional")
         self.assertIsNone(manifest["gateReceipt"])
         self.assertFalse(manifest["apk"]["receiptBound"])
+        self.assertFalse((self.repo / "RELEASE_MANIFEST.json").exists())
 
     # ------------------------------------------------------------------ CI12
     def test_ci12_complete_legal_fixture_allows_finalize(self):
@@ -598,6 +600,14 @@ class HostedCITest(unittest.TestCase):
         (art / f"native-summary-{TS}.json").write_text(
             json.dumps({"status": "PASS"}), encoding="utf-8"
         )
+        # D1: run-scoped finalized manifests live under manifests/finalized.
+        (art / "manifests" / "finalized").mkdir(parents=True, exist_ok=True)
+        (art / "manifests" / "finalized" / "RELEASE_MANIFEST.json").write_text(
+            '{"mode": "finalized"}' + chr(10), encoding="utf-8"
+        )
+        (art / "manifests" / "finalized" / "INTERNAL_QA_MANIFEST.json").write_text(
+            '{"artifactClass": "INTERNAL_TEST_ONLY"}' + chr(10), encoding="utf-8"
+        )
         (logs / f"ci-local-{TS}.log").write_text("gate log" + chr(10), encoding="utf-8")
         (self.repo / "app" / "build" / "reports").mkdir(parents=True, exist_ok=True)
         (self.repo / "app" / "build" / "reports" / "lint-results-debug.xml").write_text(
@@ -627,6 +637,152 @@ class HostedCITest(unittest.TestCase):
         bad = self._run_staging(9002)
         self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
         self.assertIn("MISSING CATEGORY", bad.stderr)
+
+
+    # ------------------------------------------------------------------ CI13
+    def _sentinel_root(self):
+        """Write committed root manifests + history receipt; return them."""
+        rm = self.repo / "RELEASE_MANIFEST.json"
+        qm = self.repo / "INTERNAL_QA_MANIFEST.json"
+        hist = self.repo / ".agent-state" / "artifacts" / "ci-local" / "RECEIPT_OF_RECORD.json"
+        hist.parent.mkdir(parents=True, exist_ok=True)
+        rm.write_text('{"sentinel": "root-release"}' + chr(10), encoding="utf-8")
+        qm.write_text('{"sentinel": "root-qa"}' + chr(10), encoding="utf-8")
+        hist.write_text('{"sentinel": "history-receipt"}' + chr(10), encoding="utf-8")
+        return rm, qm, hist
+
+    def test_ci13_provisional_isolated_output_dir(self):
+        """D1: --provisional with isolated --output-dir succeeds, root manifests untouched."""
+        rm, qm, hist = self._sentinel_root()
+        before = (rm.read_bytes(), qm.read_bytes(), hist.read_bytes())
+        art = self._write_artifact_fixture()
+        out_dir = self.tmp / "prov-out"
+        proc = self._emitter(
+            "--provisional", "--apk", str(self.repo / VARIANTS[2][1]),
+            "--output-dir", str(out_dir),
+            env=self._clean_env(CI_LOCAL_ARTIFACT_DIR=_msys(art)),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((out_dir / "RELEASE_MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["mode"], "provisional")
+        self.assertIsNone(manifest["gateReceipt"])
+        self.assertFalse(manifest["apk"]["receiptBound"])
+        self.assertEqual((rm.read_bytes(), qm.read_bytes(), hist.read_bytes()), before)
+
+    def test_ci14_provisional_requires_output_dir(self):
+        """D1: --provisional without --output-dir is refused."""
+        proc = self._emitter("--provisional", "--apk", str(self.repo / VARIANTS[2][1]))
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("isolated --output-dir", proc.stderr)
+        self.assertFalse((self.repo / "RELEASE_MANIFEST.json").exists())
+
+    def test_ci15_provisional_output_dir_repo_root_refused(self):
+        """D1: --provisional --output-dir <repo root> is refused."""
+        proc = self._emitter(
+            "--provisional", "--apk", str(self.repo / VARIANTS[2][1]),
+            "--output-dir", str(self.repo),
+        )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("must not overwrite repository manifests", proc.stderr)
+        self.assertFalse((self.repo / "RELEASE_MANIFEST.json").exists())
+
+    def test_ci16_provisional_and_receipt_mutually_exclusive(self):
+        """D1: --provisional and --receipt cannot be combined."""
+        art = self._write_artifact_fixture()
+        out_dir = self.tmp / "prov-out"
+        proc = self._emitter(
+            "--provisional", "--receipt", str(art / f"ci-receipt-{TS}.json"),
+            "--output-dir", str(out_dir),
+        )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("mutually exclusive", proc.stderr)
+
+    def test_ci17_provisional_ignores_history_receipt_in_run_dir(self):
+        """D1: run dir with a history receipt still produces a receipt-free provisional manifest."""
+        rm, qm, hist = self._sentinel_root()
+        before = (rm.read_bytes(), qm.read_bytes(), hist.read_bytes())
+        run_dir = self.tmp / "run" / "run-1-attempt-1"
+        run_dir.mkdir(parents=True)
+        (run_dir / f"ci-receipt-{TS}.json").write_text(
+            json.dumps(self._gate_receipt()), encoding="utf-8"
+        )
+        out_dir = self.tmp / "prov-out"
+        proc = self._emitter(
+            "--provisional", "--apk", str(self.repo / VARIANTS[2][1]),
+            "--output-dir", str(out_dir),
+            env=self._clean_env(CI_LOCAL_ARTIFACT_DIR=_msys(run_dir)),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((out_dir / "RELEASE_MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["mode"], "provisional")
+        self.assertIsNone(manifest["gateReceipt"])
+        self.assertFalse(manifest["apk"]["receiptBound"])
+        self.assertEqual((rm.read_bytes(), qm.read_bytes(), hist.read_bytes()), before)
+
+    def test_ci18_apk_only_validation_before_gate_receipt(self):
+        """D2: legal three APK receipts with no Gate receipt -> APK-only PASS, no manifest written."""
+        rm, qm, hist = self._sentinel_root()
+        before = (rm.read_bytes(), qm.read_bytes(), hist.read_bytes())
+        art = self._write_artifact_fixture()
+        proc = self._emitter(
+            "--validate-artifacts",
+            "--apk-receipt", str(art / f"apk-receipt-release-{TS}.json"),
+            "--release-apk", str(self.repo / VARIANTS[2][1]),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(set(report["variants"]), {"debug", "internal_qa", "release"})
+        self.assertEqual((rm.read_bytes(), qm.read_bytes(), hist.read_bytes()), before)
+        self.assertFalse((self.repo / "manifests").exists())
+
+    def test_ci19_apk_only_missing_qa_receipt_or_wrong_hash(self):
+        """D2: APK-only path fails closed on missing QA receipt / wrong hash."""
+        art = self._write_artifact_fixture(omit_receipt="internal_qa")
+        proc = self._emitter(
+            "--validate-artifacts",
+            "--apk-receipt", str(art / f"apk-receipt-release-{TS}.json"),
+            "--release-apk", str(self.repo / VARIANTS[2][1]),
+        )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("missing APK receipt for internal_qa", proc.stderr)
+
+        art2 = self._write_artifact_fixture(apk_overrides={"debug": {"sha256": "ff" * 32}})
+        proc2 = self._emitter(
+            "--validate-artifacts",
+            "--apk-receipt", str(art2 / f"apk-receipt-release-{TS}.json"),
+            "--release-apk", str(self.repo / VARIANTS[2][1]),
+        )
+        self.assertNotEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+        self.assertIn("sha256", proc2.stderr)
+
+    def test_ci20_apk_receipt_as_gate_receipt_rejected(self):
+        """D2: an APK receipt passed to finalized --receipt fails full Gate validation."""
+        art = self._write_artifact_fixture()
+        proc = self._emitter(
+            "--validate-artifacts",
+            "--receipt", str(art / f"apk-receipt-release-{TS}.json"),
+            "--release-apk", str(self.repo / VARIANTS[2][1]),
+        )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertNotIn("variants", proc.stdout)
+        proc2 = self._emitter(
+            "--receipt", str(art / f"apk-receipt-release-{TS}.json"),
+            "--apk", str(self.repo / VARIANTS[2][1]),
+        )
+        self.assertNotEqual(proc2.returncode, 0, proc2.stdout + proc2.stderr)
+
+    def test_ci21_apk_receipt_mode_exclusivity(self):
+        """D2: --apk-receipt cannot be combined with manifest modes or missing --validate-artifacts."""
+        art = self._write_artifact_fixture()
+        for args in (
+            ("--apk-receipt", str(art / f"apk-receipt-release-{TS}.json")),
+            ("--validate-artifacts", "--apk-receipt", str(art / f"apk-receipt-release-{TS}.json"),
+             "--provisional"),
+            ("--validate-artifacts", "--apk-receipt", str(art / f"apk-receipt-release-{TS}.json"),
+             "--receipt", str(art / f"ci-receipt-{TS}.json")),
+        ):
+            proc = self._emitter(*args)
+            self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 

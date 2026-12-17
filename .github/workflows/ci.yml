@@ -168,8 +168,8 @@ jobs:
           copy_if_present "app/build/reports/lint-results-debug.xml" "$STAGING/evidence" "lint-xml"
           copy_if_present "app/build/reports/lint-results-debug.txt" "$STAGING/evidence" "lint-txt"
           copy_if_present "app/build/test-results/testDebugUnitTest/TEST-*.xml" "$STAGING/evidence" "junit-xml"
-          copy_if_present "RELEASE_MANIFEST.json" "$STAGING/evidence" "release-manifest"
-          copy_if_present "INTERNAL_QA_MANIFEST.json" "$STAGING/evidence" "internal-qa-manifest"
+          copy_if_present "$ARTIFACT_DIR/manifests/finalized/RELEASE_MANIFEST.json" "$STAGING/evidence" "release-manifest"
+          copy_if_present "$ARTIFACT_DIR/manifests/finalized/INTERNAL_QA_MANIFEST.json" "$STAGING/evidence" "internal-qa-manifest"
 
           # --- APKs with per-file SHA256 sidecars (-f AND -s) ---
           stage_apk() {

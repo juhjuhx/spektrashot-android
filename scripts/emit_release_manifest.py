@@ -500,17 +500,69 @@ def main() -> int:
                     help="explicit gate receipt path (required for finalized mode)")
     ap.add_argument("--validate-artifacts", action="store_true",
                     help="validate all three APK variants against per-run receipts "
-                         "(Patch D). Implies finalized mode: requires --receipt.")
+                         "(Patch D). Requires --receipt (full Gate receipt) or "
+                         "--apk-receipt (APK-only, before the Gate receipt exists).")
     ap.add_argument("--release-apk", default=None,
                     help="explicit release APK path (used with --validate-artifacts)")
     ap.add_argument("--repo", default=None,
                     help="repo root to validate against (default: this script's repo)")
+    ap.add_argument("--output-dir", type=Path, default=None,
+                    help="Directory for generated run manifests (default: repo root)")
+    ap.add_argument("--apk-receipt", type=Path, default=None,
+                    help="Release APK receipt used to bind same-run APK receipts "
+                         "(APK-only validation; no Gate receipt needed)")
     args = ap.parse_args()
 
     props = read_version_properties()
 
-    if args.validate_artifacts and args.receipt is None:
-        raise SystemExit("--validate-artifacts requires --receipt")
+    # D1.1: manifest output directory. Provisional/finalized run manifests are
+    # isolated to the run-scoped artifact directory; the repository-root
+    # manifests are committed evidence and must not be overwritten by a run.
+    output_dir = args.output_dir.resolve() if args.output_dir is not None else REPO
+    release_manifest_out = output_dir / "RELEASE_MANIFEST.json"
+    internal_qa_manifest_out = output_dir / INTERNAL_QA_MANIFEST
+
+    if args.provisional and args.output_dir is None:
+        raise SystemExit("--provisional requires an isolated --output-dir")
+    if args.provisional and output_dir == REPO.resolve():
+        raise SystemExit("provisional manifests must not overwrite repository manifests")
+    # D1.2: provisional never reads any Gate receipt.
+    if args.provisional and args.receipt is not None:
+        raise SystemExit("--provisional and --receipt are mutually exclusive")
+
+    # D2.1: APK-only validation path. Runs before any Gate receipt resolution or
+    # manifest generation and never calls validate_receipt()/build_apk_entry().
+    if args.apk_receipt is not None:
+        if (not args.validate_artifacts or args.receipt is not None
+                or args.provisional or args.check):
+            raise SystemExit(
+                "--apk-receipt requires --validate-artifacts "
+                "and cannot be combined with manifest modes"
+            )
+        repo = Path(args.repo).resolve() if args.repo else REPO
+        if repo != REPO.resolve():
+            raise SystemExit("--repo must identify the current script repository")
+        apk_receipt_path = args.apk_receipt.resolve()
+        if not apk_receipt_path.is_file():
+            raise SystemExit(f"APK receipt not found: {apk_receipt_path}")
+        if not re.fullmatch(r"apk-receipt-release-\d{8}-\d{6}\.json", apk_receipt_path.name):
+            raise SystemExit("Expected release APK receipt filename")
+        try:
+            apk_receipt_data = json.loads(apk_receipt_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"APK receipt {apk_receipt_path} unreadable or invalid JSON: {exc}")
+        release_apk_path = (
+            Path(args.release_apk)
+            if args.release_apk
+            else repo / APK_VARIANTS[2]["apk_rel"]
+        )
+        result = validate_artifacts(apk_receipt_path, apk_receipt_data, release_apk_path, repo)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
+
+    if (args.validate_artifacts and args.receipt is None
+            and args.apk_receipt is None):
+        raise SystemExit("--validate-artifacts requires --receipt or --apk-receipt")
 
     if args.apk:
         apk = Path(args.apk)
@@ -529,16 +581,19 @@ def main() -> int:
     #   - CI_LOCAL_ARTIFACT_DIR set → prefer run-scoped receipt, NO fallback to history.
     #   - Neither → provisional mode (--provisional required), no receipt.
     receipt_path: Path | None = None
-    if args.receipt is not None:
-        receipt_path = args.receipt if args.receipt.is_file() else None
-        if receipt_path is None:
-            raise SystemExit(f"--receipt {args.receipt} not found")
-    elif run_dir:
-        run_receipts = sorted(Path(run_dir).glob("ci-receipt-*.json"))
-        receipt_path = run_receipts[-1] if run_receipts else None
-    # else: no receipt source → provisional
-
     receipt_data = None
+    if not args.provisional:
+        if args.receipt is not None:
+            receipt_path = args.receipt if args.receipt.is_file() else None
+            if receipt_path is None:
+                raise SystemExit(f"--receipt {args.receipt} not found")
+        elif args.check and run_dir:
+            # --check keeps the run-scoped resolution contract; finalized
+            # emission (and --validate-artifacts) must name an explicit --receipt.
+            run_receipts = sorted(Path(run_dir).glob("ci-receipt-*.json"))
+            receipt_path = run_receipts[-1] if run_receipts else None
+    # else: provisional never reads any Gate receipt (D1.2)
+
     if receipt_path:
         try:
             receipt_data = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -621,10 +676,10 @@ def main() -> int:
     text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
 
     if args.check:
-        if not OUT.is_file():
-            print("MISSING RELEASE_MANIFEST.json")
+        if not release_manifest_out.is_file():
+            print(f"MISSING {release_manifest_out}")
             return 1
-        current = OUT.read_text(encoding="utf-8")
+        current = release_manifest_out.read_text(encoding="utf-8")
 
         def durable(doc: dict) -> dict:
             """The claims that must not drift.
@@ -708,8 +763,9 @@ def main() -> int:
         print(json.dumps(va, indent=2))
         raise SystemExit(0)
 
-    OUT.write_text(text, encoding="utf-8", newline="\n")
-    print(f"WROTE    RELEASE_MANIFEST.json  source={manifest['source']['commit'][:12]}  "
+    release_manifest_out.parent.mkdir(parents=True, exist_ok=True)
+    release_manifest_out.write_text(text, encoding="utf-8", newline="\n")
+    print(f"WROTE    {release_manifest_out}  source={manifest['source']['commit'][:12]}  "
           f"apk={manifest['apk'].get('sha256', 'none')}")
 
     # Internal QA APK: installable, debug-signed, distinct applicationId. Written as
@@ -735,10 +791,11 @@ def main() -> int:
             },
             "source": manifest["source"],
         }
-        (REPO / INTERNAL_QA_MANIFEST).write_text(
+        internal_qa_manifest_out.parent.mkdir(parents=True, exist_ok=True)
+        internal_qa_manifest_out.write_text(
             json.dumps(iqa_manifest, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
-        print(f"WROTE    {INTERNAL_QA_MANIFEST}  sha256={iqa_manifest['apk']['sha256'][:12]}  "
+        print(f"WROTE    {internal_qa_manifest_out}  sha256={iqa_manifest['apk']['sha256'][:12]}  "
               f"signing={iqa_signing['state']}")
     return 0
 

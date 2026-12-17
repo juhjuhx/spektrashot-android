@@ -36,6 +36,20 @@ INTERNAL_QA_MANIFEST = "INTERNAL_QA_MANIFEST.json"
 RECEIPT_OF_RECORD = ".agent-state/artifacts/ci-local/RECEIPT_OF_RECORD.json"
 SEVEN_GATES = ("ndk", "room", "jvm", "lint", "native", "apk", "tooling")
 
+# Long gate label → short gate ID mapping (T03-D / CI-F01 / Patch C).
+# ci-local.sh run_gate emits long labels; emit_release_manifest.py validates
+# receipts against these canonical short IDs so a receipt's gateResults can be
+# cross-checked unambiguously.
+GATE_LABEL_TO_ID = {
+    "NDK health check": "ndk",
+    "Room schema assets": "room",
+    "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)": "apk",
+    "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)": "jvm",
+    "Lint (:app:lintDebug)": "lint",
+    "Native build (:app:externalNativeBuildDebug)": "native",
+    "Repository tooling tests (scripts/tests)": "tooling",
+}
+
 
 def run(cmd, **kw):
     return subprocess.run(cmd, capture_output=True, text=True, **kw)
@@ -146,23 +160,286 @@ def newest_receipt(run_dir: str | None, explicit_receipt: Path | None) -> Path |
     return None
 
 
-def validate_receipt(receipt_data: dict, head: str) -> None:
-    """Fail-closed receipt validation. Raises SystemExit on any problem."""
+def validate_receipt(receipt_data: dict, head: str, head_tree: str | None = None) -> None:
+    """Fail-closed receipt validation (Patch C). Raises SystemExit on any problem.
+
+    Requirements:
+      - Exactly 7 gates, each matching GATE_LABEL_TO_ID short IDs or long labels,
+        no duplicates, no unknown gates.
+      - status == "PASS" for all gates (PASS_UNSIGNED allowed only for apk at APK layer).
+      - exitCode is int == 0 for every gate and for total.
+      - sourceSha == head (full SHA).
+      - sourceTree == head_tree (HEAD^{tree}) when head_tree provided.
+    """
     exit_code = receipt_data.get("exitCode")
-    if exit_code is None or exit_code != 0:
-        raise SystemExit(f"receipt exitCode={exit_code!r} is not 0 — receipt not green")
+    if exit_code is None or type(exit_code) is not int or exit_code != 0:
+        raise SystemExit(f"receipt exitCode={exit_code!r} is not int 0 — receipt not green")
+
     source_sha = receipt_data.get("sourceSha")
     if not source_sha or source_sha != head:
         raise SystemExit(f"receipt sourceSha={source_sha!r} != HEAD={head}")
+
+    if head_tree is not None:
+        source_tree = receipt_data.get("sourceTree")
+        if not source_tree or source_tree != head_tree:
+            raise SystemExit(
+                f"receipt sourceTree={source_tree!r} != HEAD^{{tree}}={head_tree}"
+            )
+
     gates = receipt_data.get("gateResults") or receipt_data.get("gates") or []
-    gate_statuses = {g.get("gate") for g in gates if isinstance(g, dict)}
-    missing = [g for g in SEVEN_GATES if g not in gate_statuses]
+    if not isinstance(gates, list) or len(gates) != 7:
+        raise SystemExit(f"receipt must contain exactly 7 gates, got {len(gates) if isinstance(gates, list) else type(gates).__name__}")
+
+    seen_ids = set()
+    for g in gates:
+        if not isinstance(g, dict):
+            raise SystemExit(f"receipt gate entry is not a dict: {g!r}")
+        raw_name = g.get("gate")
+        if raw_name is None:
+            raise SystemExit("receipt gate entry missing 'gate' name")
+        # Resolve long label -> short id, or accept short id directly.
+        gate_id = GATE_LABEL_TO_ID.get(raw_name, raw_name)
+        if gate_id not in SEVEN_GATES:
+            raise SystemExit(f"receipt contains unknown gate: {raw_name!r}")
+        if gate_id in seen_ids:
+            raise SystemExit(f"receipt contains duplicate gate: {raw_name!r}")
+        seen_ids.add(gate_id)
+
+        status = g.get("status")
+        if status not in ("PASS", "PASS_UNSIGNED"):
+            raise SystemExit(f"receipt gate {raw_name} status={status!r} not PASS")
+        if gate_id == "apk" and status == "PASS_UNSIGNED":
+            # PASS_UNSIGNED allowed only at apk layer.
+            pass
+        elif status != "PASS":
+            raise SystemExit(f"receipt gate {raw_name} status={status!r} not PASS")
+
+        gate_exit = g.get("exitCode")
+        if type(gate_exit) is not int or gate_exit != 0:
+            raise SystemExit(f"receipt gate {raw_name} exitCode={gate_exit!r} not int 0")
+
+    missing = [gid for gid in SEVEN_GATES if gid not in seen_ids]
     if missing:
         raise SystemExit(f"receipt incomplete — missing gates: {missing}")
-    # Every executed gate must be PASS (or PASS_UNSIGNED for apk receipt)
-    for g in gates:
-        if isinstance(g, dict) and g.get("status") not in ("PASS", "PASS_UNSIGNED"):
-            raise SystemExit(f"receipt gate {g.get('gate')} status={g.get('status')} not PASS")
+
+
+QA_CERT_PIN = "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487"
+
+APK_VARIANTS = (
+    {
+        "id": "debug",
+        "apk_rel": "app/build/outputs/apk/debug/app-debug.apk",
+        "expected_package": "com.spektrashoot.app.debug",
+        "receipt_prefix": "apk-receipt-debug",
+    },
+    {
+        "id": "internal_qa",
+        "apk_rel": "app/build/outputs/apk/internalQa/app-internalQa.apk",
+        "expected_package": "com.spektrashoot.app.internalqa",
+        "receipt_prefix": "apk-receipt-internal-qa",
+    },
+    {
+        "id": "release",
+        "apk_rel": "app/build/outputs/apk/release/app-release-unsigned.apk",
+        "expected_package": "com.spektrashoot.app",
+        "receipt_prefix": "apk-receipt-release",
+    },
+)
+
+
+def _normalize_path(path_str: str) -> str:
+    """Normalize a path across separators (Windows backslash -> forward slash)."""
+    return path_str.replace("\\", "/")
+
+
+def _same_path(a: str, b: str) -> bool:
+    return _normalize_path(a) == _normalize_path(b)
+
+
+def validate_artifacts(receipt_path: Path, receipt_data: dict, release_apk: Path, repo: Path) -> dict:
+    """Validate the three APK variants against their same-run receipts (Patch D).
+
+    The per-variant receipts are written by the real APK checker in ci-local.sh
+    (aapt structure parse + apksigner verification). This function validates
+    those receipts against the actual APK bytes and the expected identity
+    contract, fail-closed. It does not re-implement apksigner/aapt; it refuses
+    any receipt that is missing, mismatched, or self-contradictory.
+    """
+    head_sha = git("rev-parse", "HEAD")
+    head_tree = git("rev-parse", "HEAD^{tree}")
+
+    version_props = read_version_properties()
+    version_name = version_props.get("VERSION_NAME")
+    version_code = version_props.get("VERSION_CODE")
+
+    match = re.match(r"^(?:ci-receipt|apk-receipt-release)-(\d{8}-\d{6})\.json$", receipt_path.name)
+    if not match:
+        raise SystemExit(
+            f"validate_artifacts: receipt {receipt_path.name!r} does not match "
+            "ci-receipt-YYYYMMDD-HHMMSS.json — cannot bind same-run APK receipts"
+        )
+    run_suffix = match.group(1)
+
+    results = {}
+    for variant in APK_VARIANTS:
+        vid = variant["id"]
+        apk = repo / variant["apk_rel"]
+        rec_file = receipt_path.parent / f"{variant['receipt_prefix']}-{run_suffix}.json"
+        if not rec_file.is_file():
+            raise SystemExit(
+                f"validate_artifacts: missing APK receipt for {vid} for this run "
+                f"(expected {rec_file.name})"
+            )
+        try:
+            rec = json.loads(rec_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise SystemExit(f"validate_artifacts: cannot read {rec_file}: {exc}")
+
+        if apk.is_symlink():
+            raise SystemExit(f"validate_artifacts: {apk} is a symlink — refused")
+        if not apk.is_file():
+            raise SystemExit(f"validate_artifacts: {apk} is not a regular file")
+        apk_size = apk.stat().st_size
+        if apk_size == 0:
+            raise SystemExit(f"validate_artifacts: {apk} is zero bytes")
+
+        rec_sha = rec.get("sha256")
+        rec_size = rec.get("size")
+        if not rec_sha or not isinstance(rec_size, int) or rec_size <= 0:
+            raise SystemExit(
+                f"validate_artifacts: {vid} receipt has no certified sha256/size"
+            )
+        actual_sha = sha256(apk)
+        if actual_sha != rec_sha:
+            raise SystemExit(
+                f"validate_artifacts: {vid} sha256 {actual_sha} != receipt {rec_sha}"
+            )
+        if apk_size != rec_size:
+            raise SystemExit(
+                f"validate_artifacts: {vid} size {apk_size} != receipt {rec_size}"
+            )
+
+        if rec.get("expectedPackage") != variant["expected_package"]:
+            raise SystemExit(
+                f"validate_artifacts: {vid} expectedPackage={rec.get('expectedPackage')!r} "
+                f"!= {variant['expected_package']}"
+            )
+        if rec.get("packageName") != variant["expected_package"]:
+            raise SystemExit(
+                f"validate_artifacts: {vid} packageName={rec.get('packageName')!r} "
+                f"!= {variant['expected_package']}"
+            )
+        if rec.get("versionName") != version_name:
+            raise SystemExit(
+                f"validate_artifacts: {vid} versionName={rec.get('versionName')!r} "
+                f"!= {version_name!r}"
+            )
+        if str(rec.get("versionCode")) != str(version_code):
+            raise SystemExit(
+                f"validate_artifacts: {vid} versionCode={rec.get('versionCode')!r} "
+                f"!= {version_code!r}"
+            )
+        if rec.get("structureValid") is not True:
+            raise SystemExit(f"validate_artifacts: {vid} structureValid is not true")
+        if rec.get("aaptUsed") is not True:
+            raise SystemExit(f"validate_artifacts: {vid} aaptUsed is not true")
+        abis = rec.get("abis") or []
+        if not isinstance(abis, list) or "arm64-v8a" not in abis:
+            raise SystemExit(
+                f"validate_artifacts: {vid} abis={abis!r} does not include arm64-v8a"
+            )
+
+        overall = rec.get("overall")
+        if vid == "release":
+            if overall != "PASS_UNSIGNED":
+                raise SystemExit(
+                    f"validate_artifacts: release overall={overall!r} != PASS_UNSIGNED"
+                )
+            if rec.get("signatureState") != "ABSENT":
+                raise SystemExit(
+                    f"validate_artifacts: release signatureState="
+                    f"{rec.get('signatureState')!r} != ABSENT"
+                )
+            if rec.get("signature_verified") != 0:
+                raise SystemExit(
+                    f"validate_artifacts: release signature_verified="
+                    f"{rec.get('signature_verified')!r} != 0"
+                )
+            if rec.get("hasSignatureBlock") is not False:
+                raise SystemExit(
+                    "validate_artifacts: release hasSignatureBlock must be false"
+                )
+            if rec.get("signerDn"):
+                raise SystemExit(
+                    f"validate_artifacts: release signerDn={rec.get('signerDn')!r} "
+                    "must be empty"
+                )
+        else:
+            if overall != "PASS":
+                raise SystemExit(
+                    f"validate_artifacts: {vid} overall={overall!r} != PASS"
+                )
+            if rec.get("signature_verified") != 1:
+                raise SystemExit(
+                    f"validate_artifacts: {vid} signature_verified="
+                    f"{rec.get('signature_verified')!r} != 1"
+                )
+            if rec.get("signatureState") != "VERIFIED":
+                raise SystemExit(
+                    f"validate_artifacts: {vid} signatureState="
+                    f"{rec.get('signatureState')!r} != VERIFIED"
+                )
+            if rec.get("certMatch") is not True:
+                raise SystemExit(
+                    f"validate_artifacts: {vid} certMatch is not true"
+                )
+            cert = (rec.get("certSha256") or "").lower()
+            if not cert or cert != QA_CERT_PIN.lower():
+                raise SystemExit(
+                    f"validate_artifacts: {vid} cert SHA256 {rec.get('certSha256')!r} "
+                    f"!= QA pin {QA_CERT_PIN}"
+                )
+
+        results[vid] = {
+            "apk": variant["apk_rel"],
+            "expected_package": variant["expected_package"],
+            "packageName": rec.get("packageName"),
+            "versionName": rec.get("versionName"),
+            "versionCode": rec.get("versionCode"),
+            "abis": abis,
+            "sha256": actual_sha,
+            "size": apk_size,
+            "receipt": str(rec_file.relative_to(repo)) if rec_file.is_relative_to(repo) else str(rec_file),
+            "overall": overall,
+            "signatureState": rec.get("signatureState"),
+            "certSha256": rec.get("certSha256"),
+        }
+
+    seen_shas = {r["sha256"] for r in results.values()}
+    if len(seen_shas) != 3:
+        raise SystemExit(
+            "validate_artifacts: duplicate APK SHA256 across variants — possible masquerade"
+        )
+    seen_paths = {r["apk"] for r in results.values()}
+    if len(seen_paths) != 3:
+        raise SystemExit(
+            "validate_artifacts: duplicate APK path across variants — possible masquerade"
+        )
+
+    expected_release = (repo / APK_VARIANTS[2]["apk_rel"]).resolve()
+    if release_apk is not None and release_apk.resolve() != expected_release:
+        raise SystemExit(
+            f"validate_artifacts: --release-apk {release_apk} is not the release "
+            f"artifact {expected_release}"
+        )
+
+    return {
+        "head_sha": head_sha,
+        "head_tree": head_tree,
+        "version_name": version_name,
+        "version_code": int(version_code or "0"),
+        "variants": results,
+    }
 
 
 def build_apk_entry(apk: Path, receipt_data: dict | None, head: str, receipt_path: Path | None) -> dict:
@@ -177,8 +454,12 @@ def build_apk_entry(apk: Path, receipt_data: dict | None, head: str, receipt_pat
             actual_size = apk.stat().st_size
             if actual_size != certified["size"]:
                 raise SystemExit(f"APK size={actual_size} != receipt certified size={certified['size']}")
+        try:
+            apk_path = apk.relative_to(REPO).as_posix() if apk.is_file() else None
+        except ValueError:
+            apk_path = str(apk) if apk.is_file() else None
         return {
-            "path": apk.relative_to(REPO).as_posix() if apk.is_file() else certified.get("path"),
+            "path": apk_path or certified.get("path"),
             "sha256": certified["sha256"],
             "size": certified["size"],
             "signing": signing_identity(apk) if apk.is_file() else {
@@ -217,9 +498,19 @@ def main() -> int:
                          "receipt required, no PASS claim. Cannot enter verified upload.")
     ap.add_argument("--receipt", type=Path, default=None,
                     help="explicit gate receipt path (required for finalized mode)")
+    ap.add_argument("--validate-artifacts", action="store_true",
+                    help="validate all three APK variants against per-run receipts "
+                         "(Patch D). Implies finalized mode: requires --receipt.")
+    ap.add_argument("--release-apk", default=None,
+                    help="explicit release APK path (used with --validate-artifacts)")
+    ap.add_argument("--repo", default=None,
+                    help="repo root to validate against (default: this script's repo)")
     args = ap.parse_args()
 
     props = read_version_properties()
+
+    if args.validate_artifacts and args.receipt is None:
+        raise SystemExit("--validate-artifacts requires --receipt")
 
     if args.apk:
         apk = Path(args.apk)
@@ -256,7 +547,7 @@ def main() -> int:
 
     # Finalized mode: receipt present and not --provisional → fail-closed validation.
     if receipt_path and not args.provisional:
-        validate_receipt(receipt_data, head)
+        validate_receipt(receipt_data, head, git("rev-parse", "HEAD^{tree}"))
         build_sha = receipt_data.get("sourceSha") or head
         manifest_source_commit = build_sha
     else:
@@ -310,11 +601,15 @@ def main() -> int:
         },
     }
 
-    if receipt_path:
+    if receipt_path and not args.provisional:
         try:
             data = json.loads(receipt_path.read_text(encoding="utf-8"))
+            try:
+                rec_path_str = receipt_path.relative_to(REPO).as_posix()
+            except ValueError:
+                rec_path_str = str(receipt_path)
             manifest["gateReceipt"] = {
-                "path": receipt_path.relative_to(REPO).as_posix(),
+                "path": rec_path_str,
                 "exitCode": data.get("exitCode"),
                 "sourceSha": data.get("sourceSha"),
                 "jvmTests": (data.get("jvmSummary") or {}).get("totalTests"),
@@ -402,6 +697,16 @@ def main() -> int:
         for line in walk(old_d, new_d):
             print(f"  differs: {line}")
         return 1
+
+    # Patch D: --validate-artifacts validates all three APK variants against
+    # per-run receipts BEFORE writing any manifest. Fail-closed: any mismatch
+    # exits non-zero without writing.
+    if args.validate_artifacts:
+        release_apk_path = Path(args.release_apk) if args.release_apk else apk
+        repo_root = Path(args.repo).resolve() if args.repo else REPO
+        va = validate_artifacts(receipt_path, receipt_data, release_apk_path, repo_root)
+        print(json.dumps(va, indent=2))
+        raise SystemExit(0)
 
     OUT.write_text(text, encoding="utf-8", newline="\n")
     print(f"WROTE    RELEASE_MANIFEST.json  source={manifest['source']['commit'][:12]}  "

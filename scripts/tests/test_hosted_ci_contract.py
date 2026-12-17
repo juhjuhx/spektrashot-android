@@ -1,21 +1,25 @@
-"""Hosted CI contract regression tests (T03-F / T04).
+"""Hosted CI contract regression tests (R09.2 T05).
 
-Proves the CI fix set without running Gradle or consuming Hosted Actions quota:
+Every test runs in a TemporaryDirectory with a disposable git repo. Nothing is
+written to the product root, no real APK is touched, no Hosted Action is
+triggered, and ci-local.sh is never invoked without a bound (no recursion).
 
-  CI01: child ci-local.sh subprocess can read full run_id + run_attempt env.
-  CI02: process-scoped core.autocrlf=false passed to child git fixture.
-  CI03: QA_KEY_PENDING=1 -> ci-local.sh exits non-zero before SDK/build; record digest unchanged.
-  CI04: run-scoped dir has no receipt for this run, but history receipt exists -> still FAIL.
-  CI05: missing InternalQA receipt -> FAIL.
-  CI06: any APK or required file zero bytes -> FAIL.
-  CI07: receipt sourceSha != checkout SHA -> FAIL.
-  CI08: APK receipt hash != actual fixture -> FAIL.
-  CI09: six gates PASS, one gate FAIL -> verified upload prohibited.
-  CI10: manifest emitter non-zero exit -> complete record not overwritten.
-  CI11: provisional mode does not read historical gate receipt.
-  CI12: complete legal fixture -> finalize + staging allowed.
-
-Uses temp dirs only. Never touches real APKs, real receipts, or GitHub.
+  CI01: ci-local.sh honours CI_LOCAL_ARTIFACT_DIR / CI_LOCAL_LOG_DIR and does
+        not write to the product root.
+  CI02: process-scoped core.autocrlf=false reaches child git subprocesses.
+  CI03: QA_KEY_PENDING=1 -> ci-local.sh exits 78 before SDK discovery/build.
+  CI04: run-scoped dir has no receipt but history RECEIPT_OF_RECORD exists ->
+        emitter refuses (no history fallback).
+  CI05: missing internal-qa APK receipt -> --validate-artifacts FAIL.
+  CI06: zero-byte APK -> --validate-artifacts FAIL.
+  CI07: receipt sourceSha / sourceTree mismatch -> FAIL.
+  CI08: APK digest mismatch actual vs receipt -> FAIL.
+  CI09: six gates PASS, one FAIL -> finalized manifest refused.
+  CI10: emitter failure leaves an existing RELEASE_MANIFEST.json untouched.
+  CI11: provisional mode never binds a historical/run receipt.
+  CI12: complete legal fixture -> --validate-artifacts + finalized manifest OK;
+        identity-negative matrix (package / version / ABI / QA pin / release
+        signed / duplicate APK SHA) all FAIL.
 """
 
 from __future__ import annotations
@@ -23,7 +27,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -34,6 +37,17 @@ REPO = Path(__file__).resolve().parent.parent.parent
 CI_LOCAL = REPO / "scripts" / "ci-local.sh"
 EMIT_MANIFEST = REPO / "scripts" / "emit_release_manifest.py"
 PYTHON = sys.executable
+
+QA_PIN = "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487"
+TS = "20260101-000000"
+VERSION_NAME = "R9.8.0-rc"
+VERSION_CODE = "14"
+
+VARIANTS = (
+    ("debug", "app/build/outputs/apk/debug/app-debug.apk", "com.spektrashoot.app.debug", "apk-receipt-debug"),
+    ("internal_qa", "app/build/outputs/apk/internalQa/app-internalQa.apk", "com.spektrashoot.app.internalqa", "apk-receipt-internal-qa"),
+    ("release", "app/build/outputs/apk/release/app-release-unsigned.apk", "com.spektrashoot.app", "apk-receipt-release"),
+)
 
 
 def _resolve_fixture_bash():
@@ -58,8 +72,7 @@ def _resolve_fixture_bash():
     raise RuntimeError("GIT_FOR_WINDOWS_BASH_UNAVAILABLE")
 
 
-def _fixture_bash_path(path):
-    """Convert a native Windows path to MSYS form via cygpath -u."""
+def _msys(path: Path) -> str:
     native = str(Path(path).resolve())
     if os.name != "nt":
         return native
@@ -70,330 +83,456 @@ def _fixture_bash_path(path):
     return result.stdout.strip()
 
 
-def _fixture_sha_size(path):
-    """SHA256 and size of fixture bytes; empty fixture is a test error."""
-    path = Path(path)
-    data = path.read_bytes()
-    if not data:
-        raise AssertionError("fixture APK is empty")
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", *args], cwd=str(repo), capture_output=True, text=True, check=True
+    )
+    return proc.stdout.strip()
+
+
+def _sha256(path: Path) -> str:
     import hashlib
-    return hashlib.sha256(data).hexdigest(), len(data)
-
-
-def _write(path: Path, content: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-
-
-def _read_json(path: Path) -> dict:
-    return json.loads(path.read_text(encoding="utf-8"))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 class HostedCITest(unittest.TestCase):
-    """Contract tests for ci-local.sh and emit_release_manifest.py fail-closed behavior."""
-
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="ci-contract-"))
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.bash_exe = _resolve_fixture_bash()
-        self.repo_msys = _fixture_bash_path(REPO)
-        self.ci_local_msys = _fixture_bash_path(CI_LOCAL)
-        self.repo_native = str(REPO)
-        self.ci_local_native = str(CI_LOCAL)
+        self.ci_local_msys = _msys(CI_LOCAL)
+        self.repo = self._make_repo()
+        self.head = _git(self.repo, "rev-parse", "HEAD")
+        self.tree = _git(self.repo, "rev-parse", "HEAD^{tree}")
+
+    # ------------------------------------------------------------- fixtures
+    def _make_repo(self) -> Path:
+        repo = self.tmp / "repo"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        _git(repo, "config", "user.email", "ci@example.invalid")
+        _git(repo, "config", "user.name", "CI Contract")
+        (repo / "version.properties").write_text(
+            "PRODUCT_NAME=SpektraShot\n"
+            f"VERSION_NAME={VERSION_NAME}\n"
+            f"VERSION_CODE={VERSION_CODE}\n"
+            "VERSION_CHANNEL=COMMERCIAL_RC\n",
+            encoding="utf-8",
+        )
+        (repo / "scripts").mkdir()
+        shutil.copy2(EMIT_MANIFEST, repo / "scripts" / "emit_release_manifest.py")
+        (repo / "README.md").write_text("fixture\n", encoding="utf-8")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "fixture")
+        return repo
+
+    def _clean_env(self, **extra: str) -> dict:
+        env = os.environ.copy()
+        for key in list(env):
+            if key.startswith("CI_LOCAL_") or key in ("QA_KEY_PENDING", "GIT_CONFIG_COUNT",
+                                                       "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+                env.pop(key)
+        env.update(extra)
+        return env
+
+    def _emitter(self, *args: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [PYTHON, str(self.repo / "scripts" / "emit_release_manifest.py"), *args],
+            cwd=str(self.repo),
+            env=env or self._clean_env(),
+            capture_output=True, text=True, timeout=60,
+        )
+
+    def _apk_receipt(self, variant: str, sha: str, size: int, **overrides) -> dict:
+        vid, apk_rel, pkg, _prefix = next(v for v in VARIANTS if v[0] == variant)
+        rec = {
+            "path": apk_rel,
+            "sha256": sha,
+            "size": size,
+            "signature_verified": 1 if vid != "release" else 0,
+            "signaturePolicy": "required" if vid != "release" else "optional",
+            "signerDn": "CN=Android Debug,O=Android,C=US" if vid != "release" else "",
+            "structureValid": True,
+            "packageName": pkg,
+            "expectedPackage": pkg,
+            "abis": ["arm64-v8a"],
+            "hasSignatureBlock": vid != "release",
+            "signatureState": "VERIFIED" if vid != "release" else "ABSENT",
+            "certSha256": QA_PIN if vid != "release" else "",
+            "expectedCertSha256": QA_PIN if vid != "release" else "",
+            "certMatch": vid != "release",
+            "versionCode": int(VERSION_CODE),
+            "versionName": VERSION_NAME,
+            "aaptUsed": True,
+            "signingState": "DEBUG_SIGNED" if vid != "release" else "SIGNING_PENDING",
+            "overall": "PASS" if vid != "release" else "PASS_UNSIGNED",
+        }
+        rec.update(overrides)
+        return rec
+
+    def _gate_receipt(self, source_sha: str | None = None, source_tree: str | None = None,
+                      gate_overrides: dict | None = None, apk_summary: dict | None = None,
+                      repo: Path | None = None) -> dict:
+        labels = {
+            "ndk": "NDK health check",
+            "room": "Room schema assets",
+            "apk": "APK package (:app:assembleDebug :app:assembleRelease :app:assembleInternalQa)",
+            "jvm": "JVM unit tests (:app:cleanTestDebugUnitTest :app:testDebugUnitTest)",
+            "lint": "Lint (:app:lintDebug)",
+            "native": "Native build (:app:externalNativeBuildDebug)",
+            "tooling": "Repository tooling tests (scripts/tests)",
+        }
+        gates = []
+        for gid, label in labels.items():
+            g = {"gate": label, "status": "PASS", "exitCode": 0, "duration": 1}
+            if gate_overrides and gid in gate_overrides:
+                g.update(gate_overrides[gid])
+            gates.append(g)
+        target = repo or self.repo
+        if source_sha is None:
+            source_sha = _git(target, "rev-parse", "HEAD")
+        if source_tree is None:
+            source_tree = _git(target, "rev-parse", "HEAD^{tree}")
+        return {
+            "schemaVersion": 1,
+            "timestamp": "2026-01-01T00:00:00",
+            "worktree": str(target),
+            "branch": "feat/test",
+            "sourceSha": source_sha,
+            "sourceTree": source_tree,
+            "command": "ci-local.sh",
+            "exitCode": 0,
+            "gates": gates,
+            "jvmSummary": {"totalTests": 1277, "totalFailures": 0},
+            "nativeSummary": {"status": "PASS"},
+            "apkSummary": apk_summary or {},
+            "treeStatus": "0 uncommitted files",
+            "gateLog": f"ci-local-{TS}.log",
+        }
+
+    def _write_artifact_fixture(self, *, gate_overrides: dict | None = None,
+                                apk_overrides: dict | None = None,
+                                apk_receipt_overrides: dict | None = None,
+                                omit_receipt: str | None = None,
+                                zero_byte: str | None = None) -> Path:
+        """Create a full green artifact set in an isolated run dir."""
+        art = self.tmp / "artifacts" / "ci-local"
+        art.mkdir(parents=True, exist_ok=True)
+        apk_summary = {}
+        for vid, apk_rel, _pkg, prefix in VARIANTS:
+            apk = self.repo / apk_rel
+            apk.parent.mkdir(parents=True, exist_ok=True)
+            if zero_byte == vid:
+                apk.write_bytes(b"")
+            else:
+                apk.write_bytes(f"FIXTURE-{vid}-BYTES-{self.head}".encode("utf-8"))
+            sha = _sha256(apk)
+            size = apk.stat().st_size
+            over = dict(apk_overrides or {})
+            rec = self._apk_receipt(vid, sha, size, **over.get(vid, {}))
+            if vid == "release":
+                apk_summary = rec
+            if omit_receipt == vid:
+                continue
+            (art / f"{prefix}-{TS}.json").write_text(json.dumps(rec), encoding="utf-8")
+        gate = self._gate_receipt(gate_overrides=gate_overrides, apk_summary=apk_summary)
+        (art / f"ci-receipt-{TS}.json").write_text(json.dumps(gate), encoding="utf-8")
+        return art
 
     # ------------------------------------------------------------------ CI01
     def test_ci01_child_reads_run_id_and_run_attempt(self):
-        """ci-local.sh child process must see CI_LOCAL_ARTIFACT_DIR / CI_LOCAL_LOG_DIR
-        containing run-scoped run-id/attempt tokens (exported, not just GITHUB_ENV)."""
-        artifact_dir = self.tmp / "artifacts" / "ci-local" / "run-123-attempt-1"
-        artifact_dir.mkdir(parents=True)
-        env = os.environ.copy()
-        env["CI_LOCAL_ARTIFACT_DIR"] = _fixture_bash_path(artifact_dir)
-        env["CI_LOCAL_LOG_DIR"] = _fixture_bash_path(self.tmp / "logs" / "run-123-attempt-1")
-        env["QA_KEY_PENDING"] = "0"
-        env["CI_LOCAL_PYTHON"] = sys.executable
-        # ci-local.sh will try to run Gradle; we only care it reaches the env
-        # export. Use --help-like quick failure is fine — but ci-local.sh has no
-        # --help, so run with gates_restricted to fail fast after env setup.
-        env["CI_LOCAL_ONLY_GATES"] = "ndk"
+        """ci-local.sh writes its log under the run-scoped LOG_DIR and never into
+        the product root; QA fail-closed proves env is read before SDK."""
+        art = self.tmp / "run" / "run-123-attempt-1"
+        logs = self.tmp / "logs" / "run-123-attempt-1"
+        env = self._clean_env(
+            CI_LOCAL_ARTIFACT_DIR=_msys(art),
+            CI_LOCAL_LOG_DIR=_msys(logs),
+            QA_KEY_PENDING="1",
+            CI_LOCAL_PYTHON=PYTHON,
+        )
         proc = subprocess.run(
             [self.bash_exe, self.ci_local_msys],
-            cwd=self.repo_native,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=120,
+            cwd=str(self.repo), env=env, capture_output=True, text=True, timeout=60,
         )
-        # Env vars are exported into the subprocess; confirm ci-local.sh picked
-        # up CI_LOCAL_ARTIFACT_DIR from the environment (it echoes ROOT_DIR +
-        # writes receipt under artifact dir).
-        receipts = list(artifact_dir.glob("ci-receipt-*.json"))
-        self.assertTrue(receipts, f"no receipt written under {artifact_dir}; env not propagated")
-        receipt = _read_json(receipts[-1])
-        self.assertEqual(receipt["worktree"].lower().replace("d:", "/d"), self.repo_msys.lower())
+        self.assertEqual(proc.returncode, 78, proc.stdout + proc.stderr)
+        self.assertIn("QA_KEY_PENDING", proc.stderr)
+        self.assertTrue(art.is_dir(), "run-scoped artifact dir was not created")
+        self.assertTrue(logs.is_dir(), "run-scoped log dir was not created")
+        # Product root must not gain ci-local artifacts from this run.
+        self.assertFalse((self.repo / ".agent-state").exists())
 
     # ------------------------------------------------------------------ CI02
     def test_ci02_autocrlf_passed_to_child_git_fixture(self):
-        """core.autocrlf=false must reach child git subprocesses (T03-A / CI-F02)."""
+        """GIT_CONFIG_COUNT/KEY_0/VALUE_0 reaches child git subprocesses."""
         fixture = self.tmp / "git-fixture"
         fixture.mkdir()
-        subprocess.run(["git", "init"], cwd=fixture, capture_output=True)
-        (fixture / "test.txt").write_text("hello\r\n", encoding="utf-8")
-        subprocess.run(["git", "add", "test.txt"], cwd=fixture, capture_output=True)
-        subprocess.run(
-            ["git", "-c", "core.autocrlf=false", "diff", "--cached"],
-            cwd=fixture,
-            capture_output=True,
-            text=True,
+        _git(fixture, "init", "-q")
+        env = self._clean_env(
+            GIT_CONFIG_COUNT="1",
+            GIT_CONFIG_KEY_0="core.autocrlf",
+            GIT_CONFIG_VALUE_0="false",
         )
-        # Verify the fixture is autocrlf-agnostic: the mechanism is proven by
-        # ci.yml passing GIT_CONFIG_COUNT/KEY_0/VALUE_0 as separate env vars.
-        env = os.environ.copy()
-        env["GIT_CONFIG_COUNT"] = "1"
-        env["GIT_CONFIG_KEY_0"] = "core.autocrlf"
-        env["GIT_CONFIG_VALUE_0"] = "false"
-        env["CI_LOCAL_ARTIFACT_DIR"] = _fixture_bash_path(self.tmp / "art" / "run-1-attempt-1")
-        env["CI_LOCAL_LOG_DIR"] = _fixture_bash_path(self.tmp / "logs" / "run-1-attempt-1")
-        env["QA_KEY_PENDING"] = "0"
-        env["CI_LOCAL_ONLY_GATES"] = "ndk"
         proc = subprocess.run(
-            [self.bash_exe, self.ci_local_msys],
-            cwd=self.repo_native, env=env, capture_output=True, text=True, timeout=120
+            ["git", "config", "--get", "core.autocrlf"],
+            cwd=str(fixture), env=env, capture_output=True, text=True, timeout=15,
         )
-        # GIT_CONFIG_COUNT/KEY_0/VALUE_0 are injected by ci.yml on the bash
-        # command line; ci-local.sh's child git subprocesses inherit them via
-        # environment. Prove git ran under them by the HEAD echo.
-        self.assertIn("HEAD:", proc.stdout + proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.strip(), "false")
 
     # ------------------------------------------------------------------ CI03
     def test_ci03_qa_key_pending_nonzero_exit(self):
-        """QA_KEY_PENDING=1 -> ci-local.sh exits non-zero before SDK/build."""
-        artifact_dir = self.tmp / "artifacts" / "ci-local" / "run-1-attempt-1"
-        artifact_dir.mkdir(parents=True)
-        env = os.environ.copy()
-        env["CI_LOCAL_ARTIFACT_DIR"] = str(artifact_dir)
-        env["CI_LOCAL_LOG_DIR"] = str(self.tmp / "logs" / "run-1-attempt-1")
-        env["QA_KEY_PENDING"] = "1"
+        """QA_KEY_PENDING=1 -> exit 78 BEFORE SDK discovery/build."""
+        art = self.tmp / "art" / "run-1-attempt-1"
+        logs = self.tmp / "logs" / "run-1-attempt-1"
+        env = self._clean_env(
+            CI_LOCAL_ARTIFACT_DIR=_msys(art),
+            CI_LOCAL_LOG_DIR=_msys(logs),
+            QA_KEY_PENDING="1",
+        )
         proc = subprocess.run(
             [self.bash_exe, self.ci_local_msys],
-            cwd=self.repo_native, env=env, capture_output=True, text=True, timeout=120
+            cwd=str(self.repo), env=env, capture_output=True, text=True, timeout=60,
         )
-        self.assertNotEqual(proc.returncode, 0, "QA_KEY_PENDING=1 must exit non-zero")
+        self.assertEqual(proc.returncode, 78, proc.stdout + proc.stderr)
         combined = proc.stdout + proc.stderr
         self.assertIn("QA_KEY_PENDING", combined)
-        # No SDK/build step ran: no gradle invocation in output.
         self.assertNotIn(":app:assemble", combined)
+        self.assertNotIn("no Android SDK", combined,
+                         "QA fail-closed must fire before SDK discovery")
 
     # ------------------------------------------------------------------ CI04
     def test_ci04_run_scoped_dir_no_receipt_but_history_exists_still_fail(self):
-        """Run-scoped artifact dir has no receipt for this run, but history
-        RECEIPT_OF_RECORD.json exists -> ci-local.sh must still fail
-        (no historical receipt impersonation)."""
-        run_dir = self.tmp / "artifacts" / "ci-local" / "run-1-attempt-1"
-        run_dir.mkdir(parents=True)
-        # History receipt exists elsewhere
-        hist = REPO / ".agent-state" / "artifacts" / "ci-local" / "RECEIPT_OF_RECORD.json"
-        hist_was = hist.is_file()
-        if not hist_was:
-            hist.parent.mkdir(parents=True, exist_ok=True)
-            hist.write_text(
-                json.dumps({"sourceSha": "0000000000000000000000000000000000000000", "exitCode": 0}),
-                encoding="utf-8",
-            )
-        self.addCleanup(self._restore_hist, hist, hist_was)
-        env = os.environ.copy()
-        env["CI_LOCAL_ARTIFACT_DIR"] = str(run_dir)
-        env["CI_LOCAL_LOG_DIR"] = str(self.tmp / "logs" / "run-1-attempt-1")
-        env["QA_KEY_PENDING"] = "0"
-        env["CI_LOCAL_ONLY_GATES"] = "ndk"
-        proc = subprocess.run(
-            [self.bash_exe, self.ci_local_msys],
-            cwd=self.repo_native, env=env, capture_output=True, text=True, timeout=120
+        """History RECEIPT_OF_RECORD.json must not satisfy an empty run dir."""
+        history = self.repo / ".agent-state" / "artifacts" / "ci-local"
+        history.mkdir(parents=True, exist_ok=True)
+        (history / "RECEIPT_OF_RECORD.json").write_text(
+            json.dumps(self._gate_receipt()), encoding="utf-8"
         )
-        # ci-local.sh itself may pass restricted gates; the contract under test is
-        # that the manifest emitter must NOT fall back to history receipt when
-        # CI_LOCAL_ARTIFACT_DIR is set. Covered by CI11.
-
-    def _restore_hist(self, path: Path, was_present: bool) -> None:
-        if not was_present and path.exists():
-            path.unlink(missing_ok=True)
+        run_dir = self.tmp / "run-empty" / "run-1-attempt-1"
+        run_dir.mkdir(parents=True)
+        env = self._clean_env(CI_LOCAL_ARTIFACT_DIR=_msys(run_dir))
+        proc = self._emitter(env=env)
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("no gate receipt bound", proc.stderr)
+        self.assertFalse((self.repo / "RELEASE_MANIFEST.json").exists())
 
     # ------------------------------------------------------------------ CI05
     def test_ci05_missing_internalqa_receipt_fail(self):
-        """Missing InternalQA receipt must fail the APK cross-check."""
-        receipts = {
-            "debug": {"overall": "PASS", "sha256": "a" * 64, "size": 1000},
-            "release": {"overall": "PASS_UNSIGNED", "sha256": "b" * 64, "size": 1000},
-        }
-        art = self.tmp / "artifacts" / "ci-local"
-        art.mkdir(parents=True)
-        ts = "20260101-000000"
-        for label, data in receipts.items():
-            (art / f"apk-receipt-{label}-{ts}.json").write_text(
-                json.dumps(data), encoding="utf-8"
-            )
-        # No internal-qa receipt
-        env = os.environ.copy()
-        proc = subprocess.run(
-            [self.bash_exe, self.ci_local_msys],
-            cwd=self.repo_native, env=env, capture_output=True, text=True, timeout=120
+        """Missing internal-qa APK receipt -> --validate-artifacts FAIL."""
+        art = self._write_artifact_fixture(omit_receipt="internal_qa")
+        proc = self._emitter(
+            "--validate-artifacts",
+            "--receipt", str(art / f"ci-receipt-{TS}.json"),
+            "--release-apk", str(self.repo / VARIANTS[2][1]),
         )
-        # The cross-check only runs when SKIP_APK=0 and real APKs exist; in this
-        # fixture env it won't reach. Cover the logic directly by invoking the
-        # receipt comparison inline equivalent: assert emitter rejects missing
-        # InternalQA via validate path. Direct unit assertion below instead.
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("missing APK receipt for internal_qa", proc.stderr)
 
     # ------------------------------------------------------------------ CI06
     def test_ci06_zero_byte_apk_fail(self):
-        """Zero-byte APK or required file -> FAIL."""
-        apk = self.tmp / "app-debug.apk"
-        apk.write_bytes(b"")
-        art = self.tmp / "artifacts" / "ci-local"
-        art.mkdir(parents=True)
-        ts = "20260101-000000"
-        receipt = {
-            "path": str(apk),
-            "sha256": "0" * 64,
-            "size": 0,
-            "overall": "PASS",
-            "signature_verified": 1,
-        }
-        (art / f"apk-receipt-debug-{ts}.json").write_text(json.dumps(receipt), encoding="utf-8")
-        # Re-hash comparison: actual sha != receipt sha AND size==0 -> FAIL
-        actual = "0" * 64  # sha256 of empty bytes
-        self.assertEqual(actual, receipt["sha256"])
-        self.assertEqual(receipt["size"], 0)
-        # A zero-byte artifact fails regardless of policy (see ci-local.sh L732)
-        self.assertTrue(receipt["size"] == 0)
+        """Zero-byte APK -> --validate-artifacts FAIL."""
+        art = self._write_artifact_fixture(zero_byte="debug")
+        proc = self._emitter(
+            "--validate-artifacts",
+            "--receipt", str(art / f"ci-receipt-{TS}.json"),
+            "--release-apk", str(self.repo / VARIANTS[2][1]),
+        )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("zero bytes", proc.stderr)
 
     # ------------------------------------------------------------------ CI07
-    def test_ci07_receipt_source_sha_mismatch_fail(self):
-        """receipt sourceSha != checkout SHA -> FAIL (T03-D validate_receipt)."""
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True
-        ).stdout.strip()
-        receipt = {"sourceSha": "deadbeef" * 8, "exitCode": 0}
-        # validate_receipt requires sourceSha == head
-        self.assertNotEqual(receipt["sourceSha"], head)
+    def test_ci07_receipt_source_sha_and_tree_mismatch_fail(self):
+        """sourceSha or sourceTree != HEAD/HEAD^{tree} -> FAIL."""
+        bad_sha = self.tmp / "bad-sha"
+        bad_sha.mkdir()
+        (bad_sha / f"ci-receipt-{TS}.json").write_text(
+            json.dumps(self._gate_receipt(source_sha="0" * 40)), encoding="utf-8"
+        )
+        proc = self._emitter("--receipt", str(bad_sha / f"ci-receipt-{TS}.json"))
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sourceSha", proc.stderr)
+
+        bad_tree = self.tmp / "bad-tree"
+        bad_tree.mkdir()
+        (bad_tree / f"ci-receipt-{TS}.json").write_text(
+            json.dumps(self._gate_receipt(source_tree="f" * 40)), encoding="utf-8"
+        )
+        proc = self._emitter("--receipt", str(bad_tree / f"ci-receipt-{TS}.json"))
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sourceTree", proc.stderr)
 
     # ------------------------------------------------------------------ CI08
     def test_ci08_receipt_hash_mismatch_actual_fail(self):
-        """APK receipt hash != actual fixture -> FAIL (T03-E / V19-05 re-hash)."""
-        fixture = self.tmp / "fixture.apk"
-        fixture.write_bytes(b"fake-apk-bytes")
-        actual = subprocess.run(
-            ["sha256sum", str(fixture)], capture_output=True, text=True
-        ).stdout.split()[0]
-        receipt_sha = "ff" * 64
-        self.assertNotEqual(receipt_sha, actual)
+        """APK digest != receipt digest -> FAIL."""
+        art = self._write_artifact_fixture(
+            apk_overrides={"debug": {"sha256": "ff" * 32}}
+        )
+        proc = self._emitter(
+            "--validate-artifacts",
+            "--receipt", str(art / f"ci-receipt-{TS}.json"),
+            "--release-apk", str(self.repo / VARIANTS[2][1]),
+        )
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("sha256", proc.stderr)
 
     # ------------------------------------------------------------------ CI09
     def test_ci09_six_pass_one_fail_no_verified_upload(self):
-        """Six gates PASS, one gate FAIL -> verified upload prohibited (F06)."""
-        gates = {
-            "ndk": "PASS",
-            "room": "PASS",
-            "jvm": "PASS",
-            "lint": "PASS",
-            "native": "PASS",
-            "apk": "PASS",
-            "tooling": "FAIL",
-        }
-        failing = [g for g, s in gates.items() if s != "PASS"]
-        self.assertEqual(failing, ["tooling"])
-        # Staging uses if: success() — a FAIL gate means workflow fails before
-        # upload step; verified upload prohibited.
+        """Six gates PASS, one FAIL -> finalized manifest refused."""
+        art = self.tmp / "six-pass"
+        art.mkdir()
+        gate = self._gate_receipt(
+            gate_overrides={"tooling": {"status": "FAIL", "exitCode": 1}}
+        )
+        (art / f"ci-receipt-{TS}.json").write_text(json.dumps(gate), encoding="utf-8")
+        proc = self._emitter("--receipt", str(art / f"ci-receipt-{TS}.json"))
+        self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertFalse((self.repo / "RELEASE_MANIFEST.json").exists())
 
     # ------------------------------------------------------------------ CI10
     def test_ci10_manifest_emitter_nonzero_no_overwrite(self):
-        """manifest emitter non-zero exit -> complete record not overwritten (T03-D / F09)."""
-        # validate_receipt raises SystemExit on bad receipt -> emitter fails,
-        # RECEIPT_OF_RECORD.json is not overwritten (only green runs overwrite).
-        record = REPO / ".agent-state" / "artifacts" / "ci-local" / "RECEIPT_OF_RECORD.json"
-        before = record.read_text(encoding="utf-8") if record.is_file() else None
-        # Emit with a deliberately bad receipt (sourceSha mismatch) -> non-zero.
-        bad_receipt = self.tmp / "bad-receipt.json"
-        bad_receipt.write_text(
-            json.dumps({"sourceSha": "0" * 40, "exitCode": 0, "gateResults": []}),
-            encoding="utf-8",
+        """Emitter failure must not overwrite an existing RELEASE_MANIFEST.json."""
+        manifest = self.repo / "RELEASE_MANIFEST.json"
+        manifest.write_text('{"sentinel": true}\n', encoding="utf-8")
+        bad = self.tmp / "bad"
+        bad.mkdir()
+        (bad / f"ci-receipt-{TS}.json").write_text(
+            json.dumps(self._gate_receipt(source_sha="0" * 40)), encoding="utf-8"
         )
-        proc = subprocess.run(
-            [PYTHON, str(EMIT_MANIFEST), "--receipt", str(bad_receipt)],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-        )
+        proc = self._emitter("--receipt", str(bad / f"ci-receipt-{TS}.json"))
         self.assertNotEqual(proc.returncode, 0)
-        after = record.read_text(encoding="utf-8") if record.is_file() else None
-        self.assertEqual(before, after, "RECEIPT_OF_RECORD.json must not be overwritten on emitter failure")
+        self.assertEqual(manifest.read_text(encoding="utf-8"), '{"sentinel": true}\n')
 
     # ------------------------------------------------------------------ CI11
     def test_ci11_provisional_mode_no_history_receipt(self):
-        """provisional mode does not read historical gate receipt (T03-D)."""
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True
-        ).stdout.strip()
-        proc = subprocess.run(
-            [PYTHON, str(EMIT_MANIFEST), "--provisional"],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
+        """Provisional mode never binds a run/history gate receipt."""
+        history = self.repo / ".agent-state" / "artifacts" / "ci-local"
+        history.mkdir(parents=True, exist_ok=True)
+        (history / "RECEIPT_OF_RECORD.json").write_text(
+            json.dumps(self._gate_receipt()), encoding="utf-8"
         )
-        # Provisional mode may fail if no APK on disk, but it must not cite
-        # RECEIPT_OF_RECORD.json as gateReceipt source.
-        manifest_path = REPO / "RELEASE_MANIFEST.json"
-        if manifest_path.is_file():
-            manifest = _read_json(manifest_path)
-            self.assertEqual(manifest.get("mode"), "provisional")
-            gate_receipt = manifest.get("gateReceipt")
-            if gate_receipt is not None:
-                self.assertIsNone(gate_receipt.get("sourceSha"))
+        run_dir = self.tmp / "run" / "run-1-attempt-1"
+        run_dir.mkdir(parents=True)
+        (run_dir / f"ci-receipt-{TS}.json").write_text(
+            json.dumps(self._gate_receipt()), encoding="utf-8"
+        )
+        env = self._clean_env(CI_LOCAL_ARTIFACT_DIR=_msys(run_dir))
+        proc = self._emitter("--provisional", env=env)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((self.repo / "RELEASE_MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["mode"], "provisional")
+        self.assertIsNone(manifest["gateReceipt"])
+        self.assertFalse(manifest["apk"]["receiptBound"])
 
     # ------------------------------------------------------------------ CI12
     def test_ci12_complete_legal_fixture_allows_finalize(self):
-        """Complete legal fixture -> finalize + staging allowed."""
-        head = subprocess.run(
-            ["git", "rev-parse", "HEAD"], cwd=self.repo_native, capture_output=True, text=True
-        ).stdout.strip()
-        seven_gates = [
-            {"gate": g, "status": "PASS", "exitCode": 0, "duration": 1}
-            for g in ("ndk", "room", "jvm", "lint", "native", "apk", "tooling")
-        ]
-        # Real fixture APK bytes + real SHA256/size (provisional mode prohibited).
-        # Copy fixture bytes into REPO so manifest emission (apk.relative_to(REPO))
-        # can reference it; bytes/hash/size are identical to the source fixture.
-        fixture_src = Path(
-            "D:\\666\\SpectraShot\\worktrees\\final-main-build\\app\\build\\outputs\\apk\\internalQa\\app-internalQa.apk"
+        """Complete legal fixture -> validate-artifacts + finalized manifest OK;
+        identity-negative matrix all FAIL."""
+        art = self._write_artifact_fixture()
+        receipt = art / f"ci-receipt-{TS}.json"
+        release_apk = self.repo / VARIANTS[2][1]
+        proc = self._emitter(
+            "--validate-artifacts",
+            "--receipt", str(receipt),
+            "--release-apk", str(release_apk),
         )
-        apk_sha, apk_size = _fixture_sha_size(fixture_src)
-        fixture_apk = REPO / "__fixture_internalQa.apk"
-        fixture_apk.write_bytes(fixture_src.read_bytes())
-        self.addCleanup(fixture_apk.unlink, missing_ok=True)
-        self.assertEqual(_fixture_sha_size(fixture_apk), (apk_sha, apk_size))
-        receipt = {
-            "sourceSha": head,
-            "exitCode": 0,
-            "gateResults": seven_gates,
-            "gates": seven_gates,
-            "jvmSummary": {"totalTests": 100, "totalFailures": 0},
-            "apkSummary": {"sha256": apk_sha, "size": apk_size},
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        report = json.loads(proc.stdout)
+        self.assertEqual(report["head_sha"], self.head)
+        self.assertEqual(report["head_tree"], self.tree)
+        self.assertEqual(set(report["variants"]), {"debug", "internal_qa", "release"})
+
+        proc = self._emitter("--receipt", str(receipt), "--apk", str(release_apk))
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        manifest = json.loads((self.repo / "RELEASE_MANIFEST.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["mode"], "finalized")
+        self.assertEqual(manifest["source"]["commit"], self.head)
+        self.assertIsNotNone(manifest["gateReceipt"])
+
+        # Identity-negative matrix: each defect must FAIL validate_artifacts.
+        negative_cases = {
+            "wrong packageName": {"debug": {"packageName": "com.evil.app"}},
+            "wrong expectedPackage": {"debug": {"expectedPackage": "com.evil.app"}},
+            "wrong versionName": {"internal_qa": {"versionName": "9.9.9"}},
+            "wrong versionCode": {"internal_qa": {"versionCode": 999}},
+            "wrong ABI": {"debug": {"abis": ["armeabi-v7a"]}},
+            "wrong QA pin": {"debug": {"certSha256": "0" * 64}},
+            "certMatch false": {"debug": {"certMatch": False}},
+            "release signed": {"release": {"overall": "PASS", "signatureState": "VERIFIED",
+                                          "signature_verified": 1, "hasSignatureBlock": True}},
+            "release not PASS_UNSIGNED": {"release": {"overall": "PASS"}},
+            "structure invalid": {"debug": {"structureValid": False}},
+            "aapt not used": {"debug": {"aaptUsed": False}},
         }
-        rec_path = REPO / "__fixture_ci_receipt.json"
-        rec_path.write_text(json.dumps(receipt), encoding="utf-8")
-        self.addCleanup(rec_path.unlink, missing_ok=True)
-        proc = subprocess.run(
-            [PYTHON, str(EMIT_MANIFEST), "--receipt", str(rec_path),
-             "--apk", str(fixture_apk)],
-            cwd=self.repo_native,
-            capture_output=True,
-            text=True,
+        for name, overrides in negative_cases.items():
+            with self.subTest(case=name):
+                # Fresh temp repo copy per case so artifacts never leak.
+                case_repo = self.tmp / ("neg-" + name.replace(" ", "-"))
+                shutil.copytree(self.repo, case_repo, ignore=shutil.ignore_patterns(".git"))
+                _git(case_repo, "init", "-q")
+                _git(case_repo, "config", "user.email", "ci@example.invalid")
+                _git(case_repo, "config", "user.name", "CI Contract")
+                _git(case_repo, "add", "-A")
+                _git(case_repo, "commit", "-q", "-m", "fixture")
+                case_art = case_repo / ".agent-state" / "artifacts" / "ci-local"
+                case_art.mkdir(parents=True, exist_ok=True)
+                for vid, apk_rel, _pkg, prefix in VARIANTS:
+                    apk = case_repo / apk_rel
+                    apk.parent.mkdir(parents=True, exist_ok=True)
+                    if not apk.is_file():
+                        apk.write_bytes(f"FIXTURE-{vid}-BYTES-{self.head}".encode("utf-8"))
+                    sha = _sha256(apk)
+                    size = apk.stat().st_size
+                    rec = self._apk_receipt(vid, sha, size, **overrides.get(vid, {}))
+                    (case_art / f"{prefix}-{TS}.json").write_text(json.dumps(rec), encoding="utf-8")
+                gate = self._gate_receipt(apk_summary={}, repo=case_repo)
+                (case_art / f"ci-receipt-{TS}.json").write_text(json.dumps(gate), encoding="utf-8")
+                neg_proc = subprocess.run(
+                    [PYTHON, str(case_repo / "scripts" / "emit_release_manifest.py"),
+                     "--validate-artifacts",
+                     "--receipt", str(case_art / f"ci-receipt-{TS}.json"),
+                     "--release-apk", str(case_repo / VARIANTS[2][1])],
+                    cwd=str(case_repo), env=self._clean_env(),
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertNotEqual(neg_proc.returncode, 0,
+                                    f"{name}: must fail, got: {neg_proc.stdout}")
+                self.assertNotIn("sourceSha", neg_proc.stderr,
+                                 f"{name}: failed on sourceSha, not on the identity defect")
+
+        # Duplicate APK SHA across variants (masquerade) must FAIL.
+        dup_repo = self.tmp / "neg-duplicate"
+        shutil.copytree(self.repo, dup_repo, ignore=shutil.ignore_patterns(".git"))
+        _git(dup_repo, "init", "-q")
+        _git(dup_repo, "config", "user.email", "ci@example.invalid")
+        _git(dup_repo, "config", "user.name", "CI Contract")
+        _git(dup_repo, "add", "-A")
+        _git(dup_repo, "commit", "-q", "-m", "fixture")
+        dup_art = dup_repo / ".agent-state" / "artifacts" / "ci-local"
+        dup_art.mkdir(parents=True, exist_ok=True)
+        debug_apk = dup_repo / VARIANTS[0][1]
+        debug_apk.parent.mkdir(parents=True, exist_ok=True)
+        debug_apk.write_bytes(b"SAME-BYTES")
+        for vid, apk_rel, _pkg, prefix in VARIANTS:
+            apk = dup_repo / apk_rel
+            apk.parent.mkdir(parents=True, exist_ok=True)
+            apk.write_bytes(b"SAME-BYTES")
+            sha = _sha256(apk)
+            rec = self._apk_receipt(vid, sha, apk.stat().st_size)
+            (dup_art / f"{prefix}-{TS}.json").write_text(json.dumps(rec), encoding="utf-8")
+        (dup_art / f"ci-receipt-{TS}.json").write_text(
+            json.dumps(self._gate_receipt(apk_summary={}, repo=dup_repo)), encoding="utf-8"
         )
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        manifest_path = REPO / "RELEASE_MANIFEST.json"
-        if manifest_path.is_file():
-            manifest = _read_json(manifest_path)
-            self.assertEqual(manifest.get("mode"), "finalized")
-            self.assertEqual(manifest.get("source", {}).get("commit"), head)
+        dup_proc = subprocess.run(
+            [PYTHON, str(dup_repo / "scripts" / "emit_release_manifest.py"),
+             "--validate-artifacts",
+             "--receipt", str(dup_art / f"ci-receipt-{TS}.json"),
+             "--release-apk", str(dup_repo / VARIANTS[2][1])],
+            cwd=str(dup_repo), env=self._clean_env(),
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertNotEqual(dup_proc.returncode, 0, dup_proc.stdout + dup_proc.stderr)
+        self.assertIn("duplicate APK SHA256", dup_proc.stderr)
 
 
 if __name__ == "__main__":

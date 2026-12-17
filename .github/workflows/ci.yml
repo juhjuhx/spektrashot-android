@@ -36,26 +36,18 @@ jobs:
           echo "PR_HEAD_SHA=" >> $GITHUB_ENV
           echo "PR_BASE_SHA=" >> $GITHUB_ENV
 
-      # D05 / CI-F03 — QA certificate pin: preserved. The QA signing secret is
-      # passed through the step environment only; it is NEVER interpolated into
-      # shell source or echoed. If the secret is missing or unusable, FAIL the
-      # workflow before SDK/build (exit 78). Partial gates never stand in for
-      # full PASS.
-      - name: Check QA signing key authorization (fail-closed)
+      # D05 / CI-F03 / CI-F10 — QA signing key authorization is fail-closed.
+      # No QA signing provisioning contract is authorized yet, so the hosted
+      # workflow always stops here with exit 78. The secret is never referenced
+      # or interpolated into shell source. Partial gates never stand in for a
+      # full PASS. The owner must authorize a provisioning contract before this
+      # step is replaced; the Builder must not unlock it.
+      - name: Check QA signing key authorization
         id: qa_key
-        env:
-          QA_SIGNING_KEY: ${{ secrets.QA_SIGNING_KEY }}
         run: |
-          if [[ -n "${QA_SIGNING_KEY:-}" && ${#QA_SIGNING_KEY} -ge 16 ]]; then
-            echo "QA_KEY_AUTHORIZED=true" >> $GITHUB_OUTPUT
-            echo "QA_KEY_PENDING=0" >> $GITHUB_ENV
-            echo "QA key authorized — QA APK build will proceed"
-          else
-            echo "QA_KEY_AUTHORIZED=false" >> $GITHUB_OUTPUT
-            echo "QA_KEY_PENDING=1" >> $GITHUB_ENV
-            echo "::error::QA signing key not authorized or unusable — workflow FAIL exit 78 (partial gates prohibited)"
-            exit 78
-          fi
+          echo "QA_KEY_PENDING=1" >> "$GITHUB_ENV"
+          echo "::error::QA_KEY_PENDING: hosted QA signing provisioning is not authorized"
+          exit 78
 
       - name: Set up JDK 17
         uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
@@ -108,8 +100,22 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
 
-          : "${CI_LOCAL_ARTIFACT_DIR:?Missing CI_LOCAL_ARTIFACT_DIR}"
-          : "${CI_LOCAL_LOG_DIR:?Missing CI_LOCAL_LOG_DIR}"
+          ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:?Missing CI_LOCAL_ARTIFACT_DIR}"
+          LOG_DIR="${CI_LOCAL_LOG_DIR:?Missing CI_LOCAL_LOG_DIR}"
+
+          # PATCH-D: formal finalized receipt/artifact validation before staging.
+          receipts=("$ARTIFACT_DIR"/ci-receipt-*.json)
+          if [[ ${#receipts[@]} -ne 1 ]]; then
+            echo "STAGING_PRECONDITION: expected exactly one ci-receipt-*.json in $ARTIFACT_DIR, found ${#receipts[@]}" >&2
+            exit 1
+          fi
+          RECEIPT="${receipts[0]}"
+          PYTHON_BIN="${CI_LOCAL_PYTHON:-python3}"
+          "$PYTHON_BIN" scripts/emit_release_manifest.py \
+            --validate-artifacts \
+            --receipt "$RECEIPT" \
+            --release-apk "$GITHUB_WORKSPACE/app/build/outputs/apk/release/app-release-unsigned.apk" \
+            --repo "$GITHUB_WORKSPACE"
 
           STAGING="$GITHUB_WORKSPACE/ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}"
           if [[ -e "$STAGING" && -n "$(ls -A "$STAGING" 2>/dev/null)" ]]; then
@@ -118,7 +124,7 @@ jobs:
           fi
           mkdir -p "$STAGING/evidence" "$STAGING/apks" "$STAGING/logs" "$STAGING/source"
 
-          # --- Source identity (non-artifact, recorded by Record checkout identity) ---
+          # --- Source identity ---
           : "${CHECKOUT_SHA:?CHECKOUT_SHA must be set by Record checkout identity step}"
           : "${CHECKOUT_TREE:?CHECKOUT_TREE must be set by Record checkout identity step}"
           printf '%s\n' "$CHECKOUT_SHA" > "$STAGING/source/CHECKOUT_SHA.txt"
@@ -126,7 +132,7 @@ jobs:
           printf '%s\n' "${PR_HEAD_SHA:-}" > "$STAGING/source/PR_HEAD_SHA.txt"
           printf '%s\n' "${PR_BASE_SHA:-}" > "$STAGING/source/PR_BASE_SHA.txt"
 
-          # --- Evidence: receipts, JUnit XML, lint, manifests, SHA256 ---
+          # --- Evidence: receipts, JUnit XML, lint, manifests ---
           copy_if_present() {
             local src_glob="$1" dst_dir="$2" label="$3"
             local matches=($src_glob)
@@ -135,27 +141,41 @@ jobs:
               return 1
             fi
             for f in "${matches[@]}"; do
+              if [[ ! -f "$f" || ! -s "$f" ]]; then
+                echo "INVALID FILE: $label ($f is missing or empty)" >&2
+                return 1
+              fi
               cp -f "$f" "$dst_dir/"
               echo "STAGED: $f -> $dst_dir/$(basename "$f")"
             done
           }
 
-          copy_if_present "$CI_LOCAL_ARTIFACT_DIR/ci-receipt-*.json" "$STAGING/evidence" "ci-receipt"
-          copy_if_present "$CI_LOCAL_LOG_DIR/ci-local-*.log" "$STAGING/logs" "ci-log"
-          copy_if_present "$CI_LOCAL_ARTIFACT_DIR/apk-receipt-*.json" "$STAGING/evidence" "apk-receipt"
-          copy_if_present "$CI_LOCAL_ARTIFACT_DIR/jvm-summary-*.json" "$STAGING/evidence" "jvm-summary"
-          copy_if_present "$CI_LOCAL_ARTIFACT_DIR/native-summary-*.json" "$STAGING/evidence" "native-summary"
+          # PATCH-D: each APK variant receipt is checked individually; a single
+          # generic apk-receipt-*.json glob does not satisfy the three variants.
+          for variant in debug internal-qa release; do
+            matches=("$ARTIFACT_DIR"/apk-receipt-"$variant"-*.json)
+            if [[ ${#matches[@]} -ne 1 ]]; then
+              echo "MISSING CATEGORY: apk-receipt-$variant (found ${#matches[@]} in $ARTIFACT_DIR)" >&2
+              exit 1
+            fi
+            copy_if_present "${matches[0]}" "$STAGING/evidence" "apk-receipt-$variant"
+          done
+
+          copy_if_present "$ARTIFACT_DIR/ci-receipt-*.json" "$STAGING/evidence" "ci-receipt"
+          copy_if_present "$LOG_DIR/ci-local-*.log" "$STAGING/logs" "ci-log"
+          copy_if_present "$ARTIFACT_DIR/jvm-summary-*.json" "$STAGING/evidence" "jvm-summary"
+          copy_if_present "$ARTIFACT_DIR/native-summary-*.json" "$STAGING/evidence" "native-summary"
           copy_if_present "app/build/reports/lint-results-debug.xml" "$STAGING/evidence" "lint-xml"
           copy_if_present "app/build/reports/lint-results-debug.txt" "$STAGING/evidence" "lint-txt"
           copy_if_present "app/build/test-results/testDebugUnitTest/TEST-*.xml" "$STAGING/evidence" "junit-xml"
           copy_if_present "RELEASE_MANIFEST.json" "$STAGING/evidence" "release-manifest"
           copy_if_present "INTERNAL_QA_MANIFEST.json" "$STAGING/evidence" "internal-qa-manifest"
 
-          # --- APKs with per-file SHA256 sidecars ---
+          # --- APKs with per-file SHA256 sidecars (-f AND -s) ---
           stage_apk() {
             local src="$1" label="$2"
-            if [[ ! -f "$src" ]]; then
-              echo "MISSING APK: $label ($src)" >&2
+            if [[ ! -f "$src" || ! -s "$src" ]]; then
+              echo "MISSING APK: $label ($src is missing or empty)" >&2
               return 1
             fi
             cp -f "$src" "$STAGING/apks/$(basename "$src")"
@@ -166,8 +186,14 @@ jobs:
           stage_apk "app/build/outputs/apk/internalQa/app-internalQa.apk" "internal-qa"
           stage_apk "app/build/outputs/apk/release/app-release-unsigned.apk" "release-unsigned"
 
-          # SHA256SUMS over staged APKs (relative names; exclude self)
-          ( cd "$STAGING/apks" && sha256sum *.apk *.sha256 > SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS )
+          # Relative-path SHA256SUMS over the whole staging tree (exclude self).
+          (
+            cd "$STAGING"
+            find . -type f ! -name SHA256SUMS -print0 |
+              sort -z |
+              xargs -0 sha256sum > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
 
           echo "Staging complete: $(find "$STAGING" -type f | wc -l) files"
 
@@ -175,36 +201,14 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: spektrashot-ci-artifacts-${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
-          path: |
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/ci-receipt-*.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/logs/ci-local-*.log
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/apk-receipt-debug-*.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/apk-receipt-internal-qa-*.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/apk-receipt-release-*.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/jvm-summary-*.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/native-summary-*.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/lint-results-debug.xml
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/lint-results-debug.txt
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/TEST-*.xml
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/RELEASE_MANIFEST.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/evidence/INTERNAL_QA_MANIFEST.json
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/source/CHECKOUT_SHA.txt
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/source/CHECKOUT_TREE.txt
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/source/PR_HEAD_SHA.txt
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/source/PR_BASE_SHA.txt
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/apks/app-debug.apk
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/apks/app-debug.apk.sha256
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/apks/app-internalQa.apk
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/apks/app-internalQa.apk.sha256
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/apks/app-release-unsigned.apk
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/apks/app-release-unsigned.apk.sha256
-            ci-staging/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}-${{ github.sha }}/apks/SHA256SUMS
+          path: ci-staging/
           retention-days: 30
           if-no-files-found: error
         if: success() && env.QA_KEY_PENDING != '1'
 
       # CI-F09 — failure evidence must NOT depend on the success-only staging
-      # step. Read the run-scoped log directory directly.
+      # step. Read the run-scoped log directory directly. This artifact is never
+      # named or treated as verified.
       - name: Upload failure logs (failed runs only)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

@@ -239,6 +239,59 @@ class HostedCITest(unittest.TestCase):
         (art / f"ci-receipt-{TS}.json").write_text(json.dumps(gate), encoding="utf-8")
         return art
 
+
+    # ---------------------------------------------------------- staging helper
+    def _staging_script(self, run_id: int, run_attempt: int = 1) -> str:
+        """Extract the Stage CI artifacts run block from the tracked ci.yml."""
+        workflow = (REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        lines = workflow.splitlines()
+        start = None
+        for i, line in enumerate(lines):
+            if "name: Stage CI artifacts to visible directory" in line:
+                start = i
+                break
+        if start is None:
+            self.fail("staging step not found in ci.yml")
+        run_idx = None
+        for j in range(start, len(lines)):
+            if lines[j].strip() == "run: |":
+                run_idx = j
+                break
+        if run_idx is None:
+            self.fail("staging run block not found in ci.yml")
+        block = []
+        for k in range(run_idx + 1, len(lines)):
+            ln = lines[k]
+            if ln.strip() == "":
+                block.append("")
+                continue
+            if not ln.startswith("          "):
+                break
+            block.append(ln[10:])
+        script = "\n".join(block)
+        script = script.replace("${{ github.run_id }}", str(run_id))
+        script = script.replace("${{ github.run_attempt }}", str(run_attempt))
+        script = script.replace("${{ github.sha }}", self.head)
+        return script
+
+    def _run_staging(self, run_id: int, **env_extra) -> subprocess.CompletedProcess:
+        env = self._clean_env(
+            GITHUB_WORKSPACE=_msys(self.repo),
+            CI_LOCAL_ARTIFACT_DIR=_msys(self.tmp / "artifacts" / "ci-local"),
+            CI_LOCAL_LOG_DIR=_msys(self.tmp / "logs" / "ci-local"),
+            CHECKOUT_SHA=self.head,
+            CHECKOUT_TREE=self.tree,
+            PR_HEAD_SHA="",
+            PR_BASE_SHA="",
+            CI_LOCAL_PYTHON=PYTHON,
+        )
+        env.update(env_extra)
+        script = self._staging_script(run_id)
+        return subprocess.run(
+            [self.bash_exe, "-c", script],
+            cwd=str(self.repo), env=env, capture_output=True, text=True, timeout=120,
+        )
+
     # ------------------------------------------------------------------ CI01
     def test_ci01_child_reads_run_id_and_run_attempt(self):
         """ci-local.sh writes its log under the run-scoped LOG_DIR and never into
@@ -533,6 +586,48 @@ class HostedCITest(unittest.TestCase):
         )
         self.assertNotEqual(dup_proc.returncode, 0, dup_proc.stdout + dup_proc.stderr)
         self.assertIn("duplicate APK SHA256", dup_proc.stderr)
+
+        # --- staging fixture: positive path (complete set) ---
+        art = self.tmp / "artifacts" / "ci-local"
+        logs = self.tmp / "logs" / "ci-local"
+        logs.mkdir(parents=True, exist_ok=True)
+        (art / f"jvm-summary-{TS}.json").write_text(
+            json.dumps({"overall": "PASS", "totalTests": 1277, "totalFailures": 0}),
+            encoding="utf-8",
+        )
+        (art / f"native-summary-{TS}.json").write_text(
+            json.dumps({"status": "PASS"}), encoding="utf-8"
+        )
+        (logs / f"ci-local-{TS}.log").write_text("gate log" + chr(10), encoding="utf-8")
+        (self.repo / "app" / "build" / "reports").mkdir(parents=True, exist_ok=True)
+        (self.repo / "app" / "build" / "reports" / "lint-results-debug.xml").write_text(
+            "<lint/>" + chr(10), encoding="utf-8"
+        )
+        (self.repo / "app" / "build" / "reports" / "lint-results-debug.txt").write_text(
+            "lint ok" + chr(10), encoding="utf-8"
+        )
+        (self.repo / "app" / "build" / "test-results" / "testDebugUnitTest").mkdir(
+            parents=True, exist_ok=True
+        )
+        (self.repo / "app" / "build" / "test-results" / "testDebugUnitTest" / "TEST-fixture.xml").write_text(
+            "<testsuite/>" + chr(10), encoding="utf-8"
+        )
+        ok = self._run_staging(9001)
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        staging_dir = self.repo / "ci-staging" / f"run-9001-attempt-1-{self.head}"
+        self.assertTrue((staging_dir / "SHA256SUMS").is_file())
+        check = subprocess.run(
+            [self.bash_exe, "-c", "sha256sum -c SHA256SUMS"],
+            cwd=str(staging_dir), capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+        # --- staging fixture: negative path (missing required category) ---
+        (art / f"native-summary-{TS}.json").unlink()
+        bad = self._run_staging(9002)
+        self.assertNotEqual(bad.returncode, 0, bad.stdout + bad.stderr)
+        self.assertIn("MISSING CATEGORY", bad.stderr)
+
 
 
 if __name__ == "__main__":

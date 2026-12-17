@@ -399,15 +399,18 @@ fi
 # failed on every run that changed application code, and the failure looked like
 # a manifest bug rather than a step-ordering bug.
 #
-# Writing the manifest here is safe: it describes only the APK bytes, which are
-# final at this point. The end-of-run rebind still updates `source.commit` from
-# the receipt of record once that receipt exists; both writes agree on the
-# digest, so the committed manifest stays self-consistent either way.
+# D1: run-scoped manifest ownership. Provisional manifests describe only the
+# APK bytes built in THIS run and are written to the run-scoped artifact
+# directory. The repository-root manifests are committed evidence bound to a
+# historical receipt; a run must never overwrite them before the JVM/tooling
+# gates have validated that evidence. Promotion back to the repository root is
+# a separate, reviewed release-evidence step.
 if gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
-  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" --provisional --apk "$APK_RELEASE_PATH" >> "$GATE_LOG" 2>&1; then
-    echo "Artifact manifests regenerated from this run's APKs (provisional)" | tee -a "$GATE_LOG"
+  PROVISIONAL_MANIFEST_DIR="$ARTIFACT_DIR/manifests/provisional"
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" --provisional --apk "$APK_RELEASE_PATH" --output-dir "$PROVISIONAL_MANIFEST_DIR" >> "$GATE_LOG" 2>&1; then
+    echo "Run-scoped provisional manifests generated: $PROVISIONAL_MANIFEST_DIR" | tee -a "$GATE_LOG"
   else
-    echo "FATAL: emit_release_manifest.py failed before the tooling gate — run aborted" | tee -a "$GATE_LOG"
+    echo "FATAL: provisional manifest emission failed" | tee -a "$GATE_LOG"
     exit 1
   fi
 fi
@@ -806,7 +809,7 @@ if [[ $SKIP_APK -eq 0 ]]; then
   # path — no receipt self-attestation, no fallback to historical files.
   if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" \
       --validate-artifacts \
-      --receipt "$APK_RECEIPT_FILE" \
+      --apk-receipt "$APK_RECEIPT_FILE" \
       --release-apk "$APK_RELEASE_PATH" \
       --repo "$ROOT_DIR" >> "$GATE_LOG" 2>&1; then
     echo "OK: APK identity validation passed (debug/internal-qa/release)" | tee -a "$GATE_LOG"
@@ -904,10 +907,11 @@ PYEOF
 # PREVIOUS run's receipt and left the two committed artifacts disagreeing. Only a
 # green run rebinds — a red gate must not relabel an artifact it did not certify.
 if [[ $FAILURES -eq 0 ]] && gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
-  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" --receipt "$RECEIPT_FILE" --apk "$APK_RELEASE_PATH" >> "$GATE_LOG" 2>&1; then
-    echo "RELEASE_MANIFEST.json rebound to this run's APKs and receipt" | tee -a "$GATE_LOG"
+  FINALIZED_MANIFEST_DIR="$ARTIFACT_DIR/manifests/finalized"
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" --receipt "$RECEIPT_FILE" --apk "$APK_RELEASE_PATH" --output-dir "$FINALIZED_MANIFEST_DIR" >> "$GATE_LOG" 2>&1; then
+    echo "Run-scoped finalized manifests generated: $FINALIZED_MANIFEST_DIR" | tee -a "$GATE_LOG"
   else
-    echo "FATAL: emit_release_manifest.py failed on end-of-run rebind — run aborted" | tee -a "$GATE_LOG"
+    echo "FATAL: finalized manifest emission failed — run aborted" | tee -a "$GATE_LOG"
     exit 1
   fi
 fi

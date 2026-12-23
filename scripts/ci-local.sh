@@ -22,6 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 LOG_DIR="${CI_LOCAL_LOG_DIR:-$ROOT_DIR/.agent-state/logs}"
 ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:-$ROOT_DIR/.agent-state/artifacts/ci-local}"
+export CI_LOCAL_LOG_DIR LOG_DIR CI_LOCAL_ARTIFACT_DIR ARTIFACT_DIR
 mkdir -p "$LOG_DIR" "$ARTIFACT_DIR"
 
 # -----------------------------------------------------------------------------
@@ -106,7 +107,18 @@ discover_ndk_llvm_nm() {
   return 1
 }
 
+# CI-F03: QA_KEY_PENDING fail-closed — evaluated BEFORE any SDK discovery.
+# When ci-local.sh is invoked by CI without the QA signing key authorized,
+# the workflow sets QA_KEY_PENDING=1. Stop here so partial gates
+# (ndk, room) never stand in for full PASS. No late rewrite of
+# ONLY_GATES/SKIP_APK is permitted — that was the F08 contamination path.
+if [[ "${QA_KEY_PENDING:-0}" == "1" ]]; then
+  echo "QA_KEY_PENDING: pinned QA signing identity unavailable; full gate not executed" >&2
+  exit 78
+fi
+
 ANDROID_SDK_DISCOVERED="$(discover_android_sdk || true)"
+
 if [[ -z "$ANDROID_SDK_DISCOVERED" ]]; then
   echo "FATAL: no Android SDK found (set ANDROID_SDK_ROOT or ANDROID_HOME)" >&2
   exit 1
@@ -387,15 +399,19 @@ fi
 # failed on every run that changed application code, and the failure looked like
 # a manifest bug rather than a step-ordering bug.
 #
-# Writing the manifest here is safe: it describes only the APK bytes, which are
-# final at this point. The end-of-run rebind still updates `source.commit` from
-# the receipt of record once that receipt exists; both writes agree on the
-# digest, so the committed manifest stays self-consistent either way.
+# D1: run-scoped manifest ownership. Provisional manifests describe only the
+# APK bytes built in THIS run and are written to the run-scoped artifact
+# directory. The repository-root manifests are committed evidence bound to a
+# historical receipt; a run must never overwrite them before the JVM/tooling
+# gates have validated that evidence. Promotion back to the repository root is
+# a separate, reviewed release-evidence step.
 if gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
-  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
-    echo "Artifact manifests regenerated from this run's APKs" | tee -a "$GATE_LOG"
+  PROVISIONAL_MANIFEST_DIR="$ARTIFACT_DIR/manifests/provisional"
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" --provisional --apk "$APK_RELEASE_PATH" --output-dir "$PROVISIONAL_MANIFEST_DIR" >> "$GATE_LOG" 2>&1; then
+    echo "Run-scoped provisional manifests generated: $PROVISIONAL_MANIFEST_DIR" | tee -a "$GATE_LOG"
   else
-    echo "WARNING: emit_release_manifest.py failed before the tooling gate; artifact checks may compare against a stale manifest" | tee -a "$GATE_LOG"
+    echo "FATAL: provisional manifest emission failed" | tee -a "$GATE_LOG"
+    exit 1
   fi
 fi
 
@@ -788,40 +804,19 @@ if gate_selected jvm; then
 fi
 
 if [[ $SKIP_APK -eq 0 ]]; then
-  for r in "debug:required:$ARTIFACT_DIR/apk-receipt-debug-$TIMESTAMP.json" "release:optional:$ARTIFACT_DIR/apk-receipt-release-$TIMESTAMP.json"; do
-    label="${r%%:*}"; rest="${r#*:}"; sig_policy="${rest%%:*}"; path="${rest#*:}"
-    sig=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('signature_verified','MISSING'))" "$path" 2>/dev/null || echo MISSING)
-    # The per-APK verdict already accounts for signing identity; a non-PASS verdict
-    # must fail the gate rather than be softened by the policy branch below.
-    apk_overall=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('overall','MISSING'))" "$path" 2>/dev/null || echo MISSING)
-    if [[ "$apk_overall" == FAIL* ]]; then
-      echo "FAIL: ${label} APK overall=$apk_overall (signing identity is not acceptable for this artifact)" | tee -a "$GATE_LOG"
-      FAILURES=$((FAILURES + 1))
-    fi
-    # V20-06: debug/QA must be signed; release may legitimately be unsigned
-    # (SIGNING_PENDING) when no external production key is supplied. A policy
-    # of "optional" only relaxes the signature, NOT the SHA/size checks below.
-    if [[ "$sig_policy" == "required" && "$sig" != "1" ]]; then
-      echo "FAIL: ${label} APK signature_verified=$sig (must be 1)" | tee -a "$GATE_LOG"
-      FAILURES=$((FAILURES + 1))
-    elif [[ "$sig_policy" == "optional" && "$sig" != "1" ]]; then
-      echo "NOTE: ${label} APK is unsigned (SIGNING_PENDING — no external production key supplied)" | tee -a "$GATE_LOG"
-    fi
-    # V19-05: re-hash the artifact and compare with the receipt. A receipt that
-    # names a SHA the file on disk does not have is evidence of a stale or
-    # swapped artifact, so it must fail rather than be trusted.
-    receipt_sha=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('sha256','MISSING'))" "$path" 2>/dev/null || echo MISSING)
-    receipt_apk=$("$PYTHON_CMD" -c "import json,sys;print(json.load(open(sys.argv[1])).get('path','MISSING'))" "$path" 2>/dev/null || echo MISSING)
-    if [[ -f "$receipt_apk" ]]; then
-      actual_sha=$(sha256sum "$receipt_apk" | awk '{print $1}')
-      if [[ "$actual_sha" != "$receipt_sha" ]]; then
-        echo "FAIL: ${label} APK receipt sha256=$receipt_sha does not match on-disk sha256=$actual_sha" | tee -a "$GATE_LOG"
-        FAILURES=$((FAILURES + 1))
-      else
-        echo "OK: ${label} APK receipt sha256 matches the artifact on disk" | tee -a "$GATE_LOG"
-      fi
-    fi
-  done
+  # Patch D: validate all three APK variants against per-run receipts via
+  # emit_release_manifest.py validate_artifacts. Calls the actual verification
+  # path — no receipt self-attestation, no fallback to historical files.
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" \
+      --validate-artifacts \
+      --apk-receipt "$APK_RECEIPT_FILE" \
+      --release-apk "$APK_RELEASE_PATH" \
+      --repo "$ROOT_DIR" >> "$GATE_LOG" 2>&1; then
+    echo "OK: APK identity validation passed (debug/internal-qa/release)" | tee -a "$GATE_LOG"
+  else
+    echo "FAIL: APK identity validation failed — see emit_release_manifest.py error above" | tee -a "$GATE_LOG"
+    FAILURES=$((FAILURES + 1))
+  fi
 fi
 
 # Generate ci-receipt.json
@@ -851,6 +846,11 @@ with open(native_summary_file) as f:
     native_summary = json.load(f)
 with open(apk_summary_file) as f:
     apk_summary = json.load(f)
+import subprocess
+source_tree = subprocess.run(
+    ["git", "rev-parse", "HEAD^{tree}"], cwd=worktree,
+    capture_output=True, text=True,
+).stdout.strip() or "UNKNOWN"
 
 receipt = {
     "schemaVersion": 1,
@@ -858,6 +858,7 @@ receipt = {
     "worktree": worktree,
     "branch": branch,
     "sourceSha": source_sha,
+    "sourceTree": source_tree,
     "command": "ci-local.sh",
     "exitCode": exit_code,
     "gates": gates,
@@ -906,10 +907,12 @@ PYEOF
 # PREVIOUS run's receipt and left the two committed artifacts disagreeing. Only a
 # green run rebinds — a red gate must not relabel an artifact it did not certify.
 if [[ $FAILURES -eq 0 ]] && gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
-  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
-    echo "RELEASE_MANIFEST.json rebound to this run's APKs and receipt" | tee -a "$GATE_LOG"
+  FINALIZED_MANIFEST_DIR="$ARTIFACT_DIR/manifests/finalized"
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" --receipt "$RECEIPT_FILE" --apk "$APK_RELEASE_PATH" --output-dir "$FINALIZED_MANIFEST_DIR" >> "$GATE_LOG" 2>&1; then
+    echo "Run-scoped finalized manifests generated: $FINALIZED_MANIFEST_DIR" | tee -a "$GATE_LOG"
   else
-    echo "WARNING: emit_release_manifest.py failed; manifest may describe an earlier run" | tee -a "$GATE_LOG"
+    echo "FATAL: finalized manifest emission failed — run aborted" | tee -a "$GATE_LOG"
+    exit 1
   fi
 fi
 

@@ -62,7 +62,10 @@ fun CameraRouteStateHolder(
                 }
             },
             manualState = { viewModel.manualState },
-            setManualState = { viewModel.manualState = it },
+            setManualState = {
+                cameraManager.manualGeneration = it.generation
+                viewModel.manualState = it
+            },
             onCaptureFeedback = onCaptureFeedbackChanged,
             onRevision = { revision = it },
             // R9.9-A2 — UI → CameraX 硬體命令，唯一所有者：CameraManager。
@@ -113,7 +116,10 @@ fun CameraRouteStateHolder(
         if (lifecycleOwner == null) return@DisposableEffect onDispose { }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> controller.onLifecycleStop()
+                Lifecycle.Event.ON_STOP -> {
+                    cameraManager.clearMeteringOnStop()
+                    controller.onLifecycleStop()
+                }
                 Lifecycle.Event.ON_START -> controller.onLifecycleStart()
                 else -> Unit
             }
@@ -124,8 +130,14 @@ fun CameraRouteStateHolder(
 
     // 3. 鏡頭／綁定變更後重新探測手動能力。
     // revision 0 是初始狀態，能力由 ON_START 探測，不重複送。
-    LaunchedEffect(controller, revision) {
-        if (revision > 0) controller.onCameraChanged()
+    LaunchedEffect(controller, cameraManager.bindEpoch, cameraManager.boundCameraFacts.boundCameraId) {
+        if (cameraManager.boundCameraFacts.boundCameraId != null) {
+            if (cameraManager.currentManualCaptureRequest().isEmpty &&
+                viewModel.manualState.mode != com.spektrashoot.app.ui.state.ManualMode.AUTO) {
+                controller.setManualMode(com.spektrashoot.app.ui.state.ManualMode.AUTO)
+            }
+            controller.onCameraChanged()
+        }
     }
 
     return CameraRouteOutput(revision = revision, controller = controller)

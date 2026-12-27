@@ -1,162 +1,45 @@
 package com.spektrashoot.app.ui
 
-import android.Manifest
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.net.Uri
-import android.os.Bundle
-import android.util.Log
-import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Compare
-import androidx.compose.material.icons.filled.FlashAuto
-import androidx.compose.material.icons.filled.FlashOff
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.SaveAlt
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.material3.windowsizeclass.WindowSizeClass
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import androidx.core.content.FileProvider
-import androidx.core.view.WindowCompat
-import androidx.lifecycle.ViewModelProvider
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.camera.core.CameraSelector
-import com.spektrashoot.app.camera.LensDescriptor
-import com.spektrashoot.app.ui.theme.CameraSkin
-import java.util.Locale
-import com.spektrashoot.app.camera.CameraManager
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraControlPolicy
+import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
-import com.spektrashoot.app.camera.ManualCaptureRequest
-import com.spektrashoot.app.camera.ManualStartValuePolicy
-import com.spektrashoot.app.camera.CaptureQualityDecision
-import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
-import com.spektrashoot.app.ui.state.EvState
-import com.spektrashoot.app.ui.state.ZoomState
-import com.spektrashoot.app.ui.state.ManualControlState
-import com.spektrashoot.app.ui.state.ManualMode
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.FlashMode
+import com.spektrashoot.app.camera.FlashModePolicy
+import com.spektrashoot.app.camera.FinderPolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
-import com.spektrashoot.app.camera.OemCamera
-import com.spektrashoot.app.camera.QualityMode
-import com.spektrashoot.app.diagnostics.DeviceDiagnostics
-import com.spektrashoot.app.diagnostics.OperationTrace
-import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
-import com.spektrashoot.app.model.FilmStock
-import com.spektrashoot.app.model.FilmStockCatalogue
-import com.spektrashoot.app.model.PaperCatalogue
-import com.spektrashoot.app.model.PaperProfile
-import com.spektrashoot.app.model.EngineType
-import com.spektrashoot.app.model.FilmCategory
-import com.spektrashoot.app.render.SpectralEngine
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
-import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.windowsizeclass.WindowHeightSizeClass
-import androidx.compose.material3.windowsizeclass.WindowSizeClass
-import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
-import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
-import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
-import com.spektrashoot.app.perf.PerfLog
-import com.spektrashoot.app.ui.theme.CameraSkinCatalog
-import com.spektrashoot.app.ui.theme.DefaultMaterial3Skin
-import com.spektrashoot.app.ui.LocalCameraSkin
-import com.spektrashoot.app.library.FilmRollEntity
-import com.spektrashoot.app.library.FilmRollModePolicy
-import com.spektrashoot.app.library.PhotoEntity
+import com.spektrashoot.app.ui.components.ManualControlPanel
+import com.spektrashoot.app.ui.components.ShutterBar
+import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
+import com.spektrashoot.app.ui.state.EvState
+import com.spektrashoot.app.ui.state.finderRatio
+import com.spektrashoot.app.ui.state.offsetForStop
 import kotlinx.coroutines.delay
-import java.io.File
+import java.util.Locale
 
-/**
- * 主相機取景畫面（G3 & G4 Material 3 Responsive Viewfinder）
- */
 @Composable
 fun CameraScreen(
     viewModel: SpektraShotViewModel,
@@ -164,14 +47,6 @@ fun CameraScreen(
     cameraController: CameraRouteController,
     windowSizeClass: WindowSizeClass,
     captureFeedback: CaptureQueuePolicy.Feedback,
-    /**
-     * R9.9-A / B01 — 相機狀態修訂號。
-     *
-     * `catalog` / `activeLens` / `qualityDecision` / `focusStatus` 都是
-     * CameraManager 上的非 observable plain var；它們變動時不會觸發重組。
-     * 由 [CameraRouteStateHolder] 產生的 revision 是唯一的變更訊號：
-     * 它變了，這個畫面（以及下面兩個讀 plain var 的子元件）就必須重畫。
-     */
     cameraRevision: Int = 0,
     onPickGallery: () -> Unit,
     onLaunchOem: () -> Unit,
@@ -180,696 +55,354 @@ fun CameraScreen(
     onOpenRollList: () -> Unit
 ) {
     val context = LocalContext.current
-    val skin: CameraSkin = LocalCameraSkin.current
-    // 讀取 revision 建立訂閱：值本身不參與運算，關鍵是它變化時本 composable
-    // 與下面兩個以 plain var 為資料來源的子元件都會重跑。
-    @Suppress("UNUSED_VARIABLE")
-    val observedRevision = cameraRevision
-    // R9.1：預覽外框跟著所選輸出比例走（4:3 / 3:2 / 1:1 / 16:9）。
-    // 縱向取景時 CameraX 的 4:3 是寬:高=3:4，故以 1/ratio 做為高:寬。
-    val aspectOption = AspectRatioPolicy.fromId(viewModel.currentRecipe.outputAspectRatio)
-    val previewAspectRatio = AspectRatioPolicy.ratio(aspectOption)?.let { 1f / it } ?: (3f / 4f)
-    val aspectLabel = if (aspectOption == AspectRatioPolicy.Option.STOCK) "原始比例"
-        else aspectOption.label
-    var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
-    // R9.9-A / B03：閃光燈初值取自可觀察快照，而不是 CameraManager 的
-    // plain var。快照未刷新時退回 manager 當下值，避免首次組合顯示錯的圖示。
-    val cameraUi = viewModel.cameraUiState
-    var flashMode by remember(cameraUi.flashMode) { mutableStateOf(cameraUi.flashMode) }
-
-    // B03：鏡頭目錄與變焦檔位改讀可觀察快照。`cameraManager.catalog` 與
-    // `activeLens` 都是 plain var，過去直接讀、只靠 revision 整數硬逼重組；
-    // 現在檔位清單由 ViewModel 在刷新快照時算好，畫面只取結果。
-    //
-    // 誠實原則不變：uiZoomStops() 在「零可綁後置鏡」時會退回 lenses，可能
-    // 混入前置鏡，所以 ViewModel 那邊同樣只保留後置鏡；前置鏡絕不能冒充
-    // 光學變焦檔位。
-    val lensUi = cameraUi.lens
-    val isBackFacing = lensUi.isBackFacing
-    val zoomStops: List<LensDescriptor> = lensUi.availableLenses
-    val mainEq = lensUi.mainEquivalentMm
-
-    // 根據視窗寬度調整間距：小螢幕較緊湊，大螢幕較寬敞
-    val isCompactWidth = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Compact
-    val isCompactHeight = windowSizeClass.heightSizeClass == WindowHeightSizeClass.Compact
-    val isExpandedWidth = windowSizeClass.widthSizeClass == WindowWidthSizeClass.Expanded
-    val horizontalPadding = AdaptiveLayoutPolicy
-        .horizontalPaddingDp(compact = isCompactWidth, expanded = isExpandedWidth).dp
-    // 橫向 / 短視窗：收緊上下留白，把高度留給取景器
-    val verticalPadding = AdaptiveLayoutPolicy
-        .verticalPaddingDp(compactHeight = isCompactHeight, compactWidth = isCompactWidth).dp
-
-    // 點擊對焦框 1.5 秒後淡出
-    LaunchedEffect(tapFocusOffset) {
-        if (tapFocusOffset != null) {
-            delay(1500)
-            tapFocusOffset = null
+    val skin = LocalCameraSkin.current
+    val ui = viewModel.cameraUiState
+    val loaded = viewModel.rollList.firstOrNull { it.rollId == viewModel.activeRollId }
+    val rollMode = viewModel.captureMode == CaptureMode.FilmRoll
+    val previous by produceState<com.spektrashoot.app.library.PhotoEntity?>(null, rollMode, loaded?.rollId, loaded?.exposedCount) {
+        value = null
+        if (rollMode && loaded != null) {
+            try {
+                value = viewModel.lastNegative(loaded.rollId)
+            } catch (e: android.database.SQLException) {
+                viewModel.errorMessage = "無法讀取上一格，請重新開啟底片卷"
+            }
         }
     }
+    val aspect = AspectRatioPolicy.fromId(viewModel.currentRecipe.outputAspectRatio)
+    var tray by rememberSaveable { mutableStateOf("") }
+    val feedbackPrefs = remember(context) { context.getSharedPreferences("camera_feedback", 0) }
+    var haptics by remember { mutableStateOf(feedbackPrefs.getBoolean("haptic", true)) }
+    var sound by remember { mutableStateOf(feedbackPrefs.getBoolean("sound", false)) }
+    var motion by remember { mutableStateOf(feedbackPrefs.getBoolean("motion", true)) }
+    var singles by rememberSaveable { mutableStateOf(false) }
+    var recipeName by rememberSaveable { mutableStateOf("") }
+    if (singles) Singles(viewModel) { singles = false }
+    val keyView = androidx.compose.ui.platform.LocalView.current
+    val activePhoto = previous?.takeIf { rollMode && it.rollId == loaded?.rollId }
+    val canExpose = !rollMode || viewModel.hasResumableRoll()
+    val busy = CaptureQueuePolicy.isBusy(captureFeedback) || viewModel.isProcessing
+    val ccd = skin.id == "polaroid" // keep the persisted skin key
+    val manual = viewModel.manualState.previewPlan
+    val readback = ui.finder
+    val bound = readback.facts
+    val zoom = ui.zoom
+    val raw = ui.qualityDecision?.requiresDngPath == true
+    val cameraLabel = FinderPolicy.describe(bound.boundCameraId, readback.logical,
+        readback.physical, zoom.confirmedRatio)
+    var focus by remember(readback.epoch) { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(focus) { delay(1500); focus = null }
+    androidx.activity.compose.BackHandler(tray.isNotEmpty()) { tray = "" }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(skin.backgroundColor)
-    ) {
-        // 頂部控制列（避免與開孔/狀態列重疊）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.statusBars)
-                .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = horizontalPadding, vertical = verticalPadding),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // SpektraShot 品牌字樣
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "SpektraShot",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = skin.onSurfaceColor
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                // R9.1 / P0-01：單張 / 底片卷模式切換。
-                // 過去 ViewModel.switchCaptureMode() 沒有任何 UI 呼叫者。
-                val rollMode = viewModel.captureMode == CaptureMode.FilmRoll
-                Surface(
-                    onClick = {
-                        if (rollMode) {
-                            viewModel.switchCaptureMode(CaptureMode.SingleShot)
-                        } else if (viewModel.hasResumableRoll()) {
-                            viewModel.activeRollId?.let { viewModel.enterFilmRollMode(it) }
-                        } else {
-                            onOpenRollList()
-                        }
-                    },
-                    color = if (rollMode) skin.primaryColor else skin.surfaceHighlightColor,
-                    shape = RoundedCornerShape(4.dp)
-                ) {
-                    Text(
-                        text = if (rollMode) "底片卷" else "單張",
-                        color = if (rollMode) skin.backgroundColor else skin.accentColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
-
-            // 功能按鈕組
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                // 閃光燈
-                IconButton(
-                    onClick = {
-                        flashMode = cameraManager.cycleFlashMode()
-                    },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    // R99 Feature State: icon/tint now derive from the same typed
-                    // FlashMode authority that drives the cycle, so the displayed
-                    // state cannot drift from the hardware state.
-                    val currentMode = FlashMode.from(flashMode)
-                    val icon: ImageVector = when (currentMode) {
-                        FlashMode.ON -> Icons.Default.FlashOn
-                        FlashMode.AUTO -> Icons.Default.FlashAuto
-                        FlashMode.OFF -> Icons.Default.FlashOff
-                    }
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = "閃光燈 (${com.spektrashoot.app.camera.FlashModePolicy.label(currentMode)})",
-                        tint = if (currentMode != FlashMode.OFF) skin.accentColor else skin.secondaryTextColor
-                    )
-                }
-
-                // OEM 相機切換
-                IconButton(
-                    onClick = onLaunchOem,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PhotoCamera,
-                        contentDescription = "OEM 相機模式",
-                        tint = skin.secondaryTextColor
-                    )
-                }
-
-                // M4：品質模式（含 RAW 能力誠實閘門）。
-                // availableQualityModes() 在鏡頭未宣告 RAW_SENSOR 時不會列出 RAW，
-                // 點下去也不會把 JPEG 冒充 DNG；診斷字串由 CameraManager 提供。
-                QualityModeChip(cameraManager = cameraManager, skin = skin, revision = cameraRevision,
-                    decision = cameraUi.qualityDecision)
-
-                // R8.5：原創相機外觀切換（只換呈現，共用相機／配方／底片卷）
-                Surface(
-                    onClick = onCycleSkin,
-                    shape = RoundedCornerShape(10.dp),
-                    color = skin.surfaceHighlightColor,
-                    modifier = Modifier.height(34.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Palette,
-                            contentDescription = "切換相機外觀",
-                            tint = skin.accentColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = skin.name,
-                            color = skin.onSurfaceColor,
-                            style = MaterialTheme.typography.labelSmall
-                        )
-                    }
-                }
-
-                // 診斷與設定
-                IconButton(
-                    onClick = { viewModel.showSettingsDialog = true },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Tune,
-                        contentDescription = "設定與診斷",
-                        tint = skin.primaryColor
-                    )
-                }
-            }
+    BoxWithConstraints(Modifier.fillMaxSize().background(skin.backgroundColor).safeDrawingPadding()) {
+        val landscape = maxWidth > maxHeight
+        val side = landscape && maxWidth >= 400.dp
+        val deckWidth = (maxWidth * 0.43f).coerceIn(214.dp, 376.dp)
+        val deckLimit = maxHeight * 0.43f
+        val rotation = (context as? android.app.Activity)?.window?.decorView?.display?.rotation
+        val portrait = when (rotation) {
+            android.view.Surface.ROTATION_90, android.view.Surface.ROTATION_270 -> false
+            android.view.Surface.ROTATION_0, android.view.Surface.ROTATION_180 -> true
+            else -> !landscape
         }
-
-        // R9.1 / P0-01：底片卷模式顯示卷名與剩餘格數；沒有可拍卷時給出明確入口。
-        if (viewModel.captureMode == CaptureMode.FilmRoll) {
-            val roll = viewModel.currentRoll
-            val banner = roll?.let { r ->
-                FilmRollModePolicy.rollBanner(r.rollName, r.capacity, r.exposedCount, r.remainingCount)
-            }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenRollList() }
-                    .padding(horizontal = horizontalPadding, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = banner ?: "未選擇底片卷 · 點此選擇或建立",
-                    color = skin.onSurfaceColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1
-                )
-                Text(
-                    text = "底片卷清單 ›",
-                    color = skin.accentColor,
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-        }
-
-        // 中間取景畫面：維持 4:3 比例，不拉伸。
-        // clipToBounds 是必要的，不是裝飾：內層 Box 用 aspectRatio 撐開，
-        // 當底部控制區變高、weight(1f) 分到的高度不足以容納該比例時，
-        // 內層會超出外層邊界並畫到底部控制列上面（R9.8-C3-04 手動面板
-        // 加入後實際發生過：底片 chips 與畫幅 chips 被預覽影格蓋住）。
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                // R9.8-C3-05 (V13)：取景畫面不得被控制區壓成一條線。
-                // 手動面板展開後底部變高，weight(1f) 只剩幾十 dp，預覽
-                // 就成了細帶 —— 使用者根本看不到自己在拍什麼。
-                // 這裡設下限，讓控制區先擠（它可以滾動），而不是先犧牲取景。
-                .heightIn(min = 200.dp)
-                .clipToBounds()
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(previewAspectRatio)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color.Black)
-                    .border(1.dp, skin.surfaceHighlightColor, RoundedCornerShape(12.dp))
-                    .pointerInput(Unit) {
-                        detectTapGestures { offset ->
-                            tapFocusOffset = offset
-                            val normX = (offset.x / size.width).coerceIn(0f, 1f)
-                            val normY = (offset.y / size.height).coerceIn(0f, 1f)
-                            cameraManager.focusAndMeter(normX, normY)
-                        }
-                    }
-                    // R9.1 / P1-02：雙指 pinch → 連續變焦（真實 min/max 夾限）。
-                    .pointerInput(Unit) {
-                        detectTransformGestures { _, _, zoom, _ ->
-                            cameraManager.applyPinchZoom(zoom)
-                        }
-                    }
-            ) {
-                // 真正的 CameraX PreviewView
-                AndroidView(
-                    factory = { cameraManager.previewView },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                // 權限未授權時的替代視圖
-                if (cameraUi.cameraState == CameraState.CAMERA_PERMISSION_REQUESTED) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(skin.surfaceColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Text(
-                                text = "需要相機權限以啟用即時預覽",
-                                color = skin.onSurfaceColor,
-                                style = MaterialTheme.typography.bodyLarge,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Button(
-                                onClick = onRequestPermission,
-                                colors = ButtonDefaults.buttonColors(containerColor = skin.primaryColor)
-                            ) {
-                                Text(text = "授予相機權限", color = skin.backgroundColor)
+        val frameRatio = finderRatio(AspectRatioPolicy.ratio(aspect), portrait)
+        val finder: @Composable (Modifier) -> Unit = { area ->
+            Box(area.padding(5.dp).clipToBounds(), contentAlignment = Alignment.Center) {
+                if (ui.cameraState == CameraState.CAMERA_PERMISSION_REQUESTED) {
+                    Button(onClick = onRequestPermission) { Text("授予相機權限") }
+                } else {
+                    // No fillMaxWidth: aspectRatio may fit to either bound. Never round off corners.
+                    Box(Modifier.aspectRatio(frameRatio).background(Color.Black).clipToBounds()
+                        .pointerInput(cameraManager) {
+                            detectTapGestures(onLongPress = { p ->
+                                focus = p
+                                cameraManager.focusAndMeter(p.x / size.width, p.y / size.height, hold = true)
+                            }) { p ->
+                                focus = p
+                                cameraManager.focusAndMeter(p.x / size.width, p.y / size.height)
+                            }
+                        }.pointerInput(cameraManager, raw) {
+                            detectTransformGestures { _, _, scale, _ ->
+                                if (scale != 1f && !raw)
+                                    cameraManager.applyPinchZoom(scale)
+                            }
+                        }) {
+                        AndroidView(factory = { cameraManager.previewView }, modifier = Modifier.fillMaxSize(),
+                            update = { preview ->
+                                // CameraX transforms taps through the same PreviewView metering factory.
+                                preview.scaleType = if (aspect == AspectRatioPolicy.Option.STOCK)
+                                    androidx.camera.view.PreviewView.ScaleType.FIT_CENTER
+                                else androidx.camera.view.PreviewView.ScaleType.FILL_CENTER
+                            })
+                        focus?.let { point ->
+                            Canvas(Modifier.fillMaxSize()) {
+                                drawCircle(skin.accentColor, 23.dp.toPx(), point, style = Stroke(2.dp.toPx()))
                             }
                         }
                     }
                 }
-
-                // 取景器四角指引線
-                Box(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-                    Text(
-                        text = aspectLabel,
-                        color = skin.secondaryTextColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .background(Color(0x66000000), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-
-                    Text(
-                        text = "即時取景 • 拍攝後模擬",
-                        color = skin.primaryColor,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .background(Color(0x88000000), RoundedCornerShape(4.dp))
-                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-
-                // 點擊對焦動畫標記
-                tapFocusOffset?.let { pos ->
-                    Box(
-                        modifier = Modifier
-                            .padding(start = (pos.x.dp - 32.dp).coerceAtLeast(0.dp), top = (pos.y.dp - 32.dp).coerceAtLeast(0.dp))
-                            .size(64.dp)
-                            .border(1.5.dp, skin.accentColor, CircleShape)
-                    )
-                }
             }
         }
-
-        // 底部控制區域（滑動底片列 + 快門控制列）
-        // R9.8-C3-05 (V13)：控制區可滾動。
-        //
-        // 手動面板比自動模式高很多（三個滑桿 + 提示 + 診斷訊息）。原本
-        // 它是固定的 Column，展開後把 weight(1f) 的預覽壓成一條細帶。
-        // 改成可滾動後，多出來的高度由使用者自己滑，預覽維持可看。
-        //
-        // 高度上限用 42% 螢幕：超過就滾動，而不是繼續吃掉取景畫面。
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 420.dp)
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(bottom = 12.dp)
-        ) {
-            // 可滾動的上半部：底片列 / 畫幅 / 變焦 / 控制列 / 手動面板。
-            // 快門不在這裡 —— 它必須永遠可見（見下方）。
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState())
-            ) {
-            // 橫向底片選擇列
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp)
-            ) {
-                items(FilmPresets.all) { preset ->
-                    val isSelected = preset.id == viewModel.currentPreset.id
-                    FilmPresetBadge(
-                        preset = preset,
-                        isSelected = isSelected,
-                        onClick = { viewModel.selectPreset(preset) }
-                    )
+        val header: @Composable () -> Unit = {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(enabled = !busy, onClick = onOpenRollList) {
+                    Text(if (!rollMode) "裝卷" else loaded?.let { "${it.rollName} · ${it.exposedCount}/${it.capacity} · 餘 ${it.remainingCount}" } ?: "選卷")
                 }
+                TextButton(onClick = {
+                    if (rollMode) viewModel.switchCaptureMode(CaptureMode.SingleShot)
+                    else if (loaded != null && viewModel.hasResumableRoll()) viewModel.enterFilmRollMode(loaded.rollId)
+                    else onOpenRollList()
+                }) { Text(if (rollMode) "切單拍" else "單拍 · 換卷") }
+                TextButton(enabled = !busy, onClick = { singles = true }) { Text("查單張") }
+                TextButton(onClick = { viewModel.showSettingsDialog = true }) { Text("進階") }
+                TextButton(onClick = onCycleSkin) { Text(skin.name) }
+                TextButton(onClick = {
+                    sound = !sound; feedbackPrefs.edit().putBoolean("sound", sound).apply()
+                }) { Text(if (sound) "按鍵音：開" else "按鍵音：關") }
+                TextButton(onClick = {
+                    motion = !motion; feedbackPrefs.edit().putBoolean("motion", motion).apply()
+                }) { Text(if (motion) "動效：開" else "動效：關") }
+                TextButton(onClick = {
+                    haptics = !haptics
+                    feedbackPrefs.edit().putBoolean("haptic", haptics).apply()
+                }) { Text(if (haptics) "震動：開" else "震動：關") }
+                Text("${aspect.label} · 構圖參考 · ${if (rollMode) "存底片" else "單張顯影"}", color = skin.secondaryTextColor)
             }
-
-            // R9.1：輸出畫幅比例（真實 crop，不是文字控制）。
-            // 4:3 / 16:9 由 CameraX 原生比例提供；3:2 / 1:1 由 OutputComposition
-            // 的中心裁切提供；stock = 不裁切。選擇存進 Recipe Snapshot。
-            AspectRatioRow(
-                selectedId = viewModel.currentRecipe.outputAspectRatio,
-                skin = skin,
-                onSelect = { option ->
-                    viewModel.setOutputAspectRatio(option.id)
-                    cameraManager.applyAspectRatio(option.id)
+        }
+        val deck: @Composable (Modifier) -> Unit = { area ->
+            Column(area.background(skin.surfaceColor)) {
+                if (!readback.ready && ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED && !busy) {
+                    TextButton(onClick = { cameraManager.retryPreview() }) {
+                        Text(if (ui.cameraState == CameraState.ERROR) "相機失敗 · 重試" else "等待預覽 · 重新連接")
+                    }
                 }
-            )
-
-            // M3：多鏡頭變焦檔位。資料來自 CameraCatalog.uiZoomStops()——
-            // 每個檔位都是「可直開的實體後置鏡頭」，標籤由真實等效焦距換算，
-            // 絕不假設每支手機都有 0.6×/1×/2×/5× 四顆光學鏡頭。
-            if (zoomStops.size >= 2) {
-                ZoomStopRow(
-                    stops = zoomStops,
-                    mainEq = mainEq,
-                    activeCameraId = lensUi.confirmedCameraId,
-                    skin = skin,
-                    onSelect = { lens -> cameraManager.selectLens(lens.cameraId) }
-                )
-            } else if (lensUi.catalogReady && isBackFacing && zoomStops.isNotEmpty()) {
-                // 目錄就緒但只有一顆可綁後置鏡：誠實顯示單一光學焦距，不生假按鈕。
-                Text(
-                    text = "單一光學鏡頭 · ${lensUi.mainBackLensLabel ?: "1.0×"}",
-                    color = skin.secondaryTextColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    textAlign = TextAlign.Center
-                )
-            }
-
-            // R9.1 / P1：對焦結果 + 連續變焦 + EV 控制（皆來自真實 CameraX 能力）。
-            CameraControlStrip(cameraManager = cameraManager, cameraController = cameraController, skin = skin, revision = cameraRevision,
-                focusStatus = cameraUi.focusStatus, zoom = cameraUi.zoom, exposure = cameraUi.exposure)
-
-            // R9.8-C3-04：手動曝光／對焦。選項全部由硬體能力產生；
-            // 沒有能力時顯示原因，不顯示灰掉的假滑桿。
-            com.spektrashoot.app.ui.components.ManualControlPanel(
-                state = viewModel.manualState,
-                previewPlan = viewModel.manualState.previewPlan,
-                onModeChange = cameraController::setManualMode,
-                onIsoChange = cameraController::requestIso,
-                onExposureChange = cameraController::requestExposureTimeNs,
-                onFocusChange = cameraController::requestFocusDiopters
-            )
-
-            }  // end of scrollable section
-
-            // 快門操作列 —— 固定在控制區底部，永不隨內容滾走。
-            // R9.9/R04：共用 ShutterBar 是快門列的單一規格來源（52/78/52dp、
-            // 觸覺、按下變色、忙碌進度）。此處只提供「按下當下要做什么」——
-            // 凍結不可變 Capture Context 後拍攝；視覺與觸覺交給共用元件。
-            com.spektrashoot.app.ui.components.ShutterBar(
-                recentPhotoFile = viewModel.recentPhotoFile,
-                captureFeedback = captureFeedback,
-                onShutterClick = {
-                    // B-04：在 shutter onClick 當下凍結不可變 Capture Context，
-                    // 同一份 context 傳入 onSuccess 回呼；onSuccess 之後
-                    // 不得再讀 activeRollId / captureMode 決定曝光歸屬。
-                    val frozen = viewModel.beginShutterCapture(cameraManager)
-                    // 先記下這次快門，再讓結果回呼比對 —— 順序顛倒會讓
-                    // 極快的失敗回呼找不到對應的 context。
-                    viewModel.latestManualCapture = cameraManager.takePhoto(
-                        onSuccess = { file ->
-                            viewModel.processCapturedFile(file, context, cameraManager, frozen)
-                        },
-                        onError = { err ->
-                            viewModel.errorMessage = err
+                Text(when {
+                    !viewModel.destinationReady -> "讀取拍攝目的地…"
+                    !canExpose -> "不可曝光 · 請切單張或裝卷"
+                    busy -> "正在拍攝／寫入…"
+                    bound.selectionFellBack -> "切換失敗 · 已退回 ID ${bound.boundCameraId ?: "?"}"
+                    raw -> "RAW · 另開會話，預覽倍率不適用"
+                    else -> "$cameraLabel · ${CameraControlDisplayPolicy.zoomValueText(zoom)}"
+                }, color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp))
+                val controlsScroll = rememberScrollState()
+                LaunchedEffect(tray) { controlsScroll.scrollTo(0) }
+                Column(Modifier.weight(1f).verticalScroll(controlsScroll)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+                        val tabs = if (ccd) listOf("變焦", "底片", "工具", "手動") else listOf("變焦", "手動", "底片", "工具")
+                        tabs.forEach { name ->
+                            Stop(name, tray == name) { tray = if (tray == name) "" else name }
                         }
-                    )
-                },
-                onPickGallery = onPickGallery,
-                onSwitchCamera = {
-                    cameraManager.switchCamera(context as androidx.lifecycle.LifecycleOwner)
+                    }
+                    if (tray.isEmpty() || tray == "變焦") {
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            if (!raw) FinderPolicy.stops(zoom.minRatio, zoom.maxRatio).forEach { ratio ->
+                                Stop(ratio.toString().removeSuffix(".0") + "×",
+                                    kotlin.math.abs(ratio - zoom.confirmedRatio) < 0.01f) {
+                                    if (!busy) cameraController.requestZoomRatio(ratio)
+                                }
+                            }
+                            if (ui.lens.availableLenses.size > 1) ui.lens.availableLenses.forEach { stop ->
+                                Stop("ID ${stop.cameraId}", stop.cameraId == bound.boundCameraId) {
+                                    if (!busy) cameraManager.selectLens(stop.cameraId)
+                                }
+                            }
+                            if (!zoom.isUsable && ui.lens.availableLenses.size <= 1) Text("未公開其他變焦選項", color = skin.onSurfaceColor)
+                        }
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            TextButton(enabled = !busy && !manual.applyFocus && !manual.applyExposure, onClick = {
+                                cameraManager.focusAndMeter(0.5f, 0.5f, !readback.hold)
+                            }) { Text(if (readback.hold) "解除定點" else "半按 · 中央測光") }
+                            Text(CameraControlPolicy.focusLabel(ui.focusStatus), color = skin.onSurfaceColor)
+                        }
+                        if (!raw && zoom.isUsable && (tray == "變焦" || ccd)) {
+                            Slider(value = CameraControlDisplayPolicy.zoomSliderValue(zoom),
+                                onValueChange = cameraController::requestZoomRatio,
+                                valueRange = zoom.minRatio..zoom.maxRatio,
+                                modifier = Modifier.semantics { contentDescription = "連續變焦" })
+                        }
+                        if (!manual.applyExposure && !raw && readback.locked != true)
+                            ExposureWheel(ui.exposure, cameraController::requestEvOffset)
+                        else Text("AE 鎖定、手動曝光或 RAW 接管 · EV 不適用", color = skin.onSurfaceColor)
+                    }
+                    when (tray) {
+                        "手動" -> if (!busy) {
+                            Text(if (manual.applyFocus || manual.applyExposure) "手動接管 · 點測光停用" else
+                            CameraControlPolicy.focusLabel(ui.focusStatus), color = skin.secondaryTextColor)
+                            ManualControlPanel(
+                                state = viewModel.manualState, previewPlan = viewModel.manualState.previewPlan,
+                                onModeChange = cameraController::setManualMode, onIsoChange = cameraController::requestIso,
+                                onExposureChange = cameraController::requestExposureTimeNs,
+                                onFocusChange = cameraController::requestFocusDiopters
+                            )
+                        }
+                        "底片" -> if (!busy) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(value = recipeName, onValueChange = { recipeName = it.take(48) },
+                                    singleLine = true, label = { Text("個人配方") }, modifier = Modifier.weight(1f))
+                                TextButton(enabled = recipeName.isNotBlank(), onClick = {
+                                    viewModel.saveCurrentRecipe(recipeName); recipeName = ""
+                                }) { Text("儲存") }
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                viewModel.savedRecipes.forEach { saved ->
+                                    Stop(saved.name, saved.id == viewModel.currentRecipe.recipeId) {
+                                        viewModel.loadRecipe(saved.recipe)
+                                        cameraManager.applyAspectRatio(saved.recipe.outputAspectRatio)
+                                    }
+                                }
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                AspectRatioPolicy.Option.values().forEach { option ->
+                                    Stop(option.label, aspect == option) {
+                                        viewModel.setOutputAspectRatio(option.id)
+                                        cameraManager.applyAspectRatio(option.id)
+                                    }
+                                }
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                FilmPresets.all.forEach { preset ->
+                                    FilmPresetBadge(preset = preset, isSelected = preset.id == viewModel.currentPreset.id,
+                                        onClick = { viewModel.selectPreset(preset) })
+                                }
+                            }
+                        }
+                        "工具" -> {
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                val lock = readback.locked
+                                val sun = readback.daylight
+                                TextButton(enabled = readback.lockSupported && !busy && !manual.applyExposure && !raw,
+                                    onClick = { cameraManager.requestAutoOptions(lock = lock != true) }) {
+                                    Text(when {
+                                        !readback.lockSupported || raw || manual.applyExposure -> "AE 鎖定不可用"
+                                        lock == null -> "鎖定 AE · 未讀回"
+                                        lock -> "AE 已鎖 · 解除"
+                                        else -> "鎖定 AE"
+                                    })
+                                }
+                                TextButton(enabled = readback.daylightSupported && !busy && !raw,
+                                    onClick = { cameraManager.requestAutoOptions(sun = sun != true) }) {
+                                    Text(when {
+                                        !readback.daylightSupported || raw -> "WB 不可調"
+                                        sun == null -> "日光 WB · 未讀回"
+                                        sun -> "日光 WB · 轉自動"
+                                        else -> "改日光 WB"
+                                    })
+                                }
+                                Text(readback.note, color = skin.onSurfaceColor)
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                TextButton(enabled = readback.flash && !manual.applyExposure && !readback.torch && !raw && !busy,
+                                    onClick = { cameraManager.cycleFlashMode() }) {
+                                    Text(when {
+                                        !readback.flash -> "無閃燈"
+                                        manual.applyExposure || raw -> "手動／RAW 停用閃燈"
+                                        readback.torch -> "補光優先"
+                                        else -> "閃燈 ${FlashModePolicy.label(FlashMode.from(ui.flashMode))}"
+                                    })
+                                }
+                                TextButton(enabled = readback.flash && !raw && !busy, onClick = { cameraManager.toggleTorch() }) {
+                                    Text(if (readback.torch) "補光：開" else "補光：關")
+                                }
+                                TextButton(enabled = !busy, onClick = { cameraManager.cycleQualityMode() }) { Text(ui.qualityDecision?.mode?.name ?: "AUTO") }
+                                TextButton(enabled = !busy, onClick = onPickGallery) { Text("匯入") }
+                                TextButton(enabled = !busy, onClick = onLaunchOem) { Text("系統相機") }
+                                TextButton(onClick = onCycleSkin) { Text("外觀") }
+                            }
+                            Text("CameraX ${readback.cameraX} · 要求 ${bound.requestedCameraId ?: "自動"} → 綁定 ${bound.boundCameraId ?: "?"}\n" +
+                                "Camera2 ${readback.camera2} · ${zoom.minRatio}–${zoom.maxRatio}×\n" +
+                                (readback.still ?: "無成片請求讀回") + "\n實體鏡頭與成片待交叉驗證", color = skin.onSurfaceColor)
+                        }
+                    }
                 }
-            )
-        }
-    }
-}
-
-/**
- * M4 — 品質模式晶片。
- *
- * 只列出 [CameraManager.availableQualityModes] 回報的模式；鏡頭未宣告
- * RAW_SENSOR 時不會出現 RAW，點下去也不會把 JPEG 冒充 DNG。
- * 選 RAW 後由 CameraManager 走 Camera2 + DngCreator 的真正 RAW_SENSOR 路徑。
- */
-@Composable
-private fun QualityModeChip(
-    cameraManager: CameraManager,
-    skin: CameraSkin,
-    revision: Int,
-    decision: CaptureQualityDecision?
-) {
-    // B03：品質決策改由呼叫端從可觀察快照傳入。過去這裡直接讀
-    // `cameraManager.qualityDecision`（plain var），只靠 revision 參數硬逼
-    // 重組；現在資料本身就是 Compose state，重組條件不再依賴一個
-    // 「說好會變」的整數。revision 仍保留在簽名裡當作次要訊號。
-    @Suppress("UNUSED_VARIABLE")
-    val observedRevision = revision
-    val d = decision
-    val label = when (d?.mode ?: QualityMode.AUTO) {
-        QualityMode.AUTO -> "AUTO"
-        QualityMode.MAX_QUALITY -> "HQ"
-        QualityMode.RAW -> "RAW"
-        QualityMode.RAW_PLUS_JPEG -> "RAW+J"
-        QualityMode.MANUAL -> "MANUAL"
-        QualityMode.MAX_RESOLUTION -> "MAX-RES"
-        QualityMode.ULTRA_HDR -> "UHDR"
-    }
-    val isRaw = d?.requiresDngPath == true
-    Surface(
-        color = if (isRaw) skin.accentColor.copy(alpha = 0.22f) else skin.surfaceHighlightColor,
-        shape = RoundedCornerShape(6.dp),
-        modifier = Modifier.clickable { cameraManager.cycleQualityMode() }
-    ) {
-        Text(
-            text = label,
-            color = if (isRaw) skin.accentColor else skin.onSurfaceColor,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-        )
-    }
-}
-
-/**
- * R9.1 / P1 — 對焦 / 連續變焦 / 曝光補償控制列。
- *
- * 全部讀 [CameraManager] 的真實能力；不支援時誠實顯示，不顯示假 slider。
- * 變動由 cameraManager.logState() → onStateChanged → cameraRevision 驅動重組。
- */
-@Composable
-private fun CameraControlStrip(
-    cameraManager: CameraManager,
-    cameraController: CameraRouteController,
-    skin: CameraSkin,
-    revision: Int,
-    focusStatus: CameraControlPolicy.FocusStatus,
-    zoom: ZoomState,
-    exposure: EvState
-) {
-    // B03：對焦狀態與 zoom/EV 三件套改由呼叫端從可觀察快照傳入。這些值
-    // 過去是 plain var，只有 revision 變化才會重畫；現在它們是 Compose
-    // state，資料變動即重組。
-    @Suppress("UNUSED_VARIABLE")
-    val observedRevision = revision
-    // RG-R99: bind to the honest requested/confirmed/status triple derived by
-    // CameraControlStatePolicy, not the raw confirmed-only values. The thumb
-    // follows the user's request; the label reports only hardware-confirmed
-    // facts plus an honest PENDING/FAILED/UNSUPPORTED suffix.
-    val zoomUi = zoom
-    val evUi = exposure
-    val zoomMin = zoomUi.minRatio
-    val zoomMax = zoomUi.maxRatio
-    val zoomUsable = CameraControlDisplayPolicy.zoomUsable(zoomUi)
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = CameraControlPolicy.focusLabel(focusStatus),
-                color = when (focusStatus) {
-                    CameraControlPolicy.FocusStatus.SUCCESS -> Color(0xFF81C784)
-                    CameraControlPolicy.FocusStatus.FAILURE,
-                    CameraControlPolicy.FocusStatus.UNSUPPORTED -> skin.errorColor
-                    else -> skin.secondaryTextColor
-                },
-                style = MaterialTheme.typography.labelSmall,
-                fontFamily = FontFamily.Monospace
-            )
-            if (zoomUsable) {
-                Text(
-                    text = "${CameraControlDisplayPolicy.zoomValueText(zoomUi)} " +
-                        "(${CameraControlPolicy.zoomLabel(zoomMin)}~${CameraControlPolicy.zoomLabel(zoomMax)})",
-                    color = skin.accentColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace
-                )
-            } else {
-                Text(
-                    text = CameraControlDisplayPolicy.zoomUnavailableText(),
-                    color = skin.secondaryTextColor,
-                    style = MaterialTheme.typography.labelSmall
+                HorizontalDivider(color = skin.surfaceHighlightColor)
+                ShutterBar(
+                    ready = viewModel.destinationReady && canExpose && readback.ready && !busy,
+                    motion = motion,
+                    recentPhotoFile = if (rollMode) activePhoto?.originalAssetUri?.let { java.io.File(it) } else viewModel.recentPhotoFile,
+                    captureFeedback = captureFeedback,
+                    haptics = haptics,
+                    galleryLabel = if (!rollMode) "查單張" else activePhoto?.let { "開啟第 ${it.frameNumber} 格" } ?: "底片卷",
+                    onShutterClick = {
+                        if (viewModel.captureMode == CaptureMode.FilmRoll && !viewModel.hasResumableRoll()) return@ShutterBar
+                        if (sound) keyView.playSoundEffect(android.view.SoundEffectConstants.CLICK)
+                        val frozen = viewModel.beginShutterCapture(cameraManager)
+                        viewModel.latestManualCapture = cameraManager.takePhoto(
+                            onSuccess = { file -> viewModel.processCapturedFile(file, context, cameraManager, frozen) },
+                            onError = { viewModel.errorMessage = it }
+                        )
+                    },
+                    onPickGallery = {
+                        if (busy) return@ShutterBar
+                        val frame = activePhoto
+                        if (frame != null && frame.rollId == loaded?.rollId) viewModel.openFrameInDarkroom(frame)
+                        else if (rollMode) onOpenRollList() else singles = true
+                    },
+                    onSwitchCamera = { cameraManager.switchCamera(context as LifecycleOwner) }
                 )
             }
         }
-
-        if (zoomUsable) {
-            Slider(
-                value = CameraControlDisplayPolicy.zoomSliderValue(zoomUi),
-                onValueChange = { cameraController.requestZoomRatio(it) },
-                valueRange = zoomMin..zoomMax,
-                colors = SliderDefaults.colors(
-                    thumbColor = skin.primaryColor,
-                    activeTrackColor = skin.primaryColor
-                ),
-                modifier = Modifier.fillMaxWidth().height(24.dp)
-            )
-        }
-
-        if (CameraControlDisplayPolicy.evUsable(evUi)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "曝光 ${CameraControlDisplayPolicy.evValueText(evUi)}",
-                    color = skin.secondaryTextColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.width(96.dp)
-                )
-                Slider(
-                    value = CameraControlDisplayPolicy.evSliderValue(evUi),
-                    onValueChange = { cameraController.requestEvOffset(it) },
-                    valueRange = evUi.minEv..evUi.maxEv,
-                    colors = SliderDefaults.colors(
-                        thumbColor = skin.accentColor,
-                        activeTrackColor = skin.accentColor
-                    ),
-                    modifier = Modifier.weight(1f).height(24.dp)
-                )
+        if (side) {
+            Row(Modifier.fillMaxSize()) {
+                finder(Modifier.weight(1f).fillMaxHeight())
+                Column(Modifier.width(deckWidth)) {
+                    header()
+                    deck(Modifier.weight(1f).fillMaxWidth())
+                }
             }
         } else {
-            Text(
-                text = CameraControlDisplayPolicy.evUnavailableText(),
-                color = skin.secondaryTextColor,
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-    }
-}
-
-/**
- * R9.1 / 實際畫幅切換 — 4:3 / 3:2 / 1:1 / 16:9 / 原始比例。
- *
- * 選擇會寫入 FilmRecipe.outputAspectRatio（存進 Recipe Snapshot），因此
- * 單張匯出與整卷批次顯影都套用同一決定；重新載入配方也不會走樣。
- */
-@Composable
-private fun AspectRatioRow(
-    selectedId: String,
-    skin: CameraSkin,
-    onSelect: (AspectRatioPolicy.Option) -> Unit
-) {
-    val selected = AspectRatioPolicy.fromId(selectedId)
-    LazyRow(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        items(AspectRatioPolicy.Option.values().toList()) { option ->
-            val active = option == selected
-            Surface(
-                onClick = { onSelect(option) },
-                color = if (active) skin.primaryColor else skin.surfaceHighlightColor,
-                shape = RoundedCornerShape(4.dp)
-            ) {
-                Text(
-                    text = option.label,
-                    color = if (active) skin.backgroundColor else skin.secondaryTextColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
+            Column(Modifier.fillMaxSize()) {
+                header()
+                finder(Modifier.weight(1f).fillMaxWidth())
+                val height = 294.dp
+                deck(Modifier.fillMaxWidth().height(minOf(height, deckLimit)))
             }
         }
     }
 }
 
-/**
- * M3 — 多鏡頭變焦檔位列。
- *
- * 每個按鈕對應 [CameraCatalog.uiZoomStops] 回傳的一顆「可直開實體後置鏡頭」。
- * 標籤 = 該鏡等效焦距 / 主鏡等效焦距（相對倍率），不是 hard-coded 0.6×/1×/2×/5×。
- * 選中態以 [CameraManager.activeLens] 的 cameraId 判斷；若該鏡未被如願綁定
- * （CameraSelectionPolicy 退階），選中態會落在實際綁定的鏡頭上，不會說謊。
- */
 @Composable
-private fun ZoomStopRow(
-    stops: List<LensDescriptor>,
-    mainEq: Float?,
-    activeCameraId: String?,
-    skin: CameraSkin,
-    onSelect: (LensDescriptor) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 2.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        stops.forEach { lens ->
-            val eq = lens.equivalentFocalLengthMm
-            val label = if (mainEq != null && mainEq > 0f && eq != null) {
-                String.format(Locale.US, "%.1f×", eq / mainEq)
-            } else {
-                lens.shortLabel()
+private fun Stop(label: String, selected: Boolean, onClick: () -> Unit) {
+    val skin = LocalCameraSkin.current
+    TextButton(onClick = onClick, modifier = Modifier.heightIn(min = 48.dp)) {
+        Text(if (selected) "▴ $label" else label, color = if (selected) skin.primaryColor else skin.onSurfaceColor,
+            fontFamily = FontFamily.Monospace)
+    }
+}
+
+@Composable
+private fun ExposureWheel(state: EvState, request: (Float) -> Unit) {
+    val skin = LocalCameraSkin.current
+    if (state.offsetForStop(0f) == null) {
+        Text(CameraControlDisplayPolicy.evUnavailableText(), color = skin.secondaryTextColor)
+        return
+    }
+    val index = state.requestedIndex.coerceIn(state.lowerIndex, state.upperIndex)
+    fun setStop(stop: Float) { state.offsetForStop(stop)?.let(request) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = { setStop(index - 1f) }, enabled = index > state.lowerIndex,
+            modifier = Modifier.semantics { contentDescription = "曝光減一格" }) { Text("−") }
+        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(CameraControlDisplayPolicy.evValueText(state), color = skin.primaryColor,
+                style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
+            Canvas(Modifier.fillMaxWidth().height(9.dp).padding(horizontal = 10.dp)) {
+                val span = state.upperIndex - state.lowerIndex
+                val divisions = span.coerceIn(1, 48)
+                for (i in 0..divisions) {
+                    val x = size.width * i / divisions
+                    val offset = state.lowerIndex + i.toFloat() / divisions * span
+                    val major = kotlin.math.abs(offset * state.step - kotlin.math.round(offset * state.step)) < 0.01f
+                    drawLine(if (major) skin.onSurfaceColor else skin.secondaryTextColor,
+                        Offset(x, if (major) 0f else size.height * 0.55f), Offset(x, size.height), 1.dp.toPx())
+                }
             }
-            val selected = lens.cameraId == activeCameraId
-            Surface(
-                color = if (selected) skin.primaryColor else skin.surfaceColor,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(
-                    1.dp,
-                    if (selected) skin.primaryColor else skin.surfaceHighlightColor
-                ),
-                modifier = Modifier.padding(horizontal = 3.dp)
-            ) {
-                Text(
-                    text = label,
-                    color = if (selected) skin.backgroundColor else skin.onSurfaceColor,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    modifier = Modifier
-                        .clickable { onSelect(lens) }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                )
-            }
+            Slider(value = index.toFloat(), onValueChange = ::setStop,
+                valueRange = state.lowerIndex.toFloat()..state.upperIndex.toFloat(),
+                steps = state.upperIndex - state.lowerIndex - 1,
+                modifier = Modifier.semantics { contentDescription = "曝光補償 EV" })
         }
+        IconButton(onClick = { setStop(index + 1f) }, enabled = index < state.upperIndex,
+            modifier = Modifier.semantics { contentDescription = "曝光加一格" }) { Text("+") }
     }
 }

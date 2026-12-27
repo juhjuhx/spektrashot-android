@@ -185,6 +185,24 @@ class MainActivity : ComponentActivity() {
     private var showContactSheet by mutableStateOf(false)
     private var contactSheetRollId by mutableStateOf<String?>(null)
 
+    private var returningRoll: String? = null
+    private var returningSheet = false
+
+    private fun editFrame(photo: com.spektrashoot.app.library.PhotoEntity) {
+        if (viewModel.openFrameInDarkroom(photo)) {
+            returningRoll = photo.rollId
+            returningSheet = showContactSheet
+            closeRollScreens()
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString("film.roll", selectedRollId ?: contactSheetRollId ?: returningRoll)
+        outState.putBoolean("film.sheet", showContactSheet || returningSheet)
+        outState.putBoolean("film.list", showRollList)
+        super.onSaveInstanceState(outState)
+    }
+
     private fun openRollList() {
         showRollList = true
         selectedRollId = null
@@ -217,6 +235,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        savedInstanceState?.let { saved ->
+            if (saved.getBoolean("film.list")) openRollList()
+            saved.getString("film.roll")?.let { id ->
+                val sheet = saved.getBoolean("film.sheet")
+                if (viewModel.resultPhoto != null) {
+                    returningRoll = id
+                    returningSheet = sheet
+                } else if (sheet) openContactSheet(id) else openRollDetail(id)
+            }
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         // R9-30：還原使用者上一次的 opt-in 選擇（預設 false）。
@@ -246,6 +274,14 @@ class MainActivity : ComponentActivity() {
                         .background(activeSkin.backgroundColor)
                 ) {
                     // R8 導航：底片卷清單 / 卷內容 / 接觸印相優先顯示
+                    val filmScreens = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+                    androidx.activity.compose.BackHandler(showRollList || selectedRollId != null || showContactSheet) {
+                        when {
+                            showContactSheet -> contactSheetRollId?.let(::openRollDetail)
+                            selectedRollId != null -> openRollList()
+                            else -> closeRollScreens()
+                        }
+                    }
                     if (showRollList) {
                         FilmRollListScreen(
                             viewModel = viewModel,
@@ -269,40 +305,32 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     } else if (selectedRollId != null) {
-                        RollDetailScreen(
-                            viewModel = viewModel,
-                            rollId = selectedRollId ?: "",
-                            onBack = { openRollList() },
-                            onOpenFrame = { photo ->
-                                // R9.1 / P0-03：以 Photo ID 讀真實原圖 / 成片 / Recipe Snapshot
-                                // 建 PhotoResult 進入真正的 Darkroom；成功後關閉卷畫面，
-                                // 導航自然走到 resultPhoto != null 的 DarkroomScreen 分支。
-                                if (viewModel.openFrameInDarkroom(photo)) {
-                                    closeRollScreens()
-                                }
-                            },
-                            onContactSheet = { openContactSheet(selectedRollId ?: "") },
-                            onResumeCapture = {
-                                val id = selectedRollId
-                                if (id != null) {
-                                    viewModel.enterFilmRollMode(id)
-                                    closeRollScreens()
-                                }
-                            }
-                        )
+                        val id = selectedRollId ?: return@Box
+                        filmScreens.SaveableStateProvider("roll:$id") {
+                            RollDetailScreen(viewModel, id, onBack = ::openRollList,
+                                onOpenFrame = ::editFrame, onContactSheet = { openContactSheet(id) },
+                                onResumeCapture = {
+                                    viewModel.selectRollForCapture(id) { accepted ->
+                                        if (selectedRollId == id && accepted) closeRollScreens()
+                                        if (!accepted) viewModel.errorMessage = "此卷不可拍攝，請重新選卷"
+                                    }
+                                })
+                        }
                     } else if (showContactSheet) {
-                        ContactSheetScreen(
-                            viewModel = viewModel,
-                            rollId = contactSheetRollId ?: "",
-                            onBack = { openRollList() }
-                        )
+                        val id = contactSheetRollId ?: return@Box
+                        filmScreens.SaveableStateProvider("sheet:$id") {
+                            ContactSheetScreen(viewModel, id, onBack = { openRollDetail(id) }, onOpenFrame = ::editFrame)
+                        }
                     } else if (viewModel.resultPhoto != null) {
                         // R9.9-B / R04: Activity-coupled share logic lives in
                         // DarkroomRoute; MainActivity stays an App Shell.
-                        DarkroomRoute(
-                            viewModel = viewModel,
-                            cameraManager = cameraManager
-                        )
+                        DarkroomRoute(viewModel, cameraManager) {
+                            returningRoll?.let { id ->
+                                if (returningSheet) openContactSheet(id) else openRollDetail(id)
+                            }
+                            returningRoll = null
+                            returningSheet = false
+                        }
                     } else {
                         // R9.9-A / RG-R99: all Activity-coupled launchers and the
                         // permission check are encapsulated in CameraRoute.
@@ -1009,7 +1037,7 @@ fun DiagnosticsDialog(
         containerColor = skin.surfaceColor,
         title = {
             Text(
-                text = "裝置診斷與系統狀態",
+                text = "設定與關於 · SpektraShot",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = skin.onSurfaceColor
@@ -1021,6 +1049,16 @@ fun DiagnosticsDialog(
                     .fillMaxWidth()
                     .height(360.dp)
             ) {
+                item {
+                    Text("Film Body R2 · 離線底片相機\n僅安裝本輪交付的 internalQa APK，核對 SHA256SUMS。非正式版，沒有公開下載。鏡頭 ID 是綁定讀回，不代表實體換鏡。兩機實拍待驗；備份含原片與中繼資料，請私下保存。\nApp Apache-2.0 · SpektraLab / JNI 與整合 APK GPL-3.0-or-later · 光譜資料 CC BY-SA", color = skin.onSurfaceColor)
+                    androidx.compose.material3.TextButton(onClick = {
+                        val uri = android.net.Uri.parse("https://github.com/juhjuhx/spektrashot-android/blob/main/THIRD_PARTY_NOTICES.md")
+                        try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+                        catch (_: android.content.ActivityNotFoundException) {
+                            android.widget.Toast.makeText(context, uri.toString(), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("開源致謝 ↗") }
+                }
                 item {
                     // R9.4-A2：App 版本 / Build SHA / 套件 ID 顯示於診斷最上方。
                     Text(

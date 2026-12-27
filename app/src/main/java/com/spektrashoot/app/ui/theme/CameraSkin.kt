@@ -24,16 +24,16 @@ interface CameraSkin {
 
 object DefaultMaterial3Skin : CameraSkin {
     override val id = "default_m3"
-    override val name = "Material 3 Expressive"
-    override val backgroundColor = Color(0xFF111315)
-    override val surfaceColor = Color(0xFF202421)
-    override val surfaceHighlightColor = Color(0xFF2C322E)
-    override val primaryColor = Color(0xFFCBE9D0)
+    override val name = "Film Body · Graphite"
+    override val backgroundColor = Color(0xFF101113)
+    override val surfaceColor = Color(0xFF212225)
+    override val surfaceHighlightColor = Color(0xFF393A3C)
+    override val primaryColor = Color(0xFFFFC16A)
     override val onSurfaceColor = Color(0xFFF4F4F1)
     override val secondaryTextColor = Color(0xFFAAB6AD)
     override val accentColor = Color(0xFFC9A56D)
     override val errorColor = Color(0xFFED7777)
-    override val shutterOuterColor = Color(0xFFF4F4F1)
-    override val shutterInnerColor = Color(0xFFCBE9D0)
-    override val viewfinderCornerColor = Color(0xFFCBE9D0)
+    override val shutterOuterColor = Color(0xFFA8A6A1)
+    override val shutterInnerColor = Color(0xFFF4F0E6)
+    override val viewfinderCornerColor = Color(0xFFFFC16A)
 }

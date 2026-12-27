@@ -2,6 +2,7 @@ package com.spektrashoot.app.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -50,7 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import android.content.Context
@@ -132,13 +133,13 @@ fun DarkroomScreen(
             IconButton(onClick = onRetake, enabled = !viewModel.exportInProgress) {
                 Icon(
                     Icons.Default.ArrowBack,
-                    contentDescription = "返回拍攝",
+                    contentDescription = "返回上一頁",
                     tint = if (viewModel.exportInProgress) skin.onSurfaceColor.copy(alpha = 0.38f) else skin.onSurfaceColor
                 )
             }
 
             Text(
-                text = "暗房",
+                text = "暗房 · 預覽",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = skin.onSurfaceColor
@@ -882,13 +883,14 @@ private fun ControlPanel(
                 }
             }
 
-            TabRow(
+            ScrollableTabRow(
+                edgePadding = 0.dp,
                 selectedTabIndex = viewModel.currentDarkroomTab,
                 containerColor = skin.surfaceColor,
                 contentColor = skin.primaryColor,
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 44.dp)
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
             ) {
-                listOf("底片", "沖印", "色調", "細節").forEachIndexed { index, title ->
+                listOf("底片 FILM", "沖印 PRINT", "色調", "細節 DETAIL").forEachIndexed { index, title ->
                     Tab(
                         selected = viewModel.currentDarkroomTab == index,
                         onClick = { viewModel.currentDarkroomTab = index },
@@ -919,14 +921,14 @@ private fun ControlPanel(
 
             // 底部操作列
             Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     onClick = { viewModel.resetRecipeToFilmDefaults() },
                     shape = RoundedCornerShape(10.dp),
                     color = skin.surfaceHighlightColor,
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp),
@@ -942,7 +944,7 @@ private fun ControlPanel(
                     onClick = onOpenSaveNameDialog,
                     shape = RoundedCornerShape(10.dp),
                     color = skin.surfaceHighlightColor,
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp),
@@ -962,7 +964,7 @@ private fun ControlPanel(
                             ).show()
                         }
                     },
-                    modifier = Modifier.weight(1f).height(44.dp),
+                    modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(10.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = skin.primaryColor),
                     enabled = !viewModel.isProcessing
@@ -978,7 +980,7 @@ private fun ControlPanel(
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (viewModel.activeEngine == EngineType.SPECTRAL) "儲存 (4:4:4)" else "儲存 (JPEG)",
+                        text = if (viewModel.showOriginal) "匯出原片" else "匯出成片",
                         color = skin.backgroundColor,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold

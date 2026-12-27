@@ -20,21 +20,21 @@ import java.io.File
 @Composable
 fun DarkroomRoute(
     viewModel: SpektraShotViewModel,
-    cameraManager: CameraManager
+    cameraManager: CameraManager,
+    onReturn: () -> Unit = {}
 ) {
     val context = LocalContext.current
-
+    val leave: () -> Unit = {
+        if (viewModel.onRetake()) {
+            viewModel.renderCoordinator.releaseSession()
+            onReturn()
+        }
+    }
+    androidx.activity.compose.BackHandler(onBack = leave)
     DarkroomScreen(
         viewModel = viewModel,
         cameraManager = cameraManager,
-        onRetake = {
-            // RG-R99-02 / R07-R99-05: only tear down the render session when the
-            // retake was actually admitted (no export in flight). A refused
-            // retake leaves the persistent export session intact.
-            if (viewModel.onRetake()) {
-                viewModel.renderCoordinator.releaseSession()
-            }
-        },
+        onRetake = leave,
         onShare = { shareCurrentPhoto(context, viewModel) }
     )
 }

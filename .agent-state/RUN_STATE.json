@@ -1,4 +1,23 @@
 {
+  "filmBodyR2": {
+    "baseline": "2774c338074b9dea4c79d824d60fec83681fc394",
+    "receipt": "https://github.com/juhjuhx/spektrashot-android/issues/43#issuecomment-8111358491",
+    "candidate": "R9.9.1-rc-film-r2",
+    "device": "NOT_TESTED",
+    "releasePolicy": "PRIVATE_ONLY",
+    "guide": "docs/FILM_BODY_R2.md"
+  },
+  "rectificationHandoff": {
+    "date": "2026-12-27",
+    "entry": "docs/HANDOFF.md",
+    "observedMain": "c9707d476a31fd9aadd0546fa6f9e2c79def67d3",
+    "mergedPR": 42,
+    "visibilityAtSnapshot": "PUBLIC",
+    "scope": "#43 Film Body internal QA candidate. Entries below are historical.",
+    "buildAndTests": "Use the #43 receipt matching git HEAD, never legacy green gates",
+    "device": "DEVICE_PENDING",
+    "next": "Run docs/FILM_BODY.md on X200 Pro and MIAD01. Reconcile #24; do not merge or publish."
+  },
   "mission": "SPEKTRASHOT_R8_FULL_ENGINEERING",
   "schemaVersion": 2,
   "updatedAt": "2026-12-09T17:12:00+08:00",

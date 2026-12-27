@@ -170,6 +170,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val result = CameraCapabilityScanner.scan(context)
         catalog = result
         mainHandler.post {
+            activeLens = boundCameraFacts.boundCameraId?.let(result::byCameraId)
             if (!result.isEmpty()) {
                 logState(
                     currentState,
@@ -198,10 +199,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             logState(CameraState.ERROR, errorCode = "LENS_UNAVAILABLE", message = "無可綁定鏡頭")
             return
         }
+        if (pendingCaptures != 0 || cameraId !in exposedIds || result.fellBack) return
+        resetForLensChange()
+        currentLensFacing = result.boundLens.lensFacing
+        selected = result
         pendingLensSelection = result
-        if (result.fellBack) {
-            logState(currentState, message = "鏡頭退階：${result.reason}")
-        }
+        // Only an explicitly exposed ID may reach the selector.
         val owner = lastLifecycleOwner
         if (owner != null) {
             bindPreviewAndCapture(owner)
@@ -211,7 +214,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     /** R9.1：設定輸出比例並重新綁定（原生 4:3 / 16:9 需要重建 ImageCapture）。 */
     fun applyAspectRatio(id: String) {
         val option = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(id)
-        if (option.id == outputAspectRatioId) return
+        if (pendingCaptures != 0 || option.id == outputAspectRatioId) return
         outputAspectRatioId = option.id
         val owner = lastLifecycleOwner
         if (owner != null) bindPreviewAndCapture(owner)
@@ -219,6 +222,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
     /** 套用品質模式並重新綁定（captureMode 需在 build 時指定）。 */
     fun applyQualityMode(mode: QualityMode) {
+        if (pendingCaptures != 0) return
         qualityMode = mode
         val owner = lastLifecycleOwner
         if (owner != null) {
@@ -265,6 +269,86 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     }
 
     private var pendingLensSelection: CameraSelectionPolicy.SelectionResult? = null
+    private var selected: CameraSelectionPolicy.SelectionResult? = null
+    @Volatile var bindEpoch = 0L
+        private set
+    var exposedIds = emptySet<String>()
+        private set
+    @Volatile var activePhysicalId: String? = null
+        private set
+    var lastStill: String? = null
+        private set
+    val hasFlash get() = camera?.cameraInfo?.hasFlashUnit() == true
+    private var streaming = false
+    val canCapture get() = streaming && imageCapture != null && camera != null &&
+        previewView.previewStreamState.value == PreviewView.StreamState.STREAMING
+
+    fun retryPreview() {
+        if (pendingCaptures != 0) return
+        val owner = lastLifecycleOwner ?: return
+        if (cameraProvider == null) startCamera(owner) else bindPreviewAndCapture(owner)
+    }
+    val isTorchOn get() = camera?.cameraInfo?.torchState?.value == androidx.camera.core.TorchState.ON
+    private var meterRevision = 0L
+    var holdingMeter = false
+        private set
+
+    fun toggleTorch() {
+        val cam = camera ?: return
+        if (!hasFlash || pendingCaptures != 0) return
+        val epoch = bindEpoch
+        val request = cam.cameraControl.enableTorch(!isTorchOn)
+        request.addListener({
+            if (epoch == bindEpoch) {
+                val ok = runCatching { request.get() }.isSuccess
+                logState(currentState, message = if (ok) "補光更新" else "補光不可用")
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    var supportsAeLock = false
+        private set
+    var supportsDaylight = false
+        private set
+    @Volatile var aeLocked: Boolean? = null
+        private set
+    @Volatile var daylight: Boolean? = null
+        private set
+    var controlNote = ""
+        private set
+    private var controlSerial = 0L
+
+    @SuppressLint("UnsafeOptInUsageError")
+    fun requestAutoOptions(lock: Boolean? = null, sun: Boolean? = null) {
+        val cam = camera ?: return
+        if (pendingCaptures != 0 || qualityDecision?.requiresDngPath == true) return
+        val options = androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
+        if (lock != null && supportsAeLock && !previewManualPlan.applyExposure) {
+            options.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AE_LOCK, lock)
+        } else if (sun != null && supportsDaylight) {
+            options.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE,
+                if (sun) android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                else android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_AUTO)
+        } else return
+        val epoch = bindEpoch
+        val serial = ++controlSerial
+        val future = androidx.camera.camera2.interop.Camera2CameraControl.from(cam.cameraControl)
+            .addCaptureRequestOptions(options.build())
+        controlNote = "請求中"
+        onStateChanged?.invoke(currentState)
+        future.addListener({
+            if (epoch == bindEpoch && serial == controlSerial) {
+                controlNote = if (runCatching { future.get() }.isFailure) "請求未套用" else "以預覽讀回為準"
+                onStateChanged?.invoke(currentState)
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun resetForLensChange() {
+        manualCaptureRequest = ManualCaptureRequest.NONE
+        manualCapabilities = null
+        currentFlashMode = ImageCapture.FLASH_MODE_OFF
+    }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -410,7 +494,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
     fun logState(
         state: CameraState,
-        cameraId: String? = if (currentLensFacing == CameraSelector.LENS_FACING_BACK) "BACK_0" else "FRONT_1",
+        cameraId: String? = boundCameraFacts.boundCameraId,
         surfaceSize: String? = "${previewView.width}x${previewView.height}",
         errorCode: String? = null,
         message: String? = null
@@ -497,7 +581,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     @SuppressLint("UnsafeOptInUsageError")
     private fun buildCameraSelector(): Pair<CameraSelector, LensDescriptor?> {
         val catalog = catalog
-        val pending = pendingLensSelection
+        val pending = selected
         // 有掃描目錄時，用策略選出的鏡頭；綁不上（例如該 CameraX 版本
         // 不支援此 id）時 capture() 的 catch 會清掉 pending 並退 facing。
         if (catalog != null && pending != null) {
@@ -515,11 +599,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                                 false
                             }
                         }
-                        if (match.isNotEmpty()) match else cameras
+                        match
                     }
                     .build()
-            } catch (_: Throwable) {
-                CameraSelector.Builder().requireLensFacing(lens.lensFacing).build()
+            } catch (e: IllegalArgumentException) {
+                throw IllegalStateException("無法建立指定鏡頭選擇器", e)
             }
             return Pair(selector, lens)
         }
@@ -536,8 +620,34 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     // androidx lint 的 UnsafeOptInUsageError 不認 Kotlin 的 @OptIn
     // （同 buildCameraSelector 已記錄過同樣現象），必須用 @SuppressLint。
     @android.annotation.SuppressLint("UnsafeOptInUsageError")
-    private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner, retryAfterFallback: Boolean = true) {
+    private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner, retryAfterFallback: Boolean = true,
+                                      failedId: String? = null) {
+        if (pendingCaptures > 0 && qualityDecision?.requiresDngPath != true) return
         val provider = cameraProvider ?: return
+        val epoch = ++bindEpoch
+        streaming = false
+        frameReceivedEmitted = false
+        val requestedId = failedId ?: selected?.requestedLens?.cameraId
+        boundOwner?.let { owner ->
+            camera?.cameraInfo?.zoomState?.removeObservers(owner)
+            camera?.cameraInfo?.torchState?.removeObservers(owner)
+            previewView.previewStreamState.removeObservers(owner)
+        }
+        camera = null
+        imageCapture = null
+        activeLens = null
+        activePhysicalId = null
+        supportsAeLock = false; supportsDaylight = false
+        aeLocked = null; daylight = null; controlNote = ""
+        lastStill = null
+        holdingMeter = false
+        focusStatus = CameraControlPolicy.FocusStatus.IDLE
+        zoomMin = 1f; zoomMax = 1f; zoomRatio = 1f; requestedZoomRatio = 1f
+        evState = null
+        boundCameraFacts = BoundCameraFacts(requestedCameraId = requestedId)
+        exposedIds = provider.availableCameraInfos.mapNotNull { info ->
+            runCatching { Camera2CameraInfo.from(info).cameraId }.getOrNull()
+        }.toSet()
         try {
             provider.unbindAll()
 
@@ -576,7 +686,31 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 @Suppress("UNCHECKED_CAST")
                 val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
                     as androidx.camera.camera2.interop.Camera2Interop.Extender<Preview>
-                extender.setSessionCaptureCallback(aeRecorder.previewCallback())
+                extender.setSessionCaptureCallback(aeRecorder.previewCallback({ epoch == bindEpoch }) { result ->
+                    val physical = if (android.os.Build.VERSION.SDK_INT >= 28)
+                        result.get(android.hardware.camera2.CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) else null
+                    val still = result.request.get(android.hardware.camera2.CaptureRequest.CONTROL_CAPTURE_INTENT) ==
+                        android.hardware.camera2.CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
+                    val lock = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_LOCK)
+                    val sun = result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_MODE)?.let {
+                        it == android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                    }
+                    if (physical != activePhysicalId || still || lock != aeLocked || sun != daylight) {
+                        val observation = if (still) {
+                            val crop = result.get(android.hardware.camera2.CaptureResult.SCALER_CROP_REGION)
+                            val focal = result.get(android.hardware.camera2.CaptureResult.LENS_FOCAL_LENGTH)
+                            "Still request · ID ${physical ?: "?"} · ${focal ?: "?"} mm · crop ${crop?.toShortString() ?: "?"}"
+                        } else null
+                        mainHandler.post {
+                            if (epoch == bindEpoch) {
+                                activePhysicalId = physical
+                                aeLocked = lock; daylight = sun
+                                if (observation != null) lastStill = observation
+                                onStateChanged?.invoke(currentState)
+                            }
+                        }
+                    }
+                })
                 if (previewPlan.applyExposure) {
                     previewPlan.iso?.let {
                         extender.setCaptureRequestOption(
@@ -684,14 +818,29 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // re-entrant startCamera() can skip the destructive rebind.
             boundOwner = lifecycleOwner
 
-            activeLens = lens
+            val actualId = readBoundCameraId(camera)
+            activeLens = actualId?.let { catalog?.byCameraId(it) }
+            runCatching {
+                val info = Camera2CameraInfo.from(requireNotNull(camera).cameraInfo)
+                supportsAeLock = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AE_LOCK_AVAILABLE) == true
+                val wb = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.CONTROL_AWB_AVAILABLE_MODES)
+                supportsDaylight = wb != null && android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT in wb &&
+                    android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_AUTO in wb
+            }
+            if (!hasFlash || previewPlan.applyExposure) {
+                currentFlashMode = ImageCapture.FLASH_MODE_OFF
+                imageCapture?.flashMode = currentFlashMode
+            }
+            camera?.cameraInfo?.torchState?.observe(lifecycleOwner) {
+                if (epoch == bindEpoch) onStateChanged?.invoke(currentState)
+            }
             // 換鏡頭後舊鏡頭的曝光值不代表新鏡頭；留著只會讓手動起始值
             // 來自一顆根本沒在拍的鏡頭。
             aeRecorder.reset()
             // F02: 在清除 pendingLensSelection 前快照，讓下方 BoundCameraFacts
             // 仍能讀到「要求的」鏡頭；清除後 startCamera() re-entry 不再誤判
             // 有 pending 而跑破壞性 unbindAll/rebind。
-            val pendingSnapshot = pendingLensSelection
+            // Selection survives manual and quality rebinds.
             pendingLensSelection = null
             // R9.8-C3-03：記錄「這一版要求真的掛上去了」，附上實際相機 id。
             // 快門之後就靠這份狀態判斷能不能拍、拍的時候用哪組鍵。
@@ -699,7 +848,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 boundManualState,
                 appliedRevision = boundRevision,
                 options = boundManualOptions,
-                cameraId = readBoundCameraId(camera) ?: lens?.cameraId
+                cameraId = actualId
             )
             Log.i(
                 TAG,
@@ -708,12 +857,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             )
             // R9.4-B：讀回真正綁到的 Camera ID（不是使用者按的那顆）。
             // 退階時 selectionFellBack=true，UI 就不會保留錯誤鏡頭名稱。
-            val pending = pendingSnapshot
+            // The camera ID is not a physical-lens verdict.
             boundCameraFacts = BoundCameraFacts(
-                requestedCameraId = pending?.requestedLens?.cameraId,
-                requestedDisplayName = pending?.requestedLens?.displayName,
-                boundCameraId = readBoundCameraId(camera),
-                selectionFellBack = pending?.fellBack ?: false,
+                requestedCameraId = requestedId,
+                requestedDisplayName = null,
+                boundCameraId = actualId,
+                selectionFellBack = failedId != null || (requestedId != null && actualId != requestedId),
                 cameraState = currentState.name
             )
             refreshCameraControls()
@@ -725,14 +874,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             }
             logState(
                 CameraState.SESSION_CONFIGURED,
-                cameraId = lens?.cameraId,
-                message = "預覽與捕獲會話已綁定（鏡頭=${lens?.displayName ?: lens?.cameraId ?: "default"} " +
+                cameraId = actualId,
+                message = "預覽與捕獲會話已綁定（ID=${actualId ?: "unknown"} " +
                     "格式=${decision.outputFormatLabel}）"
             )
 
             // 監聽預覽畫面實時狀態
             previewView.previewStreamState.observe(lifecycleOwner) { streamState ->
-                if (streamState == PreviewView.StreamState.STREAMING) {
+                if (epoch != bindEpoch) return@observe
+                streaming = streamState == PreviewView.StreamState.STREAMING
+                if (!streaming) onStateChanged?.invoke(currentState)
+                if (streaming) {
                     logState(CameraState.PREVIEW_STREAMING, message = "即時預覽影格流暢傳輸中")
                     if (!frameReceivedEmitted) {
                         frameReceivedEmitted = true
@@ -744,18 +896,28 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // No owner is bound after a failed bind; the next startCamera must
             // try again rather than skip.
             boundOwner = null
+            streaming = false
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
             // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
-            if (retryAfterFallback && pendingLensSelection != null) {
+            camera = null
+            imageCapture = null
+            if (retryAfterFallback && selected != null) {
+                selected = null
+                resetForLensChange()
                 pendingLensSelection = null
                 logState(currentState, message = "鏡頭綁定失敗，退回邏輯相機")
-                bindPreviewAndCapture(lifecycleOwner, retryAfterFallback = false)
+                bindPreviewAndCapture(lifecycleOwner, retryAfterFallback = false, failedId = requestedId)
             }
         }
     }
 
     fun switchCamera(lifecycleOwner: LifecycleOwner) {
+        if (pendingCaptures != 0) return
+        val previousFacing = currentLensFacing
+        val previousSelection = selected
+        selected = null
+        resetForLensChange()
         currentLensFacing = if (currentLensFacing == CameraSelector.LENS_FACING_BACK) {
             CameraSelector.LENS_FACING_FRONT
         } else {
@@ -765,6 +927,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         pendingLensSelection = null
         frameReceivedEmitted = false
         bindPreviewAndCapture(lifecycleOwner)
+        if (camera == null) {
+            currentLensFacing = previousFacing
+            selected = previousSelection
+            bindPreviewAndCapture(lifecycleOwner, failedId = "facing")
+        }
         // 不同朝向的 RAW 能力不同，重新探測一次。
         executor.execute { probeRawCapabilities() }
     }
@@ -773,8 +940,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // R99 Feature State: the cycle order now has a single tested authority
         // (FlashModePolicy) shared with the UI icon/tint mapping, instead of a
         // duplicated when-branch that could drift from what CameraScreen shows.
+        if (!hasFlash || isTorchOn || previewManualPlan.applyExposure) return currentFlashMode
         currentFlashMode = FlashModePolicy.nextCameraXValue(currentFlashMode)
         imageCapture?.flashMode = currentFlashMode
+        onStateChanged?.invoke(currentState)
         return currentFlashMode
     }
 
@@ -812,8 +981,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * 支援才 startFocusAndMetering，並收集 ListenableFuture 結果
      * （SUCCESS / FAILURE / CANCELLED），不再「呼叫完就當成功」。
      */
-    fun focusAndMeter(normX: Float, normY: Float) {
+    fun focusAndMeter(normX: Float, normY: Float, hold: Boolean = false) {
         val cam = camera ?: return
+        if (previewManualPlan.applyFocus || previewManualPlan.applyExposure) return
+        val epoch = bindEpoch
+        val revision = ++meterRevision
+        holdingMeter = false
         try {
             val width = previewView.width.coerceAtLeast(1)
             val height = previewView.height.coerceAtLeast(1)
@@ -821,7 +994,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             val point = factory.createPoint(normX * width, normY * height)
             val action = FocusMeteringAction.Builder(
                 point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
-            ).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+            ).apply {
+                if (hold) disableAutoCancel() else setAutoCancelDuration(3, TimeUnit.SECONDS)
+            }.build()
 
             val info = cam.cameraInfo
             val supported = try {
@@ -842,6 +1017,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             val future = cam.cameraControl.startFocusAndMetering(action)
             // Future 在主執行緒完成後讀結果；不阻塞、不假設成功。
             future.addListener({
+                if (epoch != bindEpoch || revision != meterRevision) return@addListener
                 val status = try {
                     if (future.isCancelled) {
                         CameraControlPolicy.FocusStatus.CANCELLED
@@ -853,6 +1029,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 } catch (e: Throwable) {
                     CameraControlPolicy.FocusStatus.FAILURE
                 }
+                holdingMeter = hold && status == CameraControlPolicy.FocusStatus.SUCCESS
                 focusStatus = status
                 logState(currentState, message = "對焦結果：${CameraControlPolicy.focusLabel(status)}")
             }, ContextCompat.getMainExecutor(context))
@@ -867,15 +1044,31 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * 連續 setZoomRatio，倍率夾在真實 min/max；pinch scale 也走同一路徑。
      * 0.5/1/2/3× 只是 UI 捷徑，不是硬體假設。
      */
+    private var zoomSerial = 0L
+
     fun setZoomRatio(requested: Float) {
+        val cam = camera ?: return
+        if (pendingCaptures != 0 || qualityDecision?.requiresDngPath == true) return
+        val serial = ++zoomSerial
+        val epoch = bindEpoch
         val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
         // R97-07：只記錄要求值；確認值等 CameraInfo.zoomState 回寫。
         requestedZoomRatio = clamped
         try {
-            camera?.cameraControl?.setZoomRatio(clamped)
+            val future = cam.cameraControl.setZoomRatio(clamped)
+            future.addListener({
+                if (epoch != bindEpoch || serial != zoomSerial) return@addListener
+                if (runCatching { future.get() }.isFailure) {
+                    requestedZoomRatio = zoomRatio
+                    controlNote = "變焦未套用"
+                    logState(currentState, message = controlNote)
+                }
+            }, ContextCompat.getMainExecutor(context))
             logState(currentState, message = "要求變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
         } catch (e: Throwable) {
-            Log.w(TAG, "變焦失敗: ${e.message}")
+            requestedZoomRatio = zoomRatio
+            controlNote = "變焦失敗"
+            logState(currentState, message = controlNote)
         }
     }
 
@@ -897,6 +1090,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
         requestedEvIndex = idx
         try {
+            val epoch = bindEpoch
             val future = camera?.cameraControl?.setExposureCompensationIndex(idx)
             // RG-R99: ExposureState is not a LiveData, so nobody re-reads the
             // confirmed EV index after a request. Without this the honest-state
@@ -904,12 +1098,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // exposureCompensationIndex back from hardware (never trust the
             // requested idx) and notify so the label reaches CONFIRMED/FAILED.
             future?.addListener({
+                if (epoch != bindEpoch || requestedEvIndex != idx) return@addListener
                 val confirmed = try {
+                    future.get()
                     camera?.cameraInfo?.exposureState?.exposureCompensationIndex
                 } catch (_: Throwable) { null }
-                if (confirmed != null) evIndex = confirmed
+                if (confirmed != null) evIndex = confirmed else {
+                    requestedEvIndex = evIndex
+                    controlNote = "EV 未套用"
+                }
                 mainHandler.post { onStateChanged?.invoke(currentState) }
-            }, { runnable -> runnable.run() })
+            }, ContextCompat.getMainExecutor(context))
             logState(currentState, message = "要求曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
@@ -1028,7 +1227,15 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         onError: (String) -> Unit
     ): CaptureContext? {
         // R9.2-C：明確的佇列 backpressure，不再以時間 debounce 默默丟事件。
+        if (!canCapture) {
+            onError("等待取景器串流，請稍後再拍")
+            return null
+        }
         val pendingBefore = synchronized(captureLock) { pendingCaptures }
+        if (CaptureQueuePolicy.isBusy(captureFeedback)) {
+            onError("正在寫入上一張")
+            return null
+        }
         val admission = CaptureQueuePolicy.admit(pendingBefore)
         if (!admission.accepted) {
             OperationTrace.mark("camera", "shutter_press", "rejected", "CAPTURE_QUEUE_FULL")
@@ -1067,8 +1274,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // 用「實際綁定後讀回的 ID」，不是使用者要求的 ID。要求與實際
             // 在 R9.4-B 就已分開；拿要求當身分會讓換鏡頭後舊結果誤判成相符。
             cameraId = boundCameraFacts.boundCameraId
-                ?: boundCameraFacts.requestedCameraId
-                ?: (if (currentLensFacing == CameraSelector.LENS_FACING_FRONT) "FRONT" else "BACK"),
+                ?: "",
             requestedIso = manualCaptureRequest.iso,
             requestedExposureTimeNs = manualCaptureRequest.exposureTimeNs,
             requestedFocusDiopters = manualCaptureRequest.focusDiopters,
@@ -1105,13 +1311,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             return frozenContext
         }
 
-        val targetDir = File(context.cacheDir, "camera_captures")
+        val targetDir = CaptureAssetPolicy.persistentDir(context.filesDir)
         targetDir.mkdirs()
         // R9.2-C：單調序號讓同一毫秒內的連續快門也不會互相覆蓋。
         val outputFile = File(
             targetDir,
             CaptureQueuePolicy.fileName(
-                "spektra_raw", System.currentTimeMillis(),
+                "spektra_raw_${java.util.UUID.randomUUID()}", System.currentTimeMillis(),
                 captureSequence.incrementAndGet(), "jpg"
             )
         )
@@ -1134,10 +1340,15 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // 照片是舊值，log 與回報卻寫新值。
         val bindAdmission = BoundManualRequestPolicy.admit(
             boundManualState,
-            shutterCameraId = boundManualState.boundCameraId
-                ?: boundCameraFacts.boundCameraId
+            shutterCameraId = boundCameraFacts.boundCameraId
                 ?: ""
         )
+        if (bindAdmission is BoundManualRequestPolicy.Admission.ProceedWithStaleBind) {
+            releaseCaptureSlot()
+            notifyCaptureFailed()
+            onError("綁定已過期，請重新設定再拍")
+            return null
+        }
         if (bindAdmission is BoundManualRequestPolicy.Admission.Queue) {
             // 綁定落後：不拍。已經佔用的 capture slot 要還回去，
             // 否則使用者看到「拍攝中」卡住卻什麼都沒發生。
@@ -1170,7 +1381,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // CameraX 1.6.2 的 takePicture 沒有 CaptureRequestOptions 重載（四參數
         // 版本是兩個 OutputFileOptions）。手動鍵在 bind 時就已掛在
         // ImageCapture.Builder 上，這裡只負責記錄實際生效的是哪一組。
-        capture.takePicture(
+        try {
+            capture.takePicture(
             outputOptions,
             executor,
             object : ImageCapture.OnImageSavedCallback {
@@ -1214,7 +1426,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     }
                 }
             }
-        )
+            )
+        } catch (e: RuntimeException) {
+            releaseCaptureSlot()
+            notifyCaptureFailed()
+            onError("未能提交拍攝，請檢查相機與儲存空間")
+            return null
+        }
         return frozenContext
     }
 
@@ -1299,6 +1517,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     }
 
     override fun setManualCaptureRequest(request: ManualCaptureRequest) {
+        if (pendingCaptures != 0) return
         manualCaptureRequest = request
         Log.i(TAG, "手動擷取要求已設定: iso=${request.iso} exp=${request.exposureTimeNs}ns " +
             "focus=${request.focusDiopters}")
@@ -1381,21 +1600,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * 沒有公開手動感測器範圍的 API。結果快取在 [manualCapabilities]。
      */
     override fun probeManualCapabilities(onResult: (ManualCameraCapabilities?) -> Unit) {
-        val preferredId = activeLens?.cameraId
-        val facing = currentLensFacing
+        val epoch = bindEpoch
+        val id = boundCameraFacts.boundCameraId ?: return onResult(null)
         executor.execute {
             val caps = try {
                 val manager = context.getSystemService(Context.CAMERA_SERVICE)
                     as? android.hardware.camera2.CameraManager
-                val id = preferredId ?: manager?.cameraIdList?.firstOrNull { candidate ->
-                    try {
-                        manager.getCameraCharacteristics(candidate)
-                            .get(android.hardware.camera2.CameraCharacteristics.LENS_FACING) == facing
-                    } catch (_: Throwable) {
-                        false
-                    }
-                }
-                if (manager == null || id == null) {
+                if (manager == null) {
                     null
                 } else {
                     ManualCameraCapabilityReader.read(
@@ -1406,9 +1617,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 Log.w(TAG, "手動能力探測失敗: ${e.message}")
                 null
             }
-            manualCapabilities = caps
-            Log.i(TAG, "手動能力: ${caps?.diagnostic ?: "UNAVAILABLE"}")
-            mainHandler.post { onResult(caps) }
+            mainHandler.post {
+                if (epoch == bindEpoch) {
+                    manualCapabilities = caps
+                    onResult(caps)
+                }
+            }
         }
     }
 
@@ -1419,7 +1633,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     ) {
         val owner = lastLifecycleOwner
         val facing = currentLensFacing
-        val preferredId = activeLens?.cameraId
+        val preferredId = boundCameraFacts.boundCameraId
 
         executor.execute {
             // ── 1. 能力閘門（權威，純讀 characteristics）──
@@ -1462,7 +1676,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             val outFile = File(
                 outDir,
                 CaptureQueuePolicy.fileName(
-                    "frame", System.currentTimeMillis(),
+                    "frame_${java.util.UUID.randomUUID()}", System.currentTimeMillis(),
                     captureSequence.incrementAndGet(), "dng"
                 )
             )
@@ -1604,7 +1818,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
     }
 
+    fun clearMeteringOnStop() {
+        streaming = false
+        meterRevision++
+        holdingMeter = false
+        focusStatus = CameraControlPolicy.FocusStatus.IDLE
+        aeLocked = null
+        daylight = null
+        activePhysicalId = null
+        controlNote = ""
+        onStateChanged?.invoke(currentState)
+    }
+
     fun release() {
+        bindEpoch++
         try {
             cameraProvider?.unbindAll()
             camera = null

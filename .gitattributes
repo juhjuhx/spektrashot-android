@@ -1,0 +1,5 @@
+# Shipped resources are checked byte-for-byte against the profile manifest.
+app/src/main/assets/resources/**/*.json text eol=lf
+# Keep portable entry points runnable under Git Bash and Unix.
+/gradlew text eol=lf
+scripts/*.sh text eol=lf

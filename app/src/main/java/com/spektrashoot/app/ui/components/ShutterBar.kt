@@ -3,6 +3,7 @@ package com.spektrashoot.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -45,7 +46,11 @@ fun ShutterBar(
     onShutterClick: () -> Unit,
     onPickGallery: () -> Unit,
     onSwitchCamera: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    haptics: Boolean = true,
+    galleryLabel: String = "匯入照片",
+    ready: Boolean = true,
+    motion: Boolean = true
 ) {
     val skin = LocalCameraSkin.current
     val haptic = LocalHapticFeedback.current
@@ -53,7 +58,7 @@ fun ShutterBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -70,14 +75,14 @@ fun ShutterBar(
             if (recentPhotoFile != null && recentPhotoFile.exists()) {
                 AsyncImage(
                     model = recentPhotoFile,
-                    contentDescription = "最近照片",
+                    contentDescription = galleryLabel,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
             } else {
                 Icon(
                     imageVector = Icons.Default.PhotoLibrary,
-                    contentDescription = "匯入照片",
+                    contentDescription = galleryLabel,
                     tint = skin.onSurfaceColor,
                     modifier = Modifier.size(24.dp)
                 )
@@ -93,16 +98,27 @@ fun ShutterBar(
                 .padding(5.dp)
                 .clip(CircleShape)
                 .background(
-                    if (captureFeedback == CaptureQueuePolicy.Feedback.PRESSED) skin.accentColor
+                    if (!ready) skin.secondaryTextColor
+                else if (captureFeedback == CaptureQueuePolicy.Feedback.PRESSED) skin.accentColor
                     else skin.shutterInnerColor
                 )
-                .clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                .semantics {
+                    contentDescription = "快門"
+                    stateDescription = if (!ready && !CaptureQueuePolicy.isBusy(captureFeedback)) "未就緒" else when (captureFeedback) {
+                        CaptureQueuePolicy.Feedback.IDLE -> "就緒"
+                        CaptureQueuePolicy.Feedback.PRESSED -> "拍攝中"
+                        CaptureQueuePolicy.Feedback.SAVING -> "寫入中"
+                        CaptureQueuePolicy.Feedback.COMMITTED -> "已寫入"
+                        CaptureQueuePolicy.Feedback.FAILED -> "拍攝失敗"
+                    }
+                }
+                .clickable(role = Role.Button, enabled = ready && !CaptureQueuePolicy.isBusy(captureFeedback)) {
+                    if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onShutterClick()
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (CaptureQueuePolicy.isBusy(captureFeedback)) {
+            if (motion && CaptureQueuePolicy.isBusy(captureFeedback)) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(36.dp),
                     color = skin.backgroundColor,
@@ -118,7 +134,7 @@ fun ShutterBar(
                 .clip(CircleShape)
                 .background(skin.surfaceColor)
                 .border(1.dp, skin.surfaceHighlightColor, CircleShape)
-                .clickable { onSwitchCamera() },
+                .clickable(enabled = !CaptureQueuePolicy.isBusy(captureFeedback)) { onSwitchCamera() },
             contentAlignment = Alignment.Center
         ) {
             Icon(

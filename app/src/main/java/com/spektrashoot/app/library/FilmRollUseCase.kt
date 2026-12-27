@@ -77,6 +77,18 @@ class FilmRollUseCase(
         )
 
     /** 持久化失敗的明確原因（供 ViewModel 顯示，不再以 null 混充成功）。 */
+    suspend fun saveSingle(source: File, id: String, recipe: String, at: Long,
+                           camera: String?): PhotoEntity = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val saved = persistAsset(source, "orig")
+        check(DurableAssetStore.canCommit(saved, appContext.cacheDir))
+        val file = (saved as DurableSaveResult.Success).file
+        val photo = PhotoEntity(id, null, 0, file.absolutePath, null, recipe, at,
+            renderStatus = "raw_only", fileSize = file.length(), sha256 = null,
+            cameraId = camera, mimeType = if (file.extension.equals("dng", true)) "image/dng" else "image/jpeg")
+        repository.insertSingle(photo)
+        photo
+    }
+
     data class CaptureOutcome(
         val frameNumber: Int?,
         val failureReason: String?,
@@ -416,10 +428,11 @@ class FilmRollUseCase(
                 height = 0,
                 mimeType = if (durable.name.lowercase().endsWith(".dng")) "image/dng" else "image/jpeg",
                 fileSize = durable.length(),
-                cameraId = cameraId ?: roll.cameraId,
-                lensId = lensId ?: roll.lensId,
+                cameraId = cameraId,
+                lensId = lensId,
                 iso = recipe.iso,
-                shutterSpeed = recipe.shutterSpeed
+                shutterSpeed = recipe.shutterSpeed,
+                frozenRecipeJson = frozenRecipeJson
             )
 
             val rejectedReason = (result as? FrameCommitResult.Rejected)?.reason

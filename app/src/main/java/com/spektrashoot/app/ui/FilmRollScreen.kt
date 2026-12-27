@@ -1,5 +1,8 @@
 package com.spektrashoot.app.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -91,6 +95,7 @@ fun FilmRollListScreen(
         topBar = {
             TopAppBar(
                 title = { Text("底片卷", fontWeight = FontWeight.SemiBold) },
+                actions = { ProjectAction(viewModel) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -150,8 +155,8 @@ private fun RollCard(roll: FilmRollEntity, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1B1B1B))
+        shape = RoundedCornerShape(5.dp),
+        colors = CardDefaults.cardColors(containerColor = LocalCameraSkin.current.surfaceColor)
     ) {
         Row(
             modifier = Modifier
@@ -206,9 +211,8 @@ private fun RollCard(roll: FilmRollEntity, onClick: () -> Unit) {
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "${roll.exposedCount}/${roll.capacity} 格 · ${formatDate(roll.createdAt)}" +
-                        if (roll.status == FilmRollStatus.ARCHIVED) " · 已封卷" else "",
-                    color = Color(0xFF6E6E6E),
+                    text = "${roll.exposedCount}/${roll.capacity} 格 · ${formatDate(roll.createdAt)} · ${statusLabel(roll.status)}",
+                    color = LocalCameraSkin.current.primaryColor,
                     style = MaterialTheme.typography.labelSmall
                 )
             }
@@ -266,8 +270,8 @@ fun RollDetailScreen(
 ) {
     var renaming by remember { mutableStateOf(false) }
     var renameText by remember { mutableStateOf("") }
-    val roll = viewModel.currentRoll
-    val photos = viewModel.currentRollPhotos
+    val roll = viewModel.currentRoll?.takeIf { it.rollId == rollId }
+    val photos = viewModel.currentRollPhotos.filter { it.rollId == rollId }
     // R9.5-C1-S2 / F-02：追蹤「拍攝中卷」，讓 UI 明確區分查看 / 設為拍攝中。
     val isCaptureRoll = viewModel.activeRollId == rollId
     // M2：批次顯影進度（WorkManager → Flow → ViewModel state）。
@@ -281,9 +285,7 @@ fun RollDetailScreen(
         viewModel.observeBatchProgressIfRunning(rollId)
     }
 
-    val maxFrames = remember(roll?.filmFormat) {
-        viewModel.filmRollUseCase.maxFramesFor(roll?.filmFormat ?: "35mm")
-    }
+    val maxFrames = roll?.capacity ?: viewModel.filmRollUseCase.maxFramesFor("35mm")
 
     Scaffold(
         topBar = {
@@ -303,6 +305,8 @@ fun RollDetailScreen(
                 actions = {
                     // R9.5-C1-S2 / F-02：明確區分「查看」與「設為拍攝中」。
                     // 檢視 B 卷不會改變拍攝卷；只有按下「設為拍攝中」才會。
+                    Row(Modifier.widthIn(max = 184.dp).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically) {
                     val resumable = roll?.let { r ->
                         FilmRollModePolicy.canResume(r.status, r.remainingCount)
                     } == true
@@ -327,6 +331,8 @@ fun RollDetailScreen(
                     }
                     TextButton(onClick = onContactSheet) {
                         Text("接觸印相", color = Color(0xFFD9663D))
+                    }
+                    if (photos.isNotEmpty()) ProjectAction(viewModel, rollId)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -372,7 +378,7 @@ fun RollDetailScreen(
                 DevelopmentActionBar(
                     roll = roll,
                     progress = rollProgress,
-                    onFinishRoll = { viewModel.finishRoll(rollId) },
+                    onFinishRoll = { viewModel.finishRoll(rollId, early = roll.remainingCount > 0) },
                     onDevelop = { viewModel.startBatchDevelopment(rollId, viewModel.currentRecipe) },
                     onCancel = { viewModel.cancelBatchDevelopment(rollId) }
                 )
@@ -389,7 +395,7 @@ fun RollDetailScreen(
                     Text("這一卷還沒有照片", color = Color(0xFFB0B0B0))
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        "回到相機拍一張，它會自動成為第 1 格。",
+                        if (isCaptureRoll) "回到相機拍下第 1 格" else "先選擇此卷拍攝，瀏覽不會自動換卷",
                         color = Color(0xFF6E6E6E),
                         style = MaterialTheme.typography.bodySmall,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -554,6 +560,7 @@ private fun DevelopmentActionBar(
             status == FilmRollStatus.EXPOSING -> {
                 Button(
                     onClick = onFinishRoll,
+                    enabled = roll.exposedCount > 0,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("收卷（結束拍攝）") }
             }
@@ -570,7 +577,7 @@ private fun DevelopmentActionBar(
                     text = when {
                         status == FilmRollStatus.PARTIALLY_DEVELOPED -> "部分顯影完成（有些格失敗，可再顯影一次）"
                         fastNote -> "顯影完成 · 含 FAST 降級輸出"
-                        else -> "顯影完成 · 完整光譜輸出"
+                        else -> "顯影完成 · 輸出品質以各格紀錄為準"
                     },
                     color = if (fastNote || status == FilmRollStatus.PARTIALLY_DEVELOPED)
                         Color(0xFFD9A63D) else Color(0xFF7ABF7A),

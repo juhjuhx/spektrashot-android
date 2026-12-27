@@ -1,6 +1,17 @@
-# SpektraShot Android — R9.8 Engineering Preview
+# SpektraShot Android — Film Body R2 · Internal QA
+
+**試拍版 `R9.9.1-rc-film-r2`（15）**：直接選 CameraX 可用倍率、區分系統選鏡與裁切；可查單張、明確歸卷、備份原片並另卷還原。沒有保證開放額外鏡頭，X200 Pro／MIAD01 實拍未驗。只裝本輪交付包中與 `SHA256SUMS` 相符的 `internalQa.apk`（`com.spektrashoot.app.internalqa`）。無公開 APK；不要用舊 Release、unsigned 或 debug 替代，不卸載現有資料。[操作、限制及復原](docs/FILM_BODY_R2.md) · [工單狀態](https://github.com/juhjuhx/spektrashot-android/issues/43#issuecomment-8111358491)
+
+### 歷史基線 · R9.8 Engineering Preview
 
 完全離線運行的 Android 底片模擬相機與暗房工作流。R9.8 是 SpektraLab 光譜顯影引擎與 Camera2/CameraX 相機層的完整整合版本。
+
+## Film Body · #43 候選（非發行版）
+
+從相機左上選卷或新建 → 在畫框外調 EV → 拍攝 → 點快門左側讀回已寫入的上一格。可另從卷盒開啟接觸印樣，逐版選格到暗房。打開 B 卷不會自動改拍 B 卷。畫框只作構圖參考；實拍邊界與品質需逐裝置確認。**下方舊里程碑不代表此版通過驗收。**
+
+- [設計、來源與 X200 Pro / MIAD01 驗收表](docs/FILM_BODY.md) · [歸檔索引與復原](docs/FILM_BODY_ARCHIVE.md) · [交接](docs/HANDOFF.md) · [開源致謝](THIRD_PARTY_NOTICES.md)
+- JDK 17、Android SDK 36、NDK 29.0.14206865、CMake 3.22.1。從 [#43](https://github.com/juhjuhx/spektrashot-android/issues/43) 回執指定的 source SHA 建置：`bash scripts/film-body-check.sh :app:assembleInternalQa`，輸出 `app/build/outputs/apk/internalQa/`。只供內測，請勿替換正式版或清除資料。
 
 ## 專案狀態
 

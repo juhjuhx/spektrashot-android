@@ -84,6 +84,25 @@ data class LensState(
     val mainBackLensLabel: String? = null
 )
 
+data class FinderReadback(
+    val epoch: Long = 0,
+    val ready: Boolean = false,
+    val facts: com.spektrashoot.app.camera.BoundCameraFacts = com.spektrashoot.app.camera.BoundCameraFacts(),
+    val logical: Boolean? = null,
+    val physical: String? = null,
+    val cameraX: Set<String> = emptySet(),
+    val camera2: String = "",
+    val still: String? = null,
+    val hold: Boolean = false,
+    val flash: Boolean = false,
+    val torch: Boolean = false,
+    val lockSupported: Boolean = false,
+    val locked: Boolean? = null,
+    val daylightSupported: Boolean = false,
+    val daylight: Boolean? = null,
+    val note: String = ""
+)
+
 data class CameraUiState(
     val zoom: ZoomState = ZoomState(),
     val exposure: EvState = EvState(),
@@ -115,5 +134,6 @@ data class CameraUiState(
     val showControlsSheet: Boolean = false,
     val showFilmSheet: Boolean = false,
     val showSettingsDialog: Boolean = false,
-    val showDiagnosticsSheet: Boolean = false
+    val showDiagnosticsSheet: Boolean = false,
+    val finder: FinderReadback = FinderReadback()
 )

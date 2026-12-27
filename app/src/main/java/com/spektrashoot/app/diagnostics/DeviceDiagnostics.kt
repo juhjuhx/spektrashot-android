@@ -243,6 +243,11 @@ object DeviceDiagnostics {
                 cameraManager.boundCameraFacts
             )
             o.put("boundCamera", boundView.toJson())
+            o.put("requestedId", cameraManager.boundCameraFacts.requestedCameraId ?: JSONObject.NULL)
+            o.put("cameraXIds", JSONArray(cameraManager.exposedIds.toList()))
+            o.put("activePreviewPhysicalId", cameraManager.activePhysicalId ?: JSONObject.NULL)
+            o.put("lastStillRequestNotFileProof", cameraManager.lastStill ?: JSONObject.NULL)
+            o.put("zoomRangeAndReadback", JSONArray(listOf(cameraManager.zoomMin, cameraManager.zoomMax, cameraManager.zoomRatio)))
             o.put("currentCameraState", cameraManager.currentState.name)
             o.put("currentLensFacing", if (cameraManager.currentLensFacing == CameraSelector.LENS_FACING_BACK) "BACK" else "FRONT")
             o.put("previewSurfaceSize", "${cameraManager.previewView.width}x${cameraManager.previewView.height}")

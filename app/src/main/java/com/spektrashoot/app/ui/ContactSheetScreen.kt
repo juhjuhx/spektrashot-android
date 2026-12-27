@@ -2,6 +2,11 @@ package com.spektrashoot.app.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.spektrashoot.app.library.ContactSheetSourcePolicy
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,11 +71,14 @@ import java.util.Locale
 fun ContactSheetScreen(
     viewModel: SpektraShotViewModel,
     rollId: String,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenFrame: (PhotoEntity) -> Unit
 ) {
     val context = LocalContext.current
-    var columns by remember { mutableIntStateOf(4) }
-    var rows by remember { mutableIntStateOf(6) }
+    var columns by rememberSaveable(rollId) { mutableIntStateOf(4) }
+    var rows by rememberSaveable(rollId) { mutableIntStateOf(6) }
+    var pageIndex by rememberSaveable(rollId, columns, rows) { mutableIntStateOf(0) }
+    var selected by rememberSaveable(rollId) { mutableIntStateOf(0) }
     var isExporting by remember { mutableStateOf(false) }
     var exportedFile by remember { mutableStateOf<File?>(null) }
     // F-21-01：進入本畫面時明確載入**這個 rollId** 的資料（純讀），
@@ -84,10 +92,10 @@ fun ContactSheetScreen(
     val roll = viewModel.currentRoll?.takeIf { it.rollId == rollId }
 
     // 檔案座標：滑桿變動時只重排版，不重算
-    val previewSlots = remember(columns, rows, photos) {
-        val byFrame = photos.associateBy { it.frameNumber }
-        (1..(columns * rows)).map { n -> byFrame[n] }
+    val pages = remember(columns, rows, photos) {
+        ContactSheetSourcePolicy.planPages(photos, ContactSheetSourcePolicy.Layout(columns, rows))
     }
+    val page = pages[pageIndex.coerceIn(pages.indices)]
 
     Scaffold(
         topBar = {
@@ -159,7 +167,7 @@ fun ContactSheetScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "共 ${columns * rows} 格 · 目前會填入 ${photos.count { it.frameNumber in 1..(columns * rows) }} 格",
+                text = "第 ${page.pageIndex + 1} / ${pages.size} 版 · ${page.filledCount} 格有片",
                 color = Color(0xFF6E6E6E),
                 style = MaterialTheme.typography.labelSmall
             )
@@ -167,7 +175,11 @@ fun ContactSheetScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             // 預覽：白紙上的格線，與實際輸出同構
-            Text("預覽", color = Color(0xFFB0B0B0), style = MaterialTheme.typography.labelMedium)
+            Row {
+                androidx.compose.material3.TextButton(enabled = page.pageIndex > 0, onClick = { pageIndex = page.pageIndex - 1 }) { Text("上一版") }
+                androidx.compose.material3.TextButton(enabled = page.pageIndex < pages.lastIndex, onClick = { pageIndex = page.pageIndex + 1 }) { Text("下一版") }
+            }
+            Text("選格進入暗房 · 空格保留原位", color = Color(0xFFECC07E), style = MaterialTheme.typography.labelMedium)
             Spacer(modifier = Modifier.height(8.dp))
             Column(
                 modifier = Modifier
@@ -207,20 +219,28 @@ fun ContactSheetScreen(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // 格線
+                Column(Modifier.horizontalScroll(rememberScrollState()).widthIn(min = (columns * 52).dp)) {
                 repeat(rows) { rowIndex ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         repeat(columns) { colIndex ->
-                            val frameNo = rowIndex * columns + colIndex + 1
-                            val photo = previewSlots.getOrNull(frameNo - 1)
+                            val slot = page.slots[rowIndex * columns + colIndex]
+                            val frameNo = slot.expectedFrameNumber
+                            val photo = slot.photo
                             Box(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f)
+                                    .size(48.dp)
+                                    .clickable(enabled = photo != null && !isExporting, onClickLabel = "開啟第 $frameNo 格") {
+                                        photo?.let {
+                                            selected = frameNo
+                                            onOpenFrame(it)
+                                        }
+                                    }
                                     .background(Color(0xFFDCD8CF))
-                                    .border(0.5.dp, Color(0xFFB8B4AA))
+                                    .border(if (selected == frameNo) 3.dp else 0.5.dp,
+                                        if (selected == frameNo) Color(0xFFA65500) else Color(0xFFB8B4AA))
                             ) {
                                 val src = photo?.processedAssetUri ?: photo?.originalAssetUri
                                 if (src != null && File(src).exists()) {
@@ -257,6 +277,7 @@ fun ContactSheetScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                 }
+                }
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -286,7 +307,7 @@ fun ContactSheetScreen(
                     )
                     Spacer(modifier = Modifier.width(10.dp))
                 }
-                Text(if (isExporting) "正在合成…" else "匯出接觸印相")
+                Text(if (isExporting) "正在合成…" else "匯出全部 ${pages.size} 版")
             }
 
             viewModel.contactSheetMessage?.let { msg ->

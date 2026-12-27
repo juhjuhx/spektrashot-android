@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- PTC-FILM-MECHANISM-01: 機械回饋（半按／快門／寫入成功）需要震動。 -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- READ_MEDIA_IMAGES: only used by the gallery import launcher
          (ActivityResultContracts.GetContent -> importPhotoFromGallery). -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />

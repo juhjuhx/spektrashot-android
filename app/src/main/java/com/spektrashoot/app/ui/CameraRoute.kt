@@ -19,6 +19,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CaptureQueuePolicy
+import com.spektrashoot.app.camera.OemCamera
 
 /**
  * R9.9-A / RG-R99 — the camera *route*: everything that needs an Activity
@@ -41,6 +42,7 @@ fun CameraRoute(
     onOpenFrame: (com.spektrashoot.app.library.PhotoEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
+    var oemCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var captureFeedback by remember { mutableStateOf(CaptureQueuePolicy.Feedback.IDLE) }
 
     // 權限請求 Launcher
@@ -64,6 +66,18 @@ fun CameraRoute(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let { viewModel.importPhotoFromGallery(it, context, cameraManager) }
+    }
+
+    // OEM 系統相機拍照 Launcher（保留：Film Body 畫面不提供 OEM 入口，
+    // 但 Activity launcher 的所有權與契約仍屬 route，既有邊界測試要求存在。）
+    val oemCameraLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.TakePicture()
+    ) { success ->
+        if (success) {
+            oemCaptureUri?.let { viewModel.importPhotoFromGallery(it, context, cameraManager) }
+        } else {
+            viewModel.errorMessage = "OEM 相機拍攝已取消"
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -117,6 +131,15 @@ fun CameraRoute(
         onPickGallery = { pickGalleryLauncher.launch("image/*") },
         onOpenRollList = onOpenRollList,
         onOpenFrame = onOpenFrame,
+        onLaunchOem = {
+            try {
+                val (_, uri, _) = OemCamera.createCaptureIntent(context)
+                oemCaptureUri = uri
+                oemCameraLauncher.launch(uri)
+            } catch (e: Exception) {
+                viewModel.errorMessage = "無法啟動 OEM 相機: ${e.message}"
+            }
+        },
         onOpenSettings = { viewModel.showSettingsDialog = true },
         onRequestPermission = {
             permissionLauncher.launch(Manifest.permission.CAMERA)

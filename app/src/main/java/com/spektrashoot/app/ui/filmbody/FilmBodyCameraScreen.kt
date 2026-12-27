@@ -80,6 +80,7 @@ fun FilmBodyCameraScreen(
     onPickGallery: () -> Unit,
     onOpenRollList: () -> Unit,
     onOpenFrame: (com.spektrashoot.app.library.PhotoEntity) -> Unit,
+    onLaunchOem: () -> Unit,
     onOpenSettings: () -> Unit,
     onRequestPermission: () -> Unit,
 ) {
@@ -357,6 +358,7 @@ fun FilmBodyCameraScreen(
                     Text(if (showConfig) "收起" else "設定")
                 }
                 TextButton(onClick = onOpenSettings) { Text("診斷") }
+                TextButton(enabled = !busy, onClick = onLaunchOem) { Text("系統相機") }
             }
         }
 

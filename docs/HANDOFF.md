@@ -1,5 +1,9 @@
 # Handoff — SpektraShot Android
 
+## R2 · 先對帳
+
+從 [R2](FILM_BODY_R2.md) 及 [同一回執](https://github.com/juhjuhx/spektrashot-android/issues/43#issuecomment-8111358491) 比對來源、測試與未驗項目。`2774c33` 只用於比較。公開倉庫不可執行私庫 Release。不要把歷史 manifests 或舊裝置結果當成本輪憑證。全槽清冊及還原帳留在本機。
+
 ## 2026-12-27｜整改起點（尚未發版）
 
 - **從哪裡開始**：讀 `AGENTS.md`，再用 `git fetch origin`、`git status -sb`、`git log -1 origin/main` 確認現況。盤點時 GitHub 倉庫為**公開**，`main` = `c9707d476a31fd9aadd0546fa6f9e2c79def67d3`。舊文件的 PRIVATE 標記不代表現況。

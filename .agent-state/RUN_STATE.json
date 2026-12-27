@@ -1,4 +1,12 @@
 {
+  "filmBodyR2": {
+    "baseline": "2774c338074b9dea4c79d824d60fec83681fc394",
+    "receipt": "https://github.com/juhjuhx/spektrashot-android/issues/43#issuecomment-8111358491",
+    "candidate": "R9.9.1-rc-film-r2",
+    "device": "NOT_TESTED",
+    "releasePolicy": "PRIVATE_ONLY",
+    "guide": "docs/FILM_BODY_R2.md"
+  },
   "rectificationHandoff": {
     "date": "2026-12-27",
     "entry": "docs/HANDOFF.md",

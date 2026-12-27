@@ -292,6 +292,81 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
 
     suspend fun getUnassignedPhotos(): List<PhotoEntity> = dao.getUnassignedPhotos()
 
+    suspend fun insertSingle(photo: PhotoEntity) {
+        require(photo.rollId == null && photo.frameNumber == 0)
+        dao.insertPhoto(photo)
+    }
+
+    suspend fun copySingle(photo: PhotoEntity, targetId: String) = withContext(Dispatchers.IO) {
+        require(photo.rollId == null)
+        val original = File(requireNotNull(photo.originalAssetUri))
+        check(original.isFile && original.length() > 0)
+        check(addPhotoToRoll(targetId, java.util.UUID.randomUUID().toString(),
+            originalAssetUri = original.path, processedAssetUri = null, recipeSnapshot = null,
+            captureTimestamp = photo.captureTimestamp, renderStatus = "raw_only",
+            frozenRecipeJson = requireNotNull(photo.recipeSnapshotJson), fileSize = original.length(),
+            mimeType = photo.mimeType, cameraId = photo.cameraId) is FrameCommitResult.Committed)
+    }
+
+    suspend fun backup(id: String, destination: android.net.Uri) = withContext(Dispatchers.IO) {
+        val strip = database.withTransaction {
+            val roll = requireNotNull(dao.getRoll(id))
+            val frames = dao.getPhotosByRoll(id).sortedBy { it.frameNumber }.map { photo ->
+                RollTransfer.Frame(photo.frameNumber, photo.photoId, photo.captureTimestamp,
+                    requireNotNull(photo.recipeSnapshotJson), File(requireNotNull(photo.originalAssetUri)),
+                    photo.processedAssetUri?.let { File(it) }, photo.renderStatus)
+            }
+            check(frames.size == roll.exposedCount && roll.status != FilmRollStatus.DEVELOPING)
+            RollTransfer.Strip(roll.rollName, roll.filmStock, roll.iso, roll.filmFormat, roll.capacity, frames,
+                roll.status, roll.developmentRecipeId.orEmpty())
+        }
+        requireNotNull(context.contentResolver.openOutputStream(destination, "wt")).buffered().use {
+            RollTransfer.write(strip, it)
+        }
+    }
+
+    suspend fun restore(source: android.net.Uri): String = withContext(Dispatchers.IO) {
+        val id = java.util.UUID.randomUUID().toString()
+        val dir = File(context.filesDir, "restored/$id")
+        check(dir.mkdirs())
+        val strip = try {
+            requireNotNull(context.contentResolver.openInputStream(source)).buffered().use { RollTransfer.read(it, dir) }
+                .also { data -> data.frames.forEach { FilmRecipe.fromJsonString(it.recipe) } }
+        } catch (e: Exception) {
+            dir.deleteRecursively() // This attempt's staging area; no Room transaction has started.
+            throw e
+        }
+        try {
+            restoreRows(id, strip)
+        } catch (e: Exception) {
+            // Cancellation can race a successful commit. Keep files if Room is unavailable.
+            withContext(kotlinx.coroutines.NonCancellable) {
+                if (runCatching { dao.getRoll(id) == null }.getOrDefault(false)) dir.deleteRecursively()
+            }
+            throw e
+        }
+        id
+    }
+
+    private suspend fun restoreRows(id: String, strip: RollTransfer.Strip) {
+        database.withTransaction {
+            check(dao.getRoll(id) == null)
+            createRoll(id, "${strip.name} · 還原", strip.stock, strip.iso, strip.format, null, capacity = strip.capacity)
+            strip.frames.forEach { f ->
+                val result = addPhotoToRoll(id, java.util.UUID.randomUUID().toString(),
+                    originalAssetUri = f.original.path, processedAssetUri = f.print?.path,
+                    recipeSnapshot = null, frozenRecipeJson = f.recipe, captureTimestamp = f.timestamp,
+                    renderStatus = f.status,
+                    mimeType = if (f.original.extension == "dng") "image/dng" else "image/jpeg",
+                    fileSize = f.original.length())
+                check(result is FrameCommitResult.Committed && result.frameNumber == f.number)
+            }
+            val restored = requireNotNull(dao.getRoll(id))
+            dao.updateRoll(restored.copy(status = strip.status,
+                developmentRecipeId = strip.developmentRecipe.ifEmpty { null }))
+        }
+    }
+
     /** 批次顯影：更新單格 renderStatus（"developing" / "developed" / "failed" / "developed_fast"）。 */
     suspend fun updateFrameRenderStatus(rollId: String, frameNumber: Int, status: String) {
         dao.updateFrameRenderStatus(rollId, frameNumber, status)

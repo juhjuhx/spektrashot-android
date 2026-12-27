@@ -41,5 +41,5 @@ interface CameraCallbackHost {
      * [CaptureResultIdentity] 判成不符，寧可丟棄也不要錯認。
      */
     fun resultCameraId(): String =
-        boundCameraFacts.boundCameraId ?: boundCameraFacts.requestedCameraId ?: ""
+        boundCameraFacts.boundCameraId ?: ""
 }

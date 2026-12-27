@@ -76,14 +76,19 @@ class AeObservationRecorder {
    * 只帶部分欄位，而且一幀會呼叫很多次 —— 記一個「正在調整中」的值
    * 比不記還糟。
    */
-  fun previewCallback(): CameraCaptureSession.CaptureCallback =
+  fun previewCallback(
+      current: () -> Boolean = { true },
+      observe: (TotalCaptureResult) -> Unit = {}
+  ): CameraCaptureSession.CaptureCallback =
     object : CameraCaptureSession.CaptureCallback() {
       override fun onCaptureCompleted(
         session: CameraCaptureSession,
         request: CaptureRequest,
         result: TotalCaptureResult
       ) {
-        onCaptureResult(result)
+        if (!current()) return
+      observe(result)
+      onCaptureResult(result)
       }
     }
 }

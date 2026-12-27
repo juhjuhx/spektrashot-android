@@ -1,5 +1,8 @@
 package com.spektrashoot.app.ui
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -15,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -91,6 +95,7 @@ fun FilmRollListScreen(
         topBar = {
             TopAppBar(
                 title = { Text("底片卷", fontWeight = FontWeight.SemiBold) },
+                actions = { ProjectAction(viewModel) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -300,6 +305,8 @@ fun RollDetailScreen(
                 actions = {
                     // R9.5-C1-S2 / F-02：明確區分「查看」與「設為拍攝中」。
                     // 檢視 B 卷不會改變拍攝卷；只有按下「設為拍攝中」才會。
+                    Row(Modifier.widthIn(max = 184.dp).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically) {
                     val resumable = roll?.let { r ->
                         FilmRollModePolicy.canResume(r.status, r.remainingCount)
                     } == true
@@ -324,6 +331,8 @@ fun RollDetailScreen(
                     }
                     TextButton(onClick = onContactSheet) {
                         Text("接觸印相", color = Color(0xFFD9663D))
+                    }
+                    if (photos.isNotEmpty()) ProjectAction(viewModel, rollId)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(

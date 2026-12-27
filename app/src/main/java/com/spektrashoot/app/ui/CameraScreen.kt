@@ -28,6 +28,7 @@ import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.FlashMode
 import com.spektrashoot.app.camera.FlashModePolicy
+import com.spektrashoot.app.camera.FinderPolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.model.FilmPresets
 import com.spektrashoot.app.ui.components.ManualControlPanel
@@ -72,7 +73,24 @@ fun CameraScreen(
     var tray by rememberSaveable { mutableStateOf("") }
     val feedbackPrefs = remember(context) { context.getSharedPreferences("camera_feedback", 0) }
     var haptics by remember { mutableStateOf(feedbackPrefs.getBoolean("haptic", true)) }
-    var focus by remember { mutableStateOf<Offset?>(null) }
+    var sound by remember { mutableStateOf(feedbackPrefs.getBoolean("sound", false)) }
+    var motion by remember { mutableStateOf(feedbackPrefs.getBoolean("motion", true)) }
+    var singles by rememberSaveable { mutableStateOf(false) }
+    var recipeName by rememberSaveable { mutableStateOf("") }
+    if (singles) Singles(viewModel) { singles = false }
+    val keyView = androidx.compose.ui.platform.LocalView.current
+    val activePhoto = previous?.takeIf { rollMode && it.rollId == loaded?.rollId }
+    val canExpose = !rollMode || viewModel.hasResumableRoll()
+    val busy = CaptureQueuePolicy.isBusy(captureFeedback) || viewModel.isProcessing
+    val ccd = skin.id == "polaroid" // keep the persisted skin key
+    val manual = viewModel.manualState.previewPlan
+    val readback = ui.finder
+    val bound = readback.facts
+    val zoom = ui.zoom
+    val raw = ui.qualityDecision?.requiresDngPath == true
+    val cameraLabel = FinderPolicy.describe(bound.boundCameraId, readback.logical,
+        readback.physical, zoom.confirmedRatio)
+    var focus by remember(readback.epoch) { mutableStateOf<Offset?>(null) }
     LaunchedEffect(focus) { delay(1500); focus = null }
     androidx.activity.compose.BackHandler(tray.isNotEmpty()) { tray = "" }
 
@@ -80,7 +98,7 @@ fun CameraScreen(
         val landscape = maxWidth > maxHeight
         val side = landscape && maxWidth >= 400.dp
         val deckWidth = (maxWidth * 0.43f).coerceIn(214.dp, 376.dp)
-        val deckLimit = maxHeight * 0.55f
+        val deckLimit = maxHeight * 0.43f
         val rotation = (context as? android.app.Activity)?.window?.decorView?.display?.rotation
         val portrait = when (rotation) {
             android.view.Surface.ROTATION_90, android.view.Surface.ROTATION_270 -> false
@@ -96,12 +114,18 @@ fun CameraScreen(
                     // No fillMaxWidth: aspectRatio may fit to either bound. Never round off corners.
                     Box(Modifier.aspectRatio(frameRatio).background(Color.Black).clipToBounds()
                         .pointerInput(cameraManager) {
-                            detectTapGestures { p ->
+                            detectTapGestures(onLongPress = { p ->
+                                focus = p
+                                cameraManager.focusAndMeter(p.x / size.width, p.y / size.height, hold = true)
+                            }) { p ->
                                 focus = p
                                 cameraManager.focusAndMeter(p.x / size.width, p.y / size.height)
                             }
-                        }.pointerInput(cameraManager) {
-                            detectTransformGestures { _, _, zoom, _ -> cameraManager.applyPinchZoom(zoom) }
+                        }.pointerInput(cameraManager, raw) {
+                            detectTransformGestures { _, _, scale, _ ->
+                                if (scale != 1f && !raw)
+                                    cameraManager.applyPinchZoom(scale)
+                            }
                         }) {
                         AndroidView(factory = { cameraManager.previewView }, modifier = Modifier.fillMaxSize(),
                             update = { preview ->
@@ -121,15 +145,23 @@ fun CameraScreen(
         }
         val header: @Composable () -> Unit = {
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onOpenRollList) {
-                    Text(if (!rollMode) "裝卷" else loaded?.let { "${it.rollName}  ${it.exposedCount}/${it.capacity} · ${it.status}" } ?: "選卷")
+                TextButton(enabled = !busy, onClick = onOpenRollList) {
+                    Text(if (!rollMode) "裝卷" else loaded?.let { "${it.rollName} · ${it.exposedCount}/${it.capacity} · 餘 ${it.remainingCount}" } ?: "選卷")
                 }
                 TextButton(onClick = {
                     if (rollMode) viewModel.switchCaptureMode(CaptureMode.SingleShot)
                     else if (loaded != null && viewModel.hasResumableRoll()) viewModel.enterFilmRollMode(loaded.rollId)
                     else onOpenRollList()
                 }) { Text(if (rollMode) "切單拍" else "單拍 · 換卷") }
-                TextButton(onClick = { viewModel.showSettingsDialog = true }) { Text("設定") }
+                TextButton(enabled = !busy, onClick = { singles = true }) { Text("查單張") }
+                TextButton(onClick = { viewModel.showSettingsDialog = true }) { Text("進階") }
+                TextButton(onClick = onCycleSkin) { Text(skin.name) }
+                TextButton(onClick = {
+                    sound = !sound; feedbackPrefs.edit().putBoolean("sound", sound).apply()
+                }) { Text(if (sound) "按鍵音：開" else "按鍵音：關") }
+                TextButton(onClick = {
+                    motion = !motion; feedbackPrefs.edit().putBoolean("motion", motion).apply()
+                }) { Text(if (motion) "動效：開" else "動效：關") }
                 TextButton(onClick = {
                     haptics = !haptics
                     feedbackPrefs.edit().putBoolean("haptic", haptics).apply()
@@ -139,24 +171,65 @@ fun CameraScreen(
         }
         val deck: @Composable (Modifier) -> Unit = { area ->
             Column(area.background(skin.surfaceColor)) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                if (!readback.ready && ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED && !busy) {
+                    TextButton(onClick = { cameraManager.retryPreview() }) {
+                        Text(if (ui.cameraState == CameraState.ERROR) "相機失敗 · 重試" else "等待預覽 · 重新連接")
+                    }
+                }
+                Text(when {
+                    !viewModel.destinationReady -> "讀取拍攝目的地…"
+                    !canExpose -> "不可曝光 · 請切單張或裝卷"
+                    busy -> "正在拍攝／寫入…"
+                    bound.selectionFellBack -> "切換失敗 · 已退回 ID ${bound.boundCameraId ?: "?"}"
+                    raw -> "RAW · 另開會話，預覽倍率不適用"
+                    else -> "$cameraLabel · ${CameraControlDisplayPolicy.zoomValueText(zoom)}"
+                }, color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp))
+                val controlsScroll = rememberScrollState()
+                LaunchedEffect(tray) { controlsScroll.scrollTo(0) }
+                Column(Modifier.weight(1f).verticalScroll(controlsScroll)) {
                     Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        val lens = ui.lens
-                        lens.availableLenses.forEach { stop ->
-                            val main = lens.mainEquivalentMm
-                            val mm = stop.equivalentFocalLengthMm
-                            val label = if (main != null && main > 0f && mm != null)
-                                String.format(Locale.US, "%.1f×", mm / main) else stop.shortLabel()
-                            Stop(label, stop.cameraId == lens.confirmedCameraId) { cameraManager.selectLens(stop.cameraId) }
-                        }
-                        listOf("手動", "底片", "工具").forEach { name ->
+                        val tabs = if (ccd) listOf("變焦", "底片", "工具", "手動") else listOf("變焦", "手動", "底片", "工具")
+                        tabs.forEach { name ->
                             Stop(name, tray == name) { tray = if (tray == name) "" else name }
                         }
                     }
-                    ExposureWheel(ui.exposure, cameraController::requestEvOffset)
+                    if (tray.isEmpty() || tray == "變焦") {
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            if (!raw) FinderPolicy.stops(zoom.minRatio, zoom.maxRatio).forEach { ratio ->
+                                Stop(ratio.toString().removeSuffix(".0") + "×",
+                                    kotlin.math.abs(ratio - zoom.confirmedRatio) < 0.01f) {
+                                    if (!busy) cameraController.requestZoomRatio(ratio)
+                                }
+                            }
+                            if (ui.lens.availableLenses.size > 1) ui.lens.availableLenses.forEach { stop ->
+                                Stop("ID ${stop.cameraId}", stop.cameraId == bound.boundCameraId) {
+                                    if (!busy) cameraManager.selectLens(stop.cameraId)
+                                }
+                            }
+                            if (!zoom.isUsable && ui.lens.availableLenses.size <= 1) Text("未公開其他變焦選項", color = skin.onSurfaceColor)
+                        }
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            TextButton(enabled = !busy && !manual.applyFocus && !manual.applyExposure, onClick = {
+                                cameraManager.focusAndMeter(0.5f, 0.5f, !readback.hold)
+                            }) { Text(if (readback.hold) "解除定點" else "半按 · 中央測光") }
+                            Text(CameraControlPolicy.focusLabel(ui.focusStatus), color = skin.onSurfaceColor)
+                        }
+                        if (!raw && zoom.isUsable && (tray == "變焦" || ccd)) {
+                            Slider(value = CameraControlDisplayPolicy.zoomSliderValue(zoom),
+                                onValueChange = cameraController::requestZoomRatio,
+                                valueRange = zoom.minRatio..zoom.maxRatio,
+                                modifier = Modifier.semantics { contentDescription = "連續變焦" })
+                        }
+                        if (!manual.applyExposure && !raw && readback.locked != true)
+                            ExposureWheel(ui.exposure, cameraController::requestEvOffset)
+                        else Text("AE 鎖定、手動曝光或 RAW 接管 · EV 不適用", color = skin.onSurfaceColor)
+                    }
                     when (tray) {
-                        "手動" -> {
-                            Text(CameraControlPolicy.focusLabel(ui.focusStatus), color = skin.secondaryTextColor)
+                        "手動" -> if (!busy) {
+                            Text(if (manual.applyFocus || manual.applyExposure) "手動接管 · 點測光停用" else
+                            CameraControlPolicy.focusLabel(ui.focusStatus), color = skin.secondaryTextColor)
                             ManualControlPanel(
                                 state = viewModel.manualState, previewPlan = viewModel.manualState.previewPlan,
                                 onModeChange = cameraController::setManualMode, onIsoChange = cameraController::requestIso,
@@ -164,7 +237,22 @@ fun CameraScreen(
                                 onFocusChange = cameraController::requestFocusDiopters
                             )
                         }
-                        "底片" -> {
+                        "底片" -> if (!busy) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                OutlinedTextField(value = recipeName, onValueChange = { recipeName = it.take(48) },
+                                    singleLine = true, label = { Text("個人配方") }, modifier = Modifier.weight(1f))
+                                TextButton(enabled = recipeName.isNotBlank(), onClick = {
+                                    viewModel.saveCurrentRecipe(recipeName); recipeName = ""
+                                }) { Text("儲存") }
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                viewModel.savedRecipes.forEach { saved ->
+                                    Stop(saved.name, saved.id == viewModel.currentRecipe.recipeId) {
+                                        viewModel.loadRecipe(saved.recipe)
+                                        cameraManager.applyAspectRatio(saved.recipe.outputAspectRatio)
+                                    }
+                                }
+                            }
                             Row(Modifier.horizontalScroll(rememberScrollState())) {
                                 AspectRatioPolicy.Option.values().forEach { option ->
                                     Stop(option.label, aspect == option) {
@@ -182,31 +270,63 @@ fun CameraScreen(
                         }
                         "工具" -> {
                             Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                TextButton(onClick = { cameraManager.cycleFlashMode() }) {
-                                    Text("閃燈 ${FlashModePolicy.label(FlashMode.from(ui.flashMode))}")
+                                val lock = readback.locked
+                                val sun = readback.daylight
+                                TextButton(enabled = readback.lockSupported && !busy && !manual.applyExposure && !raw,
+                                    onClick = { cameraManager.requestAutoOptions(lock = lock != true) }) {
+                                    Text(when {
+                                        !readback.lockSupported || raw || manual.applyExposure -> "AE 鎖定不可用"
+                                        lock == null -> "鎖定 AE · 未讀回"
+                                        lock -> "AE 已鎖 · 解除"
+                                        else -> "鎖定 AE"
+                                    })
                                 }
-                                TextButton(onClick = { cameraManager.cycleQualityMode() }) { Text(ui.qualityDecision?.mode?.name ?: "AUTO") }
-                                TextButton(onClick = onPickGallery) { Text("匯入") }
-                                TextButton(onClick = onLaunchOem) { Text("系統相機") }
+                                TextButton(enabled = readback.daylightSupported && !busy && !raw,
+                                    onClick = { cameraManager.requestAutoOptions(sun = sun != true) }) {
+                                    Text(when {
+                                        !readback.daylightSupported || raw -> "WB 不可調"
+                                        sun == null -> "日光 WB · 未讀回"
+                                        sun -> "日光 WB · 轉自動"
+                                        else -> "改日光 WB"
+                                    })
+                                }
+                                Text(readback.note, color = skin.onSurfaceColor)
+                            }
+                            Row(Modifier.horizontalScroll(rememberScrollState())) {
+                                TextButton(enabled = readback.flash && !manual.applyExposure && !readback.torch && !raw && !busy,
+                                    onClick = { cameraManager.cycleFlashMode() }) {
+                                    Text(when {
+                                        !readback.flash -> "無閃燈"
+                                        manual.applyExposure || raw -> "手動／RAW 停用閃燈"
+                                        readback.torch -> "補光優先"
+                                        else -> "閃燈 ${FlashModePolicy.label(FlashMode.from(ui.flashMode))}"
+                                    })
+                                }
+                                TextButton(enabled = readback.flash && !raw && !busy, onClick = { cameraManager.toggleTorch() }) {
+                                    Text(if (readback.torch) "補光：開" else "補光：關")
+                                }
+                                TextButton(enabled = !busy, onClick = { cameraManager.cycleQualityMode() }) { Text(ui.qualityDecision?.mode?.name ?: "AUTO") }
+                                TextButton(enabled = !busy, onClick = onPickGallery) { Text("匯入") }
+                                TextButton(enabled = !busy, onClick = onLaunchOem) { Text("系統相機") }
                                 TextButton(onClick = onCycleSkin) { Text("外觀") }
                             }
-                            if (CameraControlDisplayPolicy.zoomUsable(ui.zoom)) {
-                                Text(CameraControlDisplayPolicy.zoomValueText(ui.zoom), color = skin.onSurfaceColor)
-                                Slider(value = CameraControlDisplayPolicy.zoomSliderValue(ui.zoom),
-                                    onValueChange = { cameraController.requestZoomRatio(it) },
-                                    valueRange = ui.zoom.minRatio..ui.zoom.maxRatio,
-                                    modifier = Modifier.semantics { contentDescription = "連續變焦" })
-                            }
+                            Text("CameraX ${readback.cameraX} · 要求 ${bound.requestedCameraId ?: "自動"} → 綁定 ${bound.boundCameraId ?: "?"}\n" +
+                                "Camera2 ${readback.camera2} · ${zoom.minRatio}–${zoom.maxRatio}×\n" +
+                                (readback.still ?: "無成片請求讀回") + "\n實體鏡頭與成片待交叉驗證", color = skin.onSurfaceColor)
                         }
                     }
                 }
                 HorizontalDivider(color = skin.surfaceHighlightColor)
                 ShutterBar(
-                    recentPhotoFile = if (rollMode) previous?.originalAssetUri?.let { java.io.File(it) } else viewModel.recentPhotoFile,
+                    ready = viewModel.destinationReady && canExpose && readback.ready && !busy,
+                    motion = motion,
+                    recentPhotoFile = if (rollMode) activePhoto?.originalAssetUri?.let { java.io.File(it) } else viewModel.recentPhotoFile,
                     captureFeedback = captureFeedback,
                     haptics = haptics,
-                    galleryLabel = if (!rollMode) "匯入照片" else previous?.let { "開啟第 ${it.frameNumber} 格" } ?: "底片卷",
+                    galleryLabel = if (!rollMode) "查單張" else activePhoto?.let { "開啟第 ${it.frameNumber} 格" } ?: "底片卷",
                     onShutterClick = {
+                        if (viewModel.captureMode == CaptureMode.FilmRoll && !viewModel.hasResumableRoll()) return@ShutterBar
+                        if (sound) keyView.playSoundEffect(android.view.SoundEffectConstants.CLICK)
                         val frozen = viewModel.beginShutterCapture(cameraManager)
                         viewModel.latestManualCapture = cameraManager.takePhoto(
                             onSuccess = { file -> viewModel.processCapturedFile(file, context, cameraManager, frozen) },
@@ -214,9 +334,10 @@ fun CameraScreen(
                         )
                     },
                     onPickGallery = {
-                        val frame = previous
+                        if (busy) return@ShutterBar
+                        val frame = activePhoto
                         if (frame != null && frame.rollId == loaded?.rollId) viewModel.openFrameInDarkroom(frame)
-                        else if (rollMode) onOpenRollList() else onPickGallery()
+                        else if (rollMode) onOpenRollList() else singles = true
                     },
                     onSwitchCamera = { cameraManager.switchCamera(context as LifecycleOwner) }
                 )
@@ -234,7 +355,7 @@ fun CameraScreen(
             Column(Modifier.fillMaxSize()) {
                 header()
                 finder(Modifier.weight(1f).fillMaxWidth())
-                val height = if (tray.isEmpty()) 224.dp else 356.dp
+                val height = 294.dp
                 deck(Modifier.fillMaxWidth().height(minOf(height, deckLimit)))
             }
         }

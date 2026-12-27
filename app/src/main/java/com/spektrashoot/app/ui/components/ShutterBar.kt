@@ -48,7 +48,9 @@ fun ShutterBar(
     onSwitchCamera: () -> Unit,
     modifier: Modifier = Modifier,
     haptics: Boolean = true,
-    galleryLabel: String = "匯入照片"
+    galleryLabel: String = "匯入照片",
+    ready: Boolean = true,
+    motion: Boolean = true
 ) {
     val skin = LocalCameraSkin.current
     val haptic = LocalHapticFeedback.current
@@ -96,12 +98,13 @@ fun ShutterBar(
                 .padding(5.dp)
                 .clip(CircleShape)
                 .background(
-                    if (captureFeedback == CaptureQueuePolicy.Feedback.PRESSED) skin.accentColor
+                    if (!ready) skin.secondaryTextColor
+                else if (captureFeedback == CaptureQueuePolicy.Feedback.PRESSED) skin.accentColor
                     else skin.shutterInnerColor
                 )
                 .semantics {
                     contentDescription = "快門"
-                    stateDescription = when (captureFeedback) {
+                    stateDescription = if (!ready && !CaptureQueuePolicy.isBusy(captureFeedback)) "未就緒" else when (captureFeedback) {
                         CaptureQueuePolicy.Feedback.IDLE -> "就緒"
                         CaptureQueuePolicy.Feedback.PRESSED -> "拍攝中"
                         CaptureQueuePolicy.Feedback.SAVING -> "寫入中"
@@ -109,13 +112,13 @@ fun ShutterBar(
                         CaptureQueuePolicy.Feedback.FAILED -> "拍攝失敗"
                     }
                 }
-                .clickable(role = Role.Button, enabled = !CaptureQueuePolicy.isBusy(captureFeedback)) {
+                .clickable(role = Role.Button, enabled = ready && !CaptureQueuePolicy.isBusy(captureFeedback)) {
                     if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     onShutterClick()
                 },
             contentAlignment = Alignment.Center
         ) {
-            if (CaptureQueuePolicy.isBusy(captureFeedback)) {
+            if (motion && CaptureQueuePolicy.isBusy(captureFeedback)) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(36.dp),
                     color = skin.backgroundColor,
@@ -131,7 +134,7 @@ fun ShutterBar(
                 .clip(CircleShape)
                 .background(skin.surfaceColor)
                 .border(1.dp, skin.surfaceHighlightColor, CircleShape)
-                .clickable { onSwitchCamera() },
+                .clickable(enabled = !CaptureQueuePolicy.isBusy(captureFeedback)) { onSwitchCamera() },
             contentAlignment = Alignment.Center
         ) {
             Icon(

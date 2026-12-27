@@ -173,7 +173,7 @@ object BoundManualRequestPolicy {
     ): State = state.copy(
         appliedRevision = appliedRevision,
         options = options,
-        boundCameraId = cameraId ?: state.boundCameraId,
+        boundCameraId = cameraId,
         bindStatus = BindStatus.IDLE
     )
 

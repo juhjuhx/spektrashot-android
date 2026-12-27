@@ -64,7 +64,7 @@ object RangefinderSkin : CameraSkin {
 /** 原創拍立得：奶油白／暖橘、明亮即影即有感。 */
 object PolaroidSkin : CameraSkin {
     override val id = "polaroid"
-    override val name = "拍立得"
+    override val name = "Pocket CCD"
     override val backgroundColor = Color(0xFFF3EDE2)
     override val surfaceColor = Color(0xFFFBF6EC)
     override val surfaceHighlightColor = Color(0xFFE8DECB)

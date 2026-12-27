@@ -334,14 +334,15 @@ class MainActivity : ComponentActivity() {
                     } else {
                         // R9.9-A / RG-R99: all Activity-coupled launchers and the
                         // permission check are encapsulated in CameraRoute.
-                        CameraRoute(
-                            viewModel = viewModel,
-                            cameraManager = cameraManager,
-                            lifecycleOwner = this@MainActivity,
-                            windowSizeClass = windowSizeClass,
-                            onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) },
-                            onOpenRollList = { openRollList() }
-                        )
+    CameraRoute(
+        viewModel = viewModel,
+        cameraManager = cameraManager,
+        lifecycleOwner = this@MainActivity,
+        windowSizeClass = windowSizeClass,
+        onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) },
+        onOpenRollList = { openRollList() },
+        onOpenFrame = { photo -> editFrame(photo) }
+    )
                     }
 
                     // 錯誤提示 Toast / Banner

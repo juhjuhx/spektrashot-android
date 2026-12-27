@@ -1,4 +1,18 @@
-# SpektraShot Android — R9.8 Engineering Preview
+# SpektraShot Android — Physical Film Camera & Darkroom
+
+完全離線的 Android 底片攝影與物理光譜暗房：選卷、逐格拍攝、整卷顯影與印相、接觸印樣、單格再編輯及匯出。以 Kotlin / Jetpack Compose Material 3、CameraX / Camera2、SpektraLab C++20 / Vulkan 為核心。
+
+## 下一版：Film Body 前端重整（計畫中，尚未實作）
+
+- [PI / Astra 6.3 全量工單 #43](https://github.com/juhjuhx/spektrashot-android/issues/43)：融合 Apple HIG 的層次與克制材質、底片機擬物及原生 Android 交互。整體重新設計拍攝、選卷、暗房、沖印、接觸印樣與設定，但保留現有影像核心、資料交易與離線設計。
+- 取景框不被調參盤遮住；快門、相機生效參數、格數及匯出狀態依真實底層證據顯示，不增加第二套狀態。E20 整卷吞吐另作同條件效能驗證。
+- [#39](https://github.com/juhjuhx/spektrashot-android/issues/39) 管 CI／工作區治理；[#24](https://github.com/juhjuhx/spektrashot-android/issues/24) 保留實機回歸；[#40](https://github.com/juhjuhx/spektrashot-android/pull/40) 為既有 CI 交付工作。不要把 UI 計畫當成 CI 或實機完成。
+- 商用準備：現有 GPL APK 與第三方授權義務不變；Play 發布、付費與自願捐助尚待通路、授權、正式簽章及設備驗收。不內建未授權收款碼。
+- [新環境入口](docs/START_HERE.md) · [產品規格](docs/PRODUCT_SPEC.md) · [架構](docs/ARCHITECTURE.md) · [建置](docs/BUILDING.md) · [第三方授權](THIRD_PARTY_NOTICES.md)
+
+> 下列 R9.8 Engineering Preview 為保留的歷史/基準紀錄，並非本次 UI 計畫的成果或最新 HEAD 保證。實際版本由 version.properties、實際工作樹、最新工單及同 SHA 回執核定。
+
+## R9.8 Engineering Preview：歷史基準
 
 完全離線運行的 Android 底片模擬相機與暗房工作流。R9.8 是 SpektraLab 光譜顯影引擎與 Camera2/CameraX 相機層的完整整合版本。
 

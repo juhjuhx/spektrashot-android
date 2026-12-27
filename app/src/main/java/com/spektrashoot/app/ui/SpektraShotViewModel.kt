@@ -1579,6 +1579,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /** Contact Sheet 匯出狀態訊息。 */
     var contactSheetMessage: String? by mutableStateOf(null)
 
+    // Room is authoritative even when the user is browsing a different roll.
+    suspend fun lastNegative(rollId: String): PhotoEntity? = withContext(Dispatchers.IO) {
+        filmRollRepository.getPhotosByRoll(rollId).maxByOrNull { it.frameNumber }
+    }
+
     fun refreshRolls() {
         filmRollUseCase.loadRolls { rolls ->
             rollList = rolls
@@ -1622,7 +1627,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         filmRollUseCase.renameRoll(rollId, newName) { ok ->
             if (ok) {
                 refreshRolls()
-                if (activeRollId == rollId) openRoll(rollId)
+                if (viewingRollId == rollId) openRoll(rollId)
             }
             onDone(ok)
         }
@@ -1820,9 +1825,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /** 訂閱批次顯影進度（在 MainScope 自動收集）。 */
+    private var progressJob: kotlinx.coroutines.Job? = null
+
     private fun observeBatchProgress(rollId: String) {
-        rollScope.launch {
+        if (viewingRollId != rollId) return
+        progressJob?.cancel()
+        progressJob = rollScope.launch {
             batchDevCoordinator.observeProgress(rollId).collect { state ->
+                if (viewingRollId != rollId) return@collect
                 batchProgress.value = state
                 if (state.isTerminal) {
                     refreshRolls()
@@ -1909,6 +1919,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     /** 離開卷畫面回到相機：清瀏覽態、讓在途 detail 回呼失效、保留拍攝卷（F-02/F-21-03）。 */
     fun onCloseRollScreens() {
+        progressJob?.cancel()
         viewingRollId = null
         detailTracker.closeDetail()
     }

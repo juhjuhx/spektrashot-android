@@ -1,5 +1,9 @@
 # SpektraShot — Third-Party Notices & Licensing
 
+## Film Body (#43) delta
+
+The app changes are original Kotlin/Compose work under the app license (Apache-2.0): finder/deck, Canvas dial marks, roll cards, sheet navigation, return handling, accessibility text, color values and tests. Shapes are drawn at runtime. Typography is Android's existing generic family and icons are from the existing Material dependency. No new SDK, fonts, icon packs, photographs, sounds, LUTs, profiles, spectral data or third-party source files are bundled. [Reference ledger](docs/FILM_BODY.md) lists design influences, not vendored packages. Existing native, data, attribution and integrated GPL distribution obligations below are unchanged. Keep the exact corresponding source, build scripts, license texts and modifications with any distributed binary.
+
 > **Status:** COMMITTED (V20-05, 0cd2f8b); identity fields refreshed at V20-10 packaging. This document inventories every
 > dependency, native library, profile, font and asset that is compiled into or
 > packaged into the released APK. It preserves the original R5 notices

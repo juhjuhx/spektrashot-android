@@ -1,4 +1,15 @@
 {
+  "rectificationHandoff": {
+    "date": "2026-12-27",
+    "entry": "docs/HANDOFF.md",
+    "observedMain": "c9707d476a31fd9aadd0546fa6f9e2c79def67d3",
+    "mergedPR": 42,
+    "visibilityAtSnapshot": "PUBLIC",
+    "scope": "Workspace inventory and handoff only; prior milestone records below are historical.",
+    "buildAndTests": "NOT_RUN",
+    "device": "DEVICE_PENDING",
+    "next": "Confirm remediation scope and review manual interaction state transitions."
+  },
   "mission": "SPEKTRASHOT_R8_FULL_ENGINEERING",
   "schemaVersion": 2,
   "updatedAt": "2026-12-09T17:12:00+08:00",

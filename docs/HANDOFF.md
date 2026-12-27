@@ -1,5 +1,17 @@
 # Handoff — SpektraShot Android
 
+## 2026-12-27｜整改起點（尚未發版）
+
+- **從哪裡開始**：讀 `AGENTS.md`，再用 `git fetch origin`、`git status -sb`、`git log -1 origin/main` 確認現況。盤點時 GitHub 倉庫為**公開**，`main` = `c9707d476a31fd9aadd0546fa6f9e2c79def67d3`。舊文件的 PRIVATE 標記不代表現況。
+- **已合併**：[PR #42](https://github.com/juhjuhx/spektrashot-android/pull/42)（R9.9-A2.2）把手動模式、ISO、曝光時間與對焦距離的狀態轉移交由 `CameraRouteController` 經 `ManualControlTransitions` 處理。PR 所述本機七項通過是先前建置的紀錄，不是本輪驗證。
+- **下一步**：確認整改需求，先審查上述四條操作路徑。不要把預覽合併、舊 CI 草稿、簽章資料或本機建置收據直接覆蓋到 `main`。維持離線設計、單一 `RenderCoordinator` 與 FAST 回退。
+- **驗證**：本輪僅整理工作區及文件，建置、測試 `NOT_RUN`，X200 Pro 實機 `DEVICE_PENDING`，未作獨立核准。Hosted CI 盤點時停用；合併前按 `AGENTS.md` §6 建置並跑 `scripts/ci-local.sh` 七項檢查。
+- **公開前**：只選取審過的變更；排除本機路徑、帳號、裝置資訊、照片、密鑰、私有設定及未清理的歷史。不要將本機歸檔包上傳。
+
+---
+
+## 歷史紀錄：R8（以下不是目前進度）
+
 **交棒時間**：2026-11-04 21:20 (+08:00 / Asia/Taipei)
 **目前里程碑**：**`MISSION=SPEKTRASHOT_R8_FULL_ENGINEERING` 結案**。M0–M5 全數合併 main 且 CI 綠（最後一個產品程式碼 commit = `09ef5d92f00185bdf0317ec5c16e739ad9f6b06d`，PR #6 run `41830724114` SUCCESS）。74 JVM tests / Lint 0 / Native CMake / assembleDebug 全綠；版本化 APK `dist/SpektraShot-R8-Full-Engineering-debug.apk`（SHA `e2ca2da47732…0c40`，versionCode 8 / R8.0.0）。§7 文件收束完成。
 **下一個動作**：X200 Pro 實機驗收（`DEVICE_PENDING`）→ Instrumentation/E2E tests（`NOT_RUN`）→ 線性 RAW 自訂 ISP → R9 Backlog。**不需要再改產品程式碼即可達到 code-complete。**

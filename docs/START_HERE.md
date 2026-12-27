@@ -1,5 +1,7 @@
 # START HERE
 
+> 最新交接請先讀 [HANDOFF 首節](HANDOFF.md) 與 [AGENTS.md](../AGENTS.md)。以下舊版流程及里程碑以各自記錄日期為準。
+
 這是 SpektraShot 專案的第一個閱讀入口。
 不論你是新機器上的人，還是剛接手的新 Agent，**先讀這一頁**，
 再依下面的順序展開。不要一開始就讀完整個 repo。

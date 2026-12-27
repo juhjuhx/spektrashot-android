@@ -1268,13 +1268,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         isProcessing = true
 
+        val frozenFrameNo = darkroomFrameRef?.takeIf { it.photoId == photo.id }?.frameNumber
+            ?: currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
         if (showOriginal) {
             // Issue #35 / RollOriginalExportPolicy: derive the real extension + MIME
             // from the frozen source instead of hardcoding .jpg/image/jpeg. DNG
             // originals must not be mislabeled as JPEG in the gallery, and private
             // path fragments must not leak into the display name. Read all inputs
             // once here (submit time) so an async source switch cannot change them.
-            val frozenFrameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
             val ext = com.spektrashoot.app.library.RollOriginalExportPolicy.extension(
                 photo.originalUri?.toString() ?: original.absolutePath,
                 null // PhotoResult stores no MIME field; derive from the asset path/extension
@@ -1302,7 +1303,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // darkroomFrameRef，否則等待期間切換照片或改配方會把 A 的成片誤標成 B。
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val exportFile = File(exportDir, "export_${exportId}.jpg")
-        val frozenFrameNo = currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
         val request = com.spektrashoot.app.finish.ExportRequest.freeze(
             photoId = photo.id,
             sourceKey = photo.sourceKey,
@@ -1876,6 +1876,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 返回相機後全部記到 B 卷。
      */
     fun openRoll(rollId: String) {
+        if (viewingRollId != rollId) {
+            progressJob?.cancel()
+            batchProgress.value = null
+        }
         viewingRollId = rollId
         // F-21-03：每次請求發一個 generation token；只有最新回呼可以寫入
         // Detail 狀態，避免快速 A→B 切換時舊的 A 回呼蓋掉 B 的內容。
@@ -1920,6 +1924,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /** 離開卷畫面回到相機：清瀏覽態、讓在途 detail 回呼失效、保留拍攝卷（F-02/F-21-03）。 */
     fun onCloseRollScreens() {
         progressJob?.cancel()
+        batchProgress.value = null
         viewingRollId = null
         detailTracker.closeDetail()
     }

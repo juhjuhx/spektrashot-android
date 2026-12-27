@@ -34,6 +34,8 @@ import com.spektrashoot.app.ui.components.ManualControlPanel
 import com.spektrashoot.app.ui.components.ShutterBar
 import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
 import com.spektrashoot.app.ui.state.EvState
+import com.spektrashoot.app.ui.state.finderRatio
+import com.spektrashoot.app.ui.state.offsetForStop
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -68,15 +70,24 @@ fun CameraScreen(
     }
     val aspect = AspectRatioPolicy.fromId(viewModel.currentRecipe.outputAspectRatio)
     var tray by rememberSaveable { mutableStateOf("") }
-    var modular by rememberSaveable { mutableStateOf(false) }
+    val feedbackPrefs = remember(context) { context.getSharedPreferences("camera_feedback", 0) }
+    var haptics by remember { mutableStateOf(feedbackPrefs.getBoolean("haptic", true)) }
     var focus by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(focus) { delay(1500); focus = null }
     androidx.activity.compose.BackHandler(tray.isNotEmpty()) { tray = "" }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(skin.backgroundColor).safeDrawingPadding()) {
-        val side = maxWidth > maxHeight && maxWidth >= 480.dp
-        val ratio = AspectRatioPolicy.ratio(aspect) ?: (4f / 3f)
-        val frameRatio = if (side) ratio else 1f / ratio
+        val landscape = maxWidth > maxHeight
+        val side = landscape && maxWidth >= 400.dp
+        val deckWidth = (maxWidth * 0.43f).coerceIn(214.dp, 376.dp)
+        val deckLimit = maxHeight * 0.55f
+        val rotation = (context as? android.app.Activity)?.window?.decorView?.display?.rotation
+        val portrait = when (rotation) {
+            android.view.Surface.ROTATION_90, android.view.Surface.ROTATION_270 -> false
+            android.view.Surface.ROTATION_0, android.view.Surface.ROTATION_180 -> true
+            else -> !landscape
+        }
+        val frameRatio = finderRatio(AspectRatioPolicy.ratio(aspect), portrait)
         val finder: @Composable (Modifier) -> Unit = { area ->
             Box(area.padding(5.dp).clipToBounds(), contentAlignment = Alignment.Center) {
                 if (ui.cameraState == CameraState.CAMERA_PERMISSION_REQUESTED) {
@@ -92,7 +103,13 @@ fun CameraScreen(
                         }.pointerInput(cameraManager) {
                             detectTransformGestures { _, _, zoom, _ -> cameraManager.applyPinchZoom(zoom) }
                         }) {
-                        AndroidView(factory = { cameraManager.previewView }, modifier = Modifier.fillMaxSize())
+                        AndroidView(factory = { cameraManager.previewView }, modifier = Modifier.fillMaxSize(),
+                            update = { preview ->
+                                // CameraX transforms taps through the same PreviewView metering factory.
+                                preview.scaleType = if (aspect == AspectRatioPolicy.Option.STOCK)
+                                    androidx.camera.view.PreviewView.ScaleType.FIT_CENTER
+                                else androidx.camera.view.PreviewView.ScaleType.FILL_CENTER
+                            })
                         focus?.let { point ->
                             Canvas(Modifier.fillMaxSize()) {
                                 drawCircle(skin.accentColor, 23.dp.toPx(), point, style = Stroke(2.dp.toPx()))
@@ -113,8 +130,11 @@ fun CameraScreen(
                     else onOpenRollList()
                 }) { Text(if (rollMode) "切單拍" else "單拍 · 換卷") }
                 TextButton(onClick = { viewModel.showSettingsDialog = true }) { Text("設定") }
-                TextButton(onClick = { modular = !modular }) { Text(if (modular) "機背" else "旁軸") }
-                Text("${aspect.label} · 拍後顯影", color = skin.secondaryTextColor)
+                TextButton(onClick = {
+                    haptics = !haptics
+                    feedbackPrefs.edit().putBoolean("haptic", haptics).apply()
+                }) { Text(if (haptics) "震動：開" else "震動：關") }
+                Text("${aspect.label} · 構圖參考 · ${if (rollMode) "存底片" else "單張顯影"}", color = skin.secondaryTextColor)
             }
         }
         val deck: @Composable (Modifier) -> Unit = { area ->
@@ -133,7 +153,7 @@ fun CameraScreen(
                             Stop(name, tray == name) { tray = if (tray == name) "" else name }
                         }
                     }
-                    if (!modular || tray == "手動") ExposureWheel(ui.exposure, cameraController::requestEvOffset)
+                    ExposureWheel(ui.exposure, cameraController::requestEvOffset)
                     when (tray) {
                         "手動" -> {
                             Text(CameraControlPolicy.focusLabel(ui.focusStatus), color = skin.secondaryTextColor)
@@ -184,6 +204,8 @@ fun CameraScreen(
                 ShutterBar(
                     recentPhotoFile = if (rollMode) previous?.originalAssetUri?.let { java.io.File(it) } else viewModel.recentPhotoFile,
                     captureFeedback = captureFeedback,
+                    haptics = haptics,
+                    galleryLabel = if (!rollMode) "匯入照片" else previous?.let { "開啟第 ${it.frameNumber} 格" } ?: "底片卷",
                     onShutterClick = {
                         val frozen = viewModel.beginShutterCapture(cameraManager)
                         viewModel.latestManualCapture = cameraManager.takePhoto(
@@ -203,7 +225,7 @@ fun CameraScreen(
         if (side) {
             Row(Modifier.fillMaxSize()) {
                 finder(Modifier.weight(1f).fillMaxHeight())
-                Column(Modifier.width((maxWidth * 0.43f).coerceIn(244.dp, 376.dp))) {
+                Column(Modifier.width(deckWidth)) {
                     header()
                     deck(Modifier.weight(1f).fillMaxWidth())
                 }
@@ -212,8 +234,8 @@ fun CameraScreen(
             Column(Modifier.fillMaxSize()) {
                 header()
                 finder(Modifier.weight(1f).fillMaxWidth())
-                val height = if (tray.isEmpty()) 206.dp else 356.dp
-                deck(Modifier.fillMaxWidth().height(minOf(height, maxHeight * 0.55f)))
+                val height = if (tray.isEmpty()) 224.dp else 356.dp
+                deck(Modifier.fillMaxWidth().height(minOf(height, deckLimit)))
             }
         }
     }
@@ -231,23 +253,35 @@ private fun Stop(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun ExposureWheel(state: EvState, request: (Float) -> Unit) {
     val skin = LocalCameraSkin.current
-    if (!state.isUsable || state.step <= 0f) {
+    if (state.offsetForStop(0f) == null) {
         Text(CameraControlDisplayPolicy.evUnavailableText(), color = skin.secondaryTextColor)
         return
     }
     val index = state.requestedIndex.coerceIn(state.lowerIndex, state.upperIndex)
+    fun setStop(stop: Float) { state.offsetForStop(stop)?.let(request) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { request((index - 1) * state.step) }, enabled = index > state.lowerIndex,
+        IconButton(onClick = { setStop(index - 1f) }, enabled = index > state.lowerIndex,
             modifier = Modifier.semantics { contentDescription = "曝光減一格" }) { Text("−") }
         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(CameraControlDisplayPolicy.evValueText(state), color = skin.primaryColor,
                 style = MaterialTheme.typography.labelMedium, fontFamily = FontFamily.Monospace)
-            Slider(value = index.toFloat(), onValueChange = { request(kotlin.math.round(it) * state.step) },
+            Canvas(Modifier.fillMaxWidth().height(9.dp).padding(horizontal = 10.dp)) {
+                val span = state.upperIndex - state.lowerIndex
+                val divisions = span.coerceIn(1, 48)
+                for (i in 0..divisions) {
+                    val x = size.width * i / divisions
+                    val offset = state.lowerIndex + i.toFloat() / divisions * span
+                    val major = kotlin.math.abs(offset * state.step - kotlin.math.round(offset * state.step)) < 0.01f
+                    drawLine(if (major) skin.onSurfaceColor else skin.secondaryTextColor,
+                        Offset(x, if (major) 0f else size.height * 0.55f), Offset(x, size.height), 1.dp.toPx())
+                }
+            }
+            Slider(value = index.toFloat(), onValueChange = ::setStop,
                 valueRange = state.lowerIndex.toFloat()..state.upperIndex.toFloat(),
                 steps = state.upperIndex - state.lowerIndex - 1,
                 modifier = Modifier.semantics { contentDescription = "曝光補償 EV" })
         }
-        IconButton(onClick = { request((index + 1) * state.step) }, enabled = index < state.upperIndex,
+        IconButton(onClick = { setStop(index + 1f) }, enabled = index < state.upperIndex,
             modifier = Modifier.semantics { contentDescription = "曝光加一格" }) { Text("+") }
     }
 }

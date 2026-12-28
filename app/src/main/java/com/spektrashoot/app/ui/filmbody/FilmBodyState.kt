@@ -89,6 +89,10 @@ data class FilmBodyState(
     val manualAdvance: Boolean = true,
     /** 快門按到底但尚未寫入完成。 */
     val exposing: Boolean = false,
+    /** 機身型號：rf=旁軸（Graphite），hf=半格（Pentax-style 輕巧窄身）。 */
+    val bodyVariant: String = "rf",
+    /** 半格機身成對索引：frame 1+2=pair 1，3+4=pair 2，奇數最後格保持單獨 pair。 */
+    val pairIndex: Int = 0,
 )
 
 /** 狀態機的純函式介面。所有不合法動作回傳原狀態 + [Cue.Reject]。 */
@@ -160,9 +164,20 @@ object FilmBodyMechanism {
         else -> s.copy(exposing = true, hint = null) to Cue.Shutter
     }
 
-    /** 寫入成功：格數由既有管線增加；手動模式需撥桿才能再拍。 */
-    fun committed(s: FilmBodyState, manualAdvance: Boolean = s.manualAdvance): Pair<FilmBodyState, Cue?> =
-        s.copy(exposing = false, cocked = !manualAdvance, manualAdvance = manualAdvance, hint = null) to Cue.Confirm
+    /** 寫入成功：格數由既有管線增加；手動模式需撥桿才能再拍。
+     *
+     * 半格成對索引：frame 1+2=pair 1，3+4=pair 2，奇數最後格保持單獨 pair。
+     * pairIndex = (exposedCount + 1) / 2（整除，向下）。
+     */
+    fun committed(s: FilmBodyState, bodyVariant: String = "rf", exposedCount: Int = 0, manualAdvance: Boolean = s.manualAdvance): Pair<FilmBodyState, Cue?> =
+        s.copy(
+            exposing = false,
+            cocked = !manualAdvance,
+            manualAdvance = manualAdvance,
+            hint = null,
+            bodyVariant = bodyVariant,
+            pairIndex = if (bodyVariant == "hf") (exposedCount + 1) / 2 else 0,
+        ) to Cue.Confirm
 
     /**
      * 寫入失敗：格數不增加（由既有管線負責），但**快門已確實釋放**，

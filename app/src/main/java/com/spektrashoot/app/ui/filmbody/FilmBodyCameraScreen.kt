@@ -102,6 +102,8 @@ fun FilmBodyCameraScreen(
     var hapticOn by remember { mutableStateOf(prefs.getBoolean("haptic", true)) }
     var soundOn by remember { mutableStateOf(prefs.getBoolean("sound", true)) }
     var motionOn by remember { mutableStateOf(prefs.getBoolean("motion", true)) }
+    // F02: 機身型號切換（rf=旁軸 / hf=半格）。開背空機時可切換；裝卷後由 loaded 卷決定。
+    var bodyVariant by rememberSaveable { mutableStateOf("rf") }
     var showConfig by rememberSaveable { mutableStateOf(false) }
 
     // 系統靜音時音效層靜默（不假裝有聲音）。
@@ -192,7 +194,7 @@ fun FilmBodyCameraScreen(
         if (!rollMode) return@LaunchedEffect
         when (captureFeedback) {
             CaptureQueuePolicy.Feedback.COMMITTED -> {
-                if (body.exposing) apply(FilmBodyMechanism.committed(body, body.manualAdvance))
+                if (body.exposing) apply(FilmBodyMechanism.committed(body, bodyVariant, loaded?.exposedCount ?: 0, body.manualAdvance))
             }
             CaptureQueuePolicy.Feedback.FAILED -> {
                 if (body.exposing) apply(FilmBodyMechanism.failed(body, "寫入失敗：停在原格"))
@@ -305,47 +307,85 @@ fun FilmBodyCameraScreen(
         }
 
         val shell: @Composable (Modifier) -> Unit = { area ->
-            RangefinderBody(
-                visuals = visuals,
-                palette = BodyPaletteDefaults.graphite,
-                modifier = area,
-                enabled = !busy,
-                motion = motionOn,
-                onUnlock = { apply(FilmBodyMechanism.unlock(body)) },
-                onSeat = {
-                    // 裝卷必須指定真卷：用目前選定卷，否則請使用者去選卷。
-                    val pick = loaded?.rollId
-                    if (pick == null) {
-                        apply(body.copy(hint = FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
-                    } else apply(FilmBodyMechanism.seat(body, pick))
-                },
-                onThread = { apply(FilmBodyMechanism.thread(body)) },
-                onLatch = { apply(FilmBodyMechanism.latch(body), commitRoll = true) },
-                onWind = {
-                    val step = FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
-                    windKick = if (step.second == Cue.Tick) 1f else 0f
-                    apply(step)
-                },
-                onShutter = { pressShutter() },
-                onDialTurn = { dir ->
-                    if (dir != 0) {
-                        // EV 刻度輪：轉動即改變曝光補償，不只發聲。
-                        // 拖動一次可能跨多格，因此以 dir 的絕對值逐步移動。
-                        val ev = ui.exposure
-                        val step = if (dir > 0) 1f else -1f
-                        var idx = ev.requestedIndex.toFloat()
-                        repeat(kotlin.math.abs(dir)) {
-                            val next = ev.offsetForStop(idx + step)
-                            if (next != null) {
-                                cameraController.requestEvOffset(next)
-                                idx += step
+            if (bodyVariant == "hf") {
+                HalfFrameBody(
+                    visuals = visuals,
+                    palette = HfBodyPaletteDefaults.chrome,
+                    modifier = area,
+                    enabled = !busy,
+                    motion = motionOn,
+                    onUnlock = { apply(FilmBodyMechanism.unlock(body)) },
+                    onSeat = {
+                        val pick = loaded?.rollId
+                        if (pick == null) {
+                            apply(body.copy(hint = FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
+                        } else apply(FilmBodyMechanism.seat(body, pick))
+                    },
+                    onThread = { apply(FilmBodyMechanism.thread(body)) },
+                    onLatch = { apply(FilmBodyMechanism.latch(body), commitRoll = true) },
+                    onWind = {
+                        val step = FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
+                        windKick = if (step.second == Cue.Tick) 1f else 0f
+                        apply(step)
+                    },
+                    onShutter = { pressShutter() },
+                    onDialTurn = { dir ->
+                        if (dir != 0) {
+                            val ev = ui.exposure
+                            val step = if (dir > 0) 1f else -1f
+                            var idx = ev.requestedIndex.toFloat()
+                            repeat(kotlin.math.abs(dir)) {
+                                val next = ev.offsetForStop(idx + step)
+                                if (next != null) {
+                                    cameraController.requestEvOffset(next)
+                                    idx += step
+                                }
                             }
+                            sounds.detent(null, dir, soundAllowed)
+                            haptics.play(Cue.Tick, hapticOn)
                         }
-                        sounds.detent(null, dir, soundAllowed)
-                        haptics.play(Cue.Tick, hapticOn)
-                    }
-                },
-            )
+                    },
+                )
+            } else {
+                RangefinderBody(
+                    visuals = visuals,
+                    palette = BodyPaletteDefaults.graphite,
+                    modifier = area,
+                    enabled = !busy,
+                    motion = motionOn,
+                    onUnlock = { apply(FilmBodyMechanism.unlock(body)) },
+                    onSeat = {
+                        val pick = loaded?.rollId
+                        if (pick == null) {
+                            apply(body.copy(hint = FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
+                        } else apply(FilmBodyMechanism.seat(body, pick))
+                    },
+                    onThread = { apply(FilmBodyMechanism.thread(body)) },
+                    onLatch = { apply(FilmBodyMechanism.latch(body), commitRoll = true) },
+                    onWind = {
+                        val step = FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
+                        windKick = if (step.second == Cue.Tick) 1f else 0f
+                        apply(step)
+                    },
+                    onShutter = { pressShutter() },
+                    onDialTurn = { dir ->
+                        if (dir != 0) {
+                            val ev = ui.exposure
+                            val step = if (dir > 0) 1f else -1f
+                            var idx = ev.requestedIndex.toFloat()
+                            repeat(kotlin.math.abs(dir)) {
+                                val next = ev.offsetForStop(idx + step)
+                                if (next != null) {
+                                    cameraController.requestEvOffset(next)
+                                    idx += step
+                                }
+                            }
+                            sounds.detent(null, dir, soundAllowed)
+                            haptics.play(Cue.Tick, hapticOn)
+                        }
+                    },
+                )
+            }
         }
 
         // 機身狀態列：誠實顯示卷／格／上弦，以及「查看中 vs 拍攝中」。
@@ -403,6 +443,9 @@ fun FilmBodyCameraScreen(
                         val next = !body.manualAdvance
                         body = body.copy(manualAdvance = next)
                     }) { Text(if (body.manualAdvance) "過片：手動" else "過片：自動") }
+                    TextButton(onClick = {
+                        bodyVariant = if (bodyVariant == "rf") "hf" else "rf"
+                    }) { Text(if (bodyVariant == "hf") "半格：開" else "旁軸：開") }
                 }
                 // 曝光刻度：只在硬體回報可用時顯示為可轉。
                 val ev = ui.exposure

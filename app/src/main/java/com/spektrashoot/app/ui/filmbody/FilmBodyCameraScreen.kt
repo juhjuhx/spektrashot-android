@@ -104,6 +104,8 @@ fun FilmBodyCameraScreen(
     var motionOn by remember { mutableStateOf(prefs.getBoolean("motion", true)) }
     // F02: 機身型號切換（rf=旁軸 / hf=半格）。開背空機時可切換；裝卷後由 loaded 卷決定。
     var bodyVariant by rememberSaveable { mutableStateOf("rf") }
+    // F04: 120 中片幅裝片儀式狀態（純暫態，重啟回 Closed；不持久化裝片中狀態）。
+    var mfState by remember { mutableStateOf(Mf120State()) }
     var showConfig by rememberSaveable { mutableStateOf(false) }
 
     // 系統靜音時音效層靜默（不假裝有聲音）。
@@ -307,7 +309,52 @@ fun FilmBodyCameraScreen(
         }
 
         val shell: @Composable (Modifier) -> Unit = { area ->
-            if (bodyVariant == "slr") {
+            if (bodyVariant == "mf") {
+                Mf67Body(
+                    mfState = mfState,
+                    visuals = visuals,
+                    palette = Mf67PaletteDefaults.black,
+                    modifier = area,
+                    enabled = !busy,
+                    motion = motionOn,
+                    onOpen = { mfState = Mf120Mechanism.open(mfState) },
+                    onSeatSupply = {
+                        val pick = loaded?.rollId
+                        mfState = if (pick == null) Mf120Mechanism.seatSupply(mfState, null)
+                                 else Mf120Mechanism.seatSupply(mfState, pick)
+                    },
+                    onThreadBacking = { mfState = Mf120Mechanism.threadBacking(mfState) },
+                    onAlignStart = { mfState = Mf120Mechanism.alignStart(mfState) },
+                    onClose = { mfState = Mf120Mechanism.close(mfState) },
+                    onWindTo1 = { mfState = Mf120Mechanism.windTo1(mfState) },
+                    onAdvance = {
+                        mfState = Mf120Mechanism.advance(mfState)
+                        windKick = if (mfState.bay == Mf120Bay.Ready) 1f else 0f
+                        if (mfState.hint != null) sounds.detent(null, 0, soundAllowed)
+                        haptics.play(if (mfState.hint != null) Cue.Reject else Cue.Tick, hapticOn)
+                    },
+                    onShutter = {
+                        // 120 Ready 後快門仍走既有拍攝管線（成功才由 committed 增格）。
+                        if (mfState.bay == Mf120Bay.Ready) pressShutter()
+                    },
+                    onDialTurn = { dir ->
+                        if (dir != 0) {
+                            val ev = ui.exposure
+                            val step = if (dir > 0) 1f else -1f
+                            var idx = ev.requestedIndex.toFloat()
+                            repeat(kotlin.math.abs(dir)) {
+                                val next = ev.offsetForStop(idx + step)
+                                if (next != null) {
+                                    cameraController.requestEvOffset(next)
+                                    idx += step
+                                }
+                            }
+                            sounds.detent(null, dir, soundAllowed)
+                            haptics.play(Cue.Tick, hapticOn)
+                        }
+                    },
+                )
+            } else if (bodyVariant == "slr") {
                 SlrBody(
                     visuals = visuals,
                     palette = SlrBodyPaletteDefaults.black,
@@ -487,11 +534,13 @@ fun FilmBodyCameraScreen(
                         bodyVariant = when (bodyVariant) {
                             "rf" -> "hf"
                             "hf" -> "slr"
+                            "slr" -> "mf"
                             else -> "rf"
                         }
                     }) { Text(when (bodyVariant) {
                         "hf" -> "半格：開"
                         "slr" -> "單反：開"
+                        "mf" -> "中片幅：開"
                         else -> "旁軸：開"
                     }) }
                 }

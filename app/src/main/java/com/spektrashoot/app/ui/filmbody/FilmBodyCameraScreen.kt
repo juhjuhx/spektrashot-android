@@ -170,6 +170,7 @@ fun FilmBodyCameraScreen(
         if (motionOn) tween(220) else tween(0), label = "leader")
     var windKick by remember { mutableStateOf(0f) }
     var shutterKick by remember { mutableStateOf(0f) }
+    var printKick by remember { mutableStateOf(0f) } // F06: 即影出片滑出（存檔成功後才動）
 
     // 半按：真的對中央測光並鎖定，與快門釋放分離。
     fun halfPress() {
@@ -197,6 +198,8 @@ fun FilmBodyCameraScreen(
         when (captureFeedback) {
             CaptureQueuePolicy.Feedback.COMMITTED -> {
                 if (body.exposing) apply(FilmBodyMechanism.committed(body, bodyVariant, loaded?.exposedCount ?: 0, body.manualAdvance))
+                // F06: 即影機身存檔成功才出片一張（動畫不增格、不重拍）
+                if (bodyVariant == "instant") printKick = 1f
             }
             CaptureQueuePolicy.Feedback.FAILED -> {
                 if (body.exposing) apply(FilmBodyMechanism.failed(body, "寫入失敗：停在原格"))
@@ -211,6 +214,15 @@ fun FilmBodyCameraScreen(
     }
     LaunchedEffect(shutterKick) {
         if (shutterKick > 0f) { delay(90); shutterKick = 0f }
+    }
+    // F06: 即影出片滑出動畫。printKick 由存檔成功脈動推進，約 0.9s 後回零（不重拍、不增格）。
+    val printSlide by animateFloatAsState(
+        targetValue = if (printKick > 0f) 1f else 0f,
+        animationSpec = if (motionOn) tween(900) else tween(0),
+        label = "printSlide",
+    )
+    LaunchedEffect(printKick) {
+        if (printKick > 0f) { delay(900); printKick = 0f }
     }
 
     val counter = loaded?.exposedCount ?: 0
@@ -375,6 +387,35 @@ fun FilmBodyCameraScreen(
                     onPlayback = {},
                     onMenu = {},
                     onShutter = { pressShutter() },
+                )
+            } else if (bodyVariant == "instant") {
+                // F06: 即影方片匣機身（原創 square instant pack，非品牌）。
+                InstantBody(
+                    visuals = visuals,
+                    palette = InstantBodyPaletteDefaults.cream,
+                    modifier = area,
+                    enabled = !busy,
+                    motion = motionOn,
+                    onUnlock = { apply(FilmBodyMechanism.unlock(body)) },
+                    onSeat = {
+                        val pick = loaded?.rollId
+                        if (pick == null) {
+                            apply(body.copy(hint = FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
+                        } else apply(FilmBodyMechanism.seat(body, pick))
+                    },
+                    onThread = { apply(FilmBodyMechanism.thread(body)) },
+                    onLatch = { apply(FilmBodyMechanism.latch(body), commitRoll = true) },
+                    onWind = {
+                        val step = FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
+                        windKick = if (step.second == Cue.Tick) 1f else 0f
+                        apply(step)
+                    },
+                    onShutter = { pressShutter() },
+                    onReviewPrint = {
+                        val p = previous
+                        if (p != null) onOpenFrame(p) else onOpenRollList()
+                    },
+                    printSlideOut = printSlide,
                 )
             } else if (bodyVariant == "slr") {
                 SlrBody(
@@ -558,6 +599,7 @@ fun FilmBodyCameraScreen(
                             "hf" -> "slr"
                             "slr" -> "mf"
                             "mf" -> "ccd"
+                            "ccd" -> "instant"
                             else -> "rf"
                         }
                     }) { Text(when (bodyVariant) {
@@ -565,6 +607,7 @@ fun FilmBodyCameraScreen(
                         "slr" -> "單反：開"
                         "mf" -> "中片幅：開"
                         "ccd" -> "數位：開"
+                        "instant" -> "即影：開"
                         else -> "旁軸：開"
                     }) }
                 }

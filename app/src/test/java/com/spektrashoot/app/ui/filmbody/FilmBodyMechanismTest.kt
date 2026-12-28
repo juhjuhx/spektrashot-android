@@ -2,7 +2,10 @@ package com.spektrashoot.app.ui.filmbody
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import com.spektrashoot.app.library.FilmRollPresetCatalogue
+import com.spektrashoot.app.ui.filmbody.BodySpecs
 import com.spektrashoot.app.ui.state.ZoomState
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -439,13 +442,39 @@ class FilmBodyMechanismTest {
     }
 
     @Test
-    fun bodyVariantCycleIncludesCcd() {
+    fun bodyVariantCycleIncludesCcdAndInstant() {
         var variant = "rf"
-        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
-        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
-        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
-        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
-        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
-        assertEquals("rf", variant) // cycle back to rf
+        repeat(6) {
+            variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; "ccd" -> "instant"; else -> "rf" }
+        }
+        assertEquals("rf", variant) // 6-step cycle back to rf
+    }
+
+    // ── BodySpec：目錄對齊，永不懸空 ──
+    @Test
+    fun bodySpecInstantHasInstantSquarePreset() {
+        val spec = BodySpecs.forVariant("instant")
+        assertEquals("instant-square", spec.filmFormat)
+        assertEquals(listOf("instant_square_8"), spec.presetIds)
+        val preset = spec.defaultPreset()!!
+        assertEquals("instant_square_8", preset.id)
+        assertEquals(8, preset.defaultCapacity)
+    }
+
+    @Test
+    fun bodySpecDefaultForInstantSquareMapsCorrectly() {
+        // FilmRollPresetCatalogue.defaultFor("instant-square") must resolve instant_square_8
+        val preset = FilmRollPresetCatalogue.defaultFor("instant-square")
+        assertEquals("instant_square_8", preset.id)
+    }
+
+    @Test
+    fun bodySpecNeverReturnsNullForKnownVariants() {
+        for (v in listOf("rf", "hf", "slr", "mf", "ccd", "instant", "unknown")) {
+            val spec = BodySpecs.forVariant(v)
+            assertNotNull(spec)
+            assertTrue("presetIds must not be empty for $v", spec.presetIds.isNotEmpty())
+            assertNotNull(spec.defaultPreset())
+        }
     }
 }

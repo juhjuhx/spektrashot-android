@@ -124,7 +124,7 @@ jobs:
           cp INTERNAL_QA_MANIFEST.json RELEASE_MANIFEST.json "$STAGING/evidence/"
           cp "$ARTIFACT_DIR"/ci-receipt-*.json "$STAGING/evidence/" || true
           cp "$ARTIFACT_DIR"/apk-receipt-internal-qa-*.json "$STAGING/evidence/" || true
-          ( cd "$STAGING" && find . -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS )
+          ( cd "$STAGING" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS )
           cat "$STAGING/SHA256SUMS"
 
       - name: Upload artifacts

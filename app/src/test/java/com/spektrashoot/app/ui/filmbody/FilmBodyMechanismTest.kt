@@ -316,4 +316,27 @@ class FilmBodyMechanismTest {
         val after = FilmBodyMechanism.committed(s, "rf", exposedCount = 5).first
         assertEquals(0, after.pairIndex)
     }
+
+    // ── SLR135（F03）：同一 35mm 卷在 RF↔SLR 之間不亂 ──
+    @Test
+    fun slrBodyVariantKeepsSameRollAndDoesNotRecalculateCapacity() {
+        val rfLoaded = loaded()
+        // 同一卷 A，在 RF 裝卷後切到 SLR（bodyVariant 改變），卷 ID 與格數不變。
+        val slr = rfLoaded.copy(bodyVariant = "slr")
+        assertEquals("roll-A", slr.loadedRollId)
+        assertTrue("SLR 沿用已上弦狀態", slr.cocked)
+        // committed 後 pairIndex 對 SLR 必須為 0（SLR 不是半格）。
+        val after = FilmBodyMechanism.committed(slr, "slr", exposedCount = 5).first
+        assertEquals(0, after.pairIndex)
+        assertEquals("slr", after.bodyVariant)
+    }
+
+    @Test
+    fun slrMirrorBlackoutDoesNotBlockPressShutter() {
+        // 反光鏡黑視覺只是一段動畫，pressShutter 不等待它。
+        val s = loaded().copy(bodyVariant = "slr")
+        val (after, cue) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 36)
+        assertEquals(Cue.Shutter, cue)
+        assertTrue(after.exposing)
+    }
 }

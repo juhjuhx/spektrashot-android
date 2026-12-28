@@ -307,7 +307,47 @@ fun FilmBodyCameraScreen(
         }
 
         val shell: @Composable (Modifier) -> Unit = { area ->
-            if (bodyVariant == "hf") {
+            if (bodyVariant == "slr") {
+                SlrBody(
+                    visuals = visuals,
+                    palette = SlrBodyPaletteDefaults.black,
+                    modifier = area,
+                    enabled = !busy,
+                    motion = motionOn,
+                    mirrorBlackout = false,
+                    onUnlock = { apply(FilmBodyMechanism.unlock(body)) },
+                    onSeat = {
+                        val pick = loaded?.rollId
+                        if (pick == null) {
+                            apply(body.copy(hint = FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
+                        } else apply(FilmBodyMechanism.seat(body, pick))
+                    },
+                    onThread = { apply(FilmBodyMechanism.thread(body)) },
+                    onLatch = { apply(FilmBodyMechanism.latch(body), commitRoll = true) },
+                    onWind = {
+                        val step = FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
+                        windKick = if (step.second == Cue.Tick) 1f else 0f
+                        apply(step)
+                    },
+                    onShutter = { pressShutter() },
+                    onDialTurn = { dir ->
+                        if (dir != 0) {
+                            val ev = ui.exposure
+                            val step = if (dir > 0) 1f else -1f
+                            var idx = ev.requestedIndex.toFloat()
+                            repeat(kotlin.math.abs(dir)) {
+                                val next = ev.offsetForStop(idx + step)
+                                if (next != null) {
+                                    cameraController.requestEvOffset(next)
+                                    idx += step
+                                }
+                            }
+                            sounds.detent(null, dir, soundAllowed)
+                            haptics.play(Cue.Tick, hapticOn)
+                        }
+                    },
+                )
+            } else if (bodyVariant == "hf") {
                 HalfFrameBody(
                     visuals = visuals,
                     palette = HfBodyPaletteDefaults.chrome,
@@ -444,8 +484,16 @@ fun FilmBodyCameraScreen(
                         body = body.copy(manualAdvance = next)
                     }) { Text(if (body.manualAdvance) "過片：手動" else "過片：自動") }
                     TextButton(onClick = {
-                        bodyVariant = if (bodyVariant == "rf") "hf" else "rf"
-                    }) { Text(if (bodyVariant == "hf") "半格：開" else "旁軸：開") }
+                        bodyVariant = when (bodyVariant) {
+                            "rf" -> "hf"
+                            "hf" -> "slr"
+                            else -> "rf"
+                        }
+                    }) { Text(when (bodyVariant) {
+                        "hf" -> "半格：開"
+                        "slr" -> "單反：開"
+                        else -> "旁軸：開"
+                    }) }
                 }
                 // 曝光刻度：只在硬體回報可用時顯示為可轉。
                 val ev = ui.exposure

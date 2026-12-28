@@ -785,7 +785,33 @@ fun FilmBodyCameraScreen(
                     }
                 }
 
-                // 進階設定由外部 Sheet 啟動（R2-A：拍攝必用功能不藏在此處）
+                // 進階設定面板（解析度、RAW 品質、聲振、儲存、診斷）—— 拍攝必用功能不藏在此處
+                if (showConfig) {
+                    Surface(
+                        Modifier.fillMaxWidth().heightIn(max = boxH * 0.58f),
+                        color = skin.surfaceColor,
+                        shadowElevation = 8.dp
+                    ) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("進階設定", style = MaterialTheme.typography.labelLarge,
+                                color = skin.primaryColor)
+                            ManualControlPanel(
+                                state = viewModel.manualState,
+                                previewPlan = viewModel.manualState.previewPlan,
+                                onModeChange = cameraController::setManualMode,
+                                onIsoChange = cameraController::requestIso,
+                                onExposureChange = cameraController::requestExposureTimeNs,
+                                onFocusChange = cameraController::requestFocusDiopters,
+                            )
+                            TextButton(onClick = { showConfig = false }) {
+                                Text("收起")
+                            }
+                        }
+                    }
+                }
             }
         }
 

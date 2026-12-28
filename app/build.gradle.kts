@@ -165,7 +165,7 @@ android {
         getByName("debug") {
             // Explicitly point at the restored QA keystore so CI and local
             // builds use the same certificate (pinned SHA-256 9adcbaa9...).
-            storeFile = File(System.getenv("HOME") ?: System.getProperty("user.home"), ".android", "debug.keystore")
+            storeFile = File(File(System.getenv("HOME") ?: System.getProperty("user.home"), ".android"), "debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"

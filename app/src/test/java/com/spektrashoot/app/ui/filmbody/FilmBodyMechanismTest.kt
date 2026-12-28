@@ -285,4 +285,35 @@ class FilmBodyMechanismTest {
         assertTrue("邊界更鈍，避免連續轟鳴", DetentPolicy.pitchScale(9) <= DetentPolicy.pitchScale(3))
         assertTrue(DetentPolicy.MAX_PER_SECOND in 1..24)
     }
+
+    // ── 半格成對索引（F02 HF135）──────────────────────────────────
+    @Test
+    fun halfFrameCommittedPairsFramesIntoPairIndex() {
+        val rf = FilmBodyMechanism.committed(loaded(), "rf", exposedCount = 1).first
+        assertEquals(0, rf.pairIndex)
+        assertEquals("rf", rf.bodyVariant)
+
+        val hf1 = FilmBodyMechanism.committed(loaded(), "hf", exposedCount = 1).first
+        assertEquals(1, hf1.pairIndex) // 第 1 格進 pair 1
+        assertEquals("hf", hf1.bodyVariant)
+
+        val hf2 = FilmBodyMechanism.committed(loaded(), "hf", exposedCount = 2).first
+        assertEquals(1, hf2.pairIndex) // 第 2 格仍 pair 1（成對）
+
+        val hf3 = FilmBodyMechanism.committed(loaded(), "hf", exposedCount = 3).first
+        assertEquals(2, hf3.pairIndex) // 第 3 格進 pair 2
+
+        val hf4 = FilmBodyMechanism.committed(loaded(), "hf", exposedCount = 4).first
+        assertEquals(2, hf4.pairIndex) // 第 4 格仍 pair 2（成對）
+
+        val hfLast = FilmBodyMechanism.committed(loaded(), "hf", exposedCount = 73).first
+        assertEquals(37, hfLast.pairIndex) // 奇數最後格保持單獨 pair 37
+    }
+
+    @Test
+    fun halfFrameNonHalfFrameStaysZeroPairIndex() {
+        val s = loaded().copy(bodyVariant = "rf")
+        val after = FilmBodyMechanism.committed(s, "rf", exposedCount = 5).first
+        assertEquals(0, after.pairIndex)
+    }
 }

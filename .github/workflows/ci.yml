@@ -47,11 +47,23 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
-
-      - name: Install NDK 29.0.14206865 / CMake 3.22.1 / platform 36
-        run: sdkmanager "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-36"
+      - name: Set up Android SDK (self-contained, runner-image sdkmanager)
+        run: |
+          set -uo pipefail
+          # Newer ubuntu runners preinstall the Android SDK but the setup-android
+          # action's default `tools` package no longer resolves on them, so drive
+          # the preinstalled sdkmanager directly instead.
+          : "${ANDROID_SDK_ROOT:?ANDROID_SDK_ROOT is not set on this runner}"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          SDCMD="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDCMD" ]; then
+            SDCMD="$(ls -1 "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          [ -n "${SDCMD:-}" ] || { echo "no usable sdkmanager under $ANDROID_SDK_ROOT"; exit 1; }
+          echo "using sdkmanager: $SDCMD"
+          yes | "$SDCMD" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDCMD" --sdk_root="$ANDROID_SDK_ROOT" "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-36"
 
       # The internalQa APK must carry the SAME certificate as the owner's
       # existing internalQa install, otherwise an in-place update is refused

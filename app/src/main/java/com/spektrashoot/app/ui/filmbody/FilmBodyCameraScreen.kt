@@ -255,7 +255,11 @@ fun FilmBodyCameraScreen(
                                         )
                                     }
                                 ) { p ->
-                                    cameraManager.focusAndMeter(p.x / size.width, p.y / size.height)
+                                    // 取景窗點按＝半按：在該位置測光並鎖 AE，
+                                    // 同時發一次輕量機械半按回饋（Cue.HalfPress）。
+                                    apply(FilmBodyMechanism.halfPress(body))
+                                    if (body.bay == Bay.Closed)
+                                        cameraManager.focusAndMeter(p.x / size.width, p.y / size.height)
                                 }
                             }
                             .pointerInput(cameraManager, ui.qualityDecision?.requiresDngPath) {
@@ -366,7 +370,12 @@ fun FilmBodyCameraScreen(
                     color = skin.primaryColor, fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.labelSmall
                 )
-                TextButton(enabled = !busy, onClick = onPickGallery) {
+                // 檢視上一格：有上一格就打開該負片，沒有則打開卷列表。
+                // v16 缺陷修正：不再誤觸發_gallery import_。
+                TextButton(enabled = !busy, onClick = {
+                    val p = previous
+                    if (p != null) onOpenFrame(p) else onOpenRollList()
+                }) {
                     Text(previous?.let { "第 ${it.frameNumber} 格" } ?: "底片卷")
                 }
                 TextButton(onClick = { showConfig = !showConfig }) {

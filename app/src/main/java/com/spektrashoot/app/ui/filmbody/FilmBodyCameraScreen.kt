@@ -173,7 +173,7 @@ fun FilmBodyCameraScreen(
     // 快門按到底：只發一次既有拍攝意圖；busy 時不重送。
     fun pressShutter() {
         val remaining = loaded?.remainingCount ?: 0
-        val step = FilmBodyMechanism.pressShutter(body, busy, remaining)
+        val step = FilmBodyMechanism.pressShutter(body, busy, remaining, loaded?.rollId)
         apply(step)
         if (step.second != Cue.Shutter) return
         shutterKick = 1f

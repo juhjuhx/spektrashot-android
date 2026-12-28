@@ -142,14 +142,21 @@ object FilmBodyMechanism {
     /**
      * 快門按到底。回傳 [ready] = true 才可送出既有拍攝意圖；
      * busy／未上弦／未裝卷一律回 [Cue.Reject]，**不會**重送。
+     *
+     * 單拍模式（rollId == null）：不檢查剩餘格數，不檢查裝卷，
+     * 快門可直接釋放。F01 P0：直出拍攝不必先裝卷或上弦。
      */
-    fun pressShutter(s: FilmBodyState, busy: Boolean, remaining: Int): Pair<FilmBodyState, Cue?> = when {
-        s.bay != Bay.Closed || s.loadedRollId == null ->
-            s.copy(hint = HINT_NEED_ROLL) to Cue.Reject
-        remaining <= 0 -> s.copy(hint = "本卷已拍完：請回捲換卷") to Cue.Reject
-        !s.cocked -> s.copy(hint = HINT_NEED_WIND) to Cue.Reject
-        busy -> s to Cue.Reject
+    fun pressShutter(s: FilmBodyState, busy: Boolean, remaining: Int, rollId: String?): Pair<FilmBodyState, Cue?> = when {
         s.exposing -> s to null
+        busy -> s to Cue.Reject
+        s.bay != Bay.Closed && rollId != null ->
+            s.copy(hint = HINT_NEED_ROLL) to Cue.Reject
+        rollId == null && s.bay != Bay.Closed ->
+            s.copy(hint = HINT_NEED_ROLL) to Cue.Reject
+        rollId != null && !s.cocked ->
+            s.copy(hint = HINT_NEED_WIND) to Cue.Reject
+        rollId != null && remaining <= 0 ->
+            s.copy(hint = "本卷已拍完：請回捲換卷") to Cue.Reject
         else -> s.copy(exposing = true, hint = null) to Cue.Shutter
     }
 

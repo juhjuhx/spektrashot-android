@@ -231,6 +231,15 @@ object FilmRollPresetCatalogue {
             filmFormatMm = 56.0f,
             defaultCapacity = 8,
             description = "120 底片卷，6×9cm，8 格"
+        ),
+        // 即影（原創 square instant pack，非任何既有品牌）
+        FilmRollPreset(
+            id = "instant_square_8",
+            name = "即影方片匣 (8 張)",
+            filmFormat = "instant-square",
+            filmFormatMm = 42.0f,
+            defaultCapacity = 8,
+            description = "原創方形即影片匣，白邊相紙，8 格；儲存成功才出一張"
         )
     )
 
@@ -246,6 +255,7 @@ object FilmRollPresetCatalogue {
         "6x7" -> byId("120_6x7_10") ?: all.first()
         "6x9" -> byId("120_6x9_8") ?: all.first()
         "645" -> byId("120_6x45_16") ?: all.first()
+        "instant-square", "instant_square" -> byId("instant_square_8") ?: all.first()
         else -> byId("135_36") ?: all.first() // 35mm 標準 36 格
     }
 
@@ -253,6 +263,7 @@ object FilmRollPresetCatalogue {
     fun labelForFormatMm(filmFormatMm: Float): String = when {
         filmFormatMm in 0.1f..20f -> "half-frame"
         filmFormatMm in 20.1f..40f -> "35mm"
+        filmFormatMm in 40.1f..45f -> "instant-square"
         filmFormatMm in 40.1f..60f -> "6x6"
         filmFormatMm in 60.1f..65f -> "645"
         filmFormatMm > 65f -> "6x7"

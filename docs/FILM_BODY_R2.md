@@ -1,6 +1,6 @@
 # Film Body R2 · 內部試拍手冊
 
-這是 #43 的測試候選，不是商業穩定版。取得 **internalQa** 和同組 `SHA256SUMS`，不要選 unsigned release 或 debug。簽章或版本不相容時停止；不要先卸載或清除資料。未授權公開發布 APK。
+這是 #43 的測試候選，不是商業穩定版。從 [GitHub Releases](https://github.com/juhjuhx/spektrashot-android/releases) 取得 **internalQa** APK 和同組 `SHA256SUMS`（Pre-release，需 GitHub 帳號），不要選 unsigned release 或 debug。簽章或版本不相容時停止；不要先卸載或清除資料。
 
 ## 從取景到印相
 

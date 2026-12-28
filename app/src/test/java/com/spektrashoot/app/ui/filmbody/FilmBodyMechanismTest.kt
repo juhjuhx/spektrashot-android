@@ -1,0 +1,260 @@
+package com.spektrashoot.app.ui.filmbody
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * PTC-FILM-MECHANISM-01 — 事件序列測試（不靠 sleep）。
+ *
+ * 規格 T5 要求逐項驗證：取消／中斷／恢復、重按只拍一張、儲存失敗不增格、
+ * 手動過片不重存、快拍不等動畫、跨卷不誤寫、聲振偏好與降級。
+ *
+ * 這些是純 Kotlin 狀態機測試：每個斷言對應一個機械邊緣，而不是「畫面看起來
+ * 差不多」。真機馬達手感另計（DEVICE_PENDING），CI 綠燈不代表手感通過。
+ */
+class FilmBodyMechanismTest {
+
+    private fun loaded(): FilmBodyState {
+        var s = FilmBodyState()
+        s = FilmBodyMechanism.unlock(s).first
+        s = FilmBodyMechanism.seat(s, "roll-A").first
+        s = FilmBodyMechanism.thread(s).first
+        s = FilmBodyMechanism.latch(s).first
+        return s
+    }
+
+    // ── 裝片儀式 ─────────────────────────────────────────────────────
+    @Test
+    fun fullLoadSequenceEmitsOneCuePerMechanicalEdge() {
+        var s = FilmBodyState()
+        val cues = mutableListOf<Cue?>()
+
+        val (s1, c1) = FilmBodyMechanism.unlock(s); s = s1; cues += c1
+        val (s2, c2) = FilmBodyMechanism.seat(s, "roll-A"); s = s2; cues += c2
+        val (s3, c3) = FilmBodyMechanism.thread(s); s = s3; cues += c3
+        val (s4, c4) = FilmBodyMechanism.latch(s); s = s4; cues += c4
+
+        assertEquals(listOf(Cue.Unlock, Cue.Seat, Cue.Thread, Cue.Latch), cues)
+        assertEquals(Bay.Closed, s.bay)
+        assertEquals("roll-A", s.loadedRollId)
+        assertTrue("合背上鎖後必須上弦", s.cocked)
+        assertNull(s.hint)
+    }
+
+    @Test
+    fun seatWithoutRollIsRejectedAndDoesNotCreateEmptyRoll() {
+        val open = FilmBodyMechanism.unlock(FilmBodyState()).first
+        val (s, cue) = FilmBodyMechanism.seat(open, null)
+        assertEquals(Cue.Reject, cue)
+        assertNull("不得產生空卷", s.loadedRollId)
+        assertEquals(Bay.Open, s.bay)
+        assertEquals(FilmBodyMechanism.HINT_NEED_ROLL, s.hint)
+    }
+
+    @Test
+    fun latchBeforeThreadIsRejected() {
+        var s = FilmBodyMechanism.unlock(FilmBodyState()).first
+        s = FilmBodyMechanism.seat(s, "roll-A").first
+        val (after, cue) = FilmBodyMechanism.latch(s)
+        assertEquals(Cue.Reject, cue)
+        assertEquals(Bay.Seated, after.bay)
+        assertFalse("未拉片頭不得上弦", after.cocked)
+        assertEquals(FilmBodyMechanism.HINT_NOT_THREADED, after.hint)
+    }
+
+    @Test
+    fun unlockIsIdempotentWhenAlreadyOpen() {
+        val open = FilmBodyMechanism.unlock(FilmBodyState()).first
+        val (again, cue) = FilmBodyMechanism.unlock(open)
+        assertNull("同一邊緣不重播", cue)
+        assertEquals(open, again)
+    }
+
+    // ── 取消／中斷／恢復 ────────────────────────────────────────────
+    @Test
+    fun abandoningMidLoadLeavesNoRollAndNoFilmLoss() {
+        var s = FilmBodyMechanism.unlock(FilmBodyState()).first
+        s = FilmBodyMechanism.seat(s, "roll-A").first
+        val (after, cue) = FilmBodyMechanism.abandon(s)
+        assertEquals(Cue.EndStop, cue)
+        assertEquals(Bay.Closed, after.bay)
+        assertNull("放棄裝片不得留下空卷", after.loadedRollId)
+        assertFalse(after.cocked)
+    }
+
+    @Test
+    fun restartRestoresToClosedEmptyBodyNotAFakeLoadedRoll() {
+        val restored = FilmBodyMechanism.restore()
+        assertEquals(Bay.Closed, restored.bay)
+        assertNull(restored.loadedRollId)
+        assertFalse("重啟不得偽裝已上弦", restored.cocked)
+    }
+
+    // ── 快門：重按只拍一張 ─────────────────────────────────────────
+    @Test
+    fun doublePressWhileExposingFiresOnlyOnce() {
+        var s = loaded()
+        val (first, c1) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 36)
+        s = first
+        assertEquals(Cue.Shutter, c1)
+        assertTrue(s.exposing)
+
+        // 第二次按下：既不回 Shutter，也不重送。
+        val (second, c2) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 36)
+        assertNull("第二次按下不得再觸發快門", c2)
+        assertEquals(first, second)
+    }
+
+    @Test
+    fun pressWhileBusyIsRejectedNotQueued() {
+        val s = loaded()
+        val (after, cue) = FilmBodyMechanism.pressShutter(s, busy = true, remaining = 36)
+        assertEquals(Cue.Reject, cue)
+        assertFalse("busy 時不得進入曝光", after.exposing)
+    }
+
+    @Test
+    fun pressWithoutCockIsRejected() {
+        val s = loaded().copy(cocked = false)
+        val (after, cue) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 36)
+        assertEquals(Cue.Reject, cue)
+        assertEquals(FilmBodyMechanism.HINT_NEED_WIND, after.hint)
+    }
+
+    @Test
+    fun pressOnFullRollIsRejected() {
+        val s = loaded()
+        val (_, cue) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 0)
+        assertEquals(Cue.Reject, cue)
+    }
+
+    // ── 寫入結果 ───────────────────────────────────────────────────
+    @Test
+    fun saveFailureKeepsFrameAndDoesNotAdvance() {
+        var s = loaded()
+        s = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 36).first
+        val (after, cue) = FilmBodyMechanism.failed(s, "寫入失敗")
+        assertEquals(Cue.Reject, cue)
+        assertFalse(after.exposing)
+        assertEquals("寫入失敗", after.hint)
+        // 快門已釋放，機械上必須重新撥桿：再按不會再拍一張。
+        val (again, c2) = FilmBodyMechanism.pressShutter(after, busy = false, remaining = 36)
+        assertEquals("未過片不得重拍", Cue.Reject, c2)
+        assertFalse(again.exposing)
+        assertEquals(FilmBodyMechanism.HINT_NEED_WIND, again.hint)
+    }
+
+    @Test
+    fun saveSuccessUsesConfirmCueDistinctFromShutter() {
+        var s = loaded()
+        val (exposing, shutterCue) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 36)
+        s = exposing
+        val (after, cue) = FilmBodyMechanism.committed(s, manualAdvance = true)
+        assertEquals(Cue.Shutter, shutterCue)
+        assertEquals("寫入成功必須是 Confirm，不是快門聲", Cue.Confirm, cue)
+        assertFalse("手動模式：需撥桿才進下一格", after.cocked)
+    }
+
+    @Test
+    fun autoAdvanceCocksImmediatelyAfterSave() {
+        val s = FilmBodyMechanism.pressShutter(loaded(), busy = false, remaining = 36).first
+        val (after, _) = FilmBodyMechanism.committed(s, manualAdvance = false)
+        assertTrue(after.cocked)
+    }
+
+    // ── 手動過片不重存 ─────────────────────────────────────────────
+    @Test
+    fun windingAfterSaveDoesNotResaveOrEmitShutter() {
+        var s = FilmBodyMechanism.pressShutter(loaded(), busy = false, remaining = 35).first
+        s = FilmBodyMechanism.committed(s, manualAdvance = true).first
+        val (after, cue) = FilmBodyMechanism.wind(s, remaining = 35)
+        assertEquals("過片是 Tick，不是快門", Cue.Tick, cue)
+        assertTrue(after.cocked)
+        val (_, stop) = FilmBodyMechanism.windReturn(after)
+        assertEquals(Cue.EndStop, stop)
+    }
+
+    @Test
+    fun windingWhenAlreadyCockedIsRejected() {
+        val s = loaded()
+        val (after, cue) = FilmBodyMechanism.wind(s, remaining = 36)
+        assertEquals(Cue.Reject, cue)
+        assertEquals(FilmBodyMechanism.HINT_ALREADY_COCKED, after.hint)
+    }
+
+    // ── 快拍不等動畫 ───────────────────────────────────────────────
+    @Test
+    fun fastAdvanceSkipsAnimationButReachesSameState() {
+        // 動畫只是視覺進度；狀態轉移與 motion 偏好無關，因此結果必須完全相同。
+        val slow = loaded()
+        val fast = loaded()
+        assertEquals(
+            FilmBodyMechanism.pressShutter(slow, false, 36).first,
+            FilmBodyMechanism.pressShutter(fast, false, 36).first
+        )
+    }
+
+    // ── 跨卷不誤寫 ─────────────────────────────────────────────────
+    @Test
+    fun crossRollSwitchRequiresFullReloadAndCarriesOnlyTheNewRoll() {
+        // 已裝 A 卷；瀏覽 B 卷不經此狀態機（只改 ViewModel 的 viewingRollId）。
+        val a = loaded()
+        assertEquals("roll-A", a.loadedRollId)
+        // 要換卷必須重新走一次開背→入卷→拉片→合蓋。
+        val open = FilmBodyMechanism.unlock(a).first
+        assertNull("開背後暗盒視為空", open.loadedRollId)
+        val b = FilmBodyMechanism.latch(
+            FilmBodyMechanism.thread(FilmBodyMechanism.seat(open, "roll-B").first).first
+        ).first
+        assertEquals("roll-B", b.loadedRollId)
+        assertTrue("新卷不得繼承舊卷的格號", b.loadedRollId != a.loadedRollId)
+    }
+
+    // ── 回捲＝封卷 ─────────────────────────────────────────────────
+    @Test
+    fun rewindIsSealNotDelete() {
+        val s = loaded()
+        val (after, cue) = FilmBodyMechanism.rewind(s)
+        assertEquals(Cue.Rewind, cue)
+        assertFalse(after.cocked)
+        assertEquals("回捲不得清掉卷 ID", "roll-A", after.loadedRollId)
+        assertEquals(Cue.RewindStop, FilmBodyMechanism.rewindStop(after).second)
+    }
+
+    // ── 半按 ≠ 快門 ≠ 寫入 ────────────────────────────────────────
+    @Test
+    fun halfPressIsItsOwnCueAndDoesNotExpose() {
+        val s = loaded()
+        val (after, cue) = FilmBodyMechanism.halfPress(s)
+        assertEquals(Cue.HalfPress, cue)
+        assertFalse("半按不得進入曝光", after.exposing)
+        assertTrue(after.cocked)
+    }
+
+    @Test
+    fun everyMechanicalPartHasADistinctCue() {
+        val cues = Cue.values().toSet()
+        assertEquals("cue 不得重複", cues.size, Cue.values().size)
+        assertTrue("半按、快門、確認、拒絕必須是不同的 cue",
+            setOf(Cue.HalfPress, Cue.Shutter, Cue.Confirm, Cue.Reject).size == 4)
+    }
+
+    // ── 聲振偏好與降級 ────────────────────────────────────────────
+    @Test
+    fun detentOnlyFiresWhenStopActuallyChanges() {
+        assertFalse(DetentPolicy.shouldPlay(3, 3))
+        assertTrue(DetentPolicy.shouldPlay(3, 4))
+        assertTrue(DetentPolicy.shouldPlay(null?.let { 0 } ?: 0, 1))
+    }
+
+    @Test
+    fun detentPitchFallsOffTowardsTheStop() {
+        assertEquals(1f, DetentPolicy.pitchScale(0), 0.0001f)
+        assertTrue(DetentPolicy.pitchScale(3) < 1f)
+        assertTrue("邊界更鈍，避免連續轟鳴", DetentPolicy.pitchScale(9) <= DetentPolicy.pitchScale(3))
+        assertTrue(DetentPolicy.MAX_PER_SECOND in 1..24)
+    }
+}

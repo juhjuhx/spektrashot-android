@@ -1,6 +1,6 @@
 # SpektraShot Android — Film Body R2 · Internal QA
 
-**試拍版 `R9.9.1-rc-film-r2`（15）**：直接選 CameraX 可用倍率、區分系統選鏡與裁切；可查單張、明確歸卷、備份原片並另卷還原。沒有保證開放額外鏡頭，X200 Pro／MIAD01 實拍未驗。只裝本輪交付包中與 `SHA256SUMS` 相符的 `internalQa.apk`（`com.spektrashoot.app.internalqa`）。無公開 APK；不要用舊 Release、unsigned 或 debug 替代，不卸載現有資料。[操作、限制及復原](docs/FILM_BODY_R2.md) · [工單狀態](https://github.com/juhjuhx/spektrashot-android/issues/43#issuecomment-8111358491)
+**試拍版 `R9.9.2-rc-film-mech`（16）**：原創 135 旁軸機身、機械回饋與真實相機操作順序；可直接選 CameraX 可用倍率、區分系統選鏡與裁切；可查單張、明確歸卷、備份原片並另卷還原。沒有保證開放額外鏡頭，X200 Pro／MIAD01 實拍未驗。**下載：[GitHub Releases](https://github.com/juhjuhx/spektrashot-android/releases)**（Pre-release，需 GitHub 帳號），只裝與 `SHA256SUMS` 相符的 `SpektraShot-internalQa.apk`（`com.spektrashoot.app.internalqa`，可與正式版並存）。不要用舊 Release、unsigned 或 debug 替代，不卸載現有資料。[操作、限制及復原](docs/FILM_BODY_R2.md) · [工單狀態](https://github.com/juhjuhx/spektrashot-android/issues/43)
 
 ### 歷史基線 · R9.8 Engineering Preview
 

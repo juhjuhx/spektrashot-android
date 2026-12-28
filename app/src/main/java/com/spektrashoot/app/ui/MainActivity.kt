@@ -334,14 +334,15 @@ class MainActivity : ComponentActivity() {
                     } else {
                         // R9.9-A / RG-R99: all Activity-coupled launchers and the
                         // permission check are encapsulated in CameraRoute.
-                        CameraRoute(
-                            viewModel = viewModel,
-                            cameraManager = cameraManager,
-                            lifecycleOwner = this@MainActivity,
-                            windowSizeClass = windowSizeClass,
-                            onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) },
-                            onOpenRollList = { openRollList() }
-                        )
+    CameraRoute(
+        viewModel = viewModel,
+        cameraManager = cameraManager,
+        lifecycleOwner = this@MainActivity,
+        windowSizeClass = windowSizeClass,
+        onCycleSkin = { activeSkin = CameraSkinCatalog.next(activeSkin) },
+        onOpenRollList = { openRollList() },
+        onOpenFrame = { photo -> editFrame(photo) }
+    )
                     }
 
                     // 錯誤提示 Toast / Banner
@@ -1050,7 +1051,7 @@ fun DiagnosticsDialog(
                     .height(360.dp)
             ) {
                 item {
-                    Text("Film Body R2 · 離線底片相機\n僅安裝本輪交付的 internalQa APK，核對 SHA256SUMS。非正式版，沒有公開下載。鏡頭 ID 是綁定讀回，不代表實體換鏡。兩機實拍待驗；備份含原片與中繼資料，請私下保存。\nApp Apache-2.0 · SpektraLab / JNI 與整合 APK GPL-3.0-or-later · 光譜資料 CC BY-SA", color = skin.onSurfaceColor)
+                    Text("Film Body R2 · 離線底片相機\n從 GitHub Releases 下載 internalQa APK（Pre-release，需 GitHub 帳號），核對 SHA256SUMS。非正式版、非商業穩定版。鏡頭 ID 是綁定讀回，不代表實體換鏡。X200 Pro／MIAD01 實拍待驗；備份含原片與中繼資料，請私下保存。\nApp Apache-2.0 · SpektraLab / JNI 與整合 APK GPL-3.0-or-later · 光譜資料 CC BY-SA", color = skin.onSurfaceColor)
                     androidx.compose.material3.TextButton(onClick = {
                         val uri = android.net.Uri.parse("https://github.com/juhjuhx/spektrashot-android/blob/main/THIRD_PARTY_NOTICES.md")
                         try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }

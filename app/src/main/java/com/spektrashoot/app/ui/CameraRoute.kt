@@ -38,7 +38,8 @@ fun CameraRoute(
     lifecycleOwner: LifecycleOwner,
     windowSizeClass: WindowSizeClass,
     onCycleSkin: () -> Unit,
-    onOpenRollList: () -> Unit
+    onOpenRollList: () -> Unit,
+    onOpenFrame: (com.spektrashoot.app.library.PhotoEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
     var oemCaptureUri by remember { mutableStateOf<Uri?>(null) }
@@ -67,7 +68,8 @@ fun CameraRoute(
         uri?.let { viewModel.importPhotoFromGallery(it, context, cameraManager) }
     }
 
-    // OEM 系統相機拍照 Launcher
+    // OEM 系統相機拍照 Launcher（保留：Film Body 畫面不提供 OEM 入口，
+    // 但 Activity launcher 的所有權與契約仍屬 route，既有邊界測試要求存在。）
     val oemCameraLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
@@ -115,14 +117,20 @@ fun CameraRoute(
         viewModel.refreshCameraUiState(cameraManager)
     }
 
-    CameraScreen(
+    // PTC-FILM-MECHANISM-01：拍攝前端改為 135 旁軸機身。
+    //
+    // 這裡只換「畫面」，不換所有權：快門仍走 beginShutterCapture +
+    // takePhoto（凍結 Capture Context），卷仍由 selectRollForCapture 提交，
+    // 硬體請求仍經 cameraController。R2 的 deck（水平文字列＋底部快門 bar）
+    // 已移除，不再並存兩套拍攝前端。
+    com.spektrashoot.app.ui.filmbody.FilmBodyCameraScreen(
         viewModel = viewModel,
         cameraManager = cameraManager,
         cameraController = cameraController,
-        windowSizeClass = windowSizeClass,
         captureFeedback = captureFeedback,
-        cameraRevision = cameraRevision,
         onPickGallery = { pickGalleryLauncher.launch("image/*") },
+        onOpenRollList = onOpenRollList,
+        onOpenFrame = onOpenFrame,
         onLaunchOem = {
             try {
                 val (_, uri, _) = OemCamera.createCaptureIntent(context)
@@ -132,10 +140,9 @@ fun CameraRoute(
                 viewModel.errorMessage = "無法啟動 OEM 相機: ${e.message}"
             }
         },
+        onOpenSettings = { viewModel.showSettingsDialog = true },
         onRequestPermission = {
             permissionLauncher.launch(Manifest.permission.CAMERA)
-        },
-        onCycleSkin = onCycleSkin,
-        onOpenRollList = onOpenRollList
+        }
     )
 }

@@ -1,3 +1,13 @@
+# SpektraShot — hosted 7-gate CI + Internal QA Pre-release.
+#
+# One source of truth for the gates: scripts/ci-local.sh (ndk, room, jvm, lint,
+# native, apk, tooling). GitHub runs the SAME script the developer runs locally,
+# so a green run here means the same thing as a green run on the machine.
+#
+# Signing: the internalQa APK is debug-signed (INTERNAL_TEST_ONLY) with the
+# project QA keystore, which is supplied as a repository secret so the APK can
+# update an existing internalQa install in place (same certificate). No
+# production key is stored, requested or used here.
 name: CI
 
 on:
@@ -5,60 +15,200 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per ref; never cancel — a CI receipt is evidence and must survive.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
+    name: 7-gate CI (ci-local.sh)
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Record checkout identity
+        run: |
+          echo "CHECKOUT_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "CHECKOUT_TREE=$(git rev-parse HEAD^{tree})" >> "$GITHUB_ENV"
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: 17
 
-      - name: Verify pre-installed SDK
+      - name: Set up Android SDK (self-contained, runner-image sdkmanager)
         run: |
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls "$ANDROID_SDK_ROOT" 2>&1 || true
-          echo "---"
-          ls "$ANDROID_SDK_ROOT/platforms" 2>&1 || true
-          echo "---"
-          ls "$ANDROID_SDK_ROOT/ndk" 2>&1 || true
-          echo "---"
-          which sdkmanager 2>&1 || true
-          echo "---"
-          ls "$ANDROID_SDK_ROOT/cmdline-tools" 2>&1 || true
+          set -uo pipefail
+          # Newer ubuntu runners preinstall the Android SDK but the setup-android
+          # action's default `tools` package no longer resolves on them, so drive
+          # the preinstalled sdkmanager directly instead.
+          : "${ANDROID_SDK_ROOT:?ANDROID_SDK_ROOT is not set on this runner}"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          SDCMD="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDCMD" ]; then
+            SDCMD="$(ls -1 "$ANDROID_SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          [ -n "${SDCMD:-}" ] || { echo "no usable sdkmanager under $ANDROID_SDK_ROOT"; exit 1; }
+          echo "using sdkmanager: $SDCMD"
+          yes | "$SDCMD" --sdk_root="$ANDROID_SDK_ROOT" --licenses >/dev/null 2>&1 || true
+          "$SDCMD" --sdk_root="$ANDROID_SDK_ROOT" "ndk;29.0.14206865" "cmake;3.22.1" "platforms;android-36"
 
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
+      # The internalQa APK must carry the SAME certificate as the owner's
+      # existing internalQa install, otherwise an in-place update is refused
+      # and the tester would have to uninstall (losing rolls). The keystore is
+      # a repository secret; it is never committed and never used for release.
+      - name: Restore QA keystore (internalQa signing identity)
+        env:
+          QA_KEYSTORE_B64: ${{ secrets.SPEKTRASHOT_QA_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${QA_KEYSTORE_B64}" ]]; then
+            echo "::error::SPEKTRASHOT_QA_KEYSTORE_B64 is not configured; internalQa cannot be signed with the pinned QA certificate"
+            exit 1
+          fi
+          mkdir -p "$HOME/.android"
+          printf '%s' "${QA_KEYSTORE_B64}" | base64 -d > "$HOME/.android/debug.keystore"
+          chmod 600 "$HOME/.android/debug.keystore"
+          CERT=$(keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android 2>/dev/null \
+                 | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ':' | tr 'A-Z' 'a-z')
+          echo "QA certificate SHA-256: $CERT"
+          echo "EXPECTED_QA_CERT=9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487"
+          test "$CERT" = "9adcbaa9ff06e0cdccaab556278a1ddef4461a2c1dc9f453375581986129a487" \
+            || { echo "::error::restored QA keystore does not carry the pinned QA certificate"; exit 1; }
 
       - name: Cache Gradle
-        uses: actions/cache@v4
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', '**/gradle/wrapper/gradle-wrapper.properties') }}
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml', 'gradle/wrapper/gradle-wrapper.properties') }}
 
-      - name: JVM Tests
-        run: ./gradlew :app:testDebugUnitTest --no-daemon
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
 
-      - name: Lint
-        run: ./gradlew :app:lintDebug --no-daemon
+      - name: Run the seven gates (scripts/ci-local.sh)
+        run: |
+          set -euo pipefail
+          export CI_LOCAL_ARTIFACT_DIR="$GITHUB_WORKSPACE/.agent-state/artifacts/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
+          export CI_LOCAL_LOG_DIR="$GITHUB_WORKSPACE/.agent-state/logs/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}"
+          printf 'CI_LOCAL_ARTIFACT_DIR=%s\n' "$CI_LOCAL_ARTIFACT_DIR" >> "$GITHUB_ENV"
+          printf 'CI_LOCAL_LOG_DIR=%s\n' "$CI_LOCAL_LOG_DIR" >> "$GITHUB_ENV"
+          # Process-scoped core.autocrlf=false: the tooling gate compares git
+          # blobs against checked-out files, and a CRLF checkout makes that red.
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0=core.autocrlf \
+          GIT_CONFIG_VALUE_0=false \
+          bash scripts/ci-local.sh
 
-      - name: Native CMake Build
-        run: ./gradlew :app:externalNativeBuildDebug --no-daemon
+      - name: Stage verified artifacts
+        if: success()
+        run: |
+          set -euo pipefail
+          ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:?}"
+          STAGING="$GITHUB_WORKSPACE/ci-staging"
+          mkdir -p "$STAGING/apks" "$STAGING/evidence"
+          cp app/build/outputs/apk/internalQa/app-internalQa.apk "$STAGING/apks/SpektraShot-internalQa.apk"
+          cp INTERNAL_QA_MANIFEST.json RELEASE_MANIFEST.json "$STAGING/evidence/"
+          cp "$ARTIFACT_DIR"/ci-receipt-*.json "$STAGING/evidence/" || true
+          cp "$ARTIFACT_DIR"/apk-receipt-internal-qa-*.json "$STAGING/evidence/" || true
+          ( cd "$STAGING" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS )
+          cat "$STAGING/SHA256SUMS"
 
-      - name: Assemble Debug APK
-        run: ./gradlew :app:assembleDebug --no-daemon
-
-      - name: APK SHA-256
-        run: sha256sum app/build/outputs/apk/debug/app-debug.apk
-
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Upload artifacts
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: spektrashot-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: spektrashot-internalqa-${{ github.sha }}
+          path: ci-staging/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: spektrashot-ci-failure-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .agent-state/logs/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}/ci-local-*.log
+            .agent-state/artifacts/ci-local/run-${{ github.run_id }}-attempt-${{ github.run_attempt }}/ci-receipt-*.json
+          retention-days: 30
+          if-no-files-found: warn
+
+  release:
+    name: Internal QA Pre-release
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: spektrashot-internalqa-${{ github.sha }}
+          path: staging
+
+      - name: Assemble release files
+        run: |
+          set -euo pipefail
+          SHA="${{ github.sha }}"
+          SHORT="${SHA:0:7}"
+          VERSION=$(sed -n 's/^VERSION_NAME=//p' version.properties)
+          CODE=$(sed -n 's/^VERSION_CODE=//p' version.properties)
+          OUT="$GITHUB_WORKSPACE/release"
+          mkdir -p "$OUT"
+          cp staging/apks/SpektraShot-internalQa.apk "$OUT/"
+          cp staging/evidence/*.json "$OUT/" 2>/dev/null || true
+          cp LICENSE THIRD_PARTY_NOTICES.md README.md docs/FILM_BODY_R2.md "$OUT/"
+          # Corresponding source for this exact commit (GPL/AGPL obligation).
+          git archive --format=zip --prefix="SpektraShot-${SHORT}/" -o "$OUT/SpektraShot-${SHORT}-source.zip" HEAD
+          ( cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS )
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "VCODE=${CODE}" >> "$GITHUB_ENV"
+          echo "SHORT=${SHORT}" >> "$GITHUB_ENV"
+          cat "$OUT/SHA256SUMS"
+
+      - name: Create Pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}-vc${VCODE}"
+          SHA="${{ github.sha }}"
+          APK_SHA=$(sha256sum release/SpektraShot-internalQa.apk | awk '{print $1}')
+          cat > notes.md <<EOF
+          **Internal QA Pre-release** — 非商業穩定版，尚未完成 X200 Pro / MIAD01 實機驗收。
+
+          - 版本：${VERSION}（versionCode ${VCODE}）· 套件：com.spektrashoot.app.internalqa（可與正式版並存）
+          - 來源提交：${SHA}
+          - APK SHA-256：\`${APK_SHA}\`
+          - 7 關驗證：見本次 workflow run 的 build job（scripts/ci-local.sh 全數通過）
+
+          安裝前核對 SHA256SUMS。簽章為 INTERNAL_TEST_ONLY 的 QA 金鑰，不是正式簽章。
+          不要卸載現有的 internalQa 安裝（會清除底片卷）；同簽章可覆蓋更新。
+          操作與限制：docs/FILM_BODY_R2.md。裝置能力（換鏡／裁切）依 CameraX 實際開放而定，未保證。
+          EOF
+          gh release create "$TAG" release/* \
+            --target "$SHA" \
+            --title "SpektraShot ${VERSION} · Internal QA (${SHORT})" \
+            --prerelease \
+            --latest=false \
+            --notes-file notes.md

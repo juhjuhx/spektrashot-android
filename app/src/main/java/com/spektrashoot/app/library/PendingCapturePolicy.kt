@@ -433,8 +433,10 @@ object PendingCapturePolicy {
                 file.toPath(),
                 java.nio.file.attribute.BasicFileAttributes::class.java
             )
-            attrs.fileKey()
-                ?: FallbackIdentity(attrs.creationTime().toMillis(), attrs.size())
+            // fileKey alone can be reused by the filesystem after delete+recreate
+            // (same inode number on ext4). Always fold size in so a recreated
+            // file with different bytes always yields a different identity.
+            FallbackIdentity(attrs.fileKey()?.hashCode()?.toLong() ?: 0L, attrs.size())
         } catch (e: Throwable) {
             // 平台不支援 readAttributes：退回 lastModified + 長度。
             // 刪掉重建會讓 lastModified 改變，足以偵測接管。

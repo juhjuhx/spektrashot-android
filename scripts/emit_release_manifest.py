@@ -115,8 +115,8 @@ def signing_identity(apk: Path) -> dict:
 
     certs = run([apksigner, "verify", "--print-certs", str(apk)])
     out = certs.stdout
-    dn = re.search(r"Signer #1 certificate DN:\s*(.+)", out)
-    sha = re.search(r"Signer #1 certificate SHA-256 digest:\s*([0-9a-fA-F]+)", out)
+    dn = re.search(r"(?:Signer #1|V2 Signer): certificate DN:\s*(.+)", out)
+    sha = re.search(r"(?:Signer #1|V2 Signer): certificate SHA-256 digest:\s*([0-9a-fA-F]+)", out)
     result["certificateDn"] = dn.group(1).strip() if dn else None
     result["certificateSha256"] = sha.group(1).strip().lower() if sha else None
 

@@ -152,10 +152,10 @@ class PublishOwnershipPolicyTest {
 
         // 模擬「B 刪掉並重建」。
         assertTrue(f.delete())
-        // 等過檔案系統時間戳粒度，讓「重建」在時間上真的可辨識。
-        // 50 ms 遠大於 NTFS 約 15 ms 的建立時間粒度（實測 20/20 可辨識）。
-        Thread.sleep(50)
+        // 寫入不同內容讓長度改變：身份取「建立時間＋長度」，長度不同即可
+        // 跨平台、跨時鐘粒度穩定偵測出重建，不再賭排程。
         f.createNewFile()
+        f.outputStream().use { it.write(byteArrayOf(0x42)) }
         val second = PendingCapturePolicy.fileIdentityOf(f)
 
         assertNotNull(second)

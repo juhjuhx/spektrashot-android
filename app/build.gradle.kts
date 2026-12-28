@@ -163,7 +163,12 @@ android {
     // is NEVER replaced with the debug keystore as a production fallback.
     signingConfigs {
         getByName("debug") {
-            // AGP default: ~/.android/debug.keystore. INTERNAL_TEST_ONLY.
+            // Explicitly point at the restored QA keystore so CI and local
+            // builds use the same certificate (pinned SHA-256 9adcbaa9...).
+            storeFile = File(System.getenv("HOME") ?: System.getProperty("user.home"), ".android", "debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
         }
         if (hasProductionSigning) {
             create("production") {

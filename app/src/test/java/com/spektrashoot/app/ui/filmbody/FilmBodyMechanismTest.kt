@@ -3,6 +3,7 @@ package com.spektrashoot.app.ui.filmbody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import com.spektrashoot.app.ui.state.ZoomState
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -423,5 +424,28 @@ class FilmBodyMechanismTest {
         val afterFull = Mf120Mechanism.advance(s)
         assertEquals("滿卷不再進", 10, afterFull.exposedCount)
         assertEquals("本卷已拍完：請回卷", afterFull.hint)
+    }
+
+    // ── CCD（F05）：變焦在 min/max 邊界內，不造數 ──
+    @Test
+    fun zoomStaysWithinMinMax() {
+        val z = ZoomState(requestedRatio = 2f, confirmedRatio = 2f, minRatio = 1f, maxRatio = 3f)
+        var r = z.requestedRatio
+        repeat(5) { r = (r * 1.25f).coerceIn(z.minRatio, z.maxRatio) }
+        assertTrue("W/T 不得超過 maxRatio", r <= z.maxRatio + 0.001f)
+        r = 1f
+        repeat(5) { r = (r * 0.75f).coerceIn(z.minRatio, z.maxRatio) }
+        assertTrue("W/T 不得低於 minRatio", r >= z.minRatio - 0.001f)
+    }
+
+    @Test
+    fun bodyVariantCycleIncludesCcd() {
+        var variant = "rf"
+        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
+        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
+        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
+        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
+        variant = when (variant) { "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"; "mf" -> "ccd"; else -> "rf" }
+        assertEquals("rf", variant) // cycle back to rf
     }
 }

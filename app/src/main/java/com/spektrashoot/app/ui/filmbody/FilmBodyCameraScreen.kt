@@ -354,6 +354,28 @@ fun FilmBodyCameraScreen(
                         }
                     },
                 )
+            } else if (bodyVariant == "ccd") {
+                CcdBody(
+                    visuals = visuals,
+                    palette = CcdBodyPaletteDefaults.graphite,
+                    modifier = area,
+                    enabled = !busy,
+                    motion = motionOn,
+                    onWtWide = {
+                        val z = ui.zoom
+                        val next = (z.requestedRatio * 0.75f).coerceIn(z.minRatio, z.maxRatio)
+                        cameraController.requestZoomRatio(next)
+                    },
+                    onWtTele = {
+                        val z = ui.zoom
+                        val next = (z.requestedRatio * 1.25f).coerceIn(z.minRatio, z.maxRatio)
+                        cameraController.requestZoomRatio(next)
+                    },
+                    onCapture = {},
+                    onPlayback = {},
+                    onMenu = {},
+                    onShutter = { pressShutter() },
+                )
             } else if (bodyVariant == "slr") {
                 SlrBody(
                     visuals = visuals,
@@ -535,12 +557,14 @@ fun FilmBodyCameraScreen(
                             "rf" -> "hf"
                             "hf" -> "slr"
                             "slr" -> "mf"
+                            "mf" -> "ccd"
                             else -> "rf"
                         }
                     }) { Text(when (bodyVariant) {
                         "hf" -> "半格：開"
                         "slr" -> "單反：開"
                         "mf" -> "中片幅：開"
+                        "ccd" -> "數位：開"
                         else -> "旁軸：開"
                     }) }
                 }

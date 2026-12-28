@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -19,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -31,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraControlPolicy
@@ -173,7 +176,7 @@ fun FilmBodyCameraScreen(
     // 快門按到底：只發一次既有拍攝意圖；busy 時不重送。
     fun pressShutter() {
         val remaining = loaded?.remainingCount ?: 0
-        val step = FilmBodyMechanism.pressShutter(body, busy, remaining)
+        val step = FilmBodyMechanism.pressShutter(body, busy, remaining, loaded?.rollId)
         apply(step)
         if (step.second != Cue.Shutter) return
         shutterKick = 1f
@@ -252,7 +255,11 @@ fun FilmBodyCameraScreen(
                                         )
                                     }
                                 ) { p ->
-                                    cameraManager.focusAndMeter(p.x / size.width, p.y / size.height)
+                                    // 取景窗點按＝半按：在該位置測光並鎖 AE，
+                                    // 同時發一次輕量機械半按回饋（Cue.HalfPress）。
+                                    apply(FilmBodyMechanism.halfPress(body))
+                                    if (body.bay == Bay.Closed)
+                                        cameraManager.focusAndMeter(p.x / size.width, p.y / size.height)
                                 }
                             }
                             .pointerInput(cameraManager, ui.qualityDecision?.requiresDngPath) {
@@ -322,6 +329,18 @@ fun FilmBodyCameraScreen(
                 onShutter = { pressShutter() },
                 onDialTurn = { dir ->
                     if (dir != 0) {
+                        // EV 刻度輪：轉動即改變曝光補償，不只發聲。
+                        // 拖動一次可能跨多格，因此以 dir 的絕對值逐步移動。
+                        val ev = ui.exposure
+                        val step = if (dir > 0) 1f else -1f
+                        var idx = ev.requestedIndex.toFloat()
+                        repeat(kotlin.math.abs(dir)) {
+                            val next = ev.offsetForStop(idx + step)
+                            if (next != null) {
+                                cameraController.requestEvOffset(next)
+                                idx += step
+                            }
+                        }
                         sounds.detent(null, dir, soundAllowed)
                         haptics.play(Cue.Tick, hapticOn)
                     }
@@ -351,7 +370,12 @@ fun FilmBodyCameraScreen(
                     color = skin.primaryColor, fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.labelSmall
                 )
-                TextButton(enabled = !busy, onClick = onPickGallery) {
+                // 檢視上一格：有上一格就打開該負片，沒有則打開卷列表。
+                // v16 缺陷修正：不再誤觸發_gallery import_。
+                TextButton(enabled = !busy, onClick = {
+                    val p = previous
+                    if (p != null) onOpenFrame(p) else onOpenRollList()
+                }) {
                     Text(previous?.let { "第 ${it.frameNumber} 格" } ?: "底片卷")
                 }
                 TextButton(onClick = { showConfig = !showConfig }) {
@@ -460,11 +484,38 @@ fun FilmBodyCameraScreen(
                 }
             }
         } else {
+            // F01 P0 實拍優先：取景窗佔主視覺 60–70% 高度；底部為可辨識控制帶，
+            // 不再保留大型空背板。背蓋只在裝片流程展開（shell 僅於非 Closed 狀態顯示）。
             Column(Modifier.fillMaxSize()) {
                 status()
                 finder(Modifier.weight(1f).fillMaxWidth())
-                Box(Modifier.fillMaxWidth().height(bodyHeight)) {
-                    shell(Modifier.fillMaxSize())
+                // 底部控制帶：卷 / 快門 / 設定 / 檢視。
+                Row(
+                    Modifier.fillMaxWidth().height(64.dp)
+                        .background(skin.surfaceColor)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    TextButton(enabled = !busy, onClick = onOpenRollList) {
+                        Text(loaded?.let { "${it.exposedCount}/${it.capacity}" } ?: "裝卷")
+                    }
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape)
+                            .background(if (busy) Color.Gray else skin.primaryColor)
+                            .clickable(enabled = !busy) { pressShutter() },
+                        contentAlignment = Alignment.Center
+                    ) { Text("●", color = Color.Black, fontSize = 20.sp) }
+                    TextButton(onClick = { showConfig = !showConfig }) {
+                        Text(if (showConfig) "收起" else "設定")
+                    }
+                    TextButton(enabled = !busy, onClick = onPickGallery) { Text("檢視") }
+                }
+                // 開背裝片流程：只有裝片時才展開完整機身腔室。
+                if (body.bay != Bay.Closed) {
+                    Box(Modifier.fillMaxWidth().height(boxH * 0.45f)) {
+                        shell(Modifier.fillMaxSize())
+                    }
                 }
             }
             if (showConfig) {

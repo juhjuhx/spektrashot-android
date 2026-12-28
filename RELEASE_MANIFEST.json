@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "product": "SpektraShot",
-  "versionName": "R9.8.0-rc",
-  "versionCode": 14,
-  "channel": "COMMERCIAL_RC",
+  "versionName": "R9.9.2-rc-film-mech",
+  "versionCode": 17,
+  "channel": "INTERNAL_QA",
   "applicationId": "com.spektrashoot.app",
   "source": {
     "commit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
-    "branch": "feat/r08-a2-camera-route-controller",
-    "manifestGeneratedAtCommit": "805c50c80d30d0c0b4560f34bb3f1b97fcfc2f20",
+    "branch": "feat/f01-rf135-core",
+    "manifestGeneratedAtCommit": "78dbd399ca7dab8a74c1da8f80d4ebdd467a5422",
     "dirty": true
   },
   "apk": {

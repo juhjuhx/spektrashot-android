@@ -433,23 +433,29 @@ object PendingCapturePolicy {
                 file.toPath(),
                 java.nio.file.attribute.BasicFileAttributes::class.java
             )
-            // fileKey alone can be reused by the filesystem after delete+recreate
-            // (same inode number on ext4). Always fold size in so a recreated
-            // file with different bytes always yields a different identity.
-            FallbackIdentity(attrs.fileKey()?.hashCode()?.toLong() ?: 0L, attrs.size())
+            // FallbackIdentity(creationTime, size) preserved per Owner F01 ruling:
+            // fileKey alone can be reused by the filesystem after delete+recreate;
+            // typed identity keeps original fileKey object + size for stable comparison.
+            // key-null platforms fall back to creationTime + size (fail-closed if unknown).
+            val key = attrs.fileKey()
+            if (key != null) FallbackIdentity.Keyed(key, attrs.size())
+            else FallbackIdentity.Timed(attrs.creationTime().toMillis(), attrs.size())
         } catch (e: Throwable) {
             // 平台不支援 readAttributes：退回 lastModified + 長度。
             // 刪掉重建會讓 lastModified 改變，足以偵測接管。
             try {
-                FallbackIdentity(file.lastModified(), file.length())
+                FallbackIdentity.Timed(file.lastModified(), file.length())
             } catch (_: Throwable) {
                 null
             }
         }
     }
 
-    /** fileKey 不可用時的弱身份。 */
-    internal data class FallbackIdentity(val createdOrModified: Long, val size: Long)
+    /** fileKey 不可用時的弱身份；key 可用時保留原始 fileKey 物件，避免 hash collision / inode 重用。 */
+    internal sealed class FallbackIdentity {
+        data class Keyed(val key: Any, val size: Long) : FallbackIdentity()
+        data class Timed(val createdOrModified: Long, val size: Long) : FallbackIdentity()
+    }
 
     /**
      * 執行原子且 no-clobber 的發布操作。

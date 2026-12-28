@@ -438,13 +438,13 @@ object PendingCapturePolicy {
             // typed identity keeps original fileKey object + size for stable comparison.
             // key-null platforms fall back to creationTime + size (fail-closed if unknown).
             val key = attrs.fileKey()
-            if (key != null) FallbackIdentity(key, attrs.size())
-            else FallbackIdentity(attrs.creationTime().toMillis(), attrs.size())
+            if (key != null) FallbackIdentity.Keyed(key, attrs.size())
+            else FallbackIdentity.Timed(attrs.creationTime().toMillis(), attrs.size())
         } catch (e: Throwable) {
             // 平台不支援 readAttributes：退回 lastModified + 長度。
             // 刪掉重建會讓 lastModified 改變，足以偵測接管。
             try {
-                FallbackIdentity(file.lastModified(), file.length())
+                FallbackIdentity.Timed(file.lastModified(), file.length())
             } catch (_: Throwable) {
                 null
             }

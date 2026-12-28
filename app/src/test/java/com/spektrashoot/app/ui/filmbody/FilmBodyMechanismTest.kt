@@ -197,6 +197,34 @@ class FilmBodyMechanismTest {
         )
     }
 
+    // ── 單拍模式（rollId == null）：不檢查剩餘格數／裝卷，快門可直接釋放 ──
+    @Test
+    fun singleShotWithoutRollCanExposeDirectly() {
+        // 機身 Closed 但未裝卷：單拍（rollId = null）不受「未裝卷」阻擋。
+        val s = FilmBodyState()
+        val (after, cue) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 0, rollId = null)
+        assertEquals(Cue.Shutter, cue)
+        assertTrue("單拍不需上弦／裝卷即可拍", after.exposing)
+        assertNull(after.loadedRollId)
+    }
+
+    @Test
+    fun singleShotBusyStillRejected() {
+        val s = FilmBodyState()
+        val (after, cue) = FilmBodyMechanism.pressShutter(s, busy = true, remaining = 0, rollId = null)
+        assertEquals(Cue.Reject, cue)
+        assertFalse(after.exposing)
+    }
+
+    @Test
+    fun rollModeStillRequiresCockWhenRollPresent() {
+        // 有卷時走原有機械契約：未上弦被拒。
+        val s = loaded().copy(cocked = false)
+        val (after, cue) = FilmBodyMechanism.pressShutter(s, busy = false, remaining = 36, rollId = "roll-A")
+        assertEquals(Cue.Reject, cue)
+        assertEquals(FilmBodyMechanism.HINT_NEED_WIND, after.hint)
+    }
+
     // ── 跨卷不誤寫 ─────────────────────────────────────────────────
     @Test
     fun crossRollSwitchRequiresFullReloadAndCarriesOnlyTheNewRoll() {

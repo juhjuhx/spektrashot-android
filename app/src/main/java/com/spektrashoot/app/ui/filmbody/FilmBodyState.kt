@@ -146,7 +146,7 @@ object FilmBodyMechanism {
      * 單拍模式（rollId == null）：不檢查剩餘格數，不檢查裝卷，
      * 快門可直接釋放。F01 P0：直出拍攝不必先裝卷或上弦。
      */
-    fun pressShutter(s: FilmBodyState, busy: Boolean, remaining: Int, rollId: String?): Pair<FilmBodyState, Cue?> = when {
+    fun pressShutter(s: FilmBodyState, busy: Boolean, remaining: Int, rollId: String? = s.loadedRollId): Pair<FilmBodyState, Cue?> = when {
         s.exposing -> s to null
         busy -> s to Cue.Reject
         s.bay != Bay.Closed && rollId != null ->

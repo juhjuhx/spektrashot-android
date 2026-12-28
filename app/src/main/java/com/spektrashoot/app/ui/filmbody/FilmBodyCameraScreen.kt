@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -19,6 +20,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -31,6 +33,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraControlPolicy
@@ -322,6 +325,18 @@ fun FilmBodyCameraScreen(
                 onShutter = { pressShutter() },
                 onDialTurn = { dir ->
                     if (dir != 0) {
+                        // EV 刻度輪：轉動即改變曝光補償，不只發聲。
+                        // 拖動一次可能跨多格，因此以 dir 的絕對值逐步移動。
+                        val ev = ui.exposure
+                        val step = if (dir > 0) 1f else -1f
+                        var idx = ev.requestedIndex.toFloat()
+                        repeat(kotlin.math.abs(dir)) {
+                            val next = ev.offsetForStop(idx + step)
+                            if (next != null) {
+                                cameraController.requestEvOffset(next)
+                                idx += step
+                            }
+                        }
                         sounds.detent(null, dir, soundAllowed)
                         haptics.play(Cue.Tick, hapticOn)
                     }
@@ -460,11 +475,38 @@ fun FilmBodyCameraScreen(
                 }
             }
         } else {
+            // F01 P0 實拍優先：取景窗佔主視覺 60–70% 高度；底部為可辨識控制帶，
+            // 不再保留大型空背板。背蓋只在裝片流程展開（shell 僅於非 Closed 狀態顯示）。
             Column(Modifier.fillMaxSize()) {
                 status()
                 finder(Modifier.weight(1f).fillMaxWidth())
-                Box(Modifier.fillMaxWidth().height(bodyHeight)) {
-                    shell(Modifier.fillMaxSize())
+                // 底部控制帶：卷 / 快門 / 設定 / 檢視。
+                Row(
+                    Modifier.fillMaxWidth().height(64.dp)
+                        .background(skin.surfaceColor)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    TextButton(enabled = !busy, onClick = onOpenRollList) {
+                        Text(loaded?.let { "${it.exposedCount}/${it.capacity}" } ?: "裝卷")
+                    }
+                    Box(
+                        Modifier.size(56.dp).clip(CircleShape)
+                            .background(if (busy) Color.Gray else skin.primaryColor)
+                            .clickable(enabled = !busy) { pressShutter() },
+                        contentAlignment = Alignment.Center
+                    ) { Text("●", color = Color.Black, fontSize = 20.sp) }
+                    TextButton(onClick = { showConfig = !showConfig }) {
+                        Text(if (showConfig) "收起" else "設定")
+                    }
+                    TextButton(enabled = !busy, onClick = onPickGallery) { Text("檢視") }
+                }
+                // 開背裝片流程：只有裝片時才展開完整機身腔室。
+                if (body.bay != Bay.Closed) {
+                    Box(Modifier.fillMaxWidth().height(boxH * 0.45f)) {
+                        shell(Modifier.fillMaxSize())
+                    }
                 }
             }
             if (showConfig) {

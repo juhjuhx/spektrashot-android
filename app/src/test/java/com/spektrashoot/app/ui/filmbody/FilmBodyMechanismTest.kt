@@ -339,4 +339,89 @@ class FilmBodyMechanismTest {
         assertEquals(Cue.Shutter, cue)
         assertTrue(after.exposing)
     }
+
+    // ── 120 中片幅裝片儀式（F04 MF67）：純 Kotlin reducer ──
+    private fun mf120State(): Mf120State = Mf120State()
+
+    @Test
+    fun mf120FullLoadRitualReachesReady() {
+        var s = mf120State()
+        s = Mf120Mechanism.open(s)
+        assertEquals(Mf120Bay.Open, s.bay)
+        s = Mf120Mechanism.seatSupply(s, "120-6x7")
+        assertEquals(Mf120Bay.SupplySeated, s.bay)
+        assertEquals("120-6x7", s.rollId)
+        s = Mf120Mechanism.threadBacking(s)
+        assertEquals(Mf120Bay.BackingThreaded, s.bay)
+        s = Mf120Mechanism.alignStart(s)
+        assertEquals(Mf120Bay.StartAligned, s.bay)
+        s = Mf120Mechanism.close(s)
+        assertEquals(Mf120Bay.ClosedTo1, s.bay)
+        s = Mf120Mechanism.windTo1(s)
+        assertEquals(Mf120Bay.Ready, s.bay)
+        assertNull(s.hint)
+    }
+
+    @Test
+    fun mf120SkippingStagesIsRejected() {
+        var s = mf120State()
+        s = Mf120Mechanism.open(s)
+        // 未落座就拉紙背：拒絕。
+        s = Mf120Mechanism.threadBacking(s)
+        assertEquals(Mf120Bay.Open, s.bay)
+        assertEquals(Mf120Mechanism.HINT_NOT_SEATED, s.hint)
+        // 落座後未拉紙背就對齊：拒絕。
+        s = Mf120Mechanism.seatSupply(s, "120-6x7")
+        s = Mf120Mechanism.alignStart(s)
+        assertEquals(Mf120Bay.SupplySeated, s.bay)
+        assertEquals(Mf120Mechanism.HINT_NOT_THREADED, s.hint)
+        // 未對齊就合蓋：拒絕。
+        s = Mf120Mechanism.threadBacking(s)
+        s = Mf120Mechanism.close(s)
+        assertEquals(Mf120Bay.BackingThreaded, s.bay)
+        assertEquals(Mf120Mechanism.HINT_NOT_ALIGNED, s.hint)
+    }
+
+    @Test
+    fun mf120AbandonLeavesNoEmptyRoll() {
+        var s = mf120State()
+        s = Mf120Mechanism.open(s)
+        s = Mf120Mechanism.seatSupply(s, "120-6x7")
+        s = Mf120Mechanism.threadBacking(s)
+        s = Mf120Mechanism.abandon(s)
+        assertEquals(Mf120Bay.Closed, s.bay)
+        assertNull("放棄 120 裝片不得留下卷", s.rollId)
+    }
+
+    @Test
+    fun mf120RewindSealsNotDeletes() {
+        var s = mf120State()
+        s = Mf120Mechanism.open(s)
+        s = Mf120Mechanism.seatSupply(s, "120-6x7")
+        s = Mf120Mechanism.threadBacking(s)
+        s = Mf120Mechanism.alignStart(s)
+        s = Mf120Mechanism.close(s)
+        s = Mf120Mechanism.windTo1(s)
+        s = Mf120Mechanism.advance(s)
+        assertEquals(1, s.exposedCount)
+        s = Mf120Mechanism.rewind(s)
+        assertEquals(Mf120Bay.Closed, s.bay)
+        assertEquals("回卷不清已拍格數", 1, s.exposedCount)
+    }
+
+    @Test
+    fun mf120AdvanceStopsAtCapacity() {
+        var s = mf120State()
+        s = Mf120Mechanism.open(s)
+        s = Mf120Mechanism.seatSupply(s, "120-6x7")
+        s = Mf120Mechanism.threadBacking(s)
+        s = Mf120Mechanism.alignStart(s)
+        s = Mf120Mechanism.close(s)
+        s = Mf120Mechanism.windTo1(s)
+        repeat(10) { s = Mf120Mechanism.advance(s) }
+        assertEquals(10, s.exposedCount)
+        val afterFull = Mf120Mechanism.advance(s)
+        assertEquals("滿卷不再進", 10, afterFull.exposedCount)
+        assertEquals("本卷已拍完：請回卷", afterFull.hint)
+    }
 }

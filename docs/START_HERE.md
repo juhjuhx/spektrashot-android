@@ -2,6 +2,18 @@
 
 > 最新交接請先讀 [HANDOFF 首節](HANDOFF.md) 與 [AGENTS.md](../AGENTS.md)。以下舊版流程及里程碑以各自記錄日期為準。
 
+## 2026-12-29 現況（vc32 integrated QA · Issue #43）
+
+- 唯一權威回執在 GitHub Issue #43；本節僅摘要，數字與 SHA 以 #43 各 slice 留言為準。
+- 產品版本：`R9.9.2-rc-film-mech` **vc32**、套件 `com.spektrashoot.app.internalqa`（INTERNAL_TEST_ONLY、`CN=Android Debug` QA 簽章、arm64-v8a）。
+- 已合併 main（依序）：vc28 A1/A2 回歸＋版本守門＋manifest 同 run 綁定（PR #58）→ vc29 B1 真 LibRaw 解拜耳＋JNI 接線（PR #59）→ vc30 C1 同 session 即時底片預覽＋共用 CropSpec（PR #61）→ vc31 D1 記憶體/路由誠實回報＋冷熱 benchmark harness（PR #62）→ vc32 品牌圖示 PR #60 併入＋本交接更新。
+- 最新工單：Owner R5（CAMERA-FIRST R5）契約在 `.ptc/packets/camera-first-r5/r1/`（SPEC.md、visual-contract.svg、payload seed、checks）。順序：C1a1（主介面布局/機身/底片/整卷/暗房）→ C1a2（公開鏡頭/邏輯 zoom/真 readback）→ C1b（共用幾何＋FAST 即時）→ E1/FINAL。
+- 真機：`adb devices` 空 → `X200 Pro / MIAD01` 全部 **DEVICE_PENDING**，不得以 emulator 冒充；D1 harness 只寫實際樣本，未實測不報百分比/TPS。
+- 建置環境：`JAVA_HOME=C:/Program Files/Java/jdk-17.0.2`、`ANDROID_HOME=C:/Users/USER/AppData/Local/Android/Sdk`、NDK r28.2.13676358；本機只跑 targeted tests / compile，完整七關由 GitHub Actions 於同 SHA 執行。
+- 已知本機雜訊：repo root 的 `RELEASE_MANIFEST.json` / `INTERNAL_QA_MANIFEST.json` 仍是 vc17 舊檔，單跑 `:app:testDebugUnitTest` 會有 2 個 `ReleaseManifestTest` 失敗；CI 會在 JVM gate 前以同 run receipt 重生 manifest（同 SHA 綁定），發版以 Release 資產內 manifest 為準。
+- 工作樹：`D:/666/SpectraShot/repo/`；C 槽清理回執見 #43 `issuecomment-8176776093`（實際釋放 3,520,118,784 bytes）。
+
+
 這是 SpektraShot 專案的第一個閱讀入口。
 不論你是新機器上的人，還是剛接手的新 Agent，**先讀這一頁**，
 再依下面的順序展開。不要一開始就讀完整個 repo。

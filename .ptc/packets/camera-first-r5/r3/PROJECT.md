@@ -1,0 +1,10 @@
+# 產品與調度總裁決
+目標：先做可靠日用相機，再做可選計算攝影；X200 Pro/MIAD01 hardware-dependent。R5 packet 0b2c3caa8ea48b7a48b78fdba158c02dcc794837 固定規範。vc53 docs only；vc47 valid EXIF mapping/terminal gate/GPU generation，vc48 Room v5 companion，vc49 onboarding，vc50 settings，vc51 privacy，vc52 8 tokens 都保留。尚未修 A01/B01/B02，GPU shared geometry & DEVICE_PENDING。不要重造整卷/暗房/Coil/Ultra HDR capture probing/border+date 或新引擎。AS-IS 的 LibRaw AHD/WB+ProPhoto linear→RenderCoordinator→FAST/Vulkan spectral→OutputComposition/MediaStore；UI 無 JNI，原始兩檔不可丟、同 frame 不增格。AGENTS 舊 CI disabled 條款被 Owner 明確要求及現行 .github/workflows/ci.yml（push/pull main）與成功 run 52606255866 supersede：本機只 targeted，GitHub full seven gates。不降低測試；CI 取消不算 PASS，實機仍 pending。
+
+## Mira 分組（真實可用性待主機確認）
+組 A PI：A01 方向再 A02 CameraManager/SurfaceProcessor/CropSpec，唯一相機/渲染 owner。組 B OpenCode：B01 原檔持久與匯入/搬卷，B02 share identity，U01 上游覆蓋。組 C Antigravity：C00 獨立唯讀 UX 和測試/來源核對，之後 C01 i18n / camera-first，跨組獨立審查（不得自審當獨立）。Mira coordinator 持有 canonical #43/lease、PR/版本號、整合測試、真機 serial、回執。A01/B01 兩個不同 worktree（A01 禁 VM 修改；B01 獨占 VM/Room），A02 和 B02 共享 VM 明確序列；C01 有 UI 共享路徑等 A02/B02 integrated。資源不明 max 2 writer + 1 read-only，A380 C 槽極小：不同 worktree、D 槽、同一 Gradle cache 可讀不 concurrent daemon build；同時僅一個本機 compile，full CI hosted。版本.properties、.agent-state、handoff、build.gradle、libs.versions、release workflow 只有 PI integration owner 變更：合併前 allocator 賦予下一唯一 vc，現有版本不可回寫；新 main 後下一 slice 核實重基。每個 worker 實際 Mira session/run ID、base+branch+allowlist+lease、scope+host、receipt；只有精確操作 ticket 屬於已授權的 repo，不新安裝或費用。若 Antigravity 未註冊或未登入，標 BLOCKED_NOT_AVAILABLE，C00 可由既有獨立 reviewer 承接，不假派工；同工單不重送。確認退出後再釋放 lease。
+
+## 研究採用判決
+Mira PR69 comment 8190307124 是靜態 APK 資源/類別觀察（未執行）；245+MiB 不是效能比較、設定名稱非演算法證明。採：typed preset/profile version、按鏡頭能力、離線可匯入匯出、低記憶體/明示 fallback、經公開文獻設計同曝光 burst。拒絕：Google/LMC 專有 .so、模型、UI/資源、原始碼、位址 patch、包名冒充、簽章/權限繞過、4k 巨型設定樹、網路按需下載（offline invariant）。保留 arm64 QA channel，先比較 APK 各組成與依賴再壓縮；不採用未授權模型；已存在的能力不得重寫。CCM 使用 DNG metadata/LibRaw provenance，不以固定 LMC 係數，也不對已 ProPhoto 線性資料重施 RAW CCM。
+
+產品 scope：R5 日用 release gate P0 correctness, crop, 真鏡頭／shot UI／選卷和比例、FAST 預覽性能；U01–U02 技術支線不阻塞可用內測，尚無真機不得稱 DAILY_READY。

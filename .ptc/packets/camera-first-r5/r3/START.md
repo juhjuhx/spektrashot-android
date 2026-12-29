@@ -1,0 +1,2 @@
+# R5 收束 R3｜Mira 多代理工程派工
+基準 main 547d55fcc35dc94ace8a039b954ab0937462c573，vc53 04:29 Internal QA、CI 52606255866 7 gates PASS。此包為 **GUIDED scoped workpack / READY_FOR_AGENT_PICKUP**（上游已讀實際源碼，未執行 Android/Gradle 或派工）；唯一 queue: Issue #43，PR #69 只讀參考，不能當 code merge。Mira 載入 PROJECT.md → queue.json → 各當前 task，核對 active writer、最新 SHA、worktree 和資源；只有確實可執行才送 run，並留 ID 和 receipt。既有 PI 正在跑就讓其完成或交接，不另建同路徑 writer。先做 A01+ B01，Antigravity 最初只讀 C00；合併 B01 後 B02，合併 A01/B02 後 A02；C01 待 A02/B02 完成，U01 可在不衝突時並行。只合併有 exact SHA、獨立 review、hosted CI 的切片。任何設備/額度不足，保存 checkpoint；不重派 UNKNOWN。

@@ -1,0 +1,476 @@
+{
+  "schema": "ptc-workpack/2.0",
+  "packet_id": "camera-first-r5",
+  "revision": 3,
+  "mode": "guided",
+  "baseline": {
+    "repo": "juhjuhx/spektrashot-android",
+    "branch": "main",
+    "sha": "547d55fcc35dc94ace8a039b954ab0937462c573"
+  },
+  "max_parallel_writers": 2,
+  "tasks": [
+    {
+      "id": "A01",
+      "priority": "P0",
+      "depends_on": [],
+      "owner": "PI",
+      "objective": "正立 DNG 與 CameraX exact oracle",
+      "instruction": "tasks/A01.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/camera/DngOrientationPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/camera/DngCaptureSession.kt",
+        "app/src/test/java/com/spektrashoot/app/camera/DngOrientationPolicyTest.kt",
+        "app/src/test/java/com/spektrashoot/app/camera/Vc47P0FixesTest.kt",
+        "app/src/androidTest/java/com/spektrashoot/app/camera/DngOrientationOracleInstrumentedTest.kt"
+      ],
+      "inputs": [
+        "tasks/A01.md"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:compileDebugKotlin",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*DngOrientationPolicyTest",
+            "--tests",
+            "*Vc47P0FixesTest",
+            ":app:compileDebugAndroidTestKotlin",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "0 failures; focused behavior passes; androidTest compilation only, not device execution",
+          "phase": "post",
+          "timeout_sec": 900
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "no whitespace defect",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "B01",
+      "priority": "P0",
+      "depends_on": [],
+      "owner": "OpenCode",
+      "objective": "原始雙檔、pending、backup/restore，單張與卷一致",
+      "instruction": "tasks/B01.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt",
+        "app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt",
+        "app/src/main/java/com/spektrashoot/app/library/RollTransfer.kt",
+        "app/src/main/java/com/spektrashoot/app/library/CapturePersistencePolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/library/PendingCapturePolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/library/DurableAssetStore.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
+        "app/src/test/java/com/spektrashoot/app/library/PairedOriginalLifecycleTest.kt",
+        "app/src/test/java/com/spektrashoot/app/library/PendingCapturePolicyTest.kt",
+        "app/src/test/java/com/spektrashoot/app/camera/B3DurableCompanionContractTest.kt",
+        "app/src/androidTest/java/com/spektrashoot/app/PairedOriginalLifecycleInstrumentedTest.kt"
+      ],
+      "inputs": [
+        "tasks/B01.md"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:compileDebugKotlin",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*PairedOriginalLifecycleTest",
+            "--tests",
+            "*PendingCapturePolicyTest",
+            "--tests",
+            "*B3DurableCompanionContractTest",
+            ":app:compileDebugAndroidTestKotlin",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "0 failures; focused behavior passes; androidTest compilation only, not device execution",
+          "phase": "post",
+          "timeout_sec": 900
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "no whitespace defect",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "C00",
+      "priority": "P1",
+      "depends_on": [],
+      "owner": "Antigravity",
+      "objective": "僅讀 UI/鏡頭/色彩/可及性與測試差距，提交 review 証據",
+      "instruction": "tasks/C00.md",
+      "write_allowlist": [],
+      "inputs": [
+        "tasks/C00.md"
+      ],
+      "checks": [
+        {
+          "id": "status",
+          "argv": [
+            "git",
+            "status",
+            "--porcelain"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "clean worktree; no product writes",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "B02",
+      "priority": "P0",
+      "depends_on": [
+        "B01"
+      ],
+      "owner": "OpenCode",
+      "objective": "分享/匯出結果以 immutable identity 綁定，杜絕錯圖",
+      "instruction": "tasks/B02.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/DarkroomRoute.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/SavedExportRef.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/ExportOperationGuard.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/state/SavedExportRefTest.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/state/ExportOperationGuardTest.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/DarkroomRouteBoundaryTest.kt"
+      ],
+      "inputs": [
+        "tasks/B02.md"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:compileDebugKotlin",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*SavedExportRefTest",
+            "--tests",
+            "*ExportOperationGuardTest",
+            "--tests",
+            "*DarkroomRouteBoundaryTest",
+            ":app:compileDebugAndroidTestKotlin",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "0 failures; focused behavior passes; androidTest compilation only, not device execution",
+          "phase": "post",
+          "timeout_sec": 900
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "no whitespace defect",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "A02",
+      "priority": "P1",
+      "depends_on": [
+        "A01",
+        "B01",
+        "B02"
+      ],
+      "owner": "PI",
+      "objective": "單一 crop authority 與 GPU/CPU/原始檔一致（不得裁損原片）",
+      "instruction": "tasks/A02.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
+        "app/src/main/java/com/spektrashoot/app/render/FilmPreviewEffect.kt",
+        "app/src/main/java/com/spektrashoot/app/render/LiveFilmPreview.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/CropSpec.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/OutputComposition.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/filmbody/FilmBodyCameraScreen.kt",
+        "app/src/test/java/com/spektrashoot/app/finish/CropSpecAuthorityTest.kt",
+        "app/src/test/java/com/spektrashoot/app/finish/CropSpecTest.kt",
+        "app/src/test/java/com/spektrashoot/app/render/GpuPreviewPolicyTest.kt",
+        "app/src/test/java/com/spektrashoot/app/render/LiveFilmPreviewTest.kt",
+        "app/src/androidTest/java/com/spektrashoot/app/CropPixelAcceptanceInstrumentedTest.kt"
+      ],
+      "inputs": [
+        "tasks/A02.md"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:compileDebugKotlin",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*CropSpecAuthorityTest",
+            "--tests",
+            "*CropSpecTest",
+            "--tests",
+            "*GpuPreviewPolicyTest",
+            "--tests",
+            "*LiveFilmPreviewTest",
+            ":app:compileDebugAndroidTestKotlin",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "0 failures; focused behavior passes; androidTest compilation only, not device execution",
+          "phase": "post",
+          "timeout_sec": 900
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "no whitespace defect",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "C01",
+      "priority": "P1",
+      "depends_on": [
+        "C00",
+        "B02",
+        "A02"
+      ],
+      "owner": "Antigravity",
+      "objective": "取景第一層與暗房 UX 真操作、資源化、可及性與視覺回歸",
+      "instruction": "tasks/C01.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/ui/components/CameraFirstChromeR5.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/filmbody/FilmBodyCameraScreen.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/DarkroomRoute.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/CameraRoute.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/SettingsPanelPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/theme/R5DesignTokens.kt",
+        "app/src/main/res/values/strings.xml",
+        "app/src/main/res/values-en/strings.xml",
+        "app/src/androidTest/java/com/spektrashoot/app/CameraFirstJourneyInstrumentedTest.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/DOTS13SettingsPanelContractTest.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/DarkroomRouteBoundaryTest.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/theme/DOTS17DesignTokenContractTest.kt"
+      ],
+      "inputs": [
+        "tasks/C01.md"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:compileDebugKotlin",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*DOTS13SettingsPanelContractTest",
+            "--tests",
+            "*DarkroomRouteBoundaryTest",
+            "--tests",
+            "*DOTS17DesignTokenContractTest",
+            ":app:compileDebugAndroidTestKotlin",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "0 failures; focused behavior passes; androidTest compilation only, not device execution",
+          "phase": "post",
+          "timeout_sec": 900
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "no whitespace defect",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "U01",
+      "priority": "P2",
+      "depends_on": [
+        "B02"
+      ],
+      "owner": "OpenCode",
+      "objective": "補上游參數矩陣與型別化 per-lens recipe、校準/降噪先證據後接入",
+      "instruction": "tasks/U01.md",
+      "write_allowlist": [
+        "docs/research/R5_UPSTREAM_COVERAGE.md",
+        "docs/research/R5_UPSTREAM_COVERAGE.json",
+        "app/src/test/java/com/spektrashoot/app/model/R5UpstreamCoverageTest.kt"
+      ],
+      "inputs": [
+        "tasks/U01.md"
+      ],
+      "checks": [
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "no whitespace defect",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "U02",
+      "priority": "P2",
+      "depends_on": [
+        "A02",
+        "U01"
+      ],
+      "owner": "PI",
+      "objective": "高位元輸出及 scene-linear burst 合成有界 spike，先 pure fixture 後實機",
+      "instruction": "tasks/U02.md",
+      "write_allowlist": [
+        "docs/research/R5_LINEAR_EXPORT_BURST.md",
+        "app/src/main/java/com/spektrashoot/app/render/LinearBurstPolicy.kt",
+        "app/src/test/java/com/spektrashoot/app/render/LinearBurstPolicyTest.kt"
+      ],
+      "inputs": [
+        "tasks/U02.md"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:compileDebugKotlin",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*LinearBurstPolicyTest",
+            ":app:compileDebugAndroidTestKotlin",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "0 failures; focused behavior passes; androidTest compilation only, not device execution",
+          "phase": "post",
+          "timeout_sec": 900
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "no whitespace defect",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    },
+    {
+      "id": "Z01",
+      "priority": "P0",
+      "depends_on": [
+        "A01",
+        "B01",
+        "B02",
+        "A02",
+        "C01",
+        "U01",
+        "U02"
+      ],
+      "owner": "PI + independent Antigravity",
+      "objective": "整合回歸、release、physical DEVICE_PENDING、docs writer handoff",
+      "instruction": "tasks/Z01.md",
+      "write_allowlist": [],
+      "inputs": [
+        "tasks/Z01.md"
+      ],
+      "checks": [
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "same integrated SHA, clean",
+          "phase": "post",
+          "timeout_sec": 900
+        },
+        {
+          "id": "status",
+          "argv": [
+            "git",
+            "status",
+            "--porcelain"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "clean; no source writes",
+          "phase": "post",
+          "timeout_sec": 900
+        }
+      ]
+    }
+  ]
+}

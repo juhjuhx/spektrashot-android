@@ -986,22 +986,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // CameraEffect（SurfaceProcessor/EGL）掛在同一 UseCaseGroup；
             // 其餘情況（SPECTRAL、GL 失敗）退回既有的 ImageAnalysis CPU 路徑。
             val gpuEffect = createGpuPreviewEffect(lifecycleOwner)
-            if (gpuEffect != null) {
-                val group = androidx.camera.core.UseCaseGroup.Builder().apply {
-                    preview?.let { addUseCase(it) }
-                    imageCapture?.let { addUseCase(it) }
-                    analysis?.let { addUseCase(it) }
-                    addEffect(gpuEffect)
-                }.build()
-                camera = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
-            } else {
-                val useCases = listOfNotNull(preview, imageCapture, analysis)
-                camera = provider.bindToLifecycle(
-                    lifecycleOwner,
-                    cameraSelector,
-                    *useCases.toTypedArray()
-                )
-            }
+            val useCases = listOfNotNull(preview, imageCapture, analysis)
+            val group = androidx.camera.core.UseCaseGroup.Builder().apply {
+                useCases.forEach { addUseCase(it) }
+                if (gpuEffect != null) addEffect(gpuEffect)
+            }.build()
+            camera = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
             // R06-R99-01: remember which owner instance holds the binding so a
             // re-entrant startCamera() can skip the destructive rebind.
             boundOwner = lifecycleOwner

@@ -101,7 +101,11 @@ class RenderCoordinator(private val context: Context) {
         var fullRenderCount: Int = 0,
         var reprintCount: Int = 0,
         var lastRenderMs: Long = 0,
-        var lastRoute: RenderRoute = RenderRoute.FAST
+        var lastRoute: RenderRoute = RenderRoute.FAST,
+        /** D1: 最近一次 render 實際使用的引擎/層級與 SPECTRAL 退回原因（null = 無退回）。 */
+        var lastEngine: EngineType = EngineType.FAST,
+        var lastTier: RenderTier = RenderTier.FAST,
+        var lastFallbackReason: String? = null
     )
 
     val stats = RenderStats()
@@ -499,6 +503,8 @@ class RenderCoordinator(private val context: Context) {
         } else {
             RenderTier.FAST
         }
+        // D1: 若請求 SPECTRAL 但實際退回 FAST，記下具體原因（token 無空白）。
+        var fallbackReason: String? = null
 
         if (requestId != requestCounter.get()) return
 
@@ -555,19 +561,28 @@ class RenderCoordinator(private val context: Context) {
                         }
                     } else {
                         errorMsg = "SpectralEngine.openSession 回傳空會話"
+                        fallbackReason = "SPECTRAL_SESSION_NULL"
                     }
                 } catch (t: Throwable) {
                     Log.w(TAG, "SPECTRAL 預覽渲染失敗: ${t.message}")
                     errorMsg = "SPECTRAL 異常: ${t.message}"
+                    fallbackReason = "SPECTRAL_PREVIEW_EXCEPTION:" +
+                        (t.message ?: t.javaClass.simpleName).replace(' ', '_')
                     outBitmap = null
                 }
             } else {
                 errorMsg = "Vulkan 核心未就緒 (${SpectralEngine.initError ?: "無可用 Vulkan Compute 設備"})"
+                fallbackReason = "SPECTRAL_UNAVAILABLE:" +
+                    (policy().spectralUnavailableReason ?: "vulkan_not_ready")
             }
         }
 
         // SPECTRAL 失敗或選擇 FAST → ColorMatrix 預覽並標記實際模式
         if (outBitmap == null) {
+            if (recipe.engineType == EngineType.SPECTRAL && fallbackReason == null) {
+                fallbackReason = "SPECTRAL_NO_PIXELS:" +
+                    (errorMsg ?: "unknown").replace(' ', '_')
+            }
             val fallbackBitmap = sourceBitmap ?: rawSource?.toFastFallbackBitmap(policy().previewMaxLongEdge)
             if (fallbackBitmap == null) {
                 errorMsg = (errorMsg?.let { "$it; " } ?: "") + "RAW 無法轉換為 FAST 預覽來源"
@@ -594,9 +609,19 @@ class RenderCoordinator(private val context: Context) {
         val elapsed = System.currentTimeMillis() - t0
         stats.lastRenderMs = elapsed
         stats.lastRoute = route
+        stats.lastEngine = usedEngine
+        stats.lastTier = usedTier
+        stats.lastFallbackReason = fallbackReason
         if (PerfLog.enabled) {
-            PerfLog.mark("bench_native_compute", "${elapsed}ms engine=${usedEngine.name} route=${route.name}")
-            PerfLog.mark("bench_total", "${elapsed}ms tier=${usedTier.name}")
+            val fb = fallbackReason?.replace(' ', '_') ?: "NONE"
+            PerfLog.mark(
+                "bench_native_compute",
+                "${elapsed}ms engine=${usedEngine.name} route=${route.name} fallback=$fb"
+            )
+            PerfLog.mark(
+                "bench_total",
+                "${elapsed}ms tier=${usedTier.name} engine=${usedEngine.name} route=${route.name} fallback=$fb"
+            )
         }
 
         if (requestId == requestCounter.get()) {
@@ -774,6 +799,8 @@ class RenderCoordinator(private val context: Context) {
             // 降級本身已由 usedTier/usedEngine 傳給呼叫端；這裡補「為什麼」，
             // 否則事後只看到 FAST，不知緣由。
             var exportAdmissionReason: String? = null
+            // D1: 若請求 SPECTRAL 但實際退回 FAST，記下具體原因（token 無空白）。
+            var fallbackReason: String? = null
 
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
@@ -826,6 +853,7 @@ class RenderCoordinator(private val context: Context) {
                                             "(${sourceWidth}x${sourceHeight})"
                                     )
                                     exportAdmissionReason = note
+                                    fallbackReason = "EXPORT_ADMISSION:" + (note?.replace(' ', '_') ?: "UNKNOWN")
                                     null
                                 }
                             }
@@ -864,14 +892,22 @@ class RenderCoordinator(private val context: Context) {
                     } catch (t: Throwable) {
                         Log.w(TAG, "SPECTRAL 原生導出失敗: ${t.message}", t)
                         errorMsg = "SPECTRAL 導出異常: ${t.message}"
+                        fallbackReason = "SPECTRAL_EXPORT_EXCEPTION:" +
+                            (t.message ?: t.javaClass.simpleName).replace(' ', '_')
                     }
                 } else {
                     errorMsg = "Vulkan 核心未就緒 (${SpectralEngine.initError ?: "無可用 Vulkan 設備"})"
+                    fallbackReason = "SPECTRAL_UNAVAILABLE:" +
+                        (policy().spectralUnavailableReason ?: "vulkan_not_ready")
                 }
             }
 
             // FAST 模式或 SPECTRAL 退回路徑
             if (!success) {
+                if (recipe.engineType == EngineType.SPECTRAL && fallbackReason == null) {
+                    fallbackReason = "SPECTRAL_EXPORT_FAILED:" +
+                        (errorMsg ?: "unknown").replace(' ', '_')
+                }
                 try {
                     usedEngine = EngineType.FAST
                     usedTier = RenderTier.FAST
@@ -943,11 +979,23 @@ class RenderCoordinator(private val context: Context) {
             }
 
             val elapsed = System.currentTimeMillis() - t0
+            val exportRoute = if (success && usedEngine == EngineType.SPECTRAL) {
+                RenderRoute.FULL_FILM_RENDER
+            } else {
+                RenderRoute.FAST
+            }
+            stats.lastRenderMs = elapsed
+            stats.lastRoute = exportRoute
+            stats.lastEngine = usedEngine
+            stats.lastTier = usedTier
+            stats.lastFallbackReason = fallbackReason
             if (PerfLog.enabled) {
+                val fb = fallbackReason?.replace(' ', '_') ?: "NONE"
                 PerfLog.mark("bench_encode", "${elapsed}ms total")
                 PerfLog.mark(
                     "bench_total",
-                    "${elapsed}ms tier=${usedTier.name} success=$success" +
+                    "${elapsed}ms tier=${usedTier.name} engine=${usedEngine.name} " +
+                        "route=${exportRoute.name} fallback=$fb success=$success" +
                         (exportAdmissionReason?.let { " admission=$it" } ?: "") +
                         (if (trimmedBytes > 0L) " trimmed=${trimmedBytes}B" else "")
                 )

@@ -85,6 +85,8 @@ object PerfLog {
         e.put("preset", preset)
         e.put("renderMs", renderMs)
         e.put("peakMemBytes", peakMemBytes)
+        e.put("peakMemBytesSemantics", RenderBenchmarkFixture.MemoryProfile.PEAK_MEM_BYTES_SEMANTICS)
+        e.put("memory", DeviceMemoryProbe.snapshot().toJson())
         e.put("gpuError", gpuError ?: "none")
         e.put("integrityOk", integrityOk)
         if (note.isNotEmpty()) e.put("note", note)
@@ -111,7 +113,7 @@ object PerfLog {
      */
     fun benchmarkReport(fixture: RenderBenchmarkFixture.Fixture): JSONObject? {
         if (!buffer.enabled) return null
-        val samples = buffer.entries()
+        val entries = buffer.entries()
             .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
             .filter { it.optString("event", "").startsWith("bench_total") }
             .filter { e ->
@@ -120,14 +122,34 @@ object PerfLog {
                 // to a caller-supplied (possibly real-device) fixture.
                 BenchmarkSamplePolicy.accepts(e.toString(), fixture)
             }
-            .mapNotNull { e -> BenchmarkSamplePolicy.durationMsOf(e.optString("detail", "")) }
+        val samples = entries.mapNotNull { e ->
+            BenchmarkSamplePolicy.durationMsOf(e.optString("detail", ""))
+        }
         if (samples.isEmpty()) return null
-        return RenderBenchmarkFixture.fromSamples(fixture, samples, peakMemBytes(fixture)).toJson()
+        // D1: report which path actually ran (engine/route) and why it fell back,
+        // parsed from the last bench_total sample this fixture produced. Unknown
+        // fields stay "UNKNOWN"; never inferred from the requested recipe.
+        val lastDetail = entries.last().optString("detail", "")
+        return RenderBenchmarkFixture.fromSamples(
+            fixture = fixture,
+            samplesMs = samples,
+            peakMemBytes = peakMemBytes(fixture),
+            memory = DeviceMemoryProbe.snapshot(null),
+            actualEngine = detailField(lastDetail, "engine") ?: "UNKNOWN",
+            actualRoute = detailField(lastDetail, "route") ?: "UNKNOWN",
+            fallbackReason = detailField(lastDetail, "fallback")?.takeIf { it != "NONE" }
+        ).toJson()
     }
+
+    /** Parses `key=value` tokens out of a bench detail string (values carry no spaces). */
+    private fun detailField(detail: String, key: String): String? =
+        Regex("(?:^|\\s)" + Regex.escape(key) + "=([^\\s;]+)")
+            .find(detail)?.groupValues?.getOrNull(1)
 
     private fun peakMemBytes(fixture: RenderBenchmarkFixture.Fixture): Long {
         val runtime = Runtime.getRuntime()
         // 峰值以「本次 JVM 已配置」為保守上界；不宣稱 Native GPU 記憶體。
+        // D1: 報表同時輸出 peakMemBytesSemantics=JAVA_HEAP_USED_RUNTIME 與 memory 區塊。
         return runtime.totalMemory() - runtime.freeMemory()
     }
 

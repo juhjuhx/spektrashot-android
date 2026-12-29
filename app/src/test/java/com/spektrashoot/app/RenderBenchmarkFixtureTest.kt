@@ -1,8 +1,11 @@
 package com.spektrashoot.app
 
+import com.spektrashoot.app.diagnostics.DeviceCapabilityProfile
+import com.spektrashoot.app.diagnostics.RenderBackendPolicy
 import com.spektrashoot.app.render.RenderBenchmarkFixture
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.File
 
 /**
  * R9.2-B：固定 benchmark fixture + 誠實統計。
@@ -126,5 +129,135 @@ class RenderBenchmarkFixtureTest {
         assertTrue(s.contains("p50=30ms"))
         assertTrue(s.contains("p95=100ms"))
         assertTrue(s.contains("n=5"))
+    }
+
+    // --- D1-PERFORMANCE: honest memory semantics, fallback attribution, structural invariants ---
+
+    private fun source(relative: String): String {
+        val candidates = listOf(relative, "../$relative")
+        return candidates.firstOrNull { File(it).isFile }?.let { File(it).readText() }
+            ?: throw AssertionError("$relative not found from ${File(".").absolutePath}")
+    }
+
+    private fun capProfile(vulkan: Boolean = true, workgroupInvocations: Int = 128) =
+        DeviceCapabilityProfile(
+            apiLevel = 36, abi = "arm64-v8a", is64Bit = true, totalMemMb = 8192,
+            isLowRamDevice = false, vulkanAvailable = vulkan, vulkanDeviceName = "GPU",
+            vulkanApiVersion = "1.3.0", maxStorageBufferRange = 1L shl 30,
+            maxComputeWorkGroupInvocations = workgroupInvocations,
+            deviceLocalHeapBytes = 1L shl 31, cameraHasRaw = true,
+            cameraMaxJpegPixels = 48_000_000L
+        )
+
+    @Test
+    fun memoryProfileSeparatesJavaHeapFromRssAndNeverInventsGpuMemory() {
+        val memory = RenderBenchmarkFixture.MemoryProfile(
+            javaHeapUsedBytes = 10_000L,
+            javaHeapMaxBytes = 20_000L,
+            nativeHeapAllocatedBytes = 30_000L,
+            nativeHeapSizeBytes = 40_000L,
+            rssBytes = 50_000L,
+            vmHwmBytes = 60_000L,
+            totalPssBytes = 70_000L,
+            nativePssBytes = 80_000L,
+            dalvikPssBytes = 90_000L,
+            thermalStatus = 3
+        )
+        val r = RenderBenchmarkFixture.fromSamples(
+            fixture(), listOf(10L, 20L), 111L,
+            memory = memory,
+            actualEngine = "FAST",
+            actualRoute = "FAST",
+            fallbackReason = "SPECTRAL_UNAVAILABLE:VULKAN_UNAVAILABLE"
+        )
+        val o = r.toJson()
+        assertEquals("JAVA_HEAP_USED_RUNTIME", o.getString("peakMemBytesSemantics"))
+        val m = o.getJSONObject("memory")
+        assertEquals(50_000L, m.getLong("rssBytes"))
+        assertEquals(60_000L, m.getLong("vmHwmBytes"))
+        assertEquals(70_000L, m.getLong("totalPssBytes"))
+        assertEquals(30_000L, m.getLong("nativeHeapAllocatedBytes"))
+        assertEquals(3, m.getInt("thermalStatus"))
+        assertEquals("UNAVAILABLE_PUBLIC_API", m.getString("gpuMemory"))
+        assertEquals("FAST", o.getString("actualEngine"))
+        assertEquals("SPECTRAL_UNAVAILABLE:VULKAN_UNAVAILABLE", o.getString("fallbackReason"))
+        assertTrue(r.memory.isMeasured())
+        assertFalse(RenderBenchmarkFixture.MemoryProfile.EMPTY.isMeasured())
+    }
+
+    @Test
+    fun memoryProfileReportsThermalUnknownAsMinusOneInsteadOfGuessing() {
+        val r = RenderBenchmarkFixture.fromSamples(fixture(), listOf(5L), 0L)
+        assertEquals(-1, r.toJson().getJSONObject("memory").getInt("thermalStatus"))
+        assertEquals("NONE", r.toJson().getString("fallbackReason"))
+        assertEquals("UNKNOWN", r.toJson().getString("actualEngine"))
+    }
+
+    @Test
+    fun procStatusParserReadsVmRssAndVmHwmInBytes() {
+        val status = "Name:\tapp\nState:\tR\nVmHWM:\t  512345 kB\nVmRSS:\t  123456 kB\nThreads: 42\n"
+        val (rss, hwm) = RenderBenchmarkFixture.parseProcStatusBytes(status)
+        assertEquals(123456L * 1024L, rss)
+        assertEquals(512345L * 1024L, hwm)
+        assertEquals(0L to 0L, RenderBenchmarkFixture.parseProcStatusBytes("garbage"))
+    }
+
+    @Test
+    fun spectralUnavailableReasonKeepsLegacyCanUseSpectralSemantics() {
+        val noVulkan = RenderBackendPolicy(capProfile(vulkan = false))
+        assertFalse(noVulkan.canUseSpectral)
+        assertEquals("VULKAN_UNAVAILABLE", noVulkan.spectralUnavailableReason)
+        assertTrue(noVulkan.describe().contains("spectralFallback=VULKAN_UNAVAILABLE"))
+
+        val tinyWorkgroup = RenderBackendPolicy(capProfile(workgroupInvocations = 32))
+        assertFalse(tinyWorkgroup.canUseSpectral)
+        assertEquals("WORKGROUP_INVOCATIONS_LT_64(32)", tinyWorkgroup.spectralUnavailableReason)
+
+        // Legacy semantics: 0 means the probe did not report a limit and was allowed.
+        val unknownLimit = RenderBackendPolicy(capProfile(workgroupInvocations = 0))
+        assertTrue(unknownLimit.canUseSpectral)
+        assertNull(unknownLimit.spectralUnavailableReason)
+        assertTrue(unknownLimit.describe().contains("spectralFallback=none"))
+
+        val ok = RenderBackendPolicy(capProfile(workgroupInvocations = 64))
+        assertTrue(ok.canUseSpectral)
+    }
+
+    @Test
+    fun d1StructuralContractKeepsSingleExecutorPersistentSessionDurableCommitAndBatchInvariants() {
+        val rc = source("app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt")
+        assertEquals(
+            "preview and export must share the single serialized render executor",
+            1,
+            Regex("Executors\\.newSingleThreadExecutor\\(\\)").findAll(rc).count()
+        )
+        assertFalse(rc.contains("newFixedThreadPool"))
+        assertFalse(rc.contains("newCachedThreadPool"))
+        assertTrue(rc.contains("private var persistentSession: SpectralSession?"))
+        assertTrue(rc.contains("PRINT_REPRINT"))
+        assertTrue(rc.contains("lastFallbackReason = fallbackReason"))
+        assertTrue(rc.contains("fallback=\$fb"))
+        assertTrue(rc.contains("route=\${route.name}"))
+
+        val batch = source("app/src/main/java/com/spektrashoot/app/library/BatchDevelopmentCoordinator.kt")
+        assertTrue("repeat clicks must not cancel in-flight roll development", batch.contains("ExistingWorkPolicy.KEEP"))
+        assertTrue("cancelled batch must be retryable without reshoot", batch.contains("return ListenableWorker.Result.retry()"))
+        assertTrue("batch must release its dedicated coordinator", batch.contains("renderCoordinator.shutdown()"))
+
+        val useCase = source("app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt")
+        val captureBody = useCase.substringAfter("suspend fun captureWithoutDevelopment(")
+        val persistIdx = captureBody.indexOf("persistAsset(originalFile, \"orig\")")
+        val roomIdx = captureBody.indexOf("repository.addPhotoToRoll(")
+        assertTrue("capture must persist the original before the Room frame commit", persistIdx >= 0 && persistIdx < roomIdx)
+
+        val vm = source("app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt")
+        assertEquals(
+            "the ViewModel must keep exactly one RenderCoordinator instance",
+            1,
+            Regex("val renderCoordinator = RenderCoordinator\\(application\\)").findAll(vm).count()
+        )
+        assertTrue(vm.contains("PerfLog.mark(\"shutter_admit\""))
+        assertTrue(vm.contains("\"shutter_durable\""))
+        assertTrue(vm.contains("\"export_render_done\""))
     }
 }

@@ -125,11 +125,36 @@ class RenderCoordinator(private val context: Context) {
     // 只在 renderExecutor 上存取，生命週期與持久 session 同步釋放。
     private var cachedRawKey: String? = null
     private var cachedRaw: RawLinearInput? = null
+    /** 最近一次 preview RAW 准入拒絕原因（誠實回報用）。 */
+    @Volatile
+    private var lastRawAdmissionReason: String? = null
 
     private fun rawForPreview(sourceFile: File, sourceKey: String): RawLinearInput? {
         val existing = cachedRaw
         if (existing != null && cachedRawKey == sourceKey) return existing
         releaseCachedRaw()
+        lastRawAdmissionReason = null
+        // #43 8179431539：先讀幾何、對照預算准入，再決定要不要 decode/配置。
+        val geom = RawAdmissionPolicy.readGeometry(sourceFile)
+        if (geom == null) {
+            lastRawAdmissionReason = RawAdmissionPolicy.REASON_BAD_GEOMETRY
+            return null
+        }
+        val decision = RawAdmissionPolicy.decide(
+            width = geom.width,
+            height = geom.height,
+            ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
+            cancelled = Thread.currentThread().isInterrupted
+        )
+        if (!decision.admitted) {
+            lastRawAdmissionReason = decision.reason
+            Log.w(
+                TAG,
+                "RAW 預覽解碼前准入拒絕: ${decision.reason} ${geom.width}x${geom.height} " +
+                    "est=${decision.estimatedBytes}B ceiling=${MemoryBudgetController.effectiveCeilingBytes()}B"
+            )
+            return null
+        }
         val loaded = RawLinearInput.loadNative(sourceFile) ?: return null
         cachedRaw = loaded
         cachedRawKey = sourceKey
@@ -453,10 +478,15 @@ class RenderCoordinator(private val context: Context) {
                 // B1-RAW-LINEAR: DNG 走 LibRaw 真 RAW 線性 ingress；不落入 BitmapFactory 8-bit 路徑。
                 val raw = rawForPreview(sourceFile, sourceKey)
                 if (raw == null) {
+                    val admission = lastRawAdmissionReason
                     mainHandler.post {
                         onComplete(
                             null, recipe.engineType, 0L,
-                            "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}",
+                            if (admission != null) {
+                                "RAW 解碼前准入拒絕（保留原檔）: $admission"
+                            } else {
+                                "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}"
+                            },
                             if (recipe.engineType == EngineType.SPECTRAL) RenderTier.SPECTRAL_PREVIEW else RenderTier.FAST,
                             RenderRoute.FAST
                         )
@@ -801,6 +831,9 @@ class RenderCoordinator(private val context: Context) {
             var exportAdmissionReason: String? = null
             // D1: 若請求 SPECTRAL 但實際退回 FAST，記下具體原因（token 無空白）。
             var fallbackReason: String? = null
+            // RAW 匯出：解碼前准入＋一次載入供 SPECTRAL/FAST 重用（不重載、不配置全尺寸 IntArray）。
+            var rawExportRetained: RawLinearInput? = null
+            var rawAdmissionReason: String? = null
 
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
@@ -811,7 +844,29 @@ class RenderCoordinator(private val context: Context) {
                         var rawExport: RawLinearInput? = null
                         timedPhase("decode") {
                             if (sourceFile.extension.equals("dng", ignoreCase = true)) {
-                                rawExport = RawLinearInput.loadNative(sourceFile)
+                                val geom = RawAdmissionPolicy.readGeometry(sourceFile)
+                                if (geom == null) {
+                                    rawAdmissionReason = RawAdmissionPolicy.REASON_BAD_GEOMETRY
+                                } else {
+                                    val decision = RawAdmissionPolicy.decide(
+                                        width = geom.width,
+                                        height = geom.height,
+                                        ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
+                                        cancelled = Thread.currentThread().isInterrupted
+                                    )
+                                    if (!decision.admitted) {
+                                        rawAdmissionReason = decision.reason
+                                        fallbackReason = decision.reason
+                                        Log.w(
+                                            TAG,
+                                            "匯出 RAW 解碼前准入拒絕: ${decision.reason} ${geom.width}x${geom.height} " +
+                                                "est=${decision.estimatedBytes}B ceiling=${MemoryBudgetController.effectiveCeilingBytes()}B"
+                                        )
+                                    } else {
+                                        rawExport = RawLinearInput.loadNative(sourceFile)
+                                        rawExportRetained = rawExport
+                                    }
+                                }
                             } else {
                                 decodedExport = decodeForExport(sourceFile)
                             }
@@ -881,13 +936,17 @@ class RenderCoordinator(private val context: Context) {
                             }
                         } else {
                             errorMsg = if (sourceFile.extension.equals("dng", ignoreCase = true)) {
-                                "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}"
+                                if (rawAdmissionReason != null) {
+                                    "RAW 解碼前准入拒絕（保留原檔）: $rawAdmissionReason"
+                                } else {
+                                    "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}"
+                                }
                             } else {
                                 "無法解碼來源檔案: ${sourceFile.name}"
                             }
                         }
                         } finally {
-                            raw?.let { RawLinearInput.release(it.nativeHandle) }
+                            // rawExportRetained 保留給 FAST 退路重用；函式尾端統一釋放。
                         }
                     } catch (t: Throwable) {
                         Log.w(TAG, "SPECTRAL 原生導出失敗: ${t.message}", t)
@@ -912,13 +971,35 @@ class RenderCoordinator(private val context: Context) {
                     usedEngine = EngineType.FAST
                     usedTier = RenderTier.FAST
                     val bitmap = if (sourceFile.extension.equals("dng", ignoreCase = true)) {
-                        val raw = RawLinearInput.loadNative(sourceFile)
-                            ?: throw IllegalStateException("RAW 無法解碼: ${sourceFile.name}")
+                        // 重用 SPECTRAL 階段已載入的 RAW；若之前未載入（Vulkan 不可用 / 准入拒絕）
+                        // 先做同樣的幾何＋預算准入，拒絕就明確失敗保留原檔，不重載全尺寸 RAW。
+                        val raw = rawExportRetained ?: run {
+                            if (rawAdmissionReason != null) {
+                                throw IllegalStateException("RAW 記憶體准入拒絕（保留原檔，不重載）: $rawAdmissionReason")
+                            }
+                            val geom = RawAdmissionPolicy.readGeometry(sourceFile)
+                                ?: throw IllegalStateException("RAW 幾何讀取失敗（保留原檔）: ${RawAdmissionPolicy.REASON_BAD_GEOMETRY}")
+                            val decision = RawAdmissionPolicy.decide(
+                                width = geom.width,
+                                height = geom.height,
+                                ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
+                                cancelled = Thread.currentThread().isInterrupted
+                            )
+                            if (!decision.admitted) {
+                                throw IllegalStateException("RAW 記憶體准入拒絕（保留原檔，不重載）: ${decision.reason}")
+                            }
+                            val loaded = RawLinearInput.loadNative(sourceFile)
+                                ?: throw IllegalStateException("RAW 無法解碼: ${sourceFile.name}")
+                            rawExportRetained = loaded
+                            loaded
+                        }
                         try {
-                            raw.toFastFallbackBitmap()
+                            // 有界轉換：不配置全尺寸 IntArray；長邊以 previewMaxLongEdge 為上限。
+                            raw.toFastFallbackBitmap(policy().previewMaxLongEdge)
                                 ?: throw IllegalStateException("RAW 無法轉換為 FAST 來源")
                         } finally {
                             RawLinearInput.release(raw.nativeHandle)
+                            if (rawExportRetained === raw) rawExportRetained = null
                         }
                     } else {
                         decodeForExport(sourceFile)
@@ -949,6 +1030,8 @@ class RenderCoordinator(private val context: Context) {
                     errorMsg = (errorMsg?.let { "$it; " } ?: "") + "FAST 輸出錯誤: ${t.message}"
                 }
             }
+            rawExportRetained?.let { RawLinearInput.release(it.nativeHandle) }
+            rawExportRetained = null
 
             // R9.8-C4-01: 匯出結束後把用不到的裝置記憶體還回去。
             //

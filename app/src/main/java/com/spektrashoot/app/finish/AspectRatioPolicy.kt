@@ -52,7 +52,14 @@ object AspectRatioPolicy {
         else -> null
     }
 
-    /** 是否需要輸出端裁切（3:2 / 1:1 以及任何無法由 CameraX 原生給出的比例）。 */
+    /**
+     * 是否需要輸出端裁切（3:2 / 1:1 以及任何無法由 CameraX 原生給出的比例）。
+     *
+     * C1-LIVE-PREVIEW 註記：成片 compose 現在一律以 [CropSpec] 為權威（見
+     * OutputComposition.cropSpecFor），依片幅 + 輸出比例合成裁切，4:3 / 16:9
+     * 若來源比例相同即為 identity。本函式保留其「CameraX 原生比例」語意供
+     * 既有呼叫端/測試使用，不再是 compose 是否裁切的唯一判準。
+     */
     fun needsOutputCrop(option: Option): Boolean = when (option) {
         Option.STOCK -> false
         Option.FOUR_THREE, Option.SIXTEEN_NINE -> false // 交給 CameraX 原生
@@ -72,9 +79,17 @@ object AspectRatioPolicy {
      */
     const val CROP_EPSILON = 0.0001f
 
-    fun centerCrop(srcW: Int, srcH: Int, option: Option): CropRect {
+    /**
+     * C1-LIVE-PREVIEW — 以浮點比例做中心裁切的唯一幾何。
+     *
+     * [centerCrop]（枚舉比例）、[CropSpec]（片幅 + 輸出比例的合成裁切）與
+     * [OutputComposition.centerCropForAspect]（片幅預設比例）都必須走這一個函式。
+     * 回傳矩形恆落在 [0..srcW]×[0..srcH] 內，相同輸入必得相同輸出。
+     */
+    fun centerCropForAspect(srcW: Int, srcH: Int, aspectW: Float, aspectH: Float): CropRect {
         if (srcW <= 0 || srcH <= 0) return CropRect(0, 0, 0, 0)
-        val target = ratio(option) ?: return CropRect(0, 0, srcW, srcH)
+        if (aspectW <= 0f || aspectH <= 0f) return CropRect(0, 0, srcW, srcH)
+        val target = aspectW / aspectH
         val cur = srcW.toFloat() / srcH.toFloat()
         if (kotlin.math.abs(cur - target) < CROP_EPSILON) return CropRect(0, 0, srcW, srcH)
 
@@ -89,5 +104,13 @@ object AspectRatioPolicy {
             val y = (srcH - h) / 2
             CropRect(0, y, srcW, h)
         }
+    }
+
+    fun centerCrop(srcW: Int, srcH: Int, option: Option): CropRect {
+        if (srcW <= 0 || srcH <= 0) return CropRect(0, 0, 0, 0)
+        val targetW = option.w
+        val targetH = option.h
+        if (targetW <= 0f || targetH <= 0f) return CropRect(0, 0, srcW, srcH)
+        return centerCropForAspect(srcW, srcH, targetW, targetH)
     }
 }

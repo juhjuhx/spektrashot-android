@@ -5,6 +5,7 @@ import android.media.AudioManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,7 +24,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -46,6 +49,7 @@ import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPresets
+import com.spektrashoot.app.render.LiveFilmPreview
 import com.spektrashoot.app.ui.CaptureMode
 import com.spektrashoot.app.ui.CameraRouteController
 import com.spektrashoot.app.ui.LocalCameraSkin
@@ -313,7 +317,16 @@ fun FilmBodyCameraScreen(
             else -> !landscape
         }
         val aspect = AspectRatioPolicy.fromId(viewModel.currentRecipe.outputAspectRatio)
-        val frameRatio = finderRatio(AspectRatioPolicy.ratio(aspect), portrait)
+        // C1：取景窗 viewport 用共用 CropSpec 的來源尺寸（同 CameraX session 的
+        // ImageAnalysis 影格）；尚未收到影格前沿用既有比例。
+        val srcW = ui.cropSpec.sourceWidth
+        val srcH = ui.cropSpec.sourceHeight
+        val frameRatio = if (srcW > 0 && srcH > 0) {
+            val r = srcW.toFloat() / srcH.toFloat()
+            if (portrait) 1f / r else r
+        } else {
+            finderRatio(AspectRatioPolicy.ratio(aspect), portrait)
+        }
         val bodyHeight = if (landscape) boxH * 0.92f else boxH * 0.52f
         val bodyWidth = if (landscape) boxW * 0.46f else boxW
 
@@ -358,17 +371,34 @@ fun FilmBodyCameraScreen(
                             factory = { cameraManager.previewView },
                             modifier = Modifier.fillMaxSize(),
                             update = { preview ->
-                                preview.scaleType = if (aspect == AspectRatioPolicy.Option.STOCK)
-                                    androidx.camera.view.PreviewView.ScaleType.FIT_CENTER
-                                else androidx.camera.view.PreviewView.ScaleType.FILL_CENTER
+                                // C1：viewport 比例 = 來源影格比例（共用 CropSpec 的
+                                // sourceWidth/Height），所以永遠 FIT_CENTER（不畸變、
+                                // 不再用 FILL_CENTER 偷偷裁第二刀）；裁切由 overlay 遮罩
+                                // 與輸出端同一份 CropSpec 負責。
+                                preview.scaleType = androidx.camera.view.PreviewView.ScaleType.FIT_CENTER
                             }
                         )
+                        // C1：同一 CameraX session 的即時底片效果（矩陣預覽）。
+                        // 沒收到影格時不顯示，由下方白話標籤明示原生預覽。
+                        val live = viewModel.livePreviewBitmap
+                        if (live != null && !live.isRecycled) {
+                            Image(
+                                bitmap = live.asImageBitmap(),
+                                contentDescription = "即時底片預覽",
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
                         ViewfinderOverlay(
                             cropSpec = ui.cropSpec,
                             aspectOption = aspect,
                             confirmedZoomRatio = ui.zoom.confirmedRatio,
                             tapFocusOffset = tapFocusOffset,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            portrait = portrait,
+                            livePreviewLabel = LiveFilmPreview
+                                .plan(viewModel.activeEngine, ui.livePreviewActive)
+                                .previewLabel
                         )
                         // 不可用狀態明確寫在取景窗上，不假裝可以拍。
                         val why = when {

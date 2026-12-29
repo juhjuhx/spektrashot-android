@@ -109,6 +109,11 @@ data class CameraUiState(
     val lens: LensState = LensState(),
     val selectedAspectRatio: AspectRatioPolicy.Option = AspectRatioPolicy.Option.STOCK,
     val cropSpec: CropSpec = CropSpec.calculate(0, 0, AspectRatioPolicy.Option.STOCK),
+    /**
+     * C1-LIVE-PREVIEW — 同一 CameraX session 的即時底片預覽是否真的收到影格。
+     * false 時畫面必須明示原生預覽、無即時效果，不能假裝有套用。
+     */
+    val livePreviewActive: Boolean = false,
     val activePreset: FilmPreset = FilmPresets.all.first(),
     val captureMode: CaptureMode = CaptureMode.SingleShot,
     val currentRoll: FilmRollEntity? = null,

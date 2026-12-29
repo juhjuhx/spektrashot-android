@@ -51,6 +51,8 @@ import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.diagnostics.OperationTrace
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
+import com.spektrashoot.app.render.LiveFilmPreview
+import com.spektrashoot.app.render.LiveFilmPreviewPipeline
 import com.spektrashoot.app.render.RenderCoordinator
 import com.spektrashoot.app.render.SpectralEngine
 import com.spektrashoot.app.ui.state.CameraSnapshotPolicy
@@ -86,6 +88,63 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    // ------------------------------------------------------------------
+    // C1-LIVE-PREVIEW：同一 CameraX session 的即時底片效果
+    // ------------------------------------------------------------------
+
+    /** 有界管線（最新影格優先、單一背景執行緒、最多 1 張待處理）。 */
+    @Volatile
+    private var livePreviewPipeline: LiveFilmPreviewPipeline? = null
+
+    /** onCleared() 之後為 true；分析執行緒晚到的影格直接回收，不再復活管線。 */
+    @Volatile
+    private var livePreviewCleared = false
+
+    /** 目前顯示中的即時底片預覽影格（FilmBodyCameraScreen 觀察）。 */
+    var livePreviewBitmap: Bitmap? by mutableStateOf(null)
+        private set
+
+    /** 即時預覽是否真的在跑（與 CameraManager.livePreviewActive 對齊）。 */
+    var livePreviewActive: Boolean by mutableStateOf(false)
+        private set
+
+    /**
+     * CameraManager 的分析影格 sink：直接在分析執行緒上 submit 到有界管線。
+     * 不在這裡 post 主執行緒，主執行緒阻塞時才不會累積 bitmap。
+     */
+    private val livePreviewSink: (Bitmap, Int) -> Unit = { frame, rotation ->
+        if (livePreviewCleared) {
+            if (!frame.isRecycled) frame.recycle()
+        } else {
+            ensureLivePreviewPipeline().submit(frame, rotation, currentPreset, customStrength)
+        }
+    }
+
+    @Synchronized
+    private fun ensureLivePreviewPipeline(): LiveFilmPreviewPipeline {
+        livePreviewPipeline?.let { return it }
+        return LiveFilmPreviewPipeline(
+            maxLongEdge = LiveFilmPreview.PREVIEW_MAX_LONG_EDGE,
+            onFrame = { out ->
+                mainHandler.post {
+                    if (livePreviewCleared) {
+                        if (!out.isRecycled) out.recycle()
+                        return@post
+                    }
+                    val old = livePreviewBitmap
+                    if (old === out) return@post
+                    livePreviewBitmap = out
+                    if (old != null && !old.isRecycled) {
+                        // Compose 可能還在畫上一幀；延遲回收避免用到已回收 bitmap。
+                        mainHandler.postDelayed({
+                            if (old !== livePreviewBitmap && !old.isRecycled) old.recycle()
+                        }, 250)
+                    }
+                }
+            }
+        ).also { livePreviewPipeline = it }
+    }
     val renderCoordinator = RenderCoordinator(application)
     val recipeRepository = RecipeRepository(application)
 
@@ -612,6 +671,21 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // R9.9-A / B03：映射本身在純函式裡，這裡只負責取 CameraManager 的值。
         // 過去這個函式宣告了卻沒有任何呼叫點，cameraUiState 因此永遠停在
         // 預設值 —— 一個「看起來接好了、其實從沒被填充」的死狀態。
+        // C1：即時底片預覽 sink（CameraManager 影格 → 有界管線 → 此處顯示）。
+        cameraManager.onLivePreviewFrame = if (livePreviewCleared) null else livePreviewSink
+        livePreviewActive = cameraManager.livePreviewActive
+        // C1：共用 CropSpec —— 預覽 viewport 與輸出裁切用同一份計算。
+        // 尚未收到分析影格前用 0x0（輸出端仍以實際來源尺寸計算）。
+        val frameW = cameraManager.previewFrameWidth
+        val frameH = cameraManager.previewFrameHeight
+        val cropSpec = if (frameW > 0 && frameH > 0) {
+            com.spektrashoot.app.finish.OutputComposition.cropSpecFor(currentRecipe, frameW, frameH)
+        } else {
+            com.spektrashoot.app.finish.CropSpec.calculate(
+                0, 0,
+                com.spektrashoot.app.finish.AspectRatioPolicy.fromId(currentRecipe.outputAspectRatio)
+            )
+        }
         cameraUiState = CameraSnapshotPolicy.refresh(
             previous = cameraUiState,
             zoom = cameraManager.currentZoomState(),
@@ -640,7 +714,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             ),
             activePreset = currentPreset,
             captureMode = captureMode,
-            currentRoll = currentRoll
+            currentRoll = currentRoll,
+            cropSpec = cropSpec,
+            livePreviewActive = cameraManager.livePreviewActive
         ).copy(finder = com.spektrashoot.app.ui.state.FinderReadback(
             epoch = cameraManager.bindEpoch, ready = cameraManager.canCapture,
             facts = bound, logical = cameraManager.activeLens?.isLogicalCamera,
@@ -1690,6 +1766,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // Guard the null: removeCallbacks(null) would remove ALL handler messages.
         pendingReprocess?.let { mainHandler.removeCallbacks(it) }
         pendingReprocess = null
+        // C1：關閉即時預覽管線並釋放目前影格。
+        livePreviewCleared = true
+        livePreviewPipeline?.close()
+        livePreviewPipeline = null
+        livePreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
+        livePreviewBitmap = null
+        livePreviewActive = false
         // R9.9-C: onCleared() fires only on final ViewModel destruction (a
         // configuration change reuses the same instance). clearCaches() alone
         // only queues session cleanup onto renderExecutor and leaves that

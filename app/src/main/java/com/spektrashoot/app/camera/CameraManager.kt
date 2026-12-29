@@ -2,10 +2,12 @@ package com.spektrashoot.app.camera
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
@@ -14,8 +16,13 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.FocusMeteringResult
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -161,6 +168,58 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      *  Null means no successful bind yet (or the last bind failed), which
      *  makes the next startCamera() bind unconditionally. */
     private var boundOwner: LifecycleOwner? = null
+
+    // ------------------------------------------------------------------
+    // C1-LIVE-PREVIEW：同一 CameraX session 的即時底片效果影格流
+    // ------------------------------------------------------------------
+
+    /**
+     * 綁定在同一個 bindToLifecycle 的 ImageAnalysis（KEEP_ONLY_LATEST、
+     * RGBA_8888、低解析度）。它只是即時預覽的影格來源：不另開 Camera2
+     * session、不持有也不複製光譜引擎。
+     */
+    private var liveAnalysis: ImageAnalysis? = null
+    private var liveAnalysisExecutor: ExecutorService? = null
+
+    /** 即時分析影格是否真的流入（false → UI 明示原生預覽、無即時底片效果）。 */
+    @Volatile
+    var livePreviewActive: Boolean = false
+        private set
+
+    /** 最近一幀的像素尺寸（未旋轉的感測器方向）；0 = 尚未收到影格。 */
+    @Volatile
+    var previewFrameWidth: Int = 0
+        private set
+    @Volatile
+    var previewFrameHeight: Int = 0
+        private set
+
+    /**
+     * 即時底片預覽影格回呼；在分析執行緒上被呼叫。bitmap 的所有權交給
+     * 回呼（必須 recycle 或交給有界的 LiveFilmPreviewPipeline）。
+     */
+    @Volatile
+    var onLivePreviewFrame: ((Bitmap, Int) -> Unit)? = null
+
+    /**
+     * 關閉即時預覽影格流。呼叫端：重新綁定前、綁定失敗、release()。
+     * 一律 clearAnalyzer 再 shutdownNow，確保沒有影格在背景堆積。
+     */
+    private fun stopLivePreview() {
+        val wasActive = livePreviewActive
+        livePreviewActive = false
+        previewFrameWidth = 0
+        previewFrameHeight = 0
+        liveAnalysis?.clearAnalyzer()
+        liveAnalysis = null
+        liveAnalysisExecutor?.shutdownNow()
+        liveAnalysisExecutor = null
+        if (wasActive) {
+            // 標籤需立刻回落為「原生預覽」，不能等下一幀才更新。
+            val epochAtStop = bindEpoch
+            mainHandler.post { if (epochAtStop == bindEpoch) onStateChanged?.invoke(currentState) }
+        }
+    }
 
     /**
      * 掃描所有鏡頭能力。必須在背景執行緒呼叫（同步阻塞讀 characteristics）。
@@ -625,6 +684,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         if (pendingCaptures > 0 && qualityDecision?.requiresDngPath != true) return
         val provider = cameraProvider ?: return
         val epoch = ++bindEpoch
+        stopLivePreview()
         streaming = false
         frameReceivedEmitted = false
         val requestedId = failedId ?: selected?.requestedLens?.cameraId
@@ -668,7 +728,19 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             //
             // 掛在 Preview 而不是 ImageCapture：預覽是持續的，AE 會一直在
             // 收斂；ImageCapture 只在按快門時才有一幀，那時才記就來不及了。
+            // R9.1 / C1：CameraX 原生只支援 4:3 / 16:9；3:2 / 1:1 / stock
+            // 交給共用 CropSpec 的可重現輸出裁切（不假裝原生支援）。
+            // 預覽、ImageAnalysis 與 ImageCapture 用同一個原生比例，三者的
+            // 來源尺寸才一致，取景器 overlay 與輸出裁切才是同一份 CropSpec。
+            val nativeAspect = com.spektrashoot.app.finish.AspectRatioPolicy.cameraXAspectRatio(
+                com.spektrashoot.app.finish.AspectRatioPolicy.fromId(outputAspectRatioId)
+            )
+            val displayRotation = previewView.display?.rotation ?: android.view.Surface.ROTATION_0
             val previewBuilder = Preview.Builder()
+                .setTargetRotation(displayRotation)
+            if (nativeAspect != null) {
+                previewBuilder.setTargetAspectRatio(nativeAspect)
+            }
             // R9.8-C3-05 (V13)：預覽要不要跟著手動值走。
             //
             // 到 C3-04 為止手動只影響下一次拍照 —— 使用者看的是自動曝光
@@ -755,6 +827,86 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
 
+            // C1-LIVE-PREVIEW：在同一個 bindToLifecycle 掛低解析度 ImageAnalysis。
+            // KEEP_ONLY_LATEST + 每幀 finally close()，不無界堆積；失敗只降級為
+            // 原生預覽（livePreviewActive=false），不影響拍照。
+            val analysis = try {
+                val aspectStrategy = if (nativeAspect == 1) {
+                    AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                } else {
+                    AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                }
+                ImageAnalysis.Builder()
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .setTargetRotation(displayRotation)
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(aspectStrategy)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    if (nativeAspect == 1) Size(640, 360) else Size(640, 480),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                )
+                            )
+                            .build()
+                    )
+                    .build()
+            } catch (e: Exception) {
+                Log.w(TAG, "即時預覽 ImageAnalysis 建立失敗，降級原生預覽: ${e.message}")
+                null
+            }
+            if (analysis != null) {
+                val exec = Executors.newSingleThreadExecutor { r ->
+                    Thread(r, "spk-live-preview-frames").apply { isDaemon = true }
+                }
+                liveAnalysisExecutor = exec
+                analysis.setAnalyzer(exec) { proxy ->
+                    var frame: Bitmap? = null
+                    var degrees = 0
+                    var width = 0
+                    var height = 0
+                    try {
+                        degrees = proxy.imageInfo.rotationDegrees
+                        width = proxy.width
+                        height = proxy.height
+                        frame = proxy.toBitmap()
+                    } catch (e: Throwable) {
+                        Log.w(TAG, "即時預覽影格轉換失敗: ${e.message}")
+                    } finally {
+                        proxy.close()
+                    }
+                    val bmp = frame ?: return@setAnalyzer
+                    if (epoch != bindEpoch) {
+                        if (!bmp.isRecycled) bmp.recycle()
+                        return@setAnalyzer
+                    }
+                    previewFrameWidth = width
+                    previewFrameHeight = height
+                    if (!livePreviewActive) {
+                        livePreviewActive = true
+                        mainHandler.post {
+                            if (epoch == bindEpoch) onStateChanged?.invoke(currentState)
+                        }
+                    }
+                    val sink = onLivePreviewFrame
+                    if (sink == null) {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    } else {
+                        // 直接在分析執行緒交給有界管線（不經主執行緒佇列），
+                        // 主執行緒阻塞時才不會累積 bitmap。sink 抛出時回收影格，
+                        // 不讓例外逃出 analyzer 造成後續影格停止。
+                        try {
+                            sink.invoke(bmp, degrees)
+                        } catch (e: Throwable) {
+                            Log.w(TAG, "即時預覽 sink 失敗，回收影格: ${e.message}")
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
+                    }
+                }
+                this.liveAnalysis = analysis
+            }
+
             val requestedDecision = qualityPolicy.decide(lens, qualityMode)
 
             // R9.3: resolve the requested Ultra HDR against the real capability.
@@ -784,11 +936,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 .setFlashMode(currentFlashMode)
             // Only setOutputFormat when the capability REALLY advertised it.
             ofResolution.builderOutputFormat?.let { captureBuilder.setOutputFormat(it) }
-            // R9.1：CameraX 原生只支援 4:3 / 16:9；3:2 / 1:1 / stock
-            // 交給 OutputComposition 的可重現輸出裁切（不假裝原生支援）。
-            val nativeAspect = com.spektrashoot.app.finish.AspectRatioPolicy.cameraXAspectRatio(
-                com.spektrashoot.app.finish.AspectRatioPolicy.fromId(outputAspectRatioId)
-            )
             if (nativeAspect != null) {
                 captureBuilder.setTargetAspectRatio(nativeAspect)
             }
@@ -808,11 +955,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             }
             imageCapture = captureBuilder.build()
 
+            val useCases = listOfNotNull(preview, imageCapture, analysis)
             camera = provider.bindToLifecycle(
                 lifecycleOwner,
                 cameraSelector,
-                preview,
-                imageCapture
+                *useCases.toTypedArray()
             )
             // R06-R99-01: remember which owner instance holds the binding so a
             // re-entrant startCamera() can skip the destructive rebind.
@@ -897,6 +1044,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // try again rather than skip.
             boundOwner = null
             streaming = false
+            stopLivePreview()
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
             // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
@@ -1832,6 +1980,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
     fun release() {
         bindEpoch++
+        stopLivePreview()
         try {
             cameraProvider?.unbindAll()
             camera = null

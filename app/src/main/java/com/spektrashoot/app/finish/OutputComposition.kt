@@ -88,34 +88,29 @@ object OutputComposition {
     ): Bitmap {
         val preset = presetForRecipe(recipe)
         // R9.1：使用者選的輸出比例（獨立於 filmFormatMm 的物理片幅）。
-        // STOCK / 4:3 / 16:9 交給 CameraX 原生比例；3:2 / 1:1 在此做
-        // 可重現的中心裁切，讓匯出的 JPEG 真的具有所選比例。
-        val aspectOption = AspectRatioPolicy.fromId(recipe.outputAspectRatio)
-        val needsAspectCrop = aspectOption != AspectRatioPolicy.Option.STOCK &&
-            AspectRatioPolicy.needsOutputCrop(aspectOption)
+        // C1-LIVE-PREVIEW：裁切不再在這裡另算。取景器 overlay、即時預覽視窗與
+        // 成片都從 [cropSpecFor] 取得同一份 CropSpec（片幅 + 輸出比例合成結果），
+        // 因此預覽畫幅與實際輸出的像素裁切不可能分岐。
+        val cropSpec = cropSpecFor(recipe, source.width, source.height)
         val border = BorderStyle.fromId(recipe.borderStyle)
         val wantsBorder = border != BorderStyle.NONE
         val wantsDate = recipe.dateImprint
         val wantsEdge = recipe.filmEdge
         val wantsFrameNo = recipe.frameNumberOverlay && frameNumber > 0
-        val wantsCrop = preset != FilmFormatPreset.STOCK || needsAspectCrop
+        val wantsCrop = cropSpec.requiresCrop
 
         if (!wantsBorder && !wantsDate && !wantsEdge && !wantsFrameNo && !wantsCrop) {
             return source // 零成本路徑：配方沒有任何輸出修飾
         }
 
         // 1) 構圖裁切（非破壞：從 source 讀，寫到新 Bitmap）
-        // 先套用底片片幅比例，再套用使用者選的輸出比例（後者是最終決定）。
+        // 裁切矩形完全來自共用 CropSpec（先片幅再輸出比例的中間結果，已是最終矩形）。
         // 所有中間 Bitmap 記入 created，統一在繪製完成後各回收一次，避免
         // 重複 recycle 或在 drawBitmap 之前就回收來源。
         val created = mutableListOf<Bitmap>()
         var working = source
-        if (preset != FilmFormatPreset.STOCK) {
-            val next = cropToAspect(working, preset)
-            if (next !== working) { created.add(next); working = next }
-        }
-        if (needsAspectCrop) {
-            val r = AspectRatioPolicy.centerCrop(working.width, working.height, aspectOption)
+        if (cropSpec.requiresCrop) {
+            val r = cropSpec.cropRect
             if (r.width > 0 && r.height > 0 &&
                 (r.width != working.width || r.height != working.height)) {
                 val next = Bitmap.createBitmap(working, r.left, r.top, r.width, r.height)
@@ -196,6 +191,26 @@ object OutputComposition {
     }
 
     /**
+     * C1-LIVE-PREVIEW — 配方的權威裁切規格。
+     *
+     * 取景器 overlay（ViewfinderOverlay）、即時底片預覽（LiveFilmPreview）與
+     * 成片 compose / 匯出都呼叫這一個入口，統一由
+     * [CropSpec.calculate] → [AspectRatioPolicy.centerCropForAspect] 產出。
+     * 不在任何一端重寫幾何，也不在 UI 端另算第二次裁切。
+     */
+    fun cropSpecFor(recipe: FilmRecipe, sourceWidth: Int, sourceHeight: Int): CropSpec {
+        val preset = presetForRecipe(recipe)
+        val option = AspectRatioPolicy.fromId(recipe.outputAspectRatio)
+        return CropSpec.calculate(
+            sourceWidth = sourceWidth,
+            sourceHeight = sourceHeight,
+            targetOption = option,
+            filmFormatAspectW = if (preset == FilmFormatPreset.STOCK) 0f else preset.aspectW,
+            filmFormatAspectH = if (preset == FilmFormatPreset.STOCK) 0f else preset.aspectH
+        )
+    }
+
+    /**
      * 中心裁切到指定片幅比例（保持最大可用面積，不變形）。
      *
      * R97-V8-T3 — 幾何一律委派給 [centerCropForAspect]。
@@ -222,25 +237,8 @@ object OutputComposition {
      * 差別只在比例以浮點數傳入（片幅預設用 1f/1.414f 這種非整數比，
      * 無法用 [AspectRatioPolicy.Option] 表達）。裁切矩形保證落在來源內。
      */
-    fun centerCropForAspect(srcW: Int, srcH: Int, aspectW: Float, aspectH: Float): AspectRatioPolicy.CropRect {
-        if (srcW <= 0 || srcH <= 0) return AspectRatioPolicy.CropRect(0, 0, 0, 0)
-        if (aspectW <= 0f || aspectH <= 0f) return AspectRatioPolicy.CropRect(0, 0, srcW, srcH)
-        val target = aspectW / aspectH
-        val cur = srcW.toFloat() / srcH.toFloat()
-        if (kotlin.math.abs(cur - target) < AspectRatioPolicy.CROP_EPSILON) return AspectRatioPolicy.CropRect(0, 0, srcW, srcH)
-
-        return if (cur > target) {
-            // 太寬 -> 裁左右
-            val w = min(srcW, (srcH * target).roundToInt().coerceAtLeast(1))
-            val x = (srcW - w) / 2
-            AspectRatioPolicy.CropRect(x, 0, w, srcH)
-        } else {
-            // 太高 -> 裁上下
-            val h = min(srcH, (srcW / target).roundToInt().coerceAtLeast(1))
-            val y = (srcH - h) / 2
-            AspectRatioPolicy.CropRect(0, y, srcW, h)
-        }
-    }
+    fun centerCropForAspect(srcW: Int, srcH: Int, aspectW: Float, aspectH: Float): AspectRatioPolicy.CropRect =
+        AspectRatioPolicy.centerCropForAspect(srcW, srcH, aspectW, aspectH)
 
     private fun drawFilmEdge(
         canvas: Canvas,

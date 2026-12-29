@@ -126,4 +126,83 @@ class CropSpecTest {
         assertEquals(0, spec.cropRect.width)
         assertEquals(0, spec.cropRect.height)
     }
+
+    // ------------------------------------------------------------------
+    // C1-LIVE-PREVIEW：片幅 + 輸出比例合成裁切、直握座標投影
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `film format half frame composes with 16 to 9 output crop`() {
+        // 4:3 來源 → 先裁成半格 1:1.414（2122x3000 @ x=939）→ 再裁 16:9（2122x1194 @ y=903）
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE,
+            filmFormatAspectW = 1f, filmFormatAspectH = 1.414f)
+        assertTrue(spec.requiresCrop)
+        assertEquals(2122, spec.cropRect.width)
+        assertEquals(1194, spec.cropRect.height)
+        assertEquals(939, spec.cropRect.left)
+        assertEquals(903, spec.cropRect.top)
+        assertEquals(2122f / 4000f, spec.normalizedCropRect.width, 0.0001f)
+        assertEquals(1194f / 3000f, spec.normalizedCropRect.height, 0.0001f)
+        assertEquals(939f / 4000f, spec.normalizedCropRect.left, 0.0001f)
+        assertEquals(903f / 3000f, spec.normalizedCropRect.top, 0.0001f)
+    }
+
+    @Test
+    fun `film format 6x7 composes with 1 to 1 output crop`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SQUARE,
+            filmFormatAspectW = 6f, filmFormatAspectH = 7f)
+        // 6:7 crop → 2571x3000 @ x=714；再裁 1:1 → 2571x2571 @ y=214
+        assertEquals(2571, spec.cropRect.width)
+        assertEquals(2571, spec.cropRect.height)
+        assertEquals(714, spec.cropRect.left)
+        assertEquals(214, spec.cropRect.top)
+        assertEquals(2571f / 4000f, spec.normalizedCropRect.width, 0.0001f)
+        assertEquals(2571f / 3000f, spec.normalizedCropRect.height, 0.0001f)
+        assertEquals(714f / 4000f, spec.normalizedCropRect.left, 0.0001f)
+        assertEquals(214f / 3000f, spec.normalizedCropRect.top, 0.0001f)
+    }
+
+    @Test
+    fun `film format only still crops to the film format`() {
+        // 沒有輸出比例（stock）時，片幅本身就是要輸出的裁切。
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.STOCK,
+            filmFormatAspectW = 1f, filmFormatAspectH = 1.414f)
+        assertTrue(spec.requiresCrop)
+        assertEquals(2122, spec.cropRect.width)
+        assertEquals(3000, spec.cropRect.height)
+        assertEquals(939, spec.cropRect.left)
+        assertEquals(0, spec.cropRect.top)
+    }
+
+    @Test
+    fun `displayNormalizedRect landscape is the normalized crop rect`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE)
+        val display = spec.displayNormalizedRect(portrait = false)
+        assertEquals(spec.normalizedCropRect.left, display.left, 0.0001f)
+        assertEquals(spec.normalizedCropRect.top, display.top, 0.0001f)
+        assertEquals(spec.normalizedCropRect.width, display.width, 0.0001f)
+        assertEquals(spec.normalizedCropRect.height, display.height, 0.0001f)
+    }
+
+    @Test
+    fun `displayNormalizedRect portrait rotates the crop into screen coordinates`() {
+        // 4:3 來源裁 16:9：landscape (0, 0.125, 1, 0.75) → portrait 旋轉後
+        // 是左右遮罩、中間直立帶 (0.125, 0, 0.75, 1)，與取景窗 viewport 對齊。
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE)
+        val display = spec.displayNormalizedRect(portrait = true)
+        assertEquals(0.125f, display.left, 0.0001f)
+        assertEquals(0f, display.top, 0.0001f)
+        assertEquals(0.75f, display.width, 0.0001f)
+        assertEquals(1f, display.height, 0.0001f)
+    }
+
+    @Test
+    fun `displayNormalizedRect portrait of a full rect is still the full rect`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.STOCK)
+        val display = spec.displayNormalizedRect(portrait = true)
+        assertEquals(0f, display.left, 0.0001f)
+        assertEquals(0f, display.top, 0.0001f)
+        assertEquals(1f, display.width, 0.0001f)
+        assertEquals(1f, display.height, 0.0001f)
+    }
 }

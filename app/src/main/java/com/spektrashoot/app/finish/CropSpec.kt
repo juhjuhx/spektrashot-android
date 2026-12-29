@@ -33,6 +33,27 @@ data class CropSpec(
     val requiresCrop: Boolean
         get() = cropRect.width < sourceWidth || cropRect.height < sourceHeight
 
+    /**
+     * C1-LIVE-PREVIEW — 把 normalizedCropRect 投影到「目前顯示方向」的座標系。
+     *
+     * normalizedCropRect 一直是以感測器輸出的未旋轉座標（寬 > 高）表示；
+     * 直握時 PreviewView 與 ViewfinderOverlay 都看到旋轉 90° 後的畫面，
+     * 因此裁切矩形必須跟著同一個座標變換：
+     *   (left, top, w, h) → (1 - top - h, left, h, w)。
+     * 取景器 overlay、即時底片預覽與最後輸出共用這個投影，不各自重算。
+     */
+    fun displayNormalizedRect(portrait: Boolean): NormalizedRect =
+        if (!portrait) {
+            normalizedCropRect
+        } else {
+            NormalizedRect(
+                left = (1f - normalizedCropRect.top - normalizedCropRect.height).coerceIn(0f, 1f),
+                top = normalizedCropRect.left.coerceIn(0f, 1f),
+                width = normalizedCropRect.height.coerceIn(0f, 1f),
+                height = normalizedCropRect.width.coerceIn(0f, 1f)
+            )
+        }
+
     companion object {
         /**
          * Pure function: calculates the authoritative crop specification for any source
@@ -44,7 +65,9 @@ data class CropSpec(
             targetOption: AspectRatioPolicy.Option,
             exifOrientation: Int = 1,
             sensorRotation: Int = 0,
-            isMirrored: Boolean = false
+            isMirrored: Boolean = false,
+            filmFormatAspectW: Float = 0f,
+            filmFormatAspectH: Float = 0f
         ): CropSpec {
             if (sourceWidth <= 0 || sourceHeight <= 0) {
                 val zeroRect = AspectRatioPolicy.CropRect(0, 0, 0, 0)
@@ -66,8 +89,34 @@ data class CropSpec(
             //   CropSpec 認為「比例已相同、不需裁切」→ 取景器遮罩顯示無裁切
             //   AspectRatioPolicy 認為需裁切 → 匯出 JPEG 實際被裁成 4000×4000
             // 取景器導引與成片因此不一致。現在一律委派，兩者不可能再分岐。
-            val cropRect: AspectRatioPolicy.CropRect =
-                AspectRatioPolicy.centerCrop(sourceWidth, sourceHeight, targetOption)
+            //
+            // C1-LIVE-PREVIEW：管線與 [OutputComposition.compose] 一樣，先底片片幅
+            // （filmFormatAspect，物理構圖）再輸出比例（targetOption，最終決定），
+            // 兩步都委派 AspectRatioPolicy 的唯一幾何，因此取景器 overlay、
+            // 即時預覽視窗與最後 JPEG 是同一份裁切。/ 同一份 cropRect。
+            var rect = AspectRatioPolicy.CropRect(0, 0, sourceWidth, sourceHeight)
+            if (filmFormatAspectW > 0f && filmFormatAspectH > 0f) {
+                val format = AspectRatioPolicy.centerCropForAspect(
+                    sourceWidth, sourceHeight, filmFormatAspectW, filmFormatAspectH
+                )
+                if (format.width > 0 && format.height > 0 &&
+                    (format.width != sourceWidth || format.height != sourceHeight)
+                ) {
+                    rect = format
+                }
+            }
+            val inner = AspectRatioPolicy.centerCrop(rect.width, rect.height, targetOption)
+            if (inner.width > 0 && inner.height > 0 &&
+                (inner.width != rect.width || inner.height != rect.height || inner.left != 0 || inner.top != 0)
+            ) {
+                rect = AspectRatioPolicy.CropRect(
+                    left = rect.left + inner.left,
+                    top = rect.top + inner.top,
+                    width = inner.width,
+                    height = inner.height
+                )
+            }
+            val cropRect = rect
 
             val normRect = NormalizedRect(
                 left = cropRect.left.toFloat() / sourceWidth.toFloat(),

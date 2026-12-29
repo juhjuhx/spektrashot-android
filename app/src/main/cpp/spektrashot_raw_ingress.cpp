@@ -139,7 +139,9 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     std::shared_ptr<libraw_data_t> lr(
         rawLr, [](libraw_data_t* p) { if (p) libraw_close(p); });
 
-    // 線性 ProPhoto RGB（LibRaw output_color=4 為 ProPhoto D65；1-based）。
+    // 線性 ProPhoto RGB（LibRaw output_color=4 → out_rgb[3] `prophoto_rgb`，ICC 名 "ProPhoto D65"；
+    // src/tables/colorconst.cpp 0.22.x 的矩陣 = standard ProPhoto(D50 primaries) 經 Bradford 到 D65，
+    // 與 RawColorConvert 的 D50→Bradford→sRGB 鏈互為逆矩陣（差 < 3e-5）；1-based）。
     // gamm 1.0/1.0 = 無 CCTF；no_auto_bright 保持像素可比較；half_size=0 全解拜耳。
     // user_flip=0 保留感測器陣列方向；真正的方向 transform 在 nativeCopyLinearRgb 以
     // metadata flip（DNG Orientation，於 open_file 後、dcraw_process 前讀取）一次套用。

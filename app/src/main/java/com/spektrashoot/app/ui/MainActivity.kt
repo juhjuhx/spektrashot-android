@@ -545,13 +545,17 @@ fun FilmStockBadge(
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1
             )
-            Spacer(modifier = Modifier.width(4.dp))
-            Text(
-                text = "${stock.boxIso}",
-                color = if (isSelected) skin.backgroundColor.copy(alpha = 0.75f) else skin.accentColor,
-                style = MaterialTheme.typography.labelSmall,
-                maxLines = 1
-            )
+            // R5 C1a1：displayName 已含 ISO（例「Portra 400」）時不再重複印一次 boxIso。
+            val isoText = "${stock.boxIso}"
+            if (!stock.displayName.contains(isoText)) {
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = isoText,
+                    color = if (isSelected) skin.backgroundColor.copy(alpha = 0.75f) else skin.accentColor,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1
+                )
+            }
         }
     }
 }

@@ -90,6 +90,29 @@ object CameraCapabilityScanner {
             emptyList()
         }
 
+        // R5 C1a2：實體子鏡頭的等效焦距（best effort，只讀公開 Camera2 特性）。
+        // 若 HAL 不讓 physical id 取得 characteristics，map 留空 → 站點倍率改由
+        // 可綁定鏡頭真實焦距產生，不猜 OEM 隱藏鏡頭。
+        val physicalChildEq = mutableMapOf<String, Float>()
+        if (physicalIds.isNotEmpty()) {
+            for (pid in physicalIds) {
+                try {
+                    val pChars = manager.getCameraCharacteristics(pid)
+                    val pFocal = pChars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                        ?.firstOrNull()
+                    val pSensor = pChars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                    val pDiag = pSensor?.let {
+                        kotlin.math.sqrt(it.width * it.width + it.height * it.height)
+                    }
+                    if (pFocal != null && pDiag != null && pDiag > 0.1f) {
+                        physicalChildEq[pid] = pFocal * (FULL_FRAME_DIAGONAL_MM / pDiag)
+                    }
+                } catch (_: Throwable) {
+                    // 取不到就誠實留空。
+                }
+            }
+        }
+
         val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
             ?: IntArray(0)
         val hasRaw = caps.any {
@@ -174,6 +197,7 @@ object CameraCapabilityScanner {
             cameraId = cameraId,
             isLogicalCamera = isLogical,
             physicalCameraIds = physicalIds,
+            physicalChildEquivalentMm = physicalChildEq,
             lensFacing = facing,
             focalLengthMm = mainFocalMm,
             equivalentFocalLengthMm = equivalentMm,

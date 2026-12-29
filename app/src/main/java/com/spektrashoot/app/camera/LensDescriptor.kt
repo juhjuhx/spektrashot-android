@@ -49,6 +49,13 @@ data class LensDescriptor(
     val bindable: Boolean = false,
     /** 鏡頭描述（偵測時的備註） */
     val description: String? = null,
+    /**
+     * R5 C1a2：logical multi-camera 的實體子鏡頭 → 35mm 等效焦距（mm）。
+     *
+     * 只讀公開 Camera2 特性（LENS_INFO_AVAILABLE_FOCAL_LENGTHS +
+     * SENSOR_INFO_PHYSICAL_SIZE）；拿不到就不放進 map，不猜 OEM 隱藏鏡頭。
+     */
+    val physicalChildEquivalentMm: Map<String, Float> = emptyMap(),
     /** R9.3: ULTRA_HIGH_RESOLUTION_SENSOR capability (CameraMetadata 16). */
     val supportsUltraHighRes: Boolean = false,
     /** R9.3: real max-resolution RAW_SENSOR output sizes from the max-res stream map. */

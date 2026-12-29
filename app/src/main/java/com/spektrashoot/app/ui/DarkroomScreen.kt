@@ -51,6 +51,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -77,6 +78,7 @@ import com.spektrashoot.app.model.PhotoResult
 import com.spektrashoot.app.ui.theme.CameraSkin
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.ui.components.R5DarkroomHeader
 import com.spektrashoot.app.model.FilmCategory
 import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStockCatalogue
@@ -118,43 +120,18 @@ fun DarkroomScreen(
         // 平板 / 橫向 / 摺疊：寬度達 600dp 時，預覽與控制面板並排
         val isWide = AdaptiveLayoutPolicy.isSideBySide(maxWidth.value)
         Column(modifier = Modifier.fillMaxSize()) {
-        // -------- 頂部列 --------
-        Row(
+        // -------- 頂部列（R5 DARKROOM-HEADER：54dp、單一標題「暗房 · 檢視」、返回／引擎／分享）--------
+        // 舊版巨型 Engine 開關與雙列標題會與下方 tab 重疊；R5 契約固定 54dp 一列。
+        R5DarkroomHeader(
+            engineLabel = if (viewModel.activeEngine == EngineType.SPECTRAL) "完整光譜" else "FAST 快顯",
+            busy = viewModel.exportInProgress || viewModel.isProcessing,
+            back = { if (!viewModel.exportInProgress) onRetake() },
+            toggleEngine = { viewModel.toggleEngineType() },
+            share = onShare,
             modifier = Modifier
-                .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.statusBars)
                 .windowInsetsPadding(WindowInsets.displayCutout)
-                .padding(horizontal = 8.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // R06-R99-02: an export is persistent and still reporting into the
-            // darkroom state retake would tear down, so it is unavailable then.
-            IconButton(onClick = onRetake, enabled = !viewModel.exportInProgress) {
-                Icon(
-                    Icons.Default.ArrowBack,
-                    contentDescription = "返回上一頁",
-                    tint = if (viewModel.exportInProgress) skin.onSurfaceColor.copy(alpha = 0.38f) else skin.onSurfaceColor
-                )
-            }
-
-            Text(
-                text = "暗房 · 預覽",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = skin.onSurfaceColor
-            )
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                EngineBadge(viewModel)
-                IconButton(onClick = { viewModel.refreshRecipes(); recipeDialog = true }) {
-                    Icon(Icons.Default.Tune, contentDescription = "配方", tint = skin.primaryColor)
-                }
-                IconButton(onClick = onShare) {
-                    Icon(Icons.Default.Share, contentDescription = "分享", tint = skin.primaryColor)
-                }
-            }
-        }
+        )
 
         // -------- 影像預覽 + 控制面板：寬螢幕並排、窄螢幕堆疊 --------
         if (isWide) {
@@ -176,6 +153,7 @@ fun DarkroomScreen(
                     recipe = recipe,
                     scrollState = scrollState,
                     onOpenSaveNameDialog = { saveNameDialog = true },
+                    onOpenRecipeDialog = { viewModel.refreshRecipes(); recipeDialog = true },
                     modifier = Modifier
                         .weight(AdaptiveLayoutPolicy.CONTROLS_WEIGHT)
                         .fillMaxHeight()
@@ -202,6 +180,7 @@ fun DarkroomScreen(
                 recipe = recipe,
                 scrollState = scrollState,
                 onOpenSaveNameDialog = { saveNameDialog = true },
+                onOpenRecipeDialog = { viewModel.refreshRecipes(); recipeDialog = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = panelMaxHeight)
@@ -866,6 +845,7 @@ private fun ControlPanel(
     recipe: FilmRecipe,
     scrollState: ScrollState,
     onOpenSaveNameDialog: () -> Unit,
+    onOpenRecipeDialog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
@@ -883,21 +863,25 @@ private fun ControlPanel(
                 }
             }
 
-            ScrollableTabRow(
-                edgePadding = 0.dp,
+            // R5 C1a1：固定 TabRow（4 個短標題不換行、不裁切），不再用可滾動長標題
+            // 造成與上方標題列重疊。48dp 命中高度。
+            TabRow(
                 selectedTabIndex = viewModel.currentDarkroomTab,
                 containerColor = skin.surfaceColor,
                 contentColor = skin.primaryColor,
-                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
-                listOf("底片 FILM", "沖印 PRINT", "色調", "細節 DETAIL").forEachIndexed { index, title ->
+                listOf("底片", "沖印", "色調", "細節").forEachIndexed { index, title ->
                     Tab(
                         selected = viewModel.currentDarkroomTab == index,
                         onClick = { viewModel.currentDarkroomTab = index },
+                        modifier = Modifier.heightIn(min = 48.dp),
                         text = {
                             Text(
                                 text = title,
                                 style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                softWrap = false,
                                 fontWeight = if (viewModel.currentDarkroomTab == index) FontWeight.Bold else FontWeight.Normal
                             )
                         }
@@ -924,6 +908,23 @@ private fun ControlPanel(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                // R5 C1a1：配方入口移到操作列（原本在標題列右側，與返回／引擎擠在一起）。
+                Surface(
+                    onClick = onOpenRecipeDialog,
+                    shape = RoundedCornerShape(10.dp),
+                    color = skin.surfaceHighlightColor,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Tune, contentDescription = null, tint = skin.onSurfaceColor, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("配方", color = skin.onSurfaceColor, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
                 Surface(
                     onClick = { viewModel.resetRecipeToFilmDefaults() },
                     shape = RoundedCornerShape(10.dp),

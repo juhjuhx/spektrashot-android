@@ -278,6 +278,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var currentPreset: FilmPreset by mutableStateOf(loadLastPreset())
     var customStrength: Float by mutableFloatStateOf(currentPreset.strength)
 
+    /**
+     * R5 C1a1：機身型號（rf/hf/slr/mf/ccd/instant）→ 預設片幅/焦距/輸出畫幅。
+     * 由 [applyBodyDefaults] 寫入 Recipe；持久化（重進相機不丢）。
+     */
+    var bodyVariant: String by mutableStateOf(
+        prefs().getString("body_variant", "rf") ?: "rf"
+    )
+
     // 成片與暗房 UI 狀態
     var resultPhoto: PhotoResult? by mutableStateOf(null)
     // R9.8-C3-04d (V13)：手動曝光／對焦狀態與待回快門 context。
@@ -720,6 +728,30 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             currentStock = currentStock,
             activeEngine = activeEngine
         )
+    }
+
+    /**
+     * R5 C1a1：選機身 → 真的把片幅/片幅焦距/輸出畫幅寫進 Recipe（body defaults）。
+     *
+     * 直出模式可套用；已裝卷（FilmRoll + activeRollId 存在於 rollList）時拒絕，
+     * 回 false（絕不改寫卷的片幅）。使用者仍可在畫幅面板覆寫比例。
+     */
+    fun applyBodyDefaults(variant: String): Boolean {
+        val rollLoaded = captureMode == CaptureMode.FilmRoll &&
+            rollList.any { it.rollId == activeRollId }
+        val plan = com.spektrashoot.app.ui.filmbody.BodyDefaultsPolicy.planSelection(variant, rollLoaded)
+        if (!plan.allowed) return false
+        bodyVariant = plan.defaults.variant
+        prefs().edit().putString("body_variant", plan.defaults.variant).apply()
+        val aspectId = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(plan.defaults.outputAspectId).id
+        currentRecipe = currentRecipe.copy(
+            filmFormat = plan.defaults.filmFormat,
+            filmFormatMm = plan.defaults.filmFormatMm,
+            outputAspectRatio = aspectId
+        )
+        prefs().edit().putString("output_aspect_ratio", aspectId).apply()
+        if (resultPhoto != null) scheduleReprocess()
+        return true
     }
 
     fun updateStrength(strength: Float) {

@@ -155,12 +155,15 @@ class RawLinearInputTest {
             rc.indexOf("rawForPreview(sourceFile, sourceKey)", previewIdx) in previewIdx until previewIdx + 400)
         val exportIdx = rc.indexOf(dngCheck, previewIdx + 1)
         assertTrue("export DNG branch must exist", exportIdx > previewIdx)
-        val dngWindow = rc.substring(exportIdx, minOf(rc.length, exportIdx + 1500))
+        val dngWindow = rc.substring(exportIdx, minOf(rc.length, exportIdx + 4000))
         val idxAdmit = dngWindow.indexOf("RawAdmissionPolicy.decide")
         val idxLoad = dngWindow.indexOf("RawLinearInput.loadNative")
         assertTrue("export DNG branch must admit against device budget before loading RawLinearInput",
             idxAdmit >= 0 && idxLoad > idxAdmit)
-        assertTrue("raw handle must be released", rc.contains("RawLinearInput.release("))
+        assertTrue("export DNG branch must read geometry before admission",
+            dngWindow.indexOf("RawAdmissionPolicy.readGeometry") in 0 until idxAdmit)
+        assertTrue("raw handle and reservation must be released via releaseAll",
+            rc.contains("RawLinearInput.releaseAll("))
         assertTrue("engine must expose openSessionFromLinear",
             repoText("app/src/main/java/com/spektrashoot/app/render/SpectralEngine.kt")
                 .contains("fun openSessionFromLinear(buffer: ByteBuffer, width: Int, height: Int)"))

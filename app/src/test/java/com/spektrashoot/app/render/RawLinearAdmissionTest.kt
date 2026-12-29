@@ -254,4 +254,180 @@ class RawLinearAdmissionTest {
         // 確認不是把 ProPhoto 數值直接套 sRGB OETF 的舊寫法
         assertFalse(doc.contains("sRgbEncode") && doc.contains("floats.get(si)"))
     }
+
+    // ── vc37: full-RAW geometry (IFD tree / SubIFD / strict bounds) ─────────
+
+    private fun tiffWithSubIfd(
+        previewW: Int, previewH: Int, rawW: Int, rawH: Int,
+        order: ByteOrder = ByteOrder.LITTLE_ENDIAN,
+        subIfdOffsetOverride: Int? = null,
+        subCount: Int = 1,
+        subType: Int = 4
+    ): ByteArray {
+        val ifd0 = 8
+        val entries0 = 3
+        val subOff = ifd0 + 2 + entries0 * 12 + 4
+        val subSize = 2 + 2 * 12 + 4
+        val buf = ByteBuffer.allocate(subOff + subSize).order(order)
+        buf.put(if (order == ByteOrder.LITTLE_ENDIAN) 'I'.code.toByte() else 'M'.code.toByte())
+        buf.put(if (order == ByteOrder.LITTLE_ENDIAN) 'I'.code.toByte() else 'M'.code.toByte())
+        buf.putShort(42)
+        buf.putInt(ifd0)
+        buf.putShort(entries0.toShort())
+        buf.putShort(256).putShort(4).putInt(1).putInt(previewW)
+        buf.putShort(257).putShort(4).putInt(1).putInt(previewH)
+        buf.putShort(330).putShort(subType.toShort()).putInt(subCount)
+            .putInt(subIfdOffsetOverride ?: subOff)
+        buf.putInt(0)
+        buf.putShort(2)
+        buf.putShort(256).putShort(4).putInt(1).putInt(rawW)
+        buf.putShort(257).putShort(4).putInt(1).putInt(rawH)
+        buf.putInt(0)
+        return buf.array()
+    }
+
+    @Test
+    fun parseGeometryChoosesFullRawInSubIfdOverSmallPreviewInIfd0() {
+        val le = RawAdmissionPolicy.parseGeometry(tiffWithSubIfd(512, 384, 4000, 3000))
+        assertEquals(RawAdmissionPolicy.Size(4000, 3000), le)
+        val be = RawAdmissionPolicy.parseGeometry(
+            tiffWithSubIfd(512, 384, 4000, 3000, ByteOrder.BIG_ENDIAN)
+        )
+        assertEquals(RawAdmissionPolicy.Size(4000, 3000), be)
+    }
+
+    @Test
+    fun parseGeometryChoosesLargestSubIfdFromArray() {
+        // IFD0: preview 320x240 + SubIFDs(count=2,@array). array -> [sub1, sub2]; sub2 bigger.
+        val ifd0 = 8
+        val entries0 = 3
+        val arrayOff = 64
+        val sub1 = 80
+        val sub2 = 112
+        val buf = ByteBuffer.allocate(144).order(ByteOrder.LITTLE_ENDIAN)
+        buf.put('I'.code.toByte()).put('I'.code.toByte()).putShort(42).putInt(ifd0)
+        buf.putShort(entries0.toShort())
+        buf.putShort(256).putShort(4).putInt(1).putInt(320)
+        buf.putShort(257).putShort(4).putInt(1).putInt(240)
+        buf.putShort(330).putShort(4).putInt(2).putInt(arrayOff)
+        buf.putInt(0)
+        buf.position(arrayOff)
+        buf.putInt(sub1); buf.putInt(sub2)
+        buf.position(sub1); buf.putShort(2)
+        buf.putShort(256).putShort(4).putInt(1).putInt(1600)
+        buf.putShort(257).putShort(4).putInt(1).putInt(1200)
+        buf.putInt(0)
+        buf.position(sub2); buf.putShort(2)
+        buf.putShort(256).putShort(4).putInt(1).putInt(8000)
+        buf.putShort(257).putShort(4).putInt(1).putInt(6250)
+        buf.putInt(0)
+        assertEquals(RawAdmissionPolicy.Size(8000, 6250), RawAdmissionPolicy.parseGeometry(buf.array()))
+    }
+
+    @Test
+    fun parseGeometryRejectsCyclesAndOutOfBoundsSubIfd() {
+        // IFD0 next IFD -> itself (cycle)
+        val selfCycle = littleEndianTiff(100, 100)
+        ByteBuffer.wrap(selfCycle).order(ByteOrder.LITTLE_ENDIAN).putInt(34, 8)
+        assertNull(RawAdmissionPolicy.parseGeometry(selfCycle))
+        // SubIFD points at IFD0 (cycle)
+        assertNull(RawAdmissionPolicy.parseGeometry(tiffWithSubIfd(100, 100, 4000, 3000, subIfdOffsetOverride = 8)))
+        // SubIFD offset beyond buffer
+        assertNull(RawAdmissionPolicy.parseGeometry(tiffWithSubIfd(100, 100, 4000, 3000, subIfdOffsetOverride = 999_999)))
+        // count > MAX_SUBIFD_ARRAY
+        assertNull(RawAdmissionPolicy.parseGeometry(tiffWithSubIfd(100, 100, 4000, 3000, subCount = 999)))
+        // unsupported type for SubIFD
+        assertNull(RawAdmissionPolicy.parseGeometry(tiffWithSubIfd(100, 100, 4000, 3000, subType = 3)))
+    }
+
+    @Test
+    fun parseGeometryRejectsMalformedCountsTypesAndOverflowingFields() {
+        // width LONG > MAX_DIMENSION
+        assertNull(RawAdmissionPolicy.parseGeometry(littleEndianTiff(200_000, 3000)))
+        // width type ASCII
+        val badType = littleEndianTiff(4000, 3000)
+        ByteBuffer.wrap(badType).order(ByteOrder.LITTLE_ENDIAN).putShort(12, 2)
+        assertNull(RawAdmissionPolicy.parseGeometry(badType))
+        // width count != 1
+        val badCount = littleEndianTiff(4000, 3000)
+        ByteBuffer.wrap(badCount).order(ByteOrder.LITTLE_ENDIAN).putInt(14, 2)
+        assertNull(RawAdmissionPolicy.parseGeometry(badCount))
+        // IFD entry count over limit (0xFFFF > MAX_IFD_ENTRIES)
+        val hugeEntries = littleEndianTiff(4000, 3000)
+        ByteBuffer.wrap(hugeEntries).order(ByteOrder.LITTLE_ENDIAN).putShort(8, 0xFFFF.toShort())
+        assertNull(RawAdmissionPolicy.parseGeometry(hugeEntries))
+        // IFD offset 0xFFFFFFFF
+        val hugeOffset = littleEndianTiff(4000, 3000)
+        ByteBuffer.wrap(hugeOffset).order(ByteOrder.LITTLE_ENDIAN).putInt(4, -1)
+        assertNull(RawAdmissionPolicy.parseGeometry(hugeOffset))
+        // length > bytes.size
+        assertNull(RawAdmissionPolicy.parseGeometry(littleEndianTiff(10, 10), 9999))
+    }
+
+    @Test
+    fun estimateIsSaturatingAndRejectsOverflowingGeometry() {
+        // Int.MAX would overflow naive width*height*20; must be rejected as invalid geometry (0),
+        // never wrapped to a small admitting number.
+        assertEquals(0L, RawAdmissionPolicy.estimatePeakBytes(Int.MAX_VALUE, Int.MAX_VALUE))
+        assertEquals(RawAdmissionPolicy.REASON_BAD_GEOMETRY,
+            RawAdmissionPolicy.decide(Int.MAX_VALUE, Int.MAX_VALUE, Long.MAX_VALUE).reason)
+        assertEquals(0L, RawAdmissionPolicy.estimatePeakBytes(200_000, 3000))
+        // Semantic marker: ingress estimate is lower bound, not whole-pipeline peak.
+        assertEquals("INGRESS_LOWER_BOUND_NOT_PIPELINE_PEAK", RawAdmissionPolicy.ESTIMATE_SEMANTICS)
+        assertEquals(RawAdmissionPolicy.estimatePeakBytes(4000, 3000), 12_000_000L * 20L)
+        assertEquals(RawAdmissionPolicy.estimateSustainedPackedBytes(4000, 3000), 12_000_000L * 12L)
+    }
+
+    @Test
+    fun reservationTracksConcurrentRawsAndReleases() {
+        RawAdmissionPolicy.RawReservation.reset()
+        try {
+            assertTrue(RawAdmissionPolicy.RawReservation.tryReserve(100L, 250L))
+            assertFalse(RawAdmissionPolicy.RawReservation.tryReserve(200L, 250L))
+            assertEquals(100L, RawAdmissionPolicy.RawReservation.currentBytes())
+            assertTrue(RawAdmissionPolicy.RawReservation.tryReserve(150L, 250L))
+            assertEquals(250L, RawAdmissionPolicy.RawReservation.currentBytes())
+            // decide accounts for already-reserved bytes: 4000x3000=240MB cannot fit 250B ceiling
+            val denied = RawAdmissionPolicy.decide(
+                4000, 3000, ceilingBytes = 240_000_000L,
+                reservedBytes = 1L
+            )
+            assertFalse(denied.admitted)
+            assertTrue(denied.reason!!.startsWith("RAW_ADMISSION:OVER_CEILING_"))
+            RawAdmissionPolicy.RawReservation.release(100L)
+            assertEquals(150L, RawAdmissionPolicy.RawReservation.currentBytes())
+            RawAdmissionPolicy.RawReservation.release(10_000L)
+            assertEquals(0L, RawAdmissionPolicy.RawReservation.currentBytes())
+            // saturating reservation: Long.MAX_VALUE cannot be exceeded by another byte
+            assertTrue(RawAdmissionPolicy.RawReservation.tryReserve(Long.MAX_VALUE, Long.MAX_VALUE))
+            assertFalse(RawAdmissionPolicy.RawReservation.tryReserve(1L, Long.MAX_VALUE))
+        } finally {
+            RawAdmissionPolicy.RawReservation.reset()
+        }
+    }
+
+    @Test
+    fun rawAdmissionProbeAndReservationAreStructurallyWired() {
+        val cpp = readRepoFile("cpp/spektrashot_raw_ingress.cpp")
+        assertTrue(cpp.contains("nativeProbeGeometry"))
+        assertTrue(cpp.contains("libraw_open_file(lr.get()"))
+        // probe must be metadata-only: no unpack/dcraw_process in its body
+        val probeStart = cpp.indexOf("nativeProbeGeometry")
+        val probeBody = cpp.substring(probeStart, minOf(cpp.length, probeStart + 1800))
+        assertFalse(probeBody.contains("libraw_unpack"))
+        assertFalse(probeBody.contains("libraw_dcraw_process"))
+        val policy = readRepoFile("java/com/spektrashoot/app/render/RawAdmissionPolicy.kt")
+        assertTrue(policy.contains("nativeProbeGeometry"))
+        assertTrue(policy.contains("REASON_METADATA_UNAVAILABLE"))
+        assertTrue(policy.contains("RawReservation"))
+        assertTrue(policy.contains("Math.multiplyExact"))
+        val raw = readRepoFile("java/com/spektrashoot/app/render/RawLinearInput.kt")
+        assertTrue(raw.contains("releaseAll"))
+        assertTrue(raw.contains("RawReservation.tryReserve"))
+        assertTrue(raw.contains("reservedBytes"))
+        val rc = readRepoFile("java/com/spektrashoot/app/render/RenderCoordinator.kt")
+        assertTrue(rc.contains("REASON_METADATA_UNAVAILABLE"))
+        assertTrue(rc.contains("RawReservation.currentBytes()"))
+        assertTrue(rc.contains("RawLinearInput.releaseAll"))
+    }
 }

@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
-  "contextVersion": "R5-C1b+LIBRAW-FINAL",
-  "taskId": "SPEKTRASHOT-ISSUE43-VC36-HANDOFF",
+  "contextVersion": "R5-C1b+LIBRAW-FINAL-R2",
+  "taskId": "SPEKTRASHOT-ISSUE43-VC37-RAW-ADMISSION",
   "repo": "juhjuhx/spektrashot-android",
-  "branch": "feat/r11-handoff-vc36",
-  "headSha": "a68db0a2591d44c9bc43457dc73496fd9660e565",
+  "branch": "feat/r12-raw-admission-v2",
+  "headSha": "984b1bf5228d4290b760d91caff9b5f118115148",
   "worktree": "D:/666/SpectraShot/repo/handoff",
   "pullRequest": null,
-  "completedSlice": "vc28 A1/A2+manifest binding; vc29 B1 LibRaw; vc30 C1 live preview+CropSpec; vc31 D1 perf/memory harness; vc32 E1 brand #60 + handoff; vc33 R5 C1a1/C1a2 camera-first chrome + lens route; vc34 R5 C1b typed live verdict + bounded delivery; vc35 D1 RAW admission/ownership + ProPhoto primaries; vc36 handoff docs refresh",
+  "completedSlice": "vc28 A1/A2+manifest binding; vc29 B1 LibRaw; vc30 C1 live preview+CropSpec; vc31 D1 perf/memory harness; vc32 E1 brand #60 + handoff; vc33 R5 C1a1/C1a2 camera-first chrome + lens route; vc34 R5 C1b typed live verdict + bounded delivery; vc35 D1 RAW admission/ownership + ProPhoto primaries; vc36 handoff docs refresh; vc37 RAW admission v2 (metadata probe + strict IFD tree + reservation)",
   "slices": [
     {
       "versionCode": 28,
@@ -83,11 +83,16 @@
     "no second camera session / renderer / persistence store"
   ],
   "openDefects": [
+    "RAW admission v2 (vc37): RawAdmissionPolicy metadata probe via LibRaw open (metadata-only) + strict bounded IFD/SubIFD walk; metadata failure/uncertain refuses decode and preserves original",
+    "RAW estimate is ingress lower bound only (INGRESS_LOWER_BOUND_NOT_PIPELINE_PEAK); RawReservation stages peak->sustained; full pipeline peak requires real 12/50MP DNG calibration (DEVICE_PENDING)",
+    "R5 C1a1/a2 gaps per #43 8183898749: body defaults real geometry/aspect/focal/CropSpec; stock/roll incompatible guard; R5DarkroomHeader wired to actual result page + header/tab overlap + duplicate ISO",
+    "R5 lens verdict: real physical readback + confirmed-epoch gating; Camera2 logical children focal metadata; vertical flip front/back toggle restore; expose available ratios",
+    "R5 review thumbnail full-size decode -> sampled/Coil to 54dp; GPU PREVIEW SurfaceProcessor path later (typed bounded delivery is not GPU path)",
     "real-device acceptance (ASUS X200 Pro / MIAD01) DEVICE_PENDING — adb devices empty; no emulator/fabricated numbers",
     "instrumented suites (R5 journey, RawLinearInputInstrumentedTest, D1PerformanceBenchmarkInstrumentedTest) not executed on hosted CI; require a real device",
     "local-only ReleaseManifestTest 2 failures from stale root manifests (CI regenerates manifests before JVM gate; release assets are authoritative)"
   ],
-  "nextExactAction": "On a real device: run checks/DEVICE-QA.md + instrumented suites (app/src/androidTest) and record actual device results on Issue #43. Otherwise no open engineering slice: vc28-vc36 released.",
+  "nextExactAction": "vc37: RawAdmissionPolicy LibRaw metadata probe + strict IFD/SubIFD geometry + overflow-safe estimates + RawReservation; CI -> merge -> release vc37 -> verify -> #43 receipt; then vc38 R5 C1a1/a2 gaps.",
   "updatedAt": "2026-12-29T20:15:00+08:00",
   "baseSha": "a68db0a2591d44c9bc43457dc73496fd9660e565",
   "r5Packet": {

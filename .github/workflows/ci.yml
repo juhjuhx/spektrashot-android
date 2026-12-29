@@ -207,7 +207,7 @@ jobs:
             --expected-sha "$SHA" \
             --apk "$OUT/SpektraShot-internalQa.apk" \
             --out-dir "$OUT"
-          cp LICENSE THIRD_PARTY_NOTICES.md README.md docs/FILM_BODY_R2.md "$OUT/"
+          cp LICENSE THIRD_PARTY_NOTICES.md PRIVACY.md README.md docs/FILM_BODY_R2.md "$OUT/"
           # Corresponding source for this exact commit (GPL/AGPL obligation).
           git archive --format=zip --prefix="SpektraShot-${SHORT}/" -o "$OUT/SpektraShot-${SHORT}-source.zip" HEAD
           ( cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS )

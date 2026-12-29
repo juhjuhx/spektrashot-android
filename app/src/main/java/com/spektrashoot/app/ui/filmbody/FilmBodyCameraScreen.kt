@@ -131,6 +131,7 @@ fun FilmBodyCameraScreen(
     }
     val skin = LocalCameraSkin.current
     val ui = viewModel.cameraUiState
+    val gpuPreviewActive = viewModel.gpuPreviewStatus.isGpuActive
     val loaded = viewModel.rollList.firstOrNull { it.rollId == viewModel.activeRollId }
     val rollMode = viewModel.captureMode == CaptureMode.FilmRoll
     val busy = CaptureQueuePolicy.isBusy(captureFeedback) || viewModel.isProcessing
@@ -401,7 +402,9 @@ fun FilmBodyCameraScreen(
                         )
                         // C1：同一 CameraX session 的即時底片效果（矩陣預覽）。
                         // 沒收到影格時不顯示，由下方白話標籤明示原生預覽。
-                        val live = if (showLivePreview) viewModel.livePreviewBitmap else null
+                        // DOTS-02：GPU PREVIEW 生效時由 CameraX 預覽 surface 直接呈現底片效果，
+                        // 不再疊 CPU 影格（避免雙覆蓋層）。
+                        val live = if (showLivePreview && !gpuPreviewActive) viewModel.livePreviewBitmap else null
                         if (live != null && !live.isRecycled) {
                             Image(
                                 bitmap = live.asImageBitmap(),
@@ -421,7 +424,7 @@ fun FilmBodyCameraScreen(
                                 .plan(
                                     viewModel.activeEngine,
                                     ui.livePreviewActive && showLivePreview,
-                                    viewModel.livePreviewEffectApplied && showLivePreview
+                                    (viewModel.livePreviewEffectApplied || gpuPreviewActive) && showLivePreview
                                 )
                                 .previewLabel
                         )
@@ -457,7 +460,7 @@ fun FilmBodyCameraScreen(
         val livePlan = LiveFilmPreview.plan(
             viewModel.activeEngine,
             ui.livePreviewActive && showLivePreview,
-            viewModel.livePreviewEffectApplied && showLivePreview
+            (viewModel.livePreviewEffectApplied || gpuPreviewActive) && showLivePreview
         )
         val streaming = ui.cameraState == CameraState.PREVIEW_STREAMING ||
             ui.cameraState == CameraState.FRAME_RECEIVED ||
@@ -612,7 +615,7 @@ fun FilmBodyCameraScreen(
                 ui.cameraState != CameraState.INITIALIZING,
             hasPreviousPhoto = previous != null,
             canFlip = frontLens != null,
-            hasFastPreview = ui.livePreviewActive && viewModel.livePreviewEffectApplied,
+            hasFastPreview = ui.livePreviewActive && (viewModel.livePreviewEffectApplied || gpuPreviewActive),
             previewLabel = livePlan.previewLabel,
             panel = r5Panel
         )

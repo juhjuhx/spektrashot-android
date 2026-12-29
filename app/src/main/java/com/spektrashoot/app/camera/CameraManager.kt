@@ -29,6 +29,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.library.CaptureAssetPolicy
 import com.spektrashoot.app.diagnostics.OperationTrace
+import com.spektrashoot.app.model.FilmPreset
+import com.spektrashoot.app.render.FilmPreviewEffect
+import com.spektrashoot.app.render.GpuPreviewPolicy
+import com.spektrashoot.app.render.GpuPreviewStatus
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -200,6 +204,28 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      */
     @Volatile
     var onLivePreviewFrame: ((Bitmap, Int, Long) -> Unit)? = null
+
+    /**
+     * DOTS-02 GPU PREVIEW：CameraX PREVIEW-only CameraEffect 的狀態回報
+     * （主執行緒）。只有真的完成 GPU 幀才會回報 ACTIVE。
+     */
+    var onGpuPreviewStatus: ((GpuPreviewStatus) -> Unit)? = null
+
+    @Volatile
+    var gpuPreviewStatus: GpuPreviewStatus = GpuPreviewStatus.IDLE
+        private set
+
+    private var gpuPreviewEffect: FilmPreviewEffect? = null
+    private var gpuPreviewFailed = false
+    private var gpuPreviewPreset: FilmPreset? = null
+    private var gpuPreviewStrength: Float = 1f
+
+    /** VM 狀態刷新時同步當前底片；只更新 shader 參數，不重新綁定。 */
+    fun setGpuPreviewFilm(preset: FilmPreset?, strength: Float) {
+        gpuPreviewPreset = preset
+        gpuPreviewStrength = strength
+        gpuPreviewEffect?.setFilm(preset, strength)
+    }
 
     /**
      * 關閉即時預覽影格流。呼叫端：重新綁定前、綁定失敗、release()。
@@ -685,6 +711,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val provider = cameraProvider ?: return
         val epoch = ++bindEpoch
         stopLivePreview()
+        gpuPreviewStatus = GpuPreviewStatus.IDLE
         streaming = false
         frameReceivedEmitted = false
         val requestedId = failedId ?: selected?.requestedLens?.cameraId
@@ -955,12 +982,26 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             }
             imageCapture = captureBuilder.build()
 
-            val useCases = listOfNotNull(preview, imageCapture, analysis)
-            camera = provider.bindToLifecycle(
-                lifecycleOwner,
-                cameraSelector,
-                *useCases.toTypedArray()
-            )
+            // DOTS-02 GPU PREVIEW：FAST 引擎且 GL 可用時，PREVIEW-only
+            // CameraEffect（SurfaceProcessor/EGL）掛在同一 UseCaseGroup；
+            // 其餘情況（SPECTRAL、GL 失敗）退回既有的 ImageAnalysis CPU 路徑。
+            val gpuEffect = createGpuPreviewEffect(lifecycleOwner)
+            if (gpuEffect != null) {
+                val group = androidx.camera.core.UseCaseGroup.Builder().apply {
+                    preview?.let { addUseCase(it) }
+                    imageCapture?.let { addUseCase(it) }
+                    analysis?.let { addUseCase(it) }
+                    addEffect(gpuEffect)
+                }.build()
+                camera = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
+            } else {
+                val useCases = listOfNotNull(preview, imageCapture, analysis)
+                camera = provider.bindToLifecycle(
+                    lifecycleOwner,
+                    cameraSelector,
+                    *useCases.toTypedArray()
+                )
+            }
             // R06-R99-01: remember which owner instance holds the binding so a
             // re-entrant startCamera() can skip the destructive rebind.
             boundOwner = lifecycleOwner
@@ -1982,9 +2023,71 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         onStateChanged?.invoke(currentState)
     }
 
+    /**
+     * 建立 PREVIEW-only GPU 底片效果。回傳 null 代表改用既有 CPU 路徑
+     * （沒有 FAST 底片、GL 失敗過、或建立失敗）；不宣稱 GPU 即時效果。
+     */
+    private fun createGpuPreviewEffect(lifecycleOwner: LifecycleOwner): FilmPreviewEffect? {
+        gpuPreviewEffect?.close()
+        gpuPreviewEffect = null
+        if (gpuPreviewFailed || !GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)) {
+            if (gpuPreviewStatus != GpuPreviewStatus.UNAVAILABLE) gpuPreviewStatus = GpuPreviewStatus.IDLE
+            return null
+        }
+        val preset = gpuPreviewPreset
+        val ownerRef = lifecycleOwner
+        val effect = FilmPreviewEffect.create(object : FilmPreviewEffect.Listener {
+            override fun onGpuPreviewActive() {
+                mainHandler.post {
+                    if (gpuPreviewStatus != GpuPreviewStatus.ACTIVE) {
+                        gpuPreviewStatus = GpuPreviewStatus.ACTIVE
+                        onGpuPreviewStatus?.invoke(GpuPreviewStatus.ACTIVE)
+                    }
+                }
+            }
+
+            override fun onGpuPreviewUnavailable(reason: String) {
+                mainHandler.post {
+                    if (gpuPreviewStatus != GpuPreviewStatus.FAILED) {
+                        gpuPreviewFailed = true
+                        gpuPreviewStatus = GpuPreviewStatus.FAILED
+                        onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+                    }
+                }
+            }
+
+            override fun onGpuPreviewError(reason: String) {
+                mainHandler.post {
+                    if (gpuPreviewStatus == GpuPreviewStatus.FAILED) return@post
+                    gpuPreviewFailed = true
+                    gpuPreviewStatus = GpuPreviewStatus.FAILED
+                    onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+                    gpuPreviewEffect?.close()
+                    gpuPreviewEffect = null
+                    // 以同一 owner 重新綁定（不再帶 effect）→ CPU 即時預覽路徑。
+                    if (boundOwner === ownerRef) {
+                        bindPreviewAndCapture(ownerRef)
+                    }
+                }
+            }
+        })
+        gpuPreviewEffect = effect
+        if (effect != null) {
+            effect.setFilm(preset, gpuPreviewStrength)
+        } else {
+            gpuPreviewFailed = true
+            gpuPreviewStatus = GpuPreviewStatus.FAILED
+            onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+        }
+        return effect
+    }
+
     fun release() {
         bindEpoch++
         stopLivePreview()
+        gpuPreviewEffect?.close()
+        gpuPreviewEffect = null
+        gpuPreviewStatus = GpuPreviewStatus.IDLE
         try {
             cameraProvider?.unbindAll()
             camera = null

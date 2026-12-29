@@ -80,6 +80,16 @@ SpektraShot integrates open-source components, mathematical spectral models, and
 
 ---
 
+## 8. LibRaw (RAW image decoder)
+
+- **Project**: LibRaw
+- **Upstream Repository**: [https://www.libraw.org/](https://www.libraw.org/)
+- **License**: GNU Lesser General Public License v2.1 (LGPL-2.1) / CDDL 1.0
+- **Role in SpektraShot**: Native Bayer demosaic and DNG/TIFF RAW decoding into linear float buffers for the B1-RAW-LINEAR pipeline (`spektrashot_raw_ingress.cpp`). Pixels are never packaged — LibRaw reads DNG files at runtime; the native ingress wrapper degrades gracefully (returns no handle) when LibRaw is not linked, and callers fall back to the JPEG/BitmapFactory path honestly rather than pretending RAW support.
+- **Note**: LibRaw is **not** GPL-3.0-or-later nor CC BY-SA; its terms are LGPL-2.1 / CDDL 1.0. Do not list it under the GPL or CC BY-SA sections.
+
+---
+
 ## License Notice for Distributed APK
 
 SpektraShot's app scaffolding and Compose UI are provided under the Apache License 2.0. By incorporating the SpektraLab C++ engine (`libspektrafilm_engine.so`), the compiled binary APK is distributed under the terms of the **GNU General Public License v3.0 or later (GPL-3.0-or-later)**. Complete source code and build instructions are provided within the repository.

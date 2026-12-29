@@ -83,6 +83,7 @@ set(SPEKTRALAB_GPU_SOURCES
 set(SPEKTRALAB_IO_SOURCES
     ${SPEKTRALAB_DIR}/io/image_writer.cpp
     ${SPEKTRALAB_DIR}/jni/spektralab_jni.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/spektrashot_raw_ingress.cpp
 )
 
 add_library(spektrafilm_engine SHARED

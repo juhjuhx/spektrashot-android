@@ -135,7 +135,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      */
     /**
      * A1: 明確的結果路由意圖（single 留在 finder；卷格／匯入／回看才進暗房）。
-     * 取代過去黏著的 lastCaptureKind：每次寫 resultPhoto 都必須同時設定，
+     * 取代過去黏著的舊 capture-kind 旗標：每次寫 resultPhoto 都必須同時設定，
      * 重拍／清除時一併清空，避免單拍過一次後所有回看都被擋在暗房外。
      */
     enum class ResultRoute { Finder, Darkroom }

@@ -160,7 +160,7 @@ class CameraRouteBoundaryTest {
             "renderSingle must expose original when processed output failed",
             render.contains("showOriginal = processedFile == null")
         )
-        val importBlock = vm.substringAfter("importPhoto(", "")
+        val importBlock = vm.substringAfter("fun importPhotoFromGallery(", "")
         assertTrue("import must set Darkroom route", importBlock.contains("resultRoute = ResultRoute.Darkroom"))
     }
 
@@ -194,7 +194,10 @@ class CameraRouteBoundaryTest {
         val code = cameraScreen.lineSequence()
             .filterNot { it.trimStart().startsWith("//") }
             .joinToString("\n")
-        assertFalse("screen must not write activeEngine directly", code.contains("viewModel.activeEngine ="))
+        assertFalse(
+            "screen must not write activeEngine directly",
+            Regex("viewModel\\.activeEngine\\s*=(?!=)").containsMatchIn(code)
+        )
         assertTrue("screen must delegate to toggleEngineType()", code.contains("viewModel.toggleEngineType()"))
         assertFalse("produceState must not key on lastCaptureKind", code.contains("viewModel.lastCaptureKind"))
         assertTrue("produceState must key on resultPhoto", code.contains("viewModel.resultPhoto"))

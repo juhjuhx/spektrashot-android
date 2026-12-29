@@ -163,7 +163,7 @@ fun FilmBodyCameraScreen(
     }
 
     // A1: 回看直連真正同 ID 原片——整卷取該卷上一格；直出取最近未分配原片。
-    // A1: key 用 resultPhoto（非黏著 lastCaptureKind）：連拍第二張時 resultPhoto 換新物件，
+    // A1: key 用 resultPhoto（非黏著舊 capture-kind 旗標）：連拍第二張時 resultPhoto 換新物件，
     // produceState 必定重跑，不會沿用上一張的縮圖。
     val previous by produceState<PhotoEntity?>(
         null, rollMode, loaded?.rollId, loaded?.exposedCount, viewModel.resultPhoto

@@ -108,7 +108,8 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     jstring path,
     jintArray outWidth, jintArray outHeight, jintArray outStride,
     jintArray outBlack, jintArray outWhite, jintArray outCfa,
-    jintArray outOrientation, jobjectArray outColorSpace, jobjectArray outTransferTag)
+    jintArray outOrientation, jintArray outQual,
+    jobjectArray outColorSpace, jobjectArray outTransferTag, jobjectArray outWbSource)
 {
 #if defined(SPEKTRASHOT_HAVE_LIBRAW)
     if (!path) { return 0; }
@@ -134,10 +135,29 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     lr->params.no_auto_bright = 1;
     lr->params.user_flip = 0;
     lr->params.half_size = 0;
+    lr->params.use_auto_wb = 0;
 
     int ret = libraw_open_file(lr.get(), cpath);
     env->ReleaseStringUTFChars(path, cpath);
     if (ret != LIBRAW_SUCCESS) { return 0; }
+
+    // libraw default user_qual = -1 is not a guaranteed AHD. Pick 2 + !fuji_width:
+    // Bayer -> 3 (AHD), Fuji (fuji_width != 0) -> 2 (PPG).
+    // fuji_width lives in LibRaw internal_output_params; public helper is
+    // LibRaw::is_fuji_rotated() via the C API's parent_class back-pointer.
+    LibRaw* lrClass = static_cast<LibRaw*>(lr->parent_class);
+    const int demosaicQual = (lrClass && lrClass->is_fuji_rotated() != 0) ? 2 : 3;
+    lr->params.user_qual = demosaicQual;
+
+    // As-shot WB (DNG AsShotNeutral / CameraNeutral -> cam_mul). When the file
+    // has no usable as-shot multipliers, fall back to LibRaw daylight and
+    // RECORD the fallback (never silently claim as-shot). No extra CCM multiply:
+    // LibRaw's color conversion already applies the camera matrix.
+    const bool hasAsShotWb =
+        lr->color.cam_mul[0] > 0.0f && lr->color.cam_mul[1] > 0.0f &&
+        lr->color.cam_mul[2] > 0.0f;
+    lr->params.use_camera_wb = hasAsShotWb ? 1 : 0;
+    const char* wbSource = hasAsShotWb ? "as_shot" : "fallback_daylight";
 
     ret = libraw_unpack(lr.get());
     if (ret != LIBRAW_SUCCESS) { return 0; }
@@ -166,14 +186,16 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     putInt(env, outWhite, static_cast<jint>(lr->color.maximum));
     putInt(env, outCfa, static_cast<jint>(lr->idata.filters));
     putInt(env, outOrientation, static_cast<jint>(lr->sizes.flip));
+    putInt(env, outQual, static_cast<jint>(demosaicQual));
     putString(env, outColorSpace, "ProPhoto-RGB-linear");
     putString(env, outTransferTag, "linear");
+    putString(env, outWbSource, wbSource);
 
     return handle;
 #else
     (void)env; (void)path; (void)outWidth; (void)outHeight; (void)outStride;
-    (void)outBlack; (void)outWhite; (void)outCfa; (void)outOrientation;
-    (void)outColorSpace; (void)outTransferTag;
+    (void)outBlack; (void)outWhite; (void)outCfa; (void)outOrientation; (void)outQual;
+    (void)outColorSpace; (void)outTransferTag; (void)outWbSource;
     return 0;
 #endif
 }

@@ -678,10 +678,15 @@ class RenderCoordinator(private val context: Context) {
     private fun getOrCreateSessionLocked(
         sourceKey: String,
         recipe: FilmRecipe,
+        encoding: SourceEncoding,
         open: () -> SpectralSession?
     ): SpectralSession? {
         val existing = persistentSession
-        if (existing != null && !existing.isClosed && persistentSourceKey == sourceKey) {
+        // 同一個 sourceKey 但 ingress 編碼不同（bitmap vs RAW linear）也不同 session：
+        // source encoding 是 session identity 的一部分，不可重用。
+        if (existing != null && !existing.isClosed && persistentSourceKey == sourceKey &&
+            existing.sourceEncoding == encoding
+        ) {
             stats.sessionReuseCount++
             return existing
         }
@@ -709,7 +714,7 @@ class RenderCoordinator(private val context: Context) {
         sourceBitmap: Bitmap,
         sourceKey: String,
         recipe: FilmRecipe
-    ): SpectralSession? = getOrCreateSessionLocked(sourceKey, recipe) {
+    ): SpectralSession? = getOrCreateSessionLocked(sourceKey, recipe, SourceEncoding.SRGB_ENCODED) {
         SpectralEngine.openSession(sourceBitmap)
     }
 
@@ -718,7 +723,7 @@ class RenderCoordinator(private val context: Context) {
         raw: RawLinearInput,
         sourceKey: String,
         recipe: FilmRecipe
-    ): SpectralSession? = getOrCreateSessionLocked(sourceKey, recipe) {
+    ): SpectralSession? = getOrCreateSessionLocked(sourceKey, recipe, SourceEncoding.PROPHOTO_LINEAR) {
         val pixels = raw.directByteBuffer ?: return@getOrCreateSessionLocked null
         SpectralEngine.openSessionFromLinear(pixels, raw.width, raw.height)
     }

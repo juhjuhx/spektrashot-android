@@ -43,11 +43,11 @@ class RecipeSnapshotSchemaContractTest {
     }
 
     @Test
-    fun `database is at version 4 with all migrations registered`() {
+    fun `database is at version 5 with all migrations registered`() {
         val db = source("FilmRollDatabase.kt")
-        assertTrue("version must be 4", db.contains("version = 4"))
+        assertTrue("version must be 5", db.contains("version = 5"))
         assertTrue("MIGRATION_1_2 must still be registered (v1 upgrade path)",
-            db.contains("MIGRATION_1_2") && db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)"))
+            db.contains("MIGRATION_1_2") && db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)"))
         assertTrue("MIGRATION_2_3 must be defined", db.contains("MIGRATION_2_3") &&
             db.contains("object : Migration(2, 3)"))
     }
@@ -77,13 +77,21 @@ class RecipeSnapshotSchemaContractTest {
         assertTrue(db.contains("ALTER TABLE contact_sheets ADD COLUMN pageUris TEXT"))
         assertTrue(db.contains("ALTER TABLE contact_sheets ADD COLUMN pageStatuses TEXT"))
         assertTrue(db.contains("ALTER TABLE contact_sheets ADD COLUMN totalPages INTEGER"))
-        assertTrue("version must be 4", db.contains("version = 4"))
+        assertTrue("version must be 5", db.contains("version = 5"))
+    }
+
+    @Test
+    fun `migration 4 to 5 adds companionJpegAssetUri column on photos`() {
+        val db = source("FilmRollDatabase.kt")
+        assertTrue(db.contains("object : Migration(4, 5)"))
+        assertTrue(db.contains("ALTER TABLE photos ADD COLUMN companionJpegAssetUri TEXT"))
+        assertTrue(db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)"))
     }
 
     @Test
     fun `migration 2 to 3 is registered for the correct version range`() {
         val db = source("FilmRollDatabase.kt")
         assertTrue(db.contains("object : Migration(2, 3)"))
-        assertTrue(db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)"))
+        assertTrue(db.contains("addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)"))
     }
 }

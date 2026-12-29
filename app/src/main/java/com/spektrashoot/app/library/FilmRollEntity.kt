@@ -80,7 +80,9 @@ data class PhotoEntity(
     val focalLengthMm: Float? = null, // 實際焦距
     val equivalentFocalLengthMm: Float? = null, // 35mm 等效焦距
     val iso: Int? = null, // 曝光 ISO
-    val shutterSpeed: String? = null // 曝光時間標籤
+    val shutterSpeed: String? = null, // 曝光時間標籤
+    /** R5/B3(ii)：同一 captureId 的 JPEG 伴生檔持久路徑（CameraX RAW+JPEG）；null = 無伴生檔。 */
+    val companionJpegAssetUri: String? = null
 )
 
 /**

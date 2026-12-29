@@ -246,7 +246,7 @@ class RenderBenchmarkFixtureTest {
 
         val useCase = source("app/src/main/java/com/spektrashoot/app/library/FilmRollUseCase.kt")
         val captureBody = useCase.substringAfter("suspend fun captureWithoutDevelopment(")
-        val persistIdx = captureBody.indexOf("persistAsset(originalFile, \"orig\")")
+        val persistIdx = captureBody.indexOf("persistAsset(originalFile, \"orig\"")
         val roomIdx = captureBody.indexOf("repository.addPhotoToRoll(")
         assertTrue("capture must persist the original before the Room frame commit", persistIdx >= 0 && persistIdx < roomIdx)
 

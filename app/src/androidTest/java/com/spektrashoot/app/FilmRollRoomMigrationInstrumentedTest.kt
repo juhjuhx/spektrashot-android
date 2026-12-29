@@ -161,6 +161,40 @@ class FilmRollRoomMigrationInstrumentedTest {
     }
 
     @Test
+    fun migrate4to5_photosGetsCompanionColumnPreservesExistingRows() {
+        // R5/B3(ii): v4 photos row (no companion column) survives 4→5 intact and
+        // reads companionJpegAssetUri = NULL; the additive column exists afterwards.
+        helper.createDatabase(DB_NAME, 4).apply {
+            execSQL(
+                "INSERT INTO photos (photoId, rollId, frameNumber, originalAssetUri, processedAssetUri, " +
+                    "recipeSnapshotJson, captureTimestamp, renderStatus, width, height, mimeType, fileSize, " +
+                    "sha256, cameraId, lensId, focalLengthMm, equivalentFocalLengthMm, iso, shutterSpeed) " +
+                    "VALUES ('ph_v4', NULL, 1, '/orig/v4.dng', NULL, NULL, 1000, 'raw_only', 0, 0, " +
+                    "'image/dng', 200, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"
+            )
+            close()
+        }
+        val migrated = helper.runMigrationsAndValidate(
+            DB_NAME, 5, true,
+            FilmRollDatabase.MIGRATION_4_5
+        )
+        assertEquals(1, queryLong(migrated, "SELECT COUNT(*) FROM photos"))
+        assertEquals("ph_v4", queryString(migrated, "SELECT photoId FROM photos WHERE photoId='ph_v4'"))
+        assertEquals("/orig/v4.dng", queryString(migrated, "SELECT originalAssetUri FROM photos WHERE photoId='ph_v4'"))
+        assertNull(
+            "legacy v4 photo must keep companionJpegAssetUri NULL",
+            queryString(migrated, "SELECT companionJpegAssetUri FROM photos WHERE photoId='ph_v4'")
+        )
+        val names = mutableListOf<String>()
+        migrated.query("PRAGMA table_info(photos)").use { c ->
+            val idx = c.getColumnIndex("name")
+            while (c.moveToNext()) names.add(c.getString(idx))
+        }
+        assertTrue("companionJpegAssetUri column must exist in v5", names.contains("companionJpegAssetUri"))
+        migrated.close()
+    }
+
+    @Test
     fun migrationDoesNotCorruptPhotoFrameContactSheetLinkage() {
         helper.createDatabase(DB_NAME, 2).apply { seedV2(this); close() }
         val migrated = helper.runMigrationsAndValidate(

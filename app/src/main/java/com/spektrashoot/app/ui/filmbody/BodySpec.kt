@@ -44,11 +44,11 @@ object BodySpecs {
         presetIds = listOf("135_36", "135_24", "135_half_72", "135_half_48"),
     )
 
-    /** 中片幅機：120 全數。 */
+    /** 中片幅機（6×7 片幅）：120 6x7 預設（與畫面標籤「中片幅 6×7」一致）。 */
     val mf = BodySpec(
         variant = "mf",
-        filmFormat = "645",
-        presetIds = listOf("120_6x45_16", "120_6x45_15", "120_6x6_12", "120_6x7_10", "120_6x9_8"),
+        filmFormat = "6x7",
+        presetIds = listOf("120_6x7_10"),
     )
 
     /** 數位小相機：不裝卷（單拍）；格式沿用 35mm 裁切目錄只為給預設裁切比。 */

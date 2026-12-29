@@ -59,6 +59,10 @@ import com.spektrashoot.app.camera.R5LensRoute
 import com.spektrashoot.app.camera.R5LensRoutePolicy
 import com.spektrashoot.app.camera.R5LogicalZoom
 import com.spektrashoot.app.camera.R5PhysicalVerdict
+import com.spektrashoot.app.camera.LensSelectOutcome
+import com.spektrashoot.app.camera.PendingLensZoom
+import com.spektrashoot.app.camera.PendingZoomAction
+import com.spektrashoot.app.camera.R5LensApplyPolicy
 import com.spektrashoot.app.ui.components.CameraFirstChromeR5
 import com.spektrashoot.app.ui.components.R5ChromeActions
 import com.spektrashoot.app.ui.components.R5ChromeState
@@ -78,6 +82,7 @@ import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
 import com.spektrashoot.app.ui.state.ManualControlDisplay
 import com.spektrashoot.app.ui.state.EvState
 import com.spektrashoot.app.ui.state.finderRatio
+import coil.compose.AsyncImage
 import com.spektrashoot.app.ui.state.offsetForStop
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -139,13 +144,10 @@ fun FilmBodyCameraScreen(
     var soundOn by remember { mutableStateOf(prefs.getBoolean("sound", true)) }
     var motionOn by remember { mutableStateOf(prefs.getBoolean("motion", true)) }
 
-    // F02–F06：機身型號切換（rf=旁軸 / hf=半格 / slr=單反 / mf=中片幅 / ccd=數位 / instant=即影）。
-    // 開背空機時可切換；裝卷後由 loaded 卷決定。單張直出不依賴機身。
-    var bodyVariant by rememberSaveable { mutableStateOf("rf") }
-    val bodyDisplayName = when (bodyVariant) {
-        "hf" -> "半格"; "slr" -> "單反"; "mf" -> "中片幅 6×7"
-        "ccd" -> "數位 CCD"; "instant" -> "即影"; else -> "135 旁軸 Graphite"
-    }
+    // R5 C1a1：機身選擇由 ViewModel 持有（applyBodyDefaults 真的把片幅/焦距/輸出畫幅
+    // 寫進 Recipe）；已裝卷時 BodyDefaultsPolicy 拒絕變更。
+    val bodyVariant = viewModel.bodyVariant
+    val bodyDisplayName = BodyDefaultsPolicy.defaultsFor(bodyVariant).label
 
     // F04: 120 中片幅裝片儀式狀態（純暫態，重啟回 Closed；不持久化裝片中狀態）。
     var mfState by remember { mutableStateOf(Mf120State()) }
@@ -469,7 +471,7 @@ fun FilmBodyCameraScreen(
         val candidates = remember(ui.lens.availableLenses) {
             val logicalParents = backLenses.filter { it.isLogicalCamera }
                 .associate { l -> l.cameraId to l.physicalCameraIds }
-            backLenses.map { l ->
+            val exposed = backLenses.map { l ->
                 R5CameraCandidate(
                     id = l.cameraId,
                     parentLogicalId = logicalParents.entries
@@ -480,6 +482,23 @@ fun FilmBodyCameraScreen(
                     logical = l.isLogicalCamera
                 )
             }
+            // R5 C1a2：從公開 Camera2 特性讀到的 logical 實體子鏡頭（不猜 OEM 隱藏 id）。
+            val exposedIds = exposed.map { it.id }.toSet()
+            val hiddenChildren = backLenses.filter { it.isLogicalCamera }.flatMap { parent ->
+                parent.physicalChildEquivalentMm
+                    .filterKeys { it !in exposedIds }
+                    .map { (childId, eq) ->
+                        R5CameraCandidate(
+                            id = childId,
+                            parentLogicalId = parent.cameraId,
+                            backFacing = true,
+                            equivalentMm = eq,
+                            directlyExposed = false,
+                            logical = false
+                        )
+                    }
+            }
+            exposed + hiddenChildren
         }
         val baseCameraId = ui.lens.confirmedCameraId
             ?: backLenses.firstOrNull()?.cameraId ?: ""
@@ -492,14 +511,19 @@ fun FilmBodyCameraScreen(
         val lensStops = R5LensRoutePolicy.stops(candidates, actualZoom)
         val confirmedRatio = ui.zoom.confirmedRatio
         val ratioConfirmed = ui.zoom.status == ControlStatus.CONFIRMED
+        val currentBindEpoch = cameraManager.bindEpoch
         val r5LensStops = lensStops.map { stop ->
             val verdict = R5LensRoutePolicy.verdict(
                 route = stop.route,
                 streaming = streaming,
-                epochMatches = ui.lens.confirmedCameraId != null,
+                // R5 C1a2：epochMatches 必須是 ui 上次回讀的 epoch 與目前 bindEpoch 的
+                // 真比對（不再是 confirmedCameraId != null 的假確認）。
+                epochMatches = ui.finder.epoch == currentBindEpoch && currentBindEpoch > 0L,
                 boundLogicalOrDirect = ui.lens.confirmedCameraId,
                 confirmedRatio = if (ratioConfirmed) confirmedRatio else null,
-                actualPhysicalId = null
+                // 實際服務的實體鏡頭 id（CameraManager capture result 讀回；讀不到→null，
+                // verdict 誠實回 SYSTEM_SELECTED／PENDING，不假裝 CONFIRMED_PHYSICAL）。
+                actualPhysicalId = ui.finder.physical
             )
             val isConfirmed = when (val route = stop.route) {
                 is R5LensRoute.DirectExposed ->
@@ -523,15 +547,43 @@ fun FilmBodyCameraScreen(
                 pending = streaming && !isConfirmed
             )
         }
+        var pendingLensZoom by remember { mutableStateOf<PendingLensZoom?>(null) }
         val selectLens: (String) -> Unit = { stopId ->
             val stop = lensStops.firstOrNull { it.stableId == stopId }
             when (val route = stop?.route) {
-                is R5LensRoute.DirectExposed -> cameraManager.selectLens(route.id)
-                is R5LensRoute.LogicalZoom -> {
-                    if (ui.lens.confirmedCameraId != route.id) cameraManager.selectLens(route.id)
-                    cameraController.requestZoomRatio(route.ratio)
+                is R5LensRoute.DirectExposed -> {
+                    pendingLensZoom = null
+                    cameraManager.selectLens(route.id)
+                }
+                is R5LensRoute.LogicalZoom -> when (
+                    val outcome = R5LensApplyPolicy.onSelect(
+                        route, ui.lens.confirmedCameraId, cameraManager.bindEpoch
+                    )
+                ) {
+                    is LensSelectOutcome.Direct -> cameraManager.selectLens(outcome.cameraId)
+                    is LensSelectOutcome.ZoomOnly -> cameraController.requestZoomRatio(outcome.ratio)
+                    is LensSelectOutcome.RebindThenZoom -> {
+                        // 先 selectLens；等新綁定回讀（epoch 變更 + confirmed 相符）才送 zoom ratio，
+                        // 不對舊綁定搶送。
+                        pendingLensZoom = outcome.pending
+                        cameraManager.selectLens(outcome.cameraId)
+                    }
                 }
                 null -> Unit
+            }
+        }
+        LaunchedEffect(ui.lens.confirmedCameraId, ui.finder.epoch) {
+            when (
+                val action = R5LensApplyPolicy.onBindUpdate(
+                    pendingLensZoom, ui.lens.confirmedCameraId, currentBindEpoch
+                )
+            ) {
+                is PendingZoomAction.Apply -> {
+                    pendingLensZoom = null
+                    cameraController.requestZoomRatio(action.ratio)
+                }
+                PendingZoomAction.Clear -> pendingLensZoom = null
+                PendingZoomAction.Keep -> Unit
             }
         }
         val eqText = ui.lens.mainEquivalentMm?.let { "等效 ${it.toInt()}mm" } ?: "鏡頭 --mm"
@@ -564,6 +616,18 @@ fun FilmBodyCameraScreen(
             previewLabel = livePlan.previewLabel,
             panel = r5Panel
         )
+        var lastBackCameraId by rememberSaveable { mutableStateOf<String?>(null) }
+        val flipLens: () -> Unit = {
+            if (ui.lens.isBackFacing) {
+                lastBackCameraId = ui.lens.confirmedCameraId ?: backLenses.firstOrNull()?.cameraId
+                frontLens?.let { cameraManager.selectLens(it.cameraId) }
+            } else {
+                // 真正前後切換：回上一個後鏡（若已不在目錄才退回第一個後鏡）。
+                val back = lastBackCameraId?.takeIf { id -> backLenses.any { it.cameraId == id } }
+                    ?: backLenses.firstOrNull()?.cameraId
+                if (back != null) cameraManager.selectLens(back)
+            }
+        }
         val r5Actions = R5ChromeActions(
             openPanel = { p -> r5PanelName = p.name },
             dismissPanel = { r5PanelName = null },
@@ -578,15 +642,9 @@ fun FilmBodyCameraScreen(
                 val p = previous
                 if (p != null) onOpenFrame(p) else onOpenRollList()
             },
-            flip = { frontLens?.let { cameraManager.selectLens(it.cameraId) } }
+            flip = flipLens
         )
-        val reviewThumb by produceState<android.graphics.Bitmap?>(initialValue = null, previous?.photoId) {
-            val target = previous
-            value = if (target == null) null else withContext(Dispatchers.IO) {
-                val path = target.processedAssetUri ?: target.originalAssetUri
-                if (path != null) android.graphics.BitmapFactory.decodeFile(path) else null
-            }
-        }
+        // R5 C1a1/C1a2：上一張縮圖改由 Coil 取樣解碼到 54dp，絕不整張 decodeFile（50MP 原片會 OOM）。
 
         CameraFirstChromeR5(
             state = r5State,
@@ -596,20 +654,32 @@ fun FilmBodyCameraScreen(
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
                     when (p) {
                         R5Panel.BODY -> {
-                            listOf(
-                                "rf" to "135 旁軸 Graphite", "hf" to "半格 35mm",
-                                "slr" to "單反 35mm", "mf" to "中片幅 6×7",
-                                "ccd" to "數位 CCD", "instant" to "即影"
-                            ).forEach { (id, label) ->
+                            BodyDefaultsPolicy.labels().forEach { (id, label) ->
                                 R5RowOption(label, selected = bodyVariant == id, enabled = !busy) {
-                                    bodyVariant = id
+                                    if (viewModel.applyBodyDefaults(id)) {
+                                        r5PanelName = null
+                                    } else {
+                                        viewModel.errorMessage = BodyDefaultsPolicy.ROLL_LOCKED_MESSAGE
+                                    }
                                 }
                             }
                         }
                         R5Panel.STOCK -> FilmPicker(
                             presets = FilmPresets.all,
                             selectedId = ui.activePreset.id,
-                            onSelect = { viewModel.selectPreset(it) },
+                            onSelect = { preset ->
+                                when (
+                                    R5StockGuardPolicy.decide(
+                                        rollLoaded = rollMode && loaded != null,
+                                        loadedFilmStock = loaded?.filmStock,
+                                        requestedPresetId = preset.id
+                                    )
+                                ) {
+                                    StockChangeDecision.ALLOW -> viewModel.selectPreset(preset)
+                                    StockChangeDecision.BLOCK_ROLL_LOCKED ->
+                                        viewModel.errorMessage = R5StockGuardPolicy.ROLL_LOCKED_MESSAGE
+                                }
+                            },
                             onOpenAll = { r5PanelName = null }
                         )
                         R5Panel.ROLL -> {
@@ -750,10 +820,11 @@ fun FilmBodyCameraScreen(
                 }
             },
             previousThumbnail = {
-                val thumb = reviewThumb
-                if (thumb != null && !thumb.isRecycled) {
-                    Image(
-                        bitmap = thumb.asImageBitmap(),
+                val target = previous
+                val path = target?.let { it.processedAssetUri ?: it.originalAssetUri }
+                if (path != null) {
+                    AsyncImage(
+                        model = java.io.File(path),
                         contentDescription = "上一張",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

@@ -1,6 +1,7 @@
 package com.spektrashoot.app.render
 
 import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.model.FilmPresets
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -29,7 +30,7 @@ class LiveFilmPreviewTest {
 
     @Test
     fun `FAST live preview uses the bounded matrix route and labels export as FAST`() {
-        val plan = LiveFilmPreview.plan(EngineType.FAST, liveActive = true)
+        val plan = LiveFilmPreview.plan(EngineType.FAST, liveActive = true, effectApplied = true)
         assertEquals(LiveFilmPreview.MODE_LIVE_MATRIX, plan.mode)
         assertTrue(plan.liveEffectSupported)
         assertTrue(plan.previewLabel.contains(LiveFilmPreview.LIVE_LABEL))
@@ -39,7 +40,7 @@ class LiveFilmPreviewTest {
 
     @Test
     fun `SPECTRAL live preview is labelled approximate and export stays high-quality`() {
-        val plan = LiveFilmPreview.plan(EngineType.SPECTRAL, liveActive = true)
+        val plan = LiveFilmPreview.plan(EngineType.SPECTRAL, liveActive = true, effectApplied = true)
         assertEquals(LiveFilmPreview.MODE_LIVE_MATRIX, plan.mode)
         assertTrue(plan.previewLabel.contains(LiveFilmPreview.LIVE_LABEL))
         assertTrue("spectral preview must not claim pixel-identical", plan.previewLabel.contains("近似"))
@@ -49,7 +50,7 @@ class LiveFilmPreviewTest {
     @Test
     fun `no live frames means the native preview label and no fake live claim`() {
         for (engine in EngineType.values()) {
-            val plan = LiveFilmPreview.plan(engine, liveActive = false)
+            val plan = LiveFilmPreview.plan(engine, liveActive = false, effectApplied = false)
             assertEquals(LiveFilmPreview.MODE_NATIVE_ONLY, plan.mode)
             assertFalse(plan.liveEffectSupported)
             assertEquals(LiveFilmPreview.UNAVAILABLE_LABEL, plan.previewLabel)
@@ -60,12 +61,67 @@ class LiveFilmPreviewTest {
     fun `badgeLabel mirrors the plan preview label`() {
         for (engine in EngineType.values()) {
             for (live in listOf(true, false)) {
-                assertEquals(
-                    LiveFilmPreview.plan(engine, live).previewLabel,
-                    LiveFilmPreview.badgeLabel(engine, live)
-                )
+                for (applied in listOf(true, false)) {
+                    assertEquals(
+                        LiveFilmPreview.plan(engine, live, applied).previewLabel,
+                        LiveFilmPreview.badgeLabel(engine, live, applied)
+                    )
+                }
             }
         }
+    }
+
+    @Test
+    fun `live frames without an applied film matrix never claim FAST`() {
+        for (engine in EngineType.values()) {
+            val plan = LiveFilmPreview.plan(engine, liveActive = true, effectApplied = false)
+            assertEquals(LiveFilmPreview.MODE_NATIVE_ONLY, plan.mode)
+            assertFalse("no effect applied -> no live effect claim", plan.liveEffectSupported)
+            assertEquals(LiveFilmPreview.UNAVAILABLE_LABEL, plan.previewLabel)
+            assertFalse("FAST must not be claimed while effect is not applied", plan.previewLabel.contains("FAST"))
+        }
+    }
+
+    @Test
+    fun `film generation changes with preset strength engine and roll token`() {
+        val preset = FilmPresets.all.first()
+        val base = LiveFilmPreview.filmGeneration(preset, 0.9f, EngineType.FAST, "roll-a")
+        assertEquals(base, LiveFilmPreview.filmGeneration(preset, 0.9f, EngineType.FAST, "roll-a"))
+        assertTrue(base != LiveFilmPreview.filmGeneration(preset, 0.5f, EngineType.FAST, "roll-a"))
+        assertTrue(base != LiveFilmPreview.filmGeneration(preset, 0.9f, EngineType.SPECTRAL, "roll-a"))
+        assertTrue(base != LiveFilmPreview.filmGeneration(preset, 0.9f, EngineType.FAST, "roll-b"))
+        assertTrue(base != LiveFilmPreview.filmGeneration(FilmPresets.all[1], 0.9f, EngineType.FAST, "roll-a"))
+    }
+
+    @Test
+    fun `PreviewFrameKey invalidates on epoch film generation rotation or crop change`() {
+        val key = PreviewFrameKey(1L, 7L, 90, "rot=90;src=640x480;crop=0,0,640,480")
+        assertTrue(key == key.copy())
+        assertTrue(key != key.copy(bindEpoch = 8L))
+        assertTrue(key != key.copy(filmGeneration = 2L))
+        assertTrue(key != key.copy(rotationDegrees = 0))
+        assertTrue(key != key.copy(cropToken = "rot=90;src=640x480;crop=10,0,620,480"))
+    }
+
+    @Test
+    fun `LiveDeliveryGate keeps one pending item and one scheduled drain`() {
+        val gate = LiveDeliveryGate<String>()
+        assertEquals(null, gate.offer("a"))
+        assertTrue("first offer schedules the only drain", gate.markScheduled())
+        assertEquals("a", gate.offer("b"))
+        assertFalse("slow UI: no second post while a drain is scheduled", gate.markScheduled())
+        assertEquals("b", gate.takeLatest())
+        assertEquals(null, gate.takeLatest())
+        gate.finishDrain()
+        assertTrue("after drain finishes the next offer can schedule again", gate.markScheduled())
+        assertEquals(null, gate.clear())
+    }
+
+    @Test
+    fun `LiveFilmPreviewPipeline invalidate drops the key so in-flight frames go stale`() {
+        val pipeline = LiveFilmPreviewPipeline(maxLongEdge = 64, executor = { it.run() }) { _, _ -> }
+        pipeline.invalidate(null)
+        pipeline.close()
     }
 
     @Test
@@ -118,10 +174,10 @@ class LiveFilmPreviewTest {
         )
         assertTrue("live preview released on stop/release", cam.contains("stopLivePreview()"))
         assertTrue("stop notifies state so the label cannot lag", cam.contains("val wasActive = livePreviewActive"))
-        assertTrue("sink failure recycles the frame instead of escaping", cam.contains("sink.invoke(bmp, degrees)"))
+        assertTrue("sink failure recycles the frame instead of escaping", cam.contains("sink.invoke(bmp, degrees, epoch)"))
         assertTrue(
             "sink failure is caught",
-            Regex("try\\s*\\{\\s*sink\\.invoke\\(bmp, degrees\\)").containsMatchIn(cam)
+            Regex("try\\s*\\{\\s*sink\\.invoke\\(bmp, degrees, epoch\\)").containsMatchIn(cam)
         )
     }
 
@@ -136,9 +192,16 @@ class LiveFilmPreviewTest {
         // Reviewer C1 MAJOR-1/3：submit/drain 與 close 的競態不可漏 bitmap、不可交付已回收影格。
         assertTrue("submit/drain catch executor rejection", src.contains("catch (_: RejectedExecutionException)"))
         assertTrue("closed re-checked after offer", Regex("gate\\.offer\\(").findAll(src).count() >= 1)
-        assertTrue("renderFrame never returns the input bitmap", src.contains("out !== req.bitmap"))
+        assertTrue("renderFrame never returns the input bitmap", src.contains("v.bitmap === req.bitmap"))
         assertTrue("renderFrame copy failure returns null (no `?: current`)", !src.contains("?: current"))
-        assertTrue("renderFrame declares nullable result", src.contains("): Bitmap? {"))
+        assertTrue("typed verdict exists", src.contains("sealed interface LiveFrameVerdict"))
+        assertTrue("applied verdict exists", src.contains("data class Applied("))
+        assertTrue("native-only verdict exists", src.contains("data class NativeOnly("))
+        assertTrue("failed verdict exists", src.contains("data class Failed("))
+        assertTrue("pipeline compares the frame key before rendering", src.contains("req.key != currentKey"))
+        assertTrue("stale frames are dropped", src.contains("LiveFrameVerdict.Failed(\"STALE_KEY\")"))
+        assertTrue("invalidate exists", src.contains("fun invalidate("))
+        assertTrue("matrix render reports failure as null", source("app/src/main/java/com/spektrashoot/app/render/GlesFilmRenderer.kt").contains("fun applyFilmOrNull("))
     }
 
     @Test
@@ -150,6 +213,7 @@ class LiveFilmPreviewTest {
         assertTrue("no silent FILL_CENTER second crop",
             !screen.contains("PreviewView.ScaleType.FILL_CENTER"))
         assertTrue("honest live label", screen.contains("LiveFilmPreview"))
+        assertTrue("FAST label only when effect applied", screen.contains("viewModel.livePreviewEffectApplied"))
     }
 
     @Test
@@ -170,6 +234,16 @@ class LiveFilmPreviewTest {
         assertTrue("post-onCleared frames are recycled, not resurrected", vm.contains("livePreviewCleared = true"))
         assertTrue("pipeline publication is synchronized", vm.contains("ensureLivePreviewPipeline()"))
         assertTrue("pipeline field is volatile", Regex("@Volatile\\s+private var livePreviewPipeline").containsMatchIn(vm))
+        // R5 C1b（#61 驗收）：有界 UI 交付，不用計時器推測 Compose 畫完。
+        assertTrue("bounded UI delivery gate", vm.contains("LiveDeliveryGate<"))
+        assertTrue("single scheduled main-thread post", vm.contains("liveDeliveryGate.markScheduled()"))
+        assertTrue("no 250ms recycle timer for live overlay", !vm.contains("250L"))
+        assertTrue("single drain loop delivers latest frame", vm.contains("drainLivePreviewDelivery()"))
+        assertTrue("effect-applied state exposed", vm.contains("var livePreviewEffectApplied"))
+        assertTrue("applied verdict sets effect state", vm.contains("livePreviewEffectApplied = true"))
+        assertTrue("stale/stop clears the overlay", vm.contains("invalidateLivePreviewFrames()"))
+        assertTrue("roll switch invalidates live frames", vm.contains("// 切卷 = 底片世代變更"))
+        assertTrue("two-slot retired ownership", vm.contains("retireLivePreview("))
     }
 
     @Test

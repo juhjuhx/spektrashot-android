@@ -2,6 +2,7 @@ package com.spektrashoot.app.render
 
 import android.graphics.Bitmap
 import android.graphics.Matrix
+import com.spektrashoot.app.finish.CropSpec
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
 import java.util.concurrent.Executor
@@ -12,6 +13,29 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * 單幀即時預覽的型別化渲染結果（R5 C1b，回應 #61 驗收）：
+ *  - [Applied]：底片色彩矩陣確實套用在這一幀（只有這種影格可以顯示 FAST 即時效果）。
+ *  - [NativeOnly]：只有原生相機像素（旋轉/縮放），矩陣未套用（強度 0 或渲染失敗）。
+ *  - [Failed]：無法產生自有的輸出影格；呼叫端只能丟棄，不可退回輸入 bitmap。
+ */
+sealed interface LiveFrameVerdict {
+    data class Applied(val bitmap: Bitmap) : LiveFrameVerdict
+    data class NativeOnly(val bitmap: Bitmap, val reason: String) : LiveFrameVerdict
+    data class Failed(val reason: String) : LiveFrameVerdict
+}
+
+/**
+ * 一幀預覽所屬的世代鍵：底片世代、相機綁定 epoch、旋轉/畫幅幾何。
+ * 任一欄位變更即代表舊影格已過時，不可再交付到 UI。
+ */
+data class PreviewFrameKey(
+    val filmGeneration: Long,
+    val bindEpoch: Long,
+    val rotationDegrees: Int,
+    val cropToken: String
+)
 
 /**
  * C1-LIVE-PREVIEW — 同一個 CameraX session 內的即時底片效果。
@@ -25,6 +49,8 @@ import kotlin.math.roundToInt
  *    輸出，UI 必須以不同標籤呈現，不能聲稱與即時預覽像素級相同。
  *  - 無可用分析影格流的裝置（或 Vulkan 不可用且引擎為 SPECTRAL 時）明示
  *    [UNAVAILABLE_LABEL]，不假裝有即時底片效果。
+ *  - 只有 [LiveFrameVerdict.Applied] 的影格可以聲稱即時底片效果；[LiveFrameVerdict.NativeOnly]
+ *    與 [LiveFrameVerdict.Failed] 不可讓 UI 顯示 FAST。
  */
 object LiveFilmPreview {
     const val PREVIEW_MAX_LONG_EDGE = 640
@@ -33,6 +59,7 @@ object LiveFilmPreview {
     const val LIVE_LABEL = "即時底片預覽"
     const val HIGH_QUALITY_LABEL = "完整光譜高品質（成片）"
     const val UNAVAILABLE_LABEL = "原生預覽（無即時底片效果）"
+    const val EXPORT_FAST_LABEL = "FAST 成片"
 
     data class Plan(
         val liveEffectSupported: Boolean,
@@ -46,15 +73,25 @@ object LiveFilmPreview {
      * 目前引擎與影格流狀態下的誠實標示。
      *
      * @param liveActive CameraX 分析影格是否真的流入（false = 裝置不支援/未啟動）
+     * @param effectApplied 最新交付的影格是否真的套用了當前底片世代（[LiveFrameVerdict.Applied]）
      */
-    fun plan(engine: EngineType, liveActive: Boolean): Plan {
+    fun plan(engine: EngineType, liveActive: Boolean, effectApplied: Boolean): Plan {
         if (!liveActive) {
             return Plan(
                 liveEffectSupported = false,
                 mode = MODE_NATIVE_ONLY,
                 previewLabel = UNAVAILABLE_LABEL,
-                exportLabel = if (engine == EngineType.SPECTRAL) HIGH_QUALITY_LABEL else "FAST 成片",
+                exportLabel = exportLabel(engine),
                 note = "此裝置未提供可用的即時分析影格流；取景器維持 CameraX 原生預覽。"
+            )
+        }
+        if (!effectApplied) {
+            return Plan(
+                liveEffectSupported = false,
+                mode = MODE_NATIVE_ONLY,
+                previewLabel = UNAVAILABLE_LABEL,
+                exportLabel = exportLabel(engine),
+                note = "已收到相機分析影格，但底片矩陣尚未套用到目前世代（或渲染失敗）；只顯示原生相機預覽，不顯示 FAST 即時效果。"
             )
         }
         return if (engine == EngineType.FAST) {
@@ -76,7 +113,34 @@ object LiveFilmPreview {
         }
     }
 
-    fun badgeLabel(engine: EngineType, liveActive: Boolean): String = plan(engine, liveActive).previewLabel
+    private fun exportLabel(engine: EngineType): String =
+        if (engine == EngineType.SPECTRAL) HIGH_QUALITY_LABEL else EXPORT_FAST_LABEL
+
+    fun badgeLabel(engine: EngineType, liveActive: Boolean, effectApplied: Boolean): String =
+        plan(engine, liveActive, effectApplied).previewLabel
+
+    /**
+     * 底片世代指紋：preset、強度、引擎、底片卷任一變更就會產生不同的鍵。
+     * 舊世代的在途影格在交付前因鍵不符而被丟棄。
+     */
+    fun filmGeneration(preset: FilmPreset, strength: Float, engine: EngineType, rollToken: String?): Long {
+        var h = 17L
+        h = h * 31 + preset.id.hashCode()
+        h = h * 31 + strength.toBits().toLong()
+        h = h * 31 + engine.ordinal.toLong()
+        h = h * 31 + (rollToken?.hashCode() ?: 0)
+        return h
+    }
+
+    /** 幾何鍵：旋轉角度 + 共用 CropSpec 的來源尺寸與裁切矩形。 */
+    fun cropToken(cropSpec: CropSpec?, rotationDegrees: Int): String {
+        if (cropSpec == null || cropSpec.sourceWidth <= 0 || cropSpec.sourceHeight <= 0) {
+            return "rot=$rotationDegrees;crop=none"
+        }
+        val r = cropSpec.cropRect
+        return "rot=$rotationDegrees;src=${cropSpec.sourceWidth}x${cropSpec.sourceHeight};" +
+            "crop=${r.left},${r.top},${r.width},${r.height}"
+    }
 
     fun scaleToMaxEdge(source: Bitmap, maxLongEdge: Int): Bitmap {
         val longEdge = max(source.width, source.height)
@@ -88,10 +152,68 @@ object LiveFilmPreview {
     }
 
     /**
-     * 把一幀相機緩衝（感測器方向）轉正成顯示方向，縮到預覽用長邊，再套用底片色彩矩陣。
+     * 把一幀相機緩衝（感測器方向）轉正成顯示方向，縮到預覽用長邊，再套用底片色彩矩陣，
+     * 回傳型別化的 [LiveFrameVerdict]。
      *
-     * 回傳的 Bitmap 一定與 `source` 是不同物件（或 null，代表無法安全產出新影格）；
-     * `source` 不會被修改，也不會被本函式回收，呼叫端可安全回收 `source`。
+     * 回傳的 bitmap（若有）一定與 `source` 是不同物件；`source` 不會被修改，也不會被本函式回收。
+     */
+    fun renderFrameVerdict(
+        source: Bitmap,
+        preset: FilmPreset,
+        strength: Float,
+        rotationDegrees: Int,
+        maxLongEdge: Int = PREVIEW_MAX_LONG_EDGE
+    ): LiveFrameVerdict {
+        var current = source
+        var owned: Bitmap? = null
+        try {
+            val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+            if (normalizedRotation != 0) {
+                val matrix = Matrix().apply { postRotate(normalizedRotation.toFloat()) }
+                val rotated = Bitmap.createBitmap(current, 0, 0, current.width, current.height, matrix, true)
+                if (rotated !== current) {
+                    owned?.recycle()
+                    owned = rotated
+                    current = rotated
+                }
+            }
+            val scaled = scaleToMaxEdge(current, maxLongEdge)
+            if (scaled !== current) {
+                owned?.recycle()
+                owned = scaled
+                current = scaled
+            }
+            val graded = GlesFilmRenderer.applyFilmOrNull(current, preset, strength)
+            if (graded != null && graded !== current) {
+                if (owned != null && owned !== graded && !owned.isRecycled) owned.recycle()
+                return LiveFrameVerdict.Applied(graded)
+            }
+            // 矩陣未套用（強度 0 或渲染失敗）：只剩原生像素。
+            val ownedFrame = owned
+            if (ownedFrame != null && ownedFrame === current) {
+                owned = null
+                return LiveFrameVerdict.NativeOnly(ownedFrame, "FILM_MATRIX_NOT_APPLIED")
+            }
+            val copy = try {
+                current.copy(Bitmap.Config.ARGB_8888, true)
+            } catch (_: Throwable) {
+                null
+            }
+            if (owned != null && !owned.isRecycled) owned.recycle()
+            return if (copy != null) {
+                LiveFrameVerdict.NativeOnly(copy, "FILM_MATRIX_NOT_APPLIED")
+            } else {
+                LiveFrameVerdict.Failed("NATIVE_COPY_FAILED")
+            }
+        } catch (_: Throwable) {
+            if (owned != null && !owned.isRecycled) owned.recycle()
+            return LiveFrameVerdict.Failed("RENDER_EXCEPTION")
+        }
+    }
+
+    /**
+     * 舊版相容包裝：只回傳 bitmap（NativeOnly 也會回傳），無法安全產出時回 null。
+     * 新程式碼應使用 [renderFrameVerdict] 以保留「是否真的套用效果」的資訊。
      */
     fun renderFrame(
         source: Bitmap,
@@ -99,45 +221,10 @@ object LiveFilmPreview {
         strength: Float,
         rotationDegrees: Int,
         maxLongEdge: Int = PREVIEW_MAX_LONG_EDGE
-    ): Bitmap? {
-        var current = source
-        var owned: Bitmap? = null
-
-        val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
-        if (normalizedRotation != 0) {
-            val matrix = Matrix().apply { postRotate(normalizedRotation.toFloat()) }
-            val rotated = Bitmap.createBitmap(current, 0, 0, current.width, current.height, matrix, true)
-            if (rotated !== current) {
-                owned?.recycle()
-                owned = rotated
-                current = rotated
-            }
-        }
-        val scaled = scaleToMaxEdge(current, maxLongEdge)
-        if (scaled !== current) {
-            owned?.recycle()
-            owned = scaled
-            current = scaled
-        }
-        val graded = GlesFilmRenderer.applyFilm(current, preset, strength)
-        val result = if (graded === current) {
-            // applyFilm 在失敗路徑回傳輸入本身；呼叫端需要自有 bitmap。
-            try {
-                current.copy(Bitmap.Config.ARGB_8888, true)
-            } catch (_: Throwable) {
-                null
-            }
-        } else {
-            graded
-        }
-        if (result == null) {
-            // 無法取得與輸入分離的 bitmap：回收自己建立的中介影格，回傳 null，
-            // 由呼叫端回收 source（絕不把 source 當成輸出交出去）。
-            if (owned != null && !owned.isRecycled) owned.recycle()
-            return null
-        }
-        if (owned != null && owned !== result && !owned.isRecycled) owned.recycle()
-        return result
+    ): Bitmap? = when (val verdict = renderFrameVerdict(source, preset, strength, rotationDegrees, maxLongEdge)) {
+        is LiveFrameVerdict.Applied -> verdict.bitmap
+        is LiveFrameVerdict.NativeOnly -> verdict.bitmap
+        is LiveFrameVerdict.Failed -> null
     }
 }
 
@@ -166,33 +253,77 @@ class LatestFrameGate<T : Any> {
 }
 
 /**
- * 有界即時預覽管線：CameraX analyzer → 最新一格閘門 → 單執行緒矩陣轉換 → 回呼。
+ * 有界 UI 交付閘門：最多 1 格待交付、最多 1 個已排程的 UI drain。
+ *
+ * 生產者執行緒（渲染/分析執行緒）呼叫 [offer] + [markScheduled]，
+ * 只有 CAS 成功的唯一一次需要 post 到主執行緒；主執行緒 [takeLatest] 取最新，
+ * 佇列不會隨主執行緒阻塞而成長（慢 UI 不會累積 bitmap）。
+ */
+class LiveDeliveryGate<T : Any> {
+    private val pending = AtomicReference<T?>(null)
+    private val scheduled = AtomicBoolean(false)
+
+    /** 回傳被取代的項目（呼叫端負責釋放）；沒有被取代則回 null。 */
+    fun offer(item: T): T? = pending.getAndSet(item)
+
+    /** 只有目前沒有排程中的 UI drain 時回 true；呼叫端據此 post 唯一一次 drain。 */
+    fun markScheduled(): Boolean = scheduled.compareAndSet(false, true)
+
+    fun takeLatest(): T? = pending.getAndSet(null)
+
+    fun hasPending(): Boolean = pending.get() != null
+
+    fun finishDrain() {
+        scheduled.set(false)
+    }
+
+    fun clear(): T? = pending.getAndSet(null)
+}
+
+/**
+ * 有界即時預覽管線：CameraX analyzer → 最新一格閘門 → 單執行緒矩陣轉換 → 型別化回呼。
  *
  * 任何時刻最多一個排程中的工作與一格待處理影格；被丟棄的影格立即 recycle。
+ * 每個請求都帶著 [PreviewFrameKey]：在渲染前與交付前都比對最新鍵，
+ * 切鏡（bindEpoch）、切卷/preset（filmGeneration）、畫幅/旋轉（cropToken）
+ * 變更後，舊影格一律丟棄，不會交付到 UI。
  * 呼叫 [close] 之後不再輸出任何影格，且釋放待處理影格與執行緒。
  */
 class LiveFilmPreviewPipeline(
     private val maxLongEdge: Int = LiveFilmPreview.PREVIEW_MAX_LONG_EDGE,
     private val executor: Executor = defaultExecutor(),
-    private val onFrame: (Bitmap) -> Unit
+    private val onFrame: (LiveFrameVerdict, PreviewFrameKey) -> Unit
 ) {
     private data class Request(
         val bitmap: Bitmap,
         val rotationDegrees: Int,
         val preset: FilmPreset,
-        val strength: Float
+        val strength: Float,
+        val key: PreviewFrameKey
     )
 
     private val gate = LatestFrameGate<Request>()
     private val closed = AtomicBoolean(false)
 
+    /** 最新提交的世代鍵；null 代表已失效（停止/rebind/切卷）。 */
+    @Volatile
+    private var currentKey: PreviewFrameKey? = null
+
     /** 提交一幀。所有權轉移給本管線：被丟棄或處理後會 recycle。 */
-    fun submit(bitmap: Bitmap, rotationDegrees: Int, preset: FilmPreset, strength: Float) {
+    fun submit(
+        bitmap: Bitmap,
+        rotationDegrees: Int,
+        preset: FilmPreset,
+        strength: Float,
+        key: PreviewFrameKey
+    ) {
         if (closed.get()) {
             if (!bitmap.isRecycled) bitmap.recycle()
             return
         }
-        val replaced = gate.offer(Request(bitmap, rotationDegrees, preset, strength))
+        // 新提交的鍵立即生效：較舊世代正在渲染的影格完成後會被丟棄。
+        currentKey = key
+        val replaced = gate.offer(Request(bitmap, rotationDegrees, preset, strength, key))
         if (replaced != null && replaced.bitmap !== bitmap && !replaced.bitmap.isRecycled) {
             replaced.bitmap.recycle()
         }
@@ -212,25 +343,49 @@ class LiveFilmPreviewPipeline(
         }
     }
 
+    /** 停止/rebind/切卷：丟掉待處理影格，並讓在途的舊鍵影格在交付前失效。 */
+    fun invalidate(key: PreviewFrameKey? = null) {
+        currentKey = key
+        gate.clear()?.let { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
+    }
+
     private fun drain() {
         try {
             while (!closed.get()) {
                 val req = gate.poll() ?: break
-                val out = try {
-                    LiveFilmPreview.renderFrame(
-                        req.bitmap, req.preset, req.strength, req.rotationDegrees, maxLongEdge
-                    )
-                } catch (_: Throwable) {
-                    null
+                val verdict = if (req.key != currentKey) {
+                    LiveFrameVerdict.Failed("STALE_KEY")
+                } else {
+                    try {
+                        LiveFilmPreview.renderFrameVerdict(
+                            req.bitmap, req.preset, req.strength, req.rotationDegrees, maxLongEdge
+                        )
+                    } catch (_: Throwable) {
+                        LiveFrameVerdict.Failed("RENDER_THREW")
+                    }
                 }
-                // renderFrame 保證回傳的 bitmap 與輸入是不同物件；只有輸出不是輸入本身時
-                // 才回收輸入（若相同，所有權直接轉移給 onFrame，不可回收）。
-                if (out !== req.bitmap && !req.bitmap.isRecycled) req.bitmap.recycle()
-                if (out != null) {
-                    if (closed.get()) {
-                        if (!out.isRecycled) out.recycle()
-                    } else {
-                        onFrame(out)
+                when (val v = verdict) {
+                    is LiveFrameVerdict.Failed -> {
+                        if (!req.bitmap.isRecycled) req.bitmap.recycle()
+                    }
+                    is LiveFrameVerdict.Applied -> {
+                        if (v.bitmap === req.bitmap || closed.get() || req.key != currentKey) {
+                            // 永不由輸入頂替輸出；關閉或過時則回收。
+                            if (!v.bitmap.isRecycled) v.bitmap.recycle()
+                            if (v.bitmap !== req.bitmap && !req.bitmap.isRecycled) req.bitmap.recycle()
+                        } else {
+                            if (!req.bitmap.isRecycled) req.bitmap.recycle()
+                            onFrame(v, req.key)
+                        }
+                    }
+                    is LiveFrameVerdict.NativeOnly -> {
+                        if (v.bitmap === req.bitmap || closed.get() || req.key != currentKey) {
+                            if (!v.bitmap.isRecycled) v.bitmap.recycle()
+                            if (v.bitmap !== req.bitmap && !req.bitmap.isRecycled) req.bitmap.recycle()
+                        } else {
+                            if (!req.bitmap.isRecycled) req.bitmap.recycle()
+                            onFrame(v, req.key)
+                        }
                     }
                 }
             }
@@ -250,6 +405,7 @@ class LiveFilmPreviewPipeline(
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        currentKey = null
         gate.clear()?.let { if (!it.bitmap.isRecycled) it.bitmap.recycle() }
         (executor as? ExecutorService)?.shutdownNow()
     }

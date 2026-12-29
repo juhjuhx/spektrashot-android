@@ -416,7 +416,11 @@ fun FilmBodyCameraScreen(
                             modifier = Modifier.fillMaxSize(),
                             portrait = portrait,
                             livePreviewLabel = LiveFilmPreview
-                                .plan(viewModel.activeEngine, ui.livePreviewActive && showLivePreview)
+                                .plan(
+                                    viewModel.activeEngine,
+                                    ui.livePreviewActive && showLivePreview,
+                                    viewModel.livePreviewEffectApplied && showLivePreview
+                                )
                                 .previewLabel
                         )
                         // 不可用狀態明確寫在取景窗上，不假裝可以拍。
@@ -448,7 +452,11 @@ fun FilmBodyCameraScreen(
         var r5PanelName by rememberSaveable { mutableStateOf<String?>(null) }
         val r5Panel = r5PanelName?.let { runCatching { R5Panel.valueOf(it) }.getOrNull() }
         val me = viewModel.manualState.exposure
-        val livePlan = LiveFilmPreview.plan(viewModel.activeEngine, ui.livePreviewActive && showLivePreview)
+        val livePlan = LiveFilmPreview.plan(
+            viewModel.activeEngine,
+            ui.livePreviewActive && showLivePreview,
+            viewModel.livePreviewEffectApplied && showLivePreview
+        )
         val streaming = ui.cameraState == CameraState.PREVIEW_STREAMING ||
             ui.cameraState == CameraState.FRAME_RECEIVED ||
             ui.cameraState == CameraState.SESSION_CONFIGURED
@@ -552,7 +560,7 @@ fun FilmBodyCameraScreen(
                 ui.cameraState != CameraState.INITIALIZING,
             hasPreviousPhoto = previous != null,
             canFlip = frontLens != null,
-            hasFastPreview = ui.livePreviewActive,
+            hasFastPreview = ui.livePreviewActive && viewModel.livePreviewEffectApplied,
             previewLabel = livePlan.previewLabel,
             panel = r5Panel
         )

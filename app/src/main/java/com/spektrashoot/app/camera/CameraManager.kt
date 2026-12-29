@@ -199,7 +199,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * 回呼（必須 recycle 或交給有界的 LiveFilmPreviewPipeline）。
      */
     @Volatile
-    var onLivePreviewFrame: ((Bitmap, Int) -> Unit)? = null
+    var onLivePreviewFrame: ((Bitmap, Int, Long) -> Unit)? = null
 
     /**
      * 關閉即時預覽影格流。呼叫端：重新綁定前、綁定失敗、release()。
@@ -897,7 +897,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         // 主執行緒阻塞時才不會累積 bitmap。sink 抛出時回收影格，
                         // 不讓例外逃出 analyzer 造成後續影格停止。
                         try {
-                            sink.invoke(bmp, degrees)
+                            sink.invoke(bmp, degrees, epoch)
                         } catch (e: Throwable) {
                             Log.w(TAG, "即時預覽 sink 失敗，回收影格: ${e.message}")
                             if (!bmp.isRecycled) bmp.recycle()

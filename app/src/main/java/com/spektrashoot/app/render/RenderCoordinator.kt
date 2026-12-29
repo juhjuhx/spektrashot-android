@@ -117,6 +117,26 @@ class RenderCoordinator(private val context: Context) {
 
     // 目前照片的原圖 bitmap 快取（避免每次 slider 變動重新解碼）
     // R8-F04：以 LRU + 位元組預算淘汰。
+    // B1-RAW-LINEAR: 最近一次 DNG 的 LibRaw 線性解碼結果（單筆；slider 變動不重跑 demosaic）。
+    // 只在 renderExecutor 上存取，生命週期與持久 session 同步釋放。
+    private var cachedRawKey: String? = null
+    private var cachedRaw: RawLinearInput? = null
+
+    private fun rawForPreview(sourceFile: File, sourceKey: String): RawLinearInput? {
+        val existing = cachedRaw
+        if (existing != null && cachedRawKey == sourceKey) return existing
+        releaseCachedRaw()
+        val loaded = RawLinearInput.loadNative(sourceFile) ?: return null
+        cachedRaw = loaded
+        cachedRawKey = sourceKey
+        return loaded
+    }
+
+    private fun releaseCachedRaw() {
+        cachedRaw?.let { RawLinearInput.release(it.nativeHandle) }
+        cachedRaw = null
+        cachedRawKey = null
+    }
     private val sourceCache = object : LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean {
             if (size > MAX_SOURCE_CACHE_ENTRIES) return true
@@ -425,23 +445,27 @@ class RenderCoordinator(private val context: Context) {
         currentTask?.cancel(true)
         val task = renderExecutor.submit {
             if (requestId != requestCounter.get()) return@submit
+            if (sourceFile.extension.equals("dng", ignoreCase = true)) {
+                // B1-RAW-LINEAR: DNG 走 LibRaw 真 RAW 線性 ingress；不落入 BitmapFactory 8-bit 路徑。
+                val raw = rawForPreview(sourceFile, sourceKey)
+                if (raw == null) {
+                    mainHandler.post {
+                        onComplete(
+                            null, recipe.engineType, 0L,
+                            "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}",
+                            if (recipe.engineType == EngineType.SPECTRAL) RenderTier.SPECTRAL_PREVIEW else RenderTier.FAST,
+                            RenderRoute.FAST
+                        )
+                    }
+                    return@submit
+                }
+                renderPreviewOnExecutor(requestId, null, sourceKey, recipe, onComplete, raw)
+                return@submit
+            }
             var decoded: Bitmap? = null
             timedPhase("decode") {
                 decoded = obtainSource(sourceKey) {
-                    // B1-RAW-LINEAR: attempt true RAW linear ingress for DNG sources.
-                    // nativeLoadRawLinear populates native memory (not JVM heap);
-                    // we still return a Bitmap for the existing preview pipeline
-                    // so C1/D1 can replace it with GPU-native render later.
-                    if (sourceFile.extension.equals("dng", ignoreCase = true)) {
-                        RawLinearInput.loadNative(sourceFile)?.also { raw ->
-                            // Stash the RAW linear input handle on the source key for
-                            // C1/D1 GPU-native render path (no-op in this build).
-                            Log.i(TAG, "RAW linear loaded: ${raw.width}x${raw.height} handle=${raw.nativeHandle}")
-                        } ?: Log.w(TAG, "RAW native ingress unavailable for ${sourceFile.name}, falling back to JPEG path")
-                        decodePreview(sourceFile, policy().previewMaxLongEdge)
-                    } else {
-                        decodePreview(sourceFile, policy().previewMaxLongEdge)
-                    }
+                    decodePreview(sourceFile, policy().previewMaxLongEdge)
                 }
             }
             val bitmap = decoded
@@ -459,10 +483,11 @@ class RenderCoordinator(private val context: Context) {
     /** 必須在 renderExecutor 上呼叫。 */
     private fun renderPreviewOnExecutor(
         requestId: Long,
-        sourceBitmap: Bitmap,
+        sourceBitmap: Bitmap?,
         sourceKey: String,
         recipe: FilmRecipe,
-        onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier, route: RenderRoute) -> Unit
+        onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier, route: RenderRoute) -> Unit,
+        rawSource: RawLinearInput? = null
     ) {
         val t0 = System.currentTimeMillis()
         var outBitmap: Bitmap? = null
@@ -480,7 +505,11 @@ class RenderCoordinator(private val context: Context) {
         if (recipe.engineType == EngineType.SPECTRAL) {
             if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
                 try {
-                    val session = getOrCreateSessionLocked(sourceBitmap, sourceKey, recipe)
+                    val session = if (rawSource != null) {
+                        getOrCreateSessionLocked(rawSource, sourceKey, recipe)
+                    } else {
+                        getOrCreateSessionLocked(sourceBitmap!!, sourceKey, recipe)
+                    }
                     if (session != null) {
                         // R8-F03 / P1-A：套用配方的同時問 Native「這批參數是否讓負片失效」。
                         // 為什麼比 Kotlin 端的 filmFingerprint 可信：指紋只回答
@@ -539,22 +568,27 @@ class RenderCoordinator(private val context: Context) {
 
         // SPECTRAL 失敗或選擇 FAST → ColorMatrix 預覽並標記實際模式
         if (outBitmap == null) {
-            usedEngine = EngineType.FAST
-            usedTier = RenderTier.FAST
-            route = RenderRoute.FAST
-            val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
-            val preset = FilmPreset(
-                id = recipe.filmProfileId,
-                name = stock?.displayName ?: recipe.filmProfileId,
-                matrix = stock?.fastMatrix ?: floatArrayOf(
-                    1f, 0f, 0f,
-                    0f, 1f, 0f,
-                    0f, 0f, 1f
-                ),
-                strength = 1.0f,
-                iso = stock?.boxIso ?: 400
-            )
-            outBitmap = GlesFilmRenderer.applyFilm(sourceBitmap, preset, 1.0f)
+            val fallbackBitmap = sourceBitmap ?: rawSource?.toFastFallbackBitmap(policy().previewMaxLongEdge)
+            if (fallbackBitmap == null) {
+                errorMsg = (errorMsg?.let { "$it; " } ?: "") + "RAW 無法轉換為 FAST 預覽來源"
+            } else {
+                usedEngine = EngineType.FAST
+                usedTier = RenderTier.FAST
+                route = RenderRoute.FAST
+                val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
+                val preset = FilmPreset(
+                    id = recipe.filmProfileId,
+                    name = stock?.displayName ?: recipe.filmProfileId,
+                    matrix = stock?.fastMatrix ?: floatArrayOf(
+                        1f, 0f, 0f,
+                        0f, 1f, 0f,
+                        0f, 0f, 1f
+                    ),
+                    strength = 1.0f,
+                    iso = stock?.boxIso ?: 400
+                )
+                outBitmap = GlesFilmRenderer.applyFilm(fallbackBitmap, preset, 1.0f)
+            }
         }
 
         val elapsed = System.currentTimeMillis() - t0
@@ -578,9 +612,9 @@ class RenderCoordinator(private val context: Context) {
 
     /** 必須在 renderExecutor 上呼叫。 */
     private fun getOrCreateSessionLocked(
-        sourceBitmap: Bitmap,
         sourceKey: String,
-        recipe: FilmRecipe
+        recipe: FilmRecipe,
+        open: () -> SpectralSession?
     ): SpectralSession? {
         val existing = persistentSession
         if (existing != null && !existing.isClosed && persistentSourceKey == sourceKey) {
@@ -595,7 +629,7 @@ class RenderCoordinator(private val context: Context) {
         lastFilmFingerprint = 0
         hasRenderedOnce = false
 
-        val opened = SpectralEngine.openSession(sourceBitmap) ?: return null
+        val opened = open() ?: return null
         persistentSession = opened
         persistentSourceKey = sourceKey
         stats.sessionOpenCount++
@@ -604,6 +638,25 @@ class RenderCoordinator(private val context: Context) {
         } catch (_: Throwable) {
         }
         return opened
+    }
+
+    /** 必須在 renderExecutor 上呼叫。 */
+    private fun getOrCreateSessionLocked(
+        sourceBitmap: Bitmap,
+        sourceKey: String,
+        recipe: FilmRecipe
+    ): SpectralSession? = getOrCreateSessionLocked(sourceKey, recipe) {
+        SpectralEngine.openSession(sourceBitmap)
+    }
+
+    /** B1-RAW-LINEAR: 由 LibRaw 線性 float 輸入開 Session（spk_open 會複製像素）。 */
+    private fun getOrCreateSessionLocked(
+        raw: RawLinearInput,
+        sourceKey: String,
+        recipe: FilmRecipe
+    ): SpectralSession? = getOrCreateSessionLocked(sourceKey, recipe) {
+        val pixels = raw.directByteBuffer ?: return@getOrCreateSessionLocked null
+        SpectralEngine.openSessionFromLinear(pixels, raw.width, raw.height)
     }
 
     /**
@@ -619,6 +672,7 @@ class RenderCoordinator(private val context: Context) {
             persistentSourceKey = null
             lastFilmFingerprint = 0
             hasRenderedOnce = false
+            releaseCachedRaw()
         }
     }
 
@@ -629,6 +683,7 @@ class RenderCoordinator(private val context: Context) {
         persistentSourceKey = null
         lastFilmFingerprint = 0
         hasRenderedOnce = false
+        releaseCachedRaw()
     }
 
     /**
@@ -676,6 +731,7 @@ class RenderCoordinator(private val context: Context) {
             persistentSourceKey = null
             lastFilmFingerprint = 0
             hasRenderedOnce = false
+            releaseCachedRaw()
         }
     }
 
@@ -723,17 +779,29 @@ class RenderCoordinator(private val context: Context) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
                     try {
                         // 完整品質輸出走原始解析度，但受裝置像素預算限制（R8-F06）。
+                        // B1-RAW-LINEAR: DNG 由 LibRaw 線性解碼（ProPhoto linear），不經 BitmapFactory。
                         var decodedExport: Bitmap? = null
-                        timedPhase("decode") { decodedExport = decodeForExport(sourceFile) }
+                        var rawExport: RawLinearInput? = null
+                        timedPhase("decode") {
+                            if (sourceFile.extension.equals("dng", ignoreCase = true)) {
+                                rawExport = RawLinearInput.loadNative(sourceFile)
+                            } else {
+                                decodedExport = decodeForExport(sourceFile)
+                            }
+                        }
+                        val raw = rawExport
                         val bitmap = decodedExport
-                        if (bitmap != null) {
+                        try {
+                        if (raw != null || bitmap != null) {
                             // R9.8-C4-02 (V13)：開原生會話前先問記憶體。
                             // V15-P1-01：用持久 session 的真實狀態，而非硬編碼 false。
                             val session = persistentSession
                             val existingSessionActive = session != null && !session.isClosed
+                            val sourceWidth = bitmap?.width ?: raw!!.width
+                            val sourceHeight = bitmap?.height ?: raw!!.height
                             val exportAdmission = ExportSessionPolicy.decide(
-                                width = bitmap.width,
-                                height = bitmap.height,
+                                width = sourceWidth,
+                                height = sourceHeight,
                                 budgetAllows = { bytes ->
                                     MemoryBudgetController.canAllocateNativeBuffer(bytes)
                                 },
@@ -743,13 +811,19 @@ class RenderCoordinator(private val context: Context) {
                             )
                             val fullSession = when (exportAdmission) {
                                 is ExportSessionPolicy.Verdict.ProceedFull ->
-                                    SpectralEngine.openSession(bitmap)
+                                    if (raw != null) {
+                                        raw.directByteBuffer?.let {
+                                            SpectralEngine.openSessionFromLinear(it, raw.width, raw.height)
+                                        }
+                                    } else {
+                                        SpectralEngine.openSession(bitmap!!)
+                                    }
                                 is ExportSessionPolicy.Verdict.UseFast -> {
                                     val note = ExportSessionPolicy.degradationNote(exportAdmission)
                                     Log.w(
                                         TAG,
                                         "匯出記憶體准入拒絕，改走 FAST: $note " +
-                                            "(${bitmap.width}x${bitmap.height})"
+                                            "(${sourceWidth}x${sourceHeight})"
                                     )
                                     exportAdmissionReason = note
                                     null
@@ -778,7 +852,14 @@ class RenderCoordinator(private val context: Context) {
                                 errorMsg = "SpectralEngine.openSession 失敗 (full tier)"
                             }
                         } else {
-                            errorMsg = "無法解碼來源檔案: ${sourceFile.name}"
+                            errorMsg = if (sourceFile.extension.equals("dng", ignoreCase = true)) {
+                                "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}"
+                            } else {
+                                "無法解碼來源檔案: ${sourceFile.name}"
+                            }
+                        }
+                        } finally {
+                            raw?.let { RawLinearInput.release(it.nativeHandle) }
                         }
                     } catch (t: Throwable) {
                         Log.w(TAG, "SPECTRAL 原生導出失敗: ${t.message}", t)
@@ -794,8 +875,18 @@ class RenderCoordinator(private val context: Context) {
                 try {
                     usedEngine = EngineType.FAST
                     usedTier = RenderTier.FAST
-                    val bitmap = decodeForExport(sourceFile)
-                        ?: throw IllegalStateException("無法讀取原始影像檔案")
+                    val bitmap = if (sourceFile.extension.equals("dng", ignoreCase = true)) {
+                        val raw = RawLinearInput.loadNative(sourceFile)
+                            ?: throw IllegalStateException("RAW 無法解碼: ${sourceFile.name}")
+                        try {
+                            raw.toFastFallbackBitmap()
+                                ?: throw IllegalStateException("RAW 無法轉換為 FAST 來源")
+                        } finally {
+                            RawLinearInput.release(raw.nativeHandle)
+                        }
+                    } else {
+                        decodeForExport(sourceFile)
+                    } ?: throw IllegalStateException("無法讀取原始影像檔案")
 
                     val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
                     val preset = FilmPreset(

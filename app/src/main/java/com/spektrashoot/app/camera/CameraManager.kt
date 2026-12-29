@@ -152,6 +152,21 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     var lastSupportedOutputFormats: Set<Int>? = null
         private set
 
+    /** R5/B3(i)：最近一次 bind 決定的 CameraX RAW / RAW+JPEG 路由（null = 尚未決定）。 */
+    @Volatile
+    var lastRawJpegPlan: RawJpegRoutePolicy.Plan? = null
+        private set
+
+    /** R5/B3(i)：最近一次 CameraX RAW+JPEG 擷取的 JPEG 伴生檔（cache 暫存，持久化屬後續切片）。 */
+    @Volatile
+    var lastRawJpegCompanionFile: File? = null
+        private set
+
+    /** R5/B3(i)：最近一次 RAW/RAW+JPEG 擷取結果標籤（COMPLETE / RAW_ONLY / FAILED / ...）。 */
+    @Volatile
+    var lastRawJpegOutcome: String = ""
+        private set
+
     /** R9.3: honest status of the last Ultra HDR resolution (APPLIED / UNSUPPORTED / QUERY_FAILED / ...). */
     @Volatile
     var outputFormatDiagnostic: String = "NOT_REQUESTED"
@@ -953,6 +968,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 downgradeReason = requestedDecision.downgradeReason ?: ofResolution.reason
             )
             qualityDecision = decision
+            // R5 / B3(i)：CameraX 公開 RAW / RAW+JPEG 路由（只在能力真的廣告時設定 outputFormat）。
+            val rawJpegPlan = RawJpegRoutePolicy.decide(
+                mode = decision.mode,
+                supportsRawSensor = lens != null && lens.supportedRawFormats.isNotEmpty(),
+                advertisedFormats = advertisedFormats,
+                queryFailed = advertisedFormats == null
+            )
+            lastRawJpegPlan = rawJpegPlan
             if (ofResolution.reason != null && ofResolution.status != OutputFormatPolicy.Status.NOT_REQUESTED) {
                 logState(CameraState.SESSION_CONFIGURED,
                     message = "Ultra HDR: ${ofResolution.status.name} — ${ofResolution.reason}")
@@ -962,7 +985,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 .setCaptureMode(decision.captureMode)
                 .setFlashMode(currentFlashMode)
             // Only setOutputFormat when the capability REALLY advertised it.
-            ofResolution.builderOutputFormat?.let { captureBuilder.setOutputFormat(it) }
+            val builderOutputFormat = rawJpegPlan.outputFormat ?: ofResolution.builderOutputFormat
+            builderOutputFormat?.let { captureBuilder.setOutputFormat(it) }
             if (nativeAspect != null) {
                 captureBuilder.setTargetAspectRatio(nativeAspect)
             }
@@ -1460,7 +1484,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             plannedIso = capturePlanForContext.iso,
             plannedExposureTimeNs = capturePlanForContext.exposureTimeNs,
             plannedFocusDiopters = capturePlanForContext.focusDiopters,
-            route = if (qualityDecision?.requiresDngPath == true) CaptureRoute.DNG else CaptureRoute.JPEG
+            route = if (qualityDecision?.requiresDngPath == true ||
+                lastRawJpegPlan?.route == RawJpegRoutePolicy.Route.CAMERAX_RAW ||
+                lastRawJpegPlan?.route == RawJpegRoutePolicy.Route.CAMERAX_RAW_JPEG
+            ) CaptureRoute.DNG else CaptureRoute.JPEG
         )
         latestCaptureContext = frozenContext
         Log.i(
@@ -1473,6 +1500,24 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
         // M4-C：品質決策要求真 DNG 時，絕不呼叫 CameraX takePicture（那只會
         // 產 JPEG）。改走 Camera2 + DngCreator 的 RAW_SENSOR 路徑。
+        val cameraxRawPlan = lastRawJpegPlan?.takeIf { RawJpegRoutePolicy.isCameraXRaw(it) }
+        if (cameraxRawPlan != null) {
+            captureRawViaCameraX(
+                plan = cameraxRawPlan,
+                onSuccess = { f ->
+                    setCaptureFeedback(CaptureQueuePolicy.Feedback.SAVING)
+                    releaseCaptureSlot()
+                    onSuccess(f)
+                },
+                onError = { e ->
+                    setCaptureFeedback(CaptureQueuePolicy.Feedback.FAILED)
+                    releaseCaptureSlot()
+                    onError(e)
+                },
+                captureContext = frozenContext
+            )
+            return frozenContext
+        }
         if (qualityDecision?.requiresDngPath == true) {
             captureRawDng(
                 onSuccess = { f ->
@@ -1801,6 +1846,144 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     manualCapabilities = caps
                     onResult(caps)
                 }
+            }
+        }
+    }
+
+    /**
+     * R5 / B3(i)：CameraX 公開 RAW / RAW+JPEG 擷取（不 unbind 相機、不獨佔相機）。
+     *
+     * 依 [RawJpegRoutePolicy] 決定單 RAW 或雙輸出；雙輸出使用 CameraX 1.6.2
+     * `takePicture(rawOptions, jpegOptions, executor, callback)`，callback 順序
+     * 不保證，由 [RawJpegCaptureTracker] 彙整；逾時由 mainHandler 收斂，避免
+     * 永久 pending。RAW 原檔一定是主交付物；JPEG 伴生檔位置記在
+     * [lastRawJpegCompanionFile]（cache 暫存，持久化屬後續切片 DEVICE_PENDING）。
+     */
+    private fun captureRawViaCameraX(
+        plan: RawJpegRoutePolicy.Plan,
+        onSuccess: (File) -> Unit,
+        onError: (String) -> Unit,
+        captureContext: CaptureContext? = null
+    ) {
+        val capture = imageCapture
+        if (capture == null) {
+            val msg = "相機尚未就緒"
+            mainHandler.post { onError(msg) }
+            return
+        }
+        val dir = File(context.cacheDir, "camerax_raw").apply { mkdirs() }
+        val seq = captureSequence.incrementAndGet()
+        val stamp = System.currentTimeMillis()
+        val rawFile = File(dir, "cx_raw_${stamp}_$seq.dng")
+        val expectJpeg = plan.route == RawJpegRoutePolicy.Route.CAMERAX_RAW_JPEG
+        val jpegFile = if (expectJpeg) File(dir, "cx_jpg_${stamp}_$seq.jpg") else null
+        val tracker = RawJpegCaptureTracker(expectJpeg = expectJpeg)
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        lateinit var deliver: (RawJpegCaptureTracker.Terminal) -> Unit
+        val handle: (RawJpegCaptureTracker.Terminal?) -> Unit = { terminal ->
+            if (terminal != null && finished.compareAndSet(false, true)) {
+                mainHandler.post { deliver(terminal) }
+            }
+        }
+        val deadline = Runnable {
+            if (finished.compareAndSet(false, true)) {
+                val terminal = tracker.onTimeout()
+                if (terminal != null) {
+                    mainHandler.post { deliver(terminal) }
+                }
+            }
+        }
+        deliver = { terminal ->
+            mainHandler.removeCallbacks(deadline)
+            finishRawJpeg(terminal, plan, rawFile, jpegFile, onSuccess, onError)
+        }
+        mainHandler.postDelayed(deadline, tracker.effectiveDeadlineMs)
+
+        val rawOptions = ImageCapture.OutputFileOptions.Builder(rawFile).build()
+        val callback = object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                val fmt = outputFileResults.imageFormat
+                when (fmt) {
+                    android.graphics.ImageFormat.RAW_SENSOR -> handle(tracker.onRawSaved())
+                    android.graphics.ImageFormat.JPEG -> handle(tracker.onJpegSaved())
+                    else -> Log.w(TAG, "RAW/JPEG callback 未知格式: $fmt")
+                }
+            }
+
+            override fun onError(exception: androidx.camera.core.ImageCaptureException) {
+                Log.w(TAG, "CameraX RAW/JPEG 擷取失敗: ${exception.imageCaptureError} ${exception.message}")
+                handle(tracker.onFailure("CAMERAX_${plan.route}:${exception.imageCaptureError}"))
+            }
+        }
+        try {
+            if (expectJpeg && jpegFile != null) {
+                val jpegOptions = ImageCapture.OutputFileOptions.Builder(jpegFile).build()
+                capture.takePicture(rawOptions, jpegOptions, executor, callback)
+            } else {
+                capture.takePicture(rawOptions, executor, callback)
+            }
+            Log.i(TAG, "CameraX RAW 擷取已送出: route=${plan.route} raw=${rawFile.name} jpeg=${jpegFile?.name}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "CameraX RAW 擷取無法啟動: ${t.message}")
+            handle(tracker.onFailure("TAKE_PICTURE_THROWN:${t.javaClass.simpleName}"))
+        }
+    }
+
+    private fun finishRawJpeg(
+        terminal: RawJpegCaptureTracker.Terminal,
+        plan: RawJpegRoutePolicy.Plan,
+        rawFile: File,
+        jpegFile: File?,
+        onSuccess: (File) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        lastRawJpegOutcome = terminal.outcome.name + (terminal.reason?.let { ":$it" } ?: "")
+        val rawOk = rawFile.exists() && rawFile.length() > 0L
+        val jpegOk = jpegFile != null && jpegFile.exists() && jpegFile.length() > 0L
+        when (terminal.outcome) {
+            RawJpegCaptureTracker.Outcome.COMPLETE -> {
+                if (!rawOk) {
+                    lastRawJpegOutcome = "FAILED:RAW_FILE_MISSING"
+                    logState(CameraState.ERROR, errorCode = "RAW_FILE_MISSING", message = lastRawJpegOutcome)
+                    onError("RAW 擷取結果檔案缺失")
+                    return
+                }
+                if (jpegFile != null && !jpegOk) {
+                    lastRawJpegOutcome = "PARTIAL:JPEG_FILE_MISSING"
+                    lastRawJpegCompanionFile = null
+                    logState(CameraState.CAPTURE_SUCCEEDED,
+                        message = "CameraX RAW 成功但 JPEG 伴生檔缺失（部分成功）: ${rawFile.name}")
+                    onSuccess(rawFile)
+                    return
+                }
+                lastRawJpegCompanionFile = jpegFile?.takeIf { jpegOk }
+                logState(CameraState.CAPTURE_SUCCEEDED,
+                    message = "CameraX ${plan.route} 成功: ${rawFile.name} (${rawFile.length()} bytes)" +
+                        (jpegFile?.let { " + ${it.name} (${it.length()} bytes)" } ?: ""))
+                onSuccess(rawFile)
+            }
+            RawJpegCaptureTracker.Outcome.RAW_ONLY -> {
+                if (!rawOk) {
+                    lastRawJpegOutcome = "FAILED:RAW_FILE_MISSING"
+                    onError("RAW 擷取結果檔案缺失")
+                    return
+                }
+                lastRawJpegCompanionFile = null
+                logState(CameraState.CAPTURE_SUCCEEDED,
+                    message = "CameraX RAW 部分成功（${terminal.reason ?: "JPEG 缺失"}）: ${rawFile.name}")
+                onSuccess(rawFile)
+            }
+            RawJpegCaptureTracker.Outcome.JPEG_ONLY -> {
+                lastRawJpegCompanionFile = jpegFile?.takeIf { jpegOk }
+                logState(CameraState.ERROR, errorCode = "RAW_MISSING_JPEG_ONLY",
+                    message = "RAW 擷取失敗，只取得 JPEG（不冒充 RAW）: ${terminal.reason ?: ""}")
+                onError("RAW 擷取失敗（只取得 JPEG，未冒充 RAW）")
+            }
+            else -> {
+                if (jpegFile != null && jpegFile.exists()) jpegFile.delete()
+                logState(CameraState.ERROR, errorCode = "RAW_JPEG_FAILED",
+                    message = "CameraX RAW 擷取失敗: ${terminal.reason ?: "unknown"}")
+                onError("RAW 擷取失敗：${terminal.reason ?: "unknown"}")
             }
         }
     }

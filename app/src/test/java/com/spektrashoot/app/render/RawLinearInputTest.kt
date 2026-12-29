@@ -148,8 +148,18 @@ class RawLinearInputTest {
             rc.contains("falling back to JPEG path"))
         assertTrue("must open spectral session from linear buffer",
             rc.contains("openSessionFromLinear"))
-        assertTrue("DNG branch must load RawLinearInput",
-            Regex("extension\\.equals\\(\"dng\"[\\s\\S]{0,200}RawLinearInput\\.loadNative").containsMatchIn(rc))
+        val dngCheck = "extension.equals(\"dng\""
+        val previewIdx = rc.indexOf(dngCheck)
+        assertTrue("preview DNG branch must exist", previewIdx >= 0)
+        assertTrue("preview DNG branch must go through rawForPreview (admission inside)",
+            rc.indexOf("rawForPreview(sourceFile, sourceKey)", previewIdx) in previewIdx until previewIdx + 400)
+        val exportIdx = rc.indexOf(dngCheck, previewIdx + 1)
+        assertTrue("export DNG branch must exist", exportIdx > previewIdx)
+        val dngWindow = rc.substring(exportIdx, minOf(rc.length, exportIdx + 1500))
+        val idxAdmit = dngWindow.indexOf("RawAdmissionPolicy.decide")
+        val idxLoad = dngWindow.indexOf("RawLinearInput.loadNative")
+        assertTrue("export DNG branch must admit against device budget before loading RawLinearInput",
+            idxAdmit >= 0 && idxLoad > idxAdmit)
         assertTrue("raw handle must be released", rc.contains("RawLinearInput.release("))
         assertTrue("engine must expose openSessionFromLinear",
             repoText("app/src/main/java/com/spektrashoot/app/render/SpectralEngine.kt")

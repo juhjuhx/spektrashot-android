@@ -1,10 +1,16 @@
 package com.spektrashoot.app.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.runtime.Composable
@@ -42,14 +48,21 @@ fun CameraRoute(
     onOpenFrame: (com.spektrashoot.app.library.PhotoEntity) -> Unit = {}
 ) {
     val context = LocalContext.current
+    val activity = context as? Activity
     var oemCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var captureFeedback by remember { mutableStateOf(CaptureQueuePolicy.Feedback.IDLE) }
+    // DOTS-12: rationale → system prompt → permanent-denial recovery; welcome is optional.
+    var showPermissionRationale by remember { mutableStateOf(false) }
+    var permissionPermanentlyDenied by remember { mutableStateOf(false) }
+    var welcomePending by remember { mutableStateOf(viewModel.shouldShowWelcome()) }
 
     // 權限請求 Launcher
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         if (isGranted) {
+            showPermissionRationale = false
+            permissionPermanentlyDenied = false
             cameraManager.startCamera(lifecycleOwner)
         } else {
             cameraManager.logState(
@@ -57,7 +70,21 @@ fun CameraRoute(
                 errorCode = "PERMISSION_DENIED",
                 message = "未取得相機存取權限"
             )
-            viewModel.errorMessage = "需要相機權限才能進行即時取景與拍攝"
+            val rationale = activity?.let {
+                androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(
+                    it, Manifest.permission.CAMERA
+                )
+            } ?: false
+            when (PermissionOnboardingPolicy.afterDenial(rationale)) {
+                PermissionDenialOutcome.ASK_AGAIN -> {
+                    showPermissionRationale = true
+                    viewModel.errorMessage = PermissionOnboardingPolicy.RATIONALE_LATER_MESSAGE
+                }
+                PermissionDenialOutcome.PERMANENTLY_DENIED -> {
+                    permissionPermanentlyDenied = true
+                    viewModel.errorMessage = PermissionOnboardingPolicy.PERMANENT_TITLE
+                }
+            }
         }
     }
 
@@ -88,7 +115,8 @@ fun CameraRoute(
         if (hasCam) {
             cameraManager.startCamera(lifecycleOwner)
         } else {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
+            // DOTS-12: explain why before the system prompt; never auto-launch blind.
+            showPermissionRationale = true
         }
     }
 
@@ -145,4 +173,76 @@ fun CameraRoute(
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
     )
+
+    // DOTS-12: permission rationale → permanent-denial recovery; welcome is skippable.
+    if (showPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = { showPermissionRationale = false },
+            title = { Text(PermissionOnboardingPolicy.RATIONALE_TITLE) },
+            text = { Text(PermissionOnboardingPolicy.RATIONALE_TEXT) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPermissionRationale = false
+                    permissionLauncher.launch(Manifest.permission.CAMERA)
+                }) { Text(PermissionOnboardingPolicy.RATIONALE_CONFIRM) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showPermissionRationale = false
+                    viewModel.errorMessage = PermissionOnboardingPolicy.RATIONALE_LATER_MESSAGE
+                }) { Text(PermissionOnboardingPolicy.RATIONALE_LATER) }
+            }
+        )
+    }
+    if (permissionPermanentlyDenied) {
+        AlertDialog(
+            onDismissRequest = { permissionPermanentlyDenied = false },
+            title = { Text(PermissionOnboardingPolicy.PERMANENT_TITLE) },
+            text = { Text(PermissionOnboardingPolicy.PERMANENT_TEXT) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val intent = Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null)
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    runCatching { context.startActivity(intent) }
+                }) { Text(PermissionOnboardingPolicy.OPEN_SETTINGS) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.CAMERA
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted) {
+                        permissionPermanentlyDenied = false
+                        cameraManager.startCamera(lifecycleOwner)
+                    } else {
+                        viewModel.errorMessage = PermissionOnboardingPolicy.STILL_DENIED_MESSAGE
+                    }
+                }) { Text(PermissionOnboardingPolicy.RECHECK) }
+            }
+        )
+    }
+    if (welcomePending && !showPermissionRationale && !permissionPermanentlyDenied) {
+        AlertDialog(
+            onDismissRequest = {
+                welcomePending = false
+                viewModel.markWelcomeSeen()
+            },
+            title = { Text(PermissionOnboardingPolicy.WELCOME_TITLE) },
+            text = { Text(PermissionOnboardingPolicy.WELCOME_TEXT) },
+            confirmButton = {
+                TextButton(onClick = {
+                    welcomePending = false
+                    viewModel.markWelcomeSeen()
+                }) { Text(PermissionOnboardingPolicy.WELCOME_START) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    welcomePending = false
+                    viewModel.markWelcomeSeen()
+                }) { Text(PermissionOnboardingPolicy.WELCOME_SKIP) }
+            }
+        )
+    }
 }

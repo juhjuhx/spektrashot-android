@@ -1,0 +1,61 @@
+{
+  "revision": "R5-r1",
+  "source": "f5336239c965e65ddeaefbcbc37f341647c6e73a",
+  "canonicalIssue": 43,
+  "brandPR": 60,
+  "tasks": [
+    {
+      "id": "C1a1",
+      "title": "layout, body/stock/roll state + darkroom hierarchy",
+      "deps": [],
+      "scope": "FilmBodyCameraScreen / active darkroom / ViewModel / state, body and aspect",
+      "acceptance": "native screenshot, state & navigation tests"
+    },
+    {
+      "id": "C1a2",
+      "title": "capability-driven lens rail and actual readback",
+      "deps": [],
+      "scope": "existing CameraCatalog, CameraCapabilityScanner, CameraSelectionPolicy, CameraManager, snapshot",
+      "acceptance": "direct vs logical tests, readback metadata, real phone pending"
+    },
+    {
+      "id": "C1b",
+      "title": "shared CropSpec + FAST live per frame",
+      "deps": [
+        "C1a1",
+        "C1a2"
+      ],
+      "scope": "single CameraX use-case group and GPU effect",
+      "acceptance": "actual frames, uniform switch latency, output crop golden"
+    },
+    {
+      "id": "D1",
+      "title": "RAW budget, color conversion and resource lifecycle",
+      "deps": [
+        "C1b"
+      ],
+      "scope": "existing B1/D1 work order 8179431539",
+      "acceptance": "peak/time/real DNG"
+    },
+    {
+      "id": "E1",
+      "title": "release and real device acceptance",
+      "deps": [
+        "D1"
+      ],
+      "acceptance": "hosted 7-gate source + QA release, physical X200 Pro/MIAD01 pending when unavailable"
+    },
+    {
+      "id": "FINAL",
+      "title": "read-only integrated regression",
+      "deps": [
+        "C1a1",
+        "C1a2",
+        "C1b",
+        "D1",
+        "E1"
+      ],
+      "acceptance": "all criteria, exact source & artifact"
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+# CAMERA-FIRST-R5-OWNER-FEEDBACK
+Read SPEC.md as current #43 layout/preview/lens contract. Open visual-contract.svg or prototype.html. Copy the Compose and lens policy seeds into actual production scope only after checking active C1 writer/current main; these are not compiled app source yet. Do not replace original writer's working tree or treat prototype as runtime. Tests are templates for integration; use hosted CI and true phone acceptance. See PR #60 for brand.

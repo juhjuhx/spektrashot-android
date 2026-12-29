@@ -171,8 +171,8 @@ jobs:
           set -euo pipefail
           SHA="${{ github.sha }}"
           SHORT="${SHA:0:7}"
-          VERSION=$(sed -n 's/^VERSION_NAME=//p' version.properties)
-          CODE=$(sed -n 's/^VERSION_CODE=//p' version.properties)
+          VERSION=$(sed -n 's/^VERSION_NAME=//p' version.properties | tr -d '\r')
+          CODE=$(sed -n 's/^VERSION_CODE=//p' version.properties | tr -d '\r')
           OUT="$GITHUB_WORKSPACE/release"
           mkdir -p "$OUT"
           cp staging/apks/SpektraShot-internalQa.apk "$OUT/"
@@ -181,9 +181,9 @@ jobs:
           # Corresponding source for this exact commit (GPL/AGPL obligation).
           git archive --format=zip --prefix="SpektraShot-${SHORT}/" -o "$OUT/SpektraShot-${SHORT}-source.zip" HEAD
           ( cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS && sha256sum -c SHA256SUMS )
-          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
-          echo "VCODE=${CODE}" >> "$GITHUB_ENV"
-          echo "SHORT=${SHORT}" >> "$GITHUB_ENV"
+          printf 'VERSION=%s\n' "$VERSION" >> "$GITHUB_ENV"
+          printf 'VCODE=%s\n' "$CODE" >> "$GITHUB_ENV"
+          printf 'SHORT=%s\n' "$SHORT" >> "$GITHUB_ENV"
           cat "$OUT/SHA256SUMS"
 
       - name: Create Pre-release

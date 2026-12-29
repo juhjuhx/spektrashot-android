@@ -8,11 +8,22 @@ import android.view.Surface
  * 規則：DNG 像素 0/90/180/270 與前鏡 mirror 是獨立的未驗項；本政策只決定
  * 「拍下時要寫進 DNG Orientation 的值」與「解碼時要套用到 RAW 線性像素的
  * 單一 transform」，讓 preview / export / reprint 共用同一結果，原 DNG 不改。
+ * 前鏡 mirror 只是呈現層的 transform，不改原始 DNG 像素。
  *
- * 相機角度公式與 CameraX `CameraOrientationUtil.getRelativeImageRotation`
- * 相同（camera-core 1.6.2 bytecode 核對）：
- *   back-facing  : (sensorOrientation + surfaceRotationDegrees) % 360
- *   front-facing : (sensorOrientation - surfaceRotationDegrees + 360) % 360
+ * A01：以 resolved CameraX 1.6.2 class jar（camera-core 1.6.2 / camera-camera2 1.6.2）的
+ * `javap -c -constants` 核對實際 oracle：
+ *   - `CameraSelector`：LENS_FACING_FRONT = 0、LENS_FACING_BACK = 1。
+ *   - `CameraInfoAdapter.getSensorRotationDegrees(int)`（camera-camera2）：
+ *       source = SENSOR_ORIENTATION、dest = surfaceRotationToDegrees(targetRotation)、
+ *       isOppositeFacing = (getLensFacing() == 1 /* BACK */)，
+ *       呼叫 `CameraOrientationUtil.getRelativeImageRotation(dest, source, isOppositeFacing)`。
+ *   - `CameraOrientationUtil.getRelativeImageRotation(dest, source, isOppositeFacing)`：
+ *       true  → (source - dest + 360) % 360
+ *       false → (source + dest) % 360
+ *   因此 resolved 1.6.2 的結果是：
+ *       back-facing  : (sensorOrientation - surfaceRotationDegrees) % 360
+ *       front-facing : (sensorOrientation + surfaceRotationDegrees) % 360
+ *   （舊註解把兩者寫反；本檔已依上述 bytecode 修正。）
  *
  * LibRaw flip code（sizes.flip）是 bit-field，不是角度：
  *   bit 0 = 水平翻轉（col reverse）
@@ -44,9 +55,9 @@ object DngOrientationPolicy {
         val sensor = normalizeDegrees(sensorOrientation)
         val rotation = surfaceRotationToDegrees(deviceRotationSurface)
         val relative = if (frontFacing) {
-            (sensor - rotation + 360) % 360
+            normalizeDegrees(sensor + rotation)
         } else {
-            (sensor + rotation) % 360
+            normalizeDegrees(sensor - rotation)
         }
         return snapToRightAngle(relative)
     }

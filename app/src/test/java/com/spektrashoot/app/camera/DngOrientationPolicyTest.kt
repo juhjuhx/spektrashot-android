@@ -1,5 +1,6 @@
 package com.spektrashoot.app.camera
 
+import android.view.Surface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -7,11 +8,20 @@ import org.junit.Test
 import java.io.File
 
 /**
- * vc40 DNG orientation contract（#43 8187255018 DOTS-01 / 8186776593）:
- *  - 拍下時寫入 DNG Orientation 的角度（0/90/180/270，與 CameraX 同一公式）
+ * A01 DNG orientation contract（#43 8187255018 DOTS-01 / 8186776593）:
+ *  - 拍下時寫入 DNG Orientation 的角度（0/90/180/270，與 resolved CameraX 1.6.2 oracle 同一公式）
  *  - 解碼時套用到 RAW 線性像素的單一 transform（LibRaw flip_index 語意）
  *  - preview / export / reprint 共用同一結果（只有一處旋轉），原 DNG 不改
- *  - 前鏡 mirror 是獨立 transform（DngCreator 只支援 0/90/180/270）
+ *  - 前鏡 mirror 只是呈現層獨立 transform（DngCreator 只支援 0/90/180/270 與 EXIF 1/3/6/8）
+ *
+ * CameraX 1.6.2 oracle（resolved class jar，javap -c -constants 核對）：
+ *   CameraSelector.LENS_FACING_FRONT = 0、LENS_FACING_BACK = 1
+ *   CameraInfoAdapter.getSensorRotationDegrees(int)：
+ *     source = SENSOR_ORIENTATION、dest = surfaceRotationToDegrees(targetRotation)
+ *     isOppositeFacing = (getLensFacing() == 1 /* BACK */)
+ *     CameraOrientationUtil.getRelativeImageRotation(dest, source, isOppositeFacing)
+ *   CameraOrientationUtil：true → (source - dest + 360) % 360；false → (source + dest) % 360
+ *   所以 back = sensor - surface、front = sensor + surface。
  */
 class DngOrientationPolicyTest {
 
@@ -30,24 +40,76 @@ class DngOrientationPolicyTest {
     // ── DNG Orientation degrees (CameraX formula) ────────────────
 
     @Test
-    fun backCameraUsesSensorPlusDeviceRotation() {
-        // 常見手機：後鏡 SENSOR_ORIENTATION=90
-        assertEquals(90, DngOrientationPolicy.orientationDegrees(90, android.view.Surface.ROTATION_0, false))
-        assertEquals(180, DngOrientationPolicy.orientationDegrees(90, android.view.Surface.ROTATION_90, false))
-        assertEquals(270, DngOrientationPolicy.orientationDegrees(90, android.view.Surface.ROTATION_180, false))
-        assertEquals(0, DngOrientationPolicy.orientationDegrees(90, android.view.Surface.ROTATION_270, false))
+    fun backCameraUsesSensorMinusDeviceRotation() {
+        // 常見手機：後鏡 SENSOR_ORIENTATION=90（BACK=1 → isOppositeFacing=true）
+        assertEquals(90, DngOrientationPolicy.orientationDegrees(90, Surface.ROTATION_0, false))
+        assertEquals(0, DngOrientationPolicy.orientationDegrees(90, Surface.ROTATION_90, false))
+        assertEquals(270, DngOrientationPolicy.orientationDegrees(90, Surface.ROTATION_180, false))
+        assertEquals(180, DngOrientationPolicy.orientationDegrees(90, Surface.ROTATION_270, false))
         // 另一常見：SENSOR_ORIENTATION=270
-        assertEquals(270, DngOrientationPolicy.orientationDegrees(270, android.view.Surface.ROTATION_0, false))
-        assertEquals(0, DngOrientationPolicy.orientationDegrees(270, android.view.Surface.ROTATION_90, false))
+        assertEquals(270, DngOrientationPolicy.orientationDegrees(270, Surface.ROTATION_0, false))
+        assertEquals(180, DngOrientationPolicy.orientationDegrees(270, Surface.ROTATION_90, false))
     }
 
     @Test
-    fun frontCameraUsesSensorMinusDeviceRotation() {
-        // 前鏡常見 SENSOR_ORIENTATION=270
-        assertEquals(270, DngOrientationPolicy.orientationDegrees(270, android.view.Surface.ROTATION_0, true))
-        assertEquals(180, DngOrientationPolicy.orientationDegrees(270, android.view.Surface.ROTATION_90, true))
-        assertEquals(90, DngOrientationPolicy.orientationDegrees(270, android.view.Surface.ROTATION_180, true))
-        assertEquals(0, DngOrientationPolicy.orientationDegrees(270, android.view.Surface.ROTATION_270, true))
+    fun frontCameraUsesSensorPlusDeviceRotation() {
+        // 前鏡常見 SENSOR_ORIENTATION=270（FRONT=0 → isOppositeFacing=false）
+        assertEquals(270, DngOrientationPolicy.orientationDegrees(270, Surface.ROTATION_0, true))
+        assertEquals(0, DngOrientationPolicy.orientationDegrees(270, Surface.ROTATION_90, true))
+        assertEquals(90, DngOrientationPolicy.orientationDegrees(270, Surface.ROTATION_180, true))
+        assertEquals(180, DngOrientationPolicy.orientationDegrees(270, Surface.ROTATION_270, true))
+    }
+
+    @Test
+    fun orientationMatrixMatchesResolvedCameraX162BytecodeOracle() {
+        // 硬編碼期望值（由 oracle 定義推得，不是複製 production 公式）。
+        // 欄序 = ROTATION_0 / 90 / 180 / 270。
+        val backExpected = mapOf(
+            0 to listOf(0, 270, 180, 90),
+            90 to listOf(90, 0, 270, 180),
+            180 to listOf(180, 90, 0, 270),
+            270 to listOf(270, 180, 90, 0)
+        )
+        val frontExpected = mapOf(
+            0 to listOf(0, 90, 180, 270),
+            90 to listOf(90, 180, 270, 0),
+            180 to listOf(180, 270, 0, 90),
+            270 to listOf(270, 0, 90, 180)
+        )
+        val surfaces = listOf(
+            Surface.ROTATION_0,
+            Surface.ROTATION_90,
+            Surface.ROTATION_180,
+            Surface.ROTATION_270
+        )
+        for (sensor in listOf(0, 90, 180, 270)) {
+            for ((index, rotation) in surfaces.withIndex()) {
+                assertEquals(
+                    "back sensor=$sensor surfaceIndex=$index",
+                    backExpected.getValue(sensor)[index],
+                    DngOrientationPolicy.orientationDegrees(sensor, rotation, frontFacing = false)
+                )
+                assertEquals(
+                    "front sensor=$sensor surfaceIndex=$index",
+                    frontExpected.getValue(sensor)[index],
+                    DngOrientationPolicy.orientationDegrees(sensor, rotation, frontFacing = true)
+                )
+            }
+        }
+        // A01 指定釘點：後 sensor90/surface90→0，前 sensor270/surface90→0。
+        assertEquals(0, DngOrientationPolicy.orientationDegrees(90, Surface.ROTATION_90, false))
+        assertEquals(0, DngOrientationPolicy.orientationDegrees(270, Surface.ROTATION_90, true))
+    }
+
+    @Test
+    fun orientationDegreesKeepsSnapToRightAngle() {
+        assertEquals(90, DngOrientationPolicy.orientationDegrees(45, Surface.ROTATION_0, false))
+        assertEquals(0, DngOrientationPolicy.orientationDegrees(44, Surface.ROTATION_0, false))
+        assertEquals(90, DngOrientationPolicy.orientationDegrees(45, Surface.ROTATION_0, true))
+        // 負值與超範圍先 normalize 再 snap。
+        assertEquals(270, DngOrientationPolicy.orientationDegrees(-90, Surface.ROTATION_0, false))
+        assertEquals(90, DngOrientationPolicy.orientationDegrees(450, Surface.ROTATION_0, true))
+        assertEquals(0, DngOrientationPolicy.orientationDegrees(90, Surface.ROTATION_90, false))
     }
 
     @Test
@@ -298,37 +360,96 @@ class DngOrientationPolicyTest {
     }
 
     /**
-     * Oracle: CameraX `CameraInfo.getSensorRotationDegrees(targetRotation)` calls
-     * `CameraOrientationUtil.getRelativeImageRotation(surfaceRotationToDegrees(targetRotation),
-     * sensorOrientation, isFrontFacing)` → dest=surface, source=sensor, so
-     * back = (sensor + surface) % 360 and front = (sensor − surface + 360) % 360.
-     * (javap of CameraInfoAdapter: local3=surfaceDegrees, local2=SENSOR_ORIENTATION,
-     * local5=(lensFacing==1), call getRelativeImageRotation(local3, local2, local5).)
+     * Oracle transcribed from resolved CameraX 1.6.2 bytecode (not from production):
+     * CameraInfoAdapter.getSensorRotationDegrees(int):
+     *   source = SENSOR_ORIENTATION
+     *   dest = CameraOrientationUtil.surfaceRotationToDegrees(targetRotation)
+     *   isOppositeFacing = (getLensFacing() == 1)  // CameraSelector.LENS_FACING_BACK = 1
+     *   return CameraOrientationUtil.getRelativeImageRotation(dest, source, isOppositeFacing)
+     * CameraOrientationUtil.getRelativeImageRotation:
+     *   true  -> (source - dest + 360) % 360
+     *   false -> (source + dest) % 360
      */
     @Test
     fun orientationDegreesMatchesCameraXGetSensorRotationDegreesOracle() {
         val rotations = listOf(
-            android.view.Surface.ROTATION_0,
-            android.view.Surface.ROTATION_90,
-            android.view.Surface.ROTATION_180,
-            android.view.Surface.ROTATION_270
+            Surface.ROTATION_0,
+            Surface.ROTATION_90,
+            Surface.ROTATION_180,
+            Surface.ROTATION_270
         )
+        val lensFacingFront = 0
+        val lensFacingBack = 1
         for (sensor in listOf(0, 90, 180, 270)) {
             for (rot in rotations) {
-                val surfaceDegrees = DngOrientationPolicy.surfaceRotationToDegrees(rot)
-                val backOracle = (sensor + surfaceDegrees) % 360
-                assertEquals(
-                    "back sensor=$sensor rot=$rot",
-                    backOracle,
-                    DngOrientationPolicy.orientationDegrees(sensor, rot, frontFacing = false)
-                )
-                val frontOracle = ((sensor - surfaceDegrees) % 360 + 360) % 360
-                assertEquals(
-                    "front sensor=$sensor rot=$rot",
-                    frontOracle,
-                    DngOrientationPolicy.orientationDegrees(sensor, rot, frontFacing = true)
-                )
+                for (lensFacing in listOf(lensFacingFront, lensFacingBack)) {
+                    val dest = oracleSurfaceDegrees(rot)
+                    val isOppositeFacing = lensFacing == lensFacingBack
+                    val oracle = if (isOppositeFacing) {
+                        (sensor - dest + 360) % 360
+                    } else {
+                        (sensor + dest) % 360
+                    }
+                    assertEquals(
+                        "lensFacing=$lensFacing sensor=$sensor rot=$rot",
+                        oracle,
+                        DngOrientationPolicy.orientationDegrees(
+                            sensorOrientation = sensor,
+                            deviceRotationSurface = rot,
+                            frontFacing = lensFacing == lensFacingFront
+                        )
+                    )
+                }
             }
+        }
+    }
+
+    /** CameraOrientationUtil.surfaceRotationToDegrees 的 bytecode tableswitch（oracle 用）。 */
+    private fun oracleSurfaceDegrees(surfaceRotation: Int): Int = when (surfaceRotation) {
+        Surface.ROTATION_90 -> 90
+        Surface.ROTATION_180 -> 180
+        Surface.ROTATION_270 -> 270
+        else -> 0
+    }
+
+    @Test
+    fun frontMirrorIsPresentationOnlyAndDoesNotAlterDngPixels() {
+        val nonMirroredTags = setOf(1, 3, 6, 8)
+        val mirroredTags = setOf(2, 4, 5, 7)
+        for (front in listOf(false, true)) {
+            for (sensor in listOf(0, 90, 180, 270)) {
+                for (rot in listOf(
+                    Surface.ROTATION_0,
+                    Surface.ROTATION_90,
+                    Surface.ROTATION_180,
+                    Surface.ROTATION_270
+                )) {
+                    val degrees = DngOrientationPolicy.orientationDegrees(sensor, rot, front)
+                    val tag = DngOrientationPolicy.exifOrientationForDegrees(degrees)
+                    assertTrue("tag=$tag must be a non-mirrored EXIF orientation", tag in nonMirroredTags)
+                    assertFalse("tag=$tag must not be a mirror tag", tag in mirroredTags)
+                }
+            }
+        }
+        val dng = readRepoFile("java/com/spektrashoot/app/camera/DngCaptureSession.kt")
+        assertTrue(
+            "DngCaptureSession must write the original RAW image pixels unchanged",
+            dng.contains("creator.writeImage(fos, image)")
+        )
+        assertTrue(dng.contains("creator.setOrientation(dngExifOrientation)"))
+        for (forbidden in listOf(
+            "Bitmap.create",
+            "BitmapFactory",
+            "Matrix",
+            "postScale(-1",
+            "flipHorizontal",
+            "ExifInterface",
+            "setRotation("
+        )) {
+            assertFalse(
+                "DNG capture must not alter pixels or apply a presentation mirror: $forbidden",
+                dng.contains(forbidden)
+            )
         }
     }
 }

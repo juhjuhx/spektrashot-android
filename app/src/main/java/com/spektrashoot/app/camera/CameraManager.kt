@@ -162,6 +162,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     var lastRawJpegCompanionFile: File? = null
         private set
 
+    /** R5/B3(ii)：最近一次 CameraX RAW 成功對應的 RAW 檔（consumeRawJpegCompanion 配對用；null = 無）。 */
+    @Volatile
+    private var lastRawJpegRawFile: File? = null
+
+    /** R5/B3(ii)：consumeRawJpegCompanion 的配對/清除鎖。 */
+    private val rawJpegCompanionLock = Any()
+
     /** R5/B3(i)：最近一次 RAW/RAW+JPEG 擷取結果標籤（COMPLETE / RAW_ONLY / FAILED / ...）。 */
     @Volatile
     var lastRawJpegOutcome: String = ""
@@ -1868,6 +1875,27 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     }
 
     /**
+     * R5/B3(ii)：取出與 [rawFile] 配對的 CameraX RAW+JPEG 伴生 JPEG（cache 暫存檔）。
+     *
+     * 只有當最近一次 RAW 成功（[finishRawJpeg]）的 RAW 路徑 == [rawFile] 時才回傳；
+     * 取出即清除（一次性），避免 late／其他擷取的伴生檔混入下一張照片。
+     */
+    fun consumeRawJpegCompanion(rawFile: File): File? = synchronized(rawJpegCompanionLock) {
+        val expectedRaw = lastRawJpegRawFile
+        val companion = lastRawJpegCompanionFile
+        if (expectedRaw != null && companion != null &&
+            expectedRaw.absolutePath == rawFile.absolutePath &&
+            companion.exists() && companion.length() > 0L
+        ) {
+            lastRawJpegRawFile = null
+            lastRawJpegCompanionFile = null
+            companion
+        } else {
+            null
+        }
+    }
+
+    /**
      * R5 / B3(i)：CameraX 公開 RAW / RAW+JPEG 擷取（不 unbind 相機、不獨佔相機）。
      *
      * 依 [RawJpegRoutePolicy] 決定單 RAW 或雙輸出；雙輸出使用 CameraX 1.6.2
@@ -1959,18 +1987,21 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             RawJpegCaptureTracker.Outcome.COMPLETE -> {
                 if (!rawOk) {
                     lastRawJpegOutcome = "FAILED:RAW_FILE_MISSING"
+                    lastRawJpegRawFile = null
                     logState(CameraState.ERROR, errorCode = "RAW_FILE_MISSING", message = lastRawJpegOutcome)
                     onError("RAW 擷取結果檔案缺失")
                     return
                 }
                 if (jpegFile != null && !jpegOk) {
                     lastRawJpegOutcome = "PARTIAL:JPEG_FILE_MISSING"
+                    lastRawJpegRawFile = rawFile
                     lastRawJpegCompanionFile = null
                     logState(CameraState.CAPTURE_SUCCEEDED,
                         message = "CameraX RAW 成功但 JPEG 伴生檔缺失（部分成功）: ${rawFile.name}")
                     onSuccess(rawFile)
                     return
                 }
+                lastRawJpegRawFile = rawFile
                 lastRawJpegCompanionFile = jpegFile?.takeIf { jpegOk }
                 logState(CameraState.CAPTURE_SUCCEEDED,
                     message = "CameraX ${plan.route} 成功: ${rawFile.name} (${rawFile.length()} bytes)" +
@@ -1980,21 +2011,25 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             RawJpegCaptureTracker.Outcome.RAW_ONLY -> {
                 if (!rawOk) {
                     lastRawJpegOutcome = "FAILED:RAW_FILE_MISSING"
+                    lastRawJpegRawFile = null
                     onError("RAW 擷取結果檔案缺失")
                     return
                 }
+                lastRawJpegRawFile = rawFile
                 lastRawJpegCompanionFile = null
                 logState(CameraState.CAPTURE_SUCCEEDED,
                     message = "CameraX RAW 部分成功（${terminal.reason ?: "JPEG 缺失"}）: ${rawFile.name}")
                 onSuccess(rawFile)
             }
             RawJpegCaptureTracker.Outcome.JPEG_ONLY -> {
+                lastRawJpegRawFile = null
                 lastRawJpegCompanionFile = jpegFile?.takeIf { jpegOk }
                 logState(CameraState.ERROR, errorCode = "RAW_MISSING_JPEG_ONLY",
                     message = "RAW 擷取失敗，只取得 JPEG（不冒充 RAW）: ${terminal.reason ?: ""}")
                 onError("RAW 擷取失敗（只取得 JPEG，未冒充 RAW）")
             }
             else -> {
+                lastRawJpegRawFile = null
                 if (jpegFile != null && jpegFile.exists()) jpegFile.delete()
                 logState(CameraState.ERROR, errorCode = "RAW_JPEG_FAILED",
                     message = "CameraX RAW 擷取失敗: ${terminal.reason ?: "unknown"}")

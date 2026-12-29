@@ -24,7 +24,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         RecipeSnapshotEntity::class,
         ContactSheetEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = true
 )
 abstract class FilmRollDatabase : RoomDatabase() {
@@ -47,7 +47,7 @@ abstract class FilmRollDatabase : RoomDatabase() {
                     FilmRollDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
                     .also { INSTANCE = it }
             }
@@ -153,6 +153,16 @@ abstract class FilmRollDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageStatuses TEXT")
                 db.execSQL("ALTER TABLE contact_sheets ADD COLUMN totalPages INTEGER")
                 db.execSQL("ALTER TABLE contact_sheets ADD COLUMN pageErrors TEXT")
+            }
+        }
+
+        /**
+         * R5/B3(ii) — v4 → v5：photos 新增 companionJpegAssetUri 欄位
+         * （CameraX RAW+JPEG 的 JPEG 伴生檔持久路徑；舊列為 NULL，不影響既有資料）。
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE photos ADD COLUMN companionJpegAssetUri TEXT")
             }
         }
     }

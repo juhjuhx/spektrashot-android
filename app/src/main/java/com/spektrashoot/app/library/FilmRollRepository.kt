@@ -225,7 +225,9 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
          * 不再從 live FilmRecipe 重新 toJsonString()（避免回呼後配方被改）。
          * null 時退回 [recipeSnapshot]（相簿匯入等非快門路徑）。
          */
-        frozenRecipeJson: String? = null
+        frozenRecipeJson: String? = null,
+        /** R5/B3(ii)：同 captureId 的 JPEG 伴生檔持久路徑（CameraX RAW+JPEG）；舊呼叫端預設 null。 */
+        companionJpegAssetUri: String? = null
     ): FrameCommitResult {
         val recipeJson = frozenRecipeJson ?: recipeSnapshot?.toJsonString()
         // recipeId 也必須來自凍結的 JSON（不可讀 live recipe.recipeId）。
@@ -253,7 +255,8 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             focalLengthMm = focalLengthMm,
             equivalentFocalLengthMm = equivalentFocalLengthMm,
             iso = iso,
-            shutterSpeed = shutterSpeed
+            shutterSpeed = shutterSpeed,
+            companionJpegAssetUri = companionJpegAssetUri
         )
         val frame = RollFrameEntity(
             rollId = rollId,

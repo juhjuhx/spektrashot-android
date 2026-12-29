@@ -67,24 +67,55 @@ class FilmRollUseCase(
      * 失敗時保留來源（recentPhotoFile / resultPhoto 仍可參考、可重試），
      * **絕不刪除來源**，並由呼叫端顯示明確錯誤，不再謊報「原始照片已保存」。
      */
-    private fun persistAsset(source: File?, role: String): DurableSaveResult =
+    private fun persistAsset(
+        source: File?,
+        role: String,
+        stamp: Long = System.currentTimeMillis()
+    ): DurableSaveResult =
         DurableAssetStore.save(
             source = source,
             cacheRoot = appContext.cacheDir,
             externalPicturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
             role = role,
+            stamp = stamp,
             appFilesRoot = appContext.filesDir
         )
 
+    /**
+     * R5/B3(ii)：把 CameraX RAW+JPEG 的 JPEG 伴生檔持久化（role="comp"），
+     * 以與 RAW 相同的 [stamp] 命名（frame_<stamp>_orig.dng + frame_<stamp>_comp.jpg），
+     * 讓同一 captureId 的兩個持久原檔可以配對。失敗回 null：保留 RAW，不把 cache 路徑寫進 DB。
+     */
+    private fun persistCompanion(companionJpeg: File?, stamp: Long): File? {
+        if (companionJpeg == null || !companionJpeg.exists() || companionJpeg.length() <= 0L) return null
+        val result = DurableAssetStore.save(
+            source = companionJpeg,
+            cacheRoot = appContext.cacheDir,
+            externalPicturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+            role = "comp",
+            stamp = stamp,
+            appFilesRoot = appContext.filesDir
+        )
+        return if (DurableAssetStore.canCommit(result, appContext.cacheDir)) {
+            (result as DurableSaveResult.Success).file
+        } else {
+            Log.w(TAG, "JPEG 伴生檔持久化失敗：${(result as? DurableSaveResult.Failure)?.reason}")
+            null
+        }
+    }
+
     /** 持久化失敗的明確原因（供 ViewModel 顯示，不再以 null 混充成功）。 */
     suspend fun saveSingle(source: File, id: String, recipe: String, at: Long,
-                           camera: String?): PhotoEntity = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val saved = persistAsset(source, "orig")
+                           camera: String?, companionFile: File? = null): PhotoEntity = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val saved = persistAsset(source, "orig", stamp = at)
         check(DurableAssetStore.canCommit(saved, appContext.cacheDir))
         val file = (saved as DurableSaveResult.Success).file
+        // R5/B3(ii)：同 captureId/at 的 JPEG 伴生檔（CameraX RAW+JPEG）；失敗只留 RAW，不假造路徑。
+        val companion = persistCompanion(companionFile, at)
         val photo = PhotoEntity(id, null, 0, file.absolutePath, null, recipe, at,
             renderStatus = "raw_only", fileSize = file.length(), sha256 = null,
-            cameraId = camera, mimeType = if (file.extension.equals("dng", true)) "image/dng" else "image/jpeg")
+            cameraId = camera, mimeType = if (file.extension.equals("dng", true)) "image/dng" else "image/jpeg",
+            companionJpegAssetUri = companion?.absolutePath)
         repository.insertSingle(photo)
         photo
     }
@@ -352,7 +383,13 @@ class FilmRollUseCase(
         /** T-01：快門當下凍結的完整配方 JSON；非 null 時寫入 DB 一律用它。 */
         frozenRecipeJson: String? = null,
         /** T-02：凍結的 Capture Context；提供時所有拒絕都能建立 Pending 記錄。 */
-        captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context? = null
+        captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context? = null,
+        /**
+         * R5/B3(ii)：同一 captureId 的 JPEG 伴生檔（CameraX RAW+JPEG，cache 暫存）。
+         * 與 RAW 使用相同 stamp 持久化為 frame_<stamp>_comp.jpg，路徑寫入
+         * PhotoEntity.companionJpegAssetUri；未提供或失敗時只保留 RAW（不假造）。
+         */
+        companionJpeg: File? = null
     ): CaptureOutcome {
         // T-02 統一流徑：CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING。
         // 所有拒絕都走同一個 recover()；不允許任何閘門在持久化前直接 return。
@@ -374,9 +411,11 @@ class FilmRollUseCase(
             return CaptureOutcome(null, reason, pendingRes)
         }
 
+        val captureStamp = captureContext?.capturedAtMs ?: System.currentTimeMillis()
+        var durableCompanion: File? = null
         return try {
             // ── 階段 1：原圖先完成持久化（唯一持久化入口，避免重複複製）──
-            val persisted = persistAsset(originalFile, "orig")
+            val persisted = persistAsset(originalFile, "orig", stamp = captureStamp)
             if (!DurableAssetStore.canCommit(persisted, appContext.cacheDir)) {
                 val reason = (persisted as? DurableSaveResult.Failure)?.reason
                     ?: "DURABLE_ASSET_VERIFY_FAILED"
@@ -416,6 +455,8 @@ class FilmRollUseCase(
             }
 
             // ── 階段 3：Room Transaction Commit ──
+            // R5/B3(ii)：同一 captureId/stamp 的 JPEG 伴生檔先持久化；只把持久路徑寫進 Room。
+            durableCompanion = persistCompanion(companionJpeg, captureStamp)
             val result = repository.addPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photoId,
@@ -432,12 +473,18 @@ class FilmRollUseCase(
                 lensId = lensId,
                 iso = recipe.iso,
                 shutterSpeed = recipe.shutterSpeed,
-                frozenRecipeJson = frozenRecipeJson
+                frozenRecipeJson = frozenRecipeJson,
+                companionJpegAssetUri = durableCompanion?.absolutePath
             )
 
             val rejectedReason = (result as? FrameCommitResult.Rejected)?.reason
             if (rejectedReason != null) {
                 // 交易內容量競爭 / ABORT / rollback → 原圖已在持久區，建立恢復記錄。
+                // R5/B3(ii)：未入庫的持久伴生檔是精確孤兒，立即清除（原始 RAW 不受影響）。
+                durableCompanion?.let { orphan ->
+                    if (orphan.delete()) Log.i(TAG, "已清理未入庫 JPEG 伴生檔 ${orphan.name}")
+                }
+                durableCompanion = null
                 return recover(rejectedReason, durable)
             }
             val nextFrame = (result as FrameCommitResult.Committed).frameNumber

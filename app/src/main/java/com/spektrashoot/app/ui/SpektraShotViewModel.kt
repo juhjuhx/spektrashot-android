@@ -1006,10 +1006,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // R9.1 / P0-03：進入新的拍攝流程時清除「卷內格編輯」標記，
         // 避免上一格的存回目標被帶到新照片上。
         darkroomFrameRef = null
+        // R5/B3(ii)：一次性取回與本次 RAW 配對的 CameraX RAW+JPEG 伴生檔（路徑不符＝null），
+        // 再交給單張／整卷持久化流程；late 或他次擷取的伴生檔不會混入。
+        val companionJpeg = cameraManager.consumeRawJpegCompanion(rawFile)
         // B-04：用凍結的 mode 判斷，不用 live captureMode。
         // 按快門 FilmRoll → 切 SingleShot → onSuccess 仍走 FilmRoll（不得錯走）。
         if (frozen.isFilmRoll) {
-            captureWithFilmRollMode(rawFile, context, cameraManager, frozen)
+            captureWithFilmRollMode(rawFile, context, cameraManager, frozen, companionJpeg)
             return
         }
 
@@ -1017,7 +1020,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         rollScope.launch {
             val saved = try {
                 filmRollUseCase.saveSingle(rawFile, frozen.photoId, frozen.recipeSnapshotJson,
-                    frozen.capturedAtMs, frozen.cameraId)
+                    frozen.capturedAtMs, frozen.cameraId, companionFile = companionJpeg)
             } catch (e: Exception) {
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                     runCatching { filmRollUseCase.persistPendingCapture(rawFile, frozen, "SINGLE_INSERT_FAILED", alreadyDurable = rawFile) }
@@ -1163,7 +1166,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         rawFile: File,
         context: Context,
         cameraManager: CameraManager,
-        captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context
+        captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context,
+        companionJpeg: File? = null
     ) {
         // T-01：配方由快門當下凍結的不可變 JSON 還原，不讀 live currentRecipe。
         // T-02：持久化與所有拒絕恢復統一交由 FilmRollUseCase（單一入口），
@@ -1180,7 +1184,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     rollId = captureContext.rollId,   // 凍結的卷，不是 live activeRollId
                     photoId = captureContext.photoId,
                     frozenRecipeJson = captureContext.recipeSnapshotJson, // T-01
-                    captureContext = captureContext                       // T-02
+                    captureContext = captureContext,                      // T-02
+                    companionJpeg = companionJpeg                        // R5/B3(ii)
                 )
             } catch (e: Throwable) {
                 // C1-D：結構化並發 — CancellationException 不得被當作普通失敗吞沒

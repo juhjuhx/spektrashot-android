@@ -14,16 +14,13 @@ import com.spektrashoot.app.model.FilmPreset
  */
 object GlesFilmRenderer {
 
-    fun applyFilm(bitmap: Bitmap, preset: FilmPreset, customStrength: Float? = null): Bitmap {
+    /**
+     * 型別化結果版本（R5 C1b）：只有真的把色彩矩陣畫到新 bitmap 才回傳非 null。
+     * 強度 0 或任何渲染失敗都回傳 null（呼叫端據此標示 NativeOnly，不宣稱已套用效果）。
+     */
+    fun applyFilmOrNull(bitmap: Bitmap, preset: FilmPreset, customStrength: Float? = null): Bitmap? {
         val strength = (customStrength ?: preset.strength).coerceIn(0f, 1f)
-        if (strength <= 0.001f) {
-            return try {
-                bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, true)
-            } catch (_: Throwable) {
-                bitmap
-            }
-        }
-
+        if (strength <= 0.001f) return null
         return try {
             val output = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(output)
@@ -45,13 +42,18 @@ object GlesFilmRenderer {
             paint.colorFilter = ColorMatrixColorFilter(colorMatrix)
             canvas.drawBitmap(bitmap, 0f, 0f, paint)
             output
-        } catch (e: Throwable) {
-            // 安全退回：保證回傳原始影像
-            try {
-                bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, true)
-            } catch (_: Throwable) {
-                bitmap
-            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun applyFilm(bitmap: Bitmap, preset: FilmPreset, customStrength: Float? = null): Bitmap {
+        applyFilmOrNull(bitmap, preset, customStrength)?.let { return it }
+        // 安全退回：保證回傳原始影像（絕不崩潰或產生全黑畫面）
+        return try {
+            bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, true)
+        } catch (_: Throwable) {
+            bitmap
         }
     }
 }

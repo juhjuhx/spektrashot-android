@@ -51,8 +51,11 @@ import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.diagnostics.OperationTrace
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
+import com.spektrashoot.app.render.LiveDeliveryGate
 import com.spektrashoot.app.render.LiveFilmPreview
 import com.spektrashoot.app.render.LiveFilmPreviewPipeline
+import com.spektrashoot.app.render.LiveFrameVerdict
+import com.spektrashoot.app.render.PreviewFrameKey
 import com.spektrashoot.app.render.RenderCoordinator
 import com.spektrashoot.app.render.SpectralEngine
 import com.spektrashoot.app.ui.state.CameraSnapshotPolicy
@@ -105,19 +108,56 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var livePreviewBitmap: Bitmap? by mutableStateOf(null)
         private set
 
+    /** 最新交付的影格是否真的套用了當前底片世代；只有 true 才可顯示 FAST 即時效果。 */
+    var livePreviewEffectApplied: Boolean by mutableStateOf(false)
+        private set
+
     /** 即時預覽是否真的在跑（與 CameraManager.livePreviewActive 對齊）。 */
     var livePreviewActive: Boolean by mutableStateOf(false)
         private set
+
+    private data class LivePreviewDelivery(
+        val verdict: LiveFrameVerdict,
+        val key: PreviewFrameKey
+    )
+
+    /** 有界 UI 交付：待交付最多 1 格、排程中的主執行緒 post 最多 1 個。 */
+    private val liveDeliveryGate = LiveDeliveryGate<LivePreviewDelivery>()
+
+    /**
+     * 上一幀被替換的 bitmap（主執行緒獨占）：保留到下一次交付才回收。
+     * 任何時刻 UI 最多持有 2 張 bitmap，不靠計時器推測 Compose 是否畫完。
+     */
+    private var livePreviewRetired: Bitmap? = null
+
+    /**
+     * 目前影格所屬世代鍵：底片世代（preset/強度/引擎/拍攝卷）＋相機 bind epoch
+     * ＋旋轉/畫幅幾何（共用 CropSpec）。任一變更即讓在途舊影格失效。
+     */
+    /** 最近一次回報的相機 bind epoch（不持有 CameraManager 參考，避免跨 Activity 洩漏）。 */
+    @Volatile
+    private var liveBindEpoch: Long = -1L
+
+    private fun previewKeyFor(rotationDegrees: Int, epoch: Long): PreviewFrameKey = PreviewFrameKey(
+        filmGeneration = LiveFilmPreview.filmGeneration(
+            currentPreset, customStrength, activeEngine,
+            currentRoll?.rollId ?: captureMode.name
+        ),
+        bindEpoch = epoch,
+        rotationDegrees = rotationDegrees,
+        cropToken = LiveFilmPreview.cropToken(cameraUiState.cropSpec, rotationDegrees)
+    )
 
     /**
      * CameraManager 的分析影格 sink：直接在分析執行緒上 submit 到有界管線。
      * 不在這裡 post 主執行緒，主執行緒阻塞時才不會累積 bitmap。
      */
-    private val livePreviewSink: (Bitmap, Int) -> Unit = { frame, rotation ->
+    private val livePreviewSink: (Bitmap, Int, Long) -> Unit = { frame, rotation, epoch ->
         if (livePreviewCleared) {
             if (!frame.isRecycled) frame.recycle()
         } else {
-            ensureLivePreviewPipeline().submit(frame, rotation, currentPreset, customStrength)
+            val key = previewKeyFor(rotation, epoch)
+            ensureLivePreviewPipeline().submit(frame, rotation, currentPreset, customStrength, key)
         }
     }
 
@@ -126,24 +166,84 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         livePreviewPipeline?.let { return it }
         return LiveFilmPreviewPipeline(
             maxLongEdge = LiveFilmPreview.PREVIEW_MAX_LONG_EDGE,
-            onFrame = { out ->
-                mainHandler.post {
-                    if (livePreviewCleared) {
-                        if (!out.isRecycled) out.recycle()
-                        return@post
-                    }
-                    val old = livePreviewBitmap
-                    if (old === out) return@post
-                    livePreviewBitmap = out
-                    if (old != null && !old.isRecycled) {
-                        // Compose 可能還在畫上一幀；延遲回收避免用到已回收 bitmap。
-                        mainHandler.postDelayed({
-                            if (old !== livePreviewBitmap && !old.isRecycled) old.recycle()
-                        }, 250)
-                    }
+            onFrame = { verdict, key ->
+                val delivery = LivePreviewDelivery(verdict, key)
+                val replaced = liveDeliveryGate.offer(delivery)
+                if (replaced != null) recycleVerdict(replaced.verdict)
+                // 只有唯一一個排程中的 post：慢 UI 時中間影格在閘門被取代回收，佇列不成長。
+                if (liveDeliveryGate.markScheduled()) {
+                    mainHandler.post { drainLivePreviewDelivery() }
                 }
             }
         ).also { livePreviewPipeline = it }
+    }
+
+    private fun recycleVerdict(verdict: LiveFrameVerdict) {
+        when (verdict) {
+            is LiveFrameVerdict.Applied -> if (!verdict.bitmap.isRecycled) verdict.bitmap.recycle()
+            is LiveFrameVerdict.NativeOnly -> if (!verdict.bitmap.isRecycled) verdict.bitmap.recycle()
+            is LiveFrameVerdict.Failed -> Unit
+        }
+    }
+
+    /** 主執行緒：單一 drain 迴圈取最新交付（慢 UI 時只會看到最後一格）。 */
+    private fun drainLivePreviewDelivery() {
+        while (true) {
+            val delivery = liveDeliveryGate.takeLatest()
+            if (delivery == null) {
+                liveDeliveryGate.finishDrain()
+                if (!liveDeliveryGate.hasPending() || !liveDeliveryGate.markScheduled()) break
+                continue
+            }
+            publishLivePreviewDelivery(delivery)
+        }
+    }
+
+    private fun publishLivePreviewDelivery(delivery: LivePreviewDelivery) {
+        val expected = previewKeyFor(delivery.key.rotationDegrees, delivery.key.bindEpoch)
+        val stale = livePreviewCleared || delivery.key != expected ||
+            delivery.key.bindEpoch != liveBindEpoch
+        if (stale) {
+            recycleVerdict(delivery.verdict)
+            return
+        }
+        when (val verdict = delivery.verdict) {
+            is LiveFrameVerdict.Applied -> {
+                val old = livePreviewBitmap
+                livePreviewBitmap = verdict.bitmap
+                livePreviewEffectApplied = true
+                retireLivePreview(old)
+            }
+            // NativeOnly / Failed 不可聲稱已套用效果：撤掉舊的即時覆蓋層，
+            // 讓 CameraX 原生預覽（PreviewView）呈現，標籤回到原生預覽。
+            is LiveFrameVerdict.NativeOnly, is LiveFrameVerdict.Failed -> {
+                recycleVerdict(verdict)
+                clearLivePreviewOverlay()
+            }
+        }
+    }
+
+    /** 主執行緒：舊影格先進 retired 槽，下一次交付才回收（最多持有 2 張）。 */
+    private fun retireLivePreview(old: Bitmap?) {
+        val previouslyRetired = livePreviewRetired
+        livePreviewRetired = old
+        if (previouslyRetired != null && previouslyRetired !== old && !previouslyRetired.isRecycled) {
+            previouslyRetired.recycle()
+        }
+    }
+
+    private fun clearLivePreviewOverlay() {
+        val old = livePreviewBitmap
+        livePreviewBitmap = null
+        livePreviewEffectApplied = false
+        retireLivePreview(old)
+    }
+
+    /** 停止/rebind/切卷：立即撤掉覆蓋層並讓所有在途舊影格失效（主執行緒呼叫）。 */
+    private fun invalidateLivePreviewFrames() {
+        livePreviewPipeline?.invalidate(null)
+        liveDeliveryGate.clear()?.let { recycleVerdict(it.verdict) }
+        clearLivePreviewOverlay()
     }
     val renderCoordinator = RenderCoordinator(application)
     val recipeRepository = RecipeRepository(application)
@@ -666,6 +766,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * UNSUPPORTED 顯示明確停用說明，絕不把要求值當成已達成。
      */
     fun refreshCameraUiState(cameraManager: CameraManager) {
+        liveBindEpoch = cameraManager.bindEpoch
         val catalog = cameraManager.catalog
         val bound = cameraManager.boundCameraFacts
         // R9.9-A / B03：映射本身在純函式裡，這裡只負責取 CameraManager 的值。
@@ -673,7 +774,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // 預設值 —— 一個「看起來接好了、其實從沒被填充」的死狀態。
         // C1：即時底片預覽 sink（CameraManager 影格 → 有界管線 → 此處顯示）。
         cameraManager.onLivePreviewFrame = if (livePreviewCleared) null else livePreviewSink
+        val wasLivePreviewActive = livePreviewActive
         livePreviewActive = cameraManager.livePreviewActive
+        // 停止/rebind：撤掉舊覆蓋層與在途影格，不殘留上一台鏡頭的畫面。
+        if (wasLivePreviewActive && !livePreviewActive) invalidateLivePreviewFrames()
         // C1：共用 CropSpec —— 預覽 viewport 與輸出裁切用同一份計算。
         // 尚未收到分析影格前用 0x0（輸出端仍以實際來源尺寸計算）。
         val frameW = cameraManager.previewFrameWidth
@@ -1795,8 +1899,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         livePreviewCleared = true
         livePreviewPipeline?.close()
         livePreviewPipeline = null
+        liveDeliveryGate.clear()?.let { recycleVerdict(it.verdict) }
         livePreviewBitmap?.let { if (!it.isRecycled) it.recycle() }
         livePreviewBitmap = null
+        livePreviewRetired?.let { if (!it.isRecycled) it.recycle() }
+        livePreviewRetired = null
+        livePreviewEffectApplied = false
         livePreviewActive = false
         // R9.9-C: onCleared() fires only on final ViewModel destruction (a
         // configuration change reuses the same instance). clearCaches() alone
@@ -1994,6 +2102,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      */
     fun switchCaptureMode(mode: CaptureMode) {
         captureMode = mode
+        // 切換直出/整卷屬於底片世代變更：立刻撤掉舊即時影格。
+        invalidateLivePreviewFrames()
         // R9.5-C1-S2 / F-02：切到 FilmRoll 且沒有明確拍攝卷時，
         // 不自動選另一卷（舊版 firstOrNull 會靜默錯卷）。
         // UI 必須讓使用者明確「設為拍攝中卷」。
@@ -2144,6 +2254,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 ActiveRollPolicy.RollState(roll.rollId, roll.status, roll.remainingCount)
             )
             if (ok) {
+                // 切卷 = 底片世代變更：立刻撤掉舊即時影格。
+                invalidateLivePreviewFrames()
                 activeRollId = rollId
                 viewingRollId = rollId
                 captureMode = CaptureMode.FilmRoll

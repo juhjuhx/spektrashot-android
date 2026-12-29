@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
-  "contextVersion": "R5",
-  "taskId": "SPEKTRASHOT-ISSUE43-R5-E1",
+  "contextVersion": "R5-C1b",
+  "taskId": "SPEKTRASHOT-ISSUE43-R5-C1B",
   "repo": "juhjuhx/spektrashot-android",
-  "branch": "main",
-  "headSha": "1648eaec9bc117d7421077f74b4027bdc31cad74",
-  "worktree": "D:/666/SpectraShot/repo/e1-package",
+  "branch": "feat/r9-r5b-preview-verdict",
+  "headSha": "229ea375b568c3b85d5f8c981d9bc86aee8b3524",
+  "worktree": "D:/666/SpectraShot/repo/r5-camera",
   "pullRequest": null,
-  "completedSlice": "vc28 A1/A2+manifest binding; vc29 B1 LibRaw; vc30 C1 live preview+CropSpec; vc31 D1 perf/memory harness; vc32 E1 brand #60 + handoff",
+  "completedSlice": "vc28 A1/A2+manifest binding; vc29 B1 LibRaw; vc30 C1 live preview+CropSpec; vc31 D1 perf/memory harness; vc32 E1 brand #60 + handoff; vc33 R5 C1a1/C1a2 camera-first chrome + lens route; vc34 R5 C1b in progress",
   "slices": [
     {
       "versionCode": 28,
@@ -40,14 +40,28 @@
     {
       "versionCode": 32,
       "brandPr": 60,
-      "brandHead": "563e6ef3d4408fa531ec57f782c958ec025c5eac",
+      "mergeSha": "868d3114ca25b783eec0d506903d89d0ec875712",
       "release": "vR9.9.2-rc-film-mech-vc32",
-      "note": "brand assets + E1 handoff docs"
+      "apkSha256": "5c42c936bfc9b6cb55115d8432fdc1121e1fe32615cd611dc65d487e8e09d98d"
+    },
+    {
+      "versionCode": 33,
+      "pr": 64,
+      "mergeSha": "229ea375b568c3b85d5f8c981d9bc86aee8b3524",
+      "release": "vR9.9.2-rc-film-mech-vc33",
+      "apkSha256": "f8e88b836d874c4a8c318438a0ecc3df947fec885eed7aa19dbbbf06e4daa67d"
+    },
+    {
+      "versionCode": 34,
+      "pr": null,
+      "headSha": "WORK_IN_PROGRESS",
+      "release": null,
+      "note": "R5 C1b typed live verdict + bounded UI delivery; not yet merged"
     }
   ],
   "commandsExecuted": [
-    "./gradlew :app:compileDebugKotlin :app:compileDebugAndroidTestKotlin -> BUILD SUCCESSFUL",
-    "./gradlew :app:testDebugUnitTest --tests com.spektrashoot.app.RenderBenchmarkFixtureTest -> 17/17 pass",
+    "./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests LiveFilmPreviewTest --tests CameraRouteBoundaryTest -> BUILD SUCCESSFUL",
+    "./gradlew :app:compileDebugAndroidTestKotlin -> BUILD SUCCESSFUL",
     "gh run list / gh run watch -> exact-SHA 7-gate CI green; release verified with sha256sum -c SHA256SUMS 10/10, apksigner, aapt dump badging"
   ],
   "invariants": [
@@ -58,10 +72,34 @@
     "no second camera session / renderer / persistence store"
   ],
   "openDefects": [
-    "R5 C1a1/C1a2/C1b pending on top of main",
+    "vc34 R5 C1b not yet PR/merged (typed LiveFrameVerdict, bounded LiveDeliveryGate, staleness invalidation)",
+    "vc35+ D1 acceptance items from owner comment 8179431539: RawLinearInput handle lifecycle/ownership, RAW admission before decode, ProPhoto primary matrix, instrumented fixture context + golden tests",
     "real-device acceptance (X200 Pro / MIAD01) DEVICE_PENDING",
     "local-only ReleaseManifestTest 2 failures from stale root manifests (CI regenerates)"
   ],
-  "nextExactAction": "R5 C1a1: integrate CameraFirstChromeR5 layout/state per .ptc/packets/camera-first-r5/r1/SPEC.md into FilmBodyCameraScreen with real ViewModel/CameraManager bindings; then C1a2 lens rail via R5LensRoutePolicy + readback; vc33 PR -> exact-SHA CI -> release.",
-  "updatedAt": "2026-12-29T18:25:00+08:00"
+  "nextExactAction": "Finish vc34: commit/push feat/r9-r5b-preview-verdict -> PR -> exact-SHA 7-gate CI -> merge -> verify release vc34 -> #43 receipt. Then vc35 RawLinearInput ownership + RAW admission + ProPhoto primaries + instrumented fixture per #43 8179431539.",
+  "updatedAt": "2026-12-29T19:10:00+08:00",
+  "baseSha": "229ea375b568c3b85d5f8c981d9bc86aee8b3524",
+  "r5Packet": {
+    "path": ".ptc/packets/camera-first-r5/r1/",
+    "trackedOnMain": false,
+    "pinCommit": "0b2c3caa8ea48b7a48b78fdba158c02dcc794837",
+    "url": "https://github.com/juhjuhx/spektrashot-android/tree/0b2c3caa8ea48b7a48b78fdba158c02dcc794837/.ptc/packets/camera-first-r5/r1",
+    "vendored": [
+      {
+        "repoPath": "app/src/main/java/com/spektrashoot/app/ui/components/CameraFirstChromeR5.kt",
+        "source": "payload/CameraFirstChromeR5.kt"
+      },
+      {
+        "repoPath": "app/src/main/java/com/spektrashoot/app/camera/R5LensRoutePolicy.kt",
+        "source": "payload/R5LensRoutePolicy.kt",
+        "note": "0.08 floating-point boundary tolerance fix"
+      },
+      {
+        "repoPath": "app/src/test/java/com/spektrashoot/app/camera/R5LensRoutePolicyTest.kt",
+        "source": "checks/R5LensRoutePolicyTest.kt"
+      }
+    ],
+    "specNote": "SPEC.md, START.md, visual-contract.svg, prototype.html, queue.json, checks/verification.md only at pinCommit"
+  }
 }

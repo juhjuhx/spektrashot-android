@@ -2,16 +2,33 @@
 
 > 最新交接請先讀 [HANDOFF 首節](HANDOFF.md) 與 [AGENTS.md](../AGENTS.md)。以下舊版流程及里程碑以各自記錄日期為準。
 
-## 2026-12-29 現況（R5 CAMERA-FIRST＋D1 RAW 收斂 · vc37 RAW admission v2 · Issue #43）
+## 2026-12-30 現況（R5 CAMERA-FIRST＋DOTS-01–20／vc28→vc52 · Issue #43）
 
 - 唯一權威回執在 GitHub Issue #43；本節僅摘要，數字與 SHA 以 #43 各 slice 留言為準。
-- 產品版本：`R9.9.2-rc-film-mech` vc36 已發 QA；`vc37`（RAW admission v2）為本切片。套件 `com.spektrashoot.app.internalqa`（INTERNAL_TEST_ONLY、`CN=Android Debug` QA 簽章、arm64-v8a）。
-- 已合併 main（依序）：vc28 A1/A2 回歸＋版本守門＋manifest 同 run 綁定（PR #58）→ vc29 B1 真 LibRaw 解拜耳＋JNI 接線（PR #59）→ vc30 C1 同 session 即時底片預覽＋共用 CropSpec（PR #61）→ vc31 D1 記憶體/路由誠實回報＋冷熱 benchmark harness（PR #62）→ vc32 品牌圖示 PR #60 併入＋交接更新（PR #63）→ vc33 R5 CAMERA-FIRST C1a1/C1a2 主介面＋鏡頭路由（PR #64）→ vc34 R5 C1b 即時預覽 typed verdict＋有界交付（PR #65）→ vc35 D1 RAW 准入/所有權＋ProPhoto 主色矩陣（PR #66，merge `a68db0a2591d44c9bc43457dc73496fd9660e565`）。
-- 最新工單：Owner R5（CAMERA-FIRST R5）契約**不追蹤於 main**（`.ptc/packets/camera-first-r5/r1/` 只在控制分支）；請以 commit `0b2c3caa8ea48b7a48b78fdba158c02dcc794837` 為準：`https://github.com/juhjuhx/spektrashot-android/tree/0b2c3caa8ea48b7a48b78fdba158c02dcc794837/.ptc/packets/camera-first-r5/r1`。已 vendor 且附出處：`ui/components/CameraFirstChromeR5.kt`（payload/CameraFirstChromeR5.kt）、`camera/R5LensRoutePolicy.kt`（payload/R5LensRoutePolicy.kt＋0.08 浮點邊界容差修正）、`test/.../camera/R5LensRoutePolicyTest.kt`（checks/R5LensRoutePolicyTest.kt）。
-- 已完成（Owner 8182382461 項目）：vc34 typed `LiveFrameVerdict`（Applied/NativeOnly/Failed）＋`LiveDeliveryGate` 有界 UI 交付＋世代鍵（filmGeneration/bindEpoch/rotation/cropToken）失效；vc35 `RawLinearInput` 單次消費 handle（`shared_ptr`/`takeRawEntry`/立即 `libraw_close`）＋try/finally、解碼前記憶體准入（`RawAdmissionPolicy`，20 B/px、可取消）、FAST 退路重用 bounded RAW 不重載、ProPhoto D50→sRGB 主色矩陣＋OETF、instrumented fixture 修正。
-- 未結：真機 `X200 Pro / MIAD01` 全部 **DEVICE_PENDING**（`adb devices` 空）—— `checks/DEVICE-QA.md`、instrumented 套件（R5 journey、`RawLinearInputInstrumentedTest`、`D1PerformanceBenchmarkInstrumentedTest`）、實際 DNG/p50/p95/RSS 數字；不得以 emulator 冒充、未實測不報百分比/TPS。
-- 建置環境：`JAVA_HOME=C:/Program Files/Java/jdk-17.0.2`、`ANDROID_HOME=C:/Users/USER/AppData/Local/Android/Sdk`、NDK r28.2.13676358；本機只跑 targeted tests / compile，完整七關由 GitHub Actions 於同 SHA 執行。
-- 已知本機雜訊：repo root 的 `RELEASE_MANIFEST.json` / `INTERNAL_QA_MANIFEST.json` 仍是 vc17 舊檔，單跑 `:app:testDebugUnitTest` 會有 2 個 `ReleaseManifestTest` 失敗；CI 會在 JVM gate 前以同 run receipt 重生 manifest（同 SHA 綁定），發版以 Release 資產內 manifest 為準。
+- 產品版本：`R9.9.2-rc-film-mech`；最新已發 QA 為 **vc52**（DOTS-17 設計 token）之後的 vc53，套件 `com.spektrashoot.app.internalqa`（INTERNAL_TEST_ONLY、`CN=Android Debug`、SHA-1 `8eb560fd25cc8a854bc54ae56082090f86ce8ca3`；非正式簽章、未上 Play）。
+- 本輪主線（vc28→vc52，全部已合併 main＋同 SHA 7-gate CI＋QA Release，詳表在 `.agent-state/NEXT_AGENT_HANDOFF.json`）：
+  - vc28–vc29 A1/A2 回歸、版本守門、manifest 同 run 綁定；B1 真 LibRaw 解拜耳＋JNI
+  - vc30 C1 即時底片預覽（同 CameraX session、共用 CropSpec）；vc31 D1 效能 harness＋10 張耐久卷
+  - vc32 E1 品牌 PR #60；vc33–vc34 R5 C1a1/C1a2 相機主界面＋typed `LiveFrameVerdict`／有界交付
+  - vc35–vc37 RAW 准入／所有權／ProPhoto primaries、v2 嚴格 IFD/SubIFD 與 `RawReservation`
+  - vc38 R5 缺口（body defaults、stock guard、lens epoch/physical verdict、R5DarkroomHeader、Coil 抽樣縮圖）
+  - vc39 `SourceEncoding` 契約＋as-shot WB / demosaic quality；vc40 DNG orientation（EXIF tag＋單一 LibRaw flip）
+  - vc41 DOTS-02 GPU PREVIEW（`CameraEffect(PREVIEW)`＋`SurfaceProcessor` EGL/GLSL，typed CPU fallback；24fps/150ms 真機待測）
+  - vc42 lens DigitalCrop/Unavailable；vc43 CameraX RAW/RAW_JPEG 路由＋雙回呼追蹤
+  - vc44 B3(ii) 色彩契約（LibRaw `prophoto_rgb`＝D50/Bradford 等價，已驗證）＋ RAW 溯源 metadata
+  - vc45–vc46 DOTS-14/15/16：匯出完成對話、耐久 MediaStore URI 分享、暗房空狀態、48dp 關閉鍵
+  - vc47 P0：`DngCreator` EXIF 1–8 轉換、RAW/JPEG 單一終止交付（`RawJpegDeliveryGate`）、GPU callback 世代守衛
+  - vc48 B3(ii) RAW+JPEG 伴生耐久檔＋Room `photos.companionJpegAssetUri`（DB v5 / MIGRATION_4_5）
+  - vc49 DOTS-12 權限說明／永久拒絕回設定／可略過 welcome；vc50 DOTS-13 設定面板（品質、快門回饋、儲存空間）
+  - vc51 DOTS-20 `PRIVACY.md`（無 INTERNET、allowBackup=false、權限與資料流）＋設定摘要＋Release 打包
+  - vc52 DOTS-17 `R5DesignTokens`（R5 調色盤／8dp／48dp／72dp／WCAG 對比契約）
+- 未結（誠實矩陣；勿把未做當完成）：
+  - **DEVICE_PENDING（全部真機項目）**：`adb devices` 空；X200 Pro／MIAD01 的相機旅程、RAW/JPEG instrumented、DNG orientation TIFF tag 回讀、D1 12/50MP p50/p95/RSS、R5 24fps/150ms、DOTS-17 真機視覺/TalkBack 均未跑。
+  - DOTS-11 i18n（strings.xml／values-en）未開始；DOTS-08/09 去噪與裝置色彩設定檔未做（需真機資料）；DOTS-19/U3 scene-linear RAW 連拍合成僅列 spike、未開始；DOTS-17 的截圖框架（Roborazzi 或 Paparazzi 只擇一）未加。
+  - U1 上游覆蓋矩陣（params.cpp schema ↔ FilmRecipe JSON ↔ UI）未產出成程式/測試；U2 16-bit TIFF/PNG 未做；GPU PREVIEW 共用 ViewPort/CropSpec 與非裁切原片/輸出契約未完成（UseCaseGroup 無 setViewPort）；不得宣稱 24fps/150ms 或 X200 Pro 物理鏡頭已驗。
+- R5 契約封存：`.ptc/packets/camera-first-r5/r1/` **不在 main**，一律以 commit `0b2c3caa8ea48b7a48b78fdba158c02dcc794837` 為準；已 vendored 的三檔見 handoff JSON `r5Packet.vendored`。
+- 建置環境：`JAVA_HOME=C:/Program Files/Java/jdk-17.0.2`、`ANDROID_HOME=C:/Users/USER/AppData/Local/Android/Sdk`、NDK r28.2.13676358；本機只跑 targeted tests／compile，hosted 7-gate CI 才是權威。
+- 已知本機雜訊：repo root 的 `RELEASE_MANIFEST.json`／`INTERNAL_QA_MANIFEST.json` 仍是 vc17 舊檔，單跑 `:app:testDebugUnitTest` 會有 2 個 `ReleaseManifestTest` 失敗；CI 的 `ci-local.sh` 會在 JVM gate 前重產 manifests，Release 資產才是準。
 - 工作樹：`D:/666/SpectraShot/repo/`；C 槽清理回執見 #43 `issuecomment-8176776093`（實際釋放 3,520,118,784 bytes）。
 
 

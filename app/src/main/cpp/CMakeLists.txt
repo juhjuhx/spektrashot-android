@@ -46,6 +46,28 @@ set(WITH_TOOLS OFF CACHE BOOL "Disable tools" FORCE)
 set(WITH_TESTS OFF CACHE BOOL "Disable tests" FORCE)
 add_subdirectory(libjpeg-turbo)
 
+# Build vendored LibRaw 0.22.3 statically (LGPL-2.1 / CDDL-1.0).
+# Licenses: third_party/libraw/LICENSE.LGPL, LICENSE.CDDL, COPYRIGHT.
+set(LIBRAW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libraw)
+file(GLOB LIBRAW_SOURCES CONFIGURE_DEPENDS
+    ${LIBRAW_DIR}/src/*.cpp
+    ${LIBRAW_DIR}/src/decoders/*.cpp
+    ${LIBRAW_DIR}/src/decompressors/*.cpp
+    ${LIBRAW_DIR}/src/demosaic/*.cpp
+    ${LIBRAW_DIR}/src/integration/*.cpp
+    ${LIBRAW_DIR}/src/metadata/*.cpp
+    ${LIBRAW_DIR}/src/postprocessing/*.cpp
+    ${LIBRAW_DIR}/src/preprocessing/*.cpp
+    ${LIBRAW_DIR}/src/tables/*.cpp
+    ${LIBRAW_DIR}/src/utils/*.cpp
+    ${LIBRAW_DIR}/src/write/*.cpp
+    ${LIBRAW_DIR}/src/x3f/*.cpp
+)
+add_library(libraw STATIC ${LIBRAW_SOURCES})
+target_include_directories(libraw PUBLIC ${LIBRAW_DIR})
+target_compile_definitions(libraw PRIVATE LIBRAW_NOTHREADS)
+target_compile_options(libraw PRIVATE -w)
+
 set(SPEKTRALAB_CORE_SOURCES
     ${SPEKTRALAB_DIR}/core/blob.cpp
     ${SPEKTRALAB_DIR}/core/cam16.cpp
@@ -93,8 +115,11 @@ add_library(spektrafilm_engine SHARED
     ${SPEKTRALAB_IO_SOURCES}
 )
 
+target_compile_definitions(spektrafilm_engine PRIVATE SPEKTRASHOT_HAVE_LIBRAW=1)
+
 target_link_libraries(spektrafilm_engine
     PRIVATE
+    libraw
     jpeg-static
     log
     android

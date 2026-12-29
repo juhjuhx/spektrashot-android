@@ -217,6 +217,30 @@ object SpectralEngine {
     }
 
     /**
+     * B1-RAW-LINEAR: 從 libraw 解出的 packed linear float RGB（ProPhoto linear，
+     * w*h*3 floats）建立光譜 Session。輸入已是引擎期望的線性 ProPhoto 數值，
+     * 不經 8-bit sRGB 轉換；`spk_open` 會複製像素，呼叫端可立即釋放 RAW handle。
+     */
+    fun openSessionFromLinear(buffer: ByteBuffer, width: Int, height: Int): SpectralSession? {
+        val eng = engine ?: return null
+        if (!isVulkanAvailable) return null
+        val channels = 3
+        val needed = width.toLong() * height.toLong() * channels * 4L
+        if (width <= 0 || height <= 0 || buffer.capacity().toLong() < needed) {
+            Log.e(TAG, "openSessionFromLinear: buffer too small (${buffer.capacity()} < $needed)")
+            return null
+        }
+        return try {
+            buffer.rewind()
+            val nativeSession = eng.openSession(buffer, width, height, channels)
+            SpectralSession(nativeSession, width, height)
+        } catch (t: Throwable) {
+            Log.e(TAG, "openSessionFromLinear 失敗: ${t.message}", t)
+            null
+        }
+    }
+
+    /**
      * R9.8-C4-01: 把用不到的裝置記憶體還回去。
      *
      * 決策由 [NativePoolTrimPolicy] 做；這裡只負責在引擎存在時執行它。

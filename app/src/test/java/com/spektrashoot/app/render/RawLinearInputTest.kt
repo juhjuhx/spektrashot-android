@@ -81,4 +81,90 @@ class RawLinearInputTest {
         assertEquals("BGGR", RawLinearInput.cfaName(3))
         assertEquals("UNKNOWN(99)", RawLinearInput.cfaName(99))
     }
+
+    // ---------------------------------------------------------------------
+    // B1 contract: native wiring must be REAL LibRaw, not a stub/no-op.
+    // ---------------------------------------------------------------------
+
+    private fun repoFile(rel: String): File {
+        val candidates = listOf(rel, "../$rel", "../../$rel")
+        return candidates.map { File(it) }.firstOrNull { it.isFile }
+            ?: throw AssertionError("$rel not found from ${File(".").absolutePath}")
+    }
+
+    private fun repoText(rel: String): String = repoFile(rel).readText()
+
+    @Test
+    fun nativeEntryPointsAreJvmStatic() {
+        val src = repoText("app/src/main/java/com/spektrashoot/app/render/RawLinearInput.kt")
+        for (name in listOf("nativeLoadRawLinear", "nativeCopyLinearRgb", "nativeReleaseRawLinear")) {
+            val re = Regex("@JvmStatic\\s+external\\s+fun\\s+" + name + "\\b")
+            assertTrue("$name must be @JvmStatic external fun (JNI symbol without Companion)",
+                re.containsMatchIn(src))
+        }
+    }
+
+    @Test
+    fun nativeIngressUsesRealLibRawDemosaicPipeline() {
+        val cpp = repoText("app/src/main/cpp/spektrashot_raw_ingress.cpp")
+        assertTrue("must call libraw_init", cpp.contains("libraw_init("))
+        assertTrue("must call libraw_open_file", cpp.contains("libraw_open_file("))
+        assertTrue("must call libraw_unpack", cpp.contains("libraw_unpack("))
+        assertTrue("must call libraw_dcraw_process (demosaic+colour)", cpp.contains("libraw_dcraw_process("))
+        assertTrue("must request ProPhoto output (output_color = 4)", cpp.contains("output_color = 4"))
+        assertTrue("must request linear gamma gamm[0]", cpp.contains("gamm[0] = 1.0"))
+        assertTrue("must request linear gamma gamm[1]", cpp.contains("gamm[1] = 1.0"))
+        assertTrue("must use SetIntArrayRegion for JNI out arrays",
+            cpp.contains("SetIntArrayRegion("))
+        assertFalse("must not use GetIntArrayElements/JNI_ABORT for outputs",
+            cpp.contains("GetIntArrayElements("))
+        assertFalse("must not ignore JNI writes", cpp.contains("JNI_ABORT"))
+        assertTrue("must export nativeCopyLinearRgb",
+            cpp.contains("Java_com_spektrashoot_app_render_RawLinearInput_nativeCopyLinearRgb"))
+        assertTrue("must export nativeReleaseRawLinear",
+            cpp.contains("Java_com_spektrashoot_app_render_RawLinearInput_nativeReleaseRawLinear"))
+        assertTrue("must guard lifecycle with a handle table", cpp.contains("g_raw_handles"))
+        assertTrue("must close LibRaw on release", cpp.contains("libraw_close("))
+    }
+
+    @Test
+    fun cmakeLinksVendoredLibRawAndEnablesDefine() {
+        val cmake = repoText("app/src/main/cpp/CMakeLists.txt")
+        assertTrue(cmake.contains("SPEKTRASHOT_HAVE_LIBRAW=1"))
+        assertTrue(cmake.contains("third_party/libraw"))
+        assertTrue(cmake.contains("add_library(libraw STATIC"))
+        assertTrue("spektrafilm_engine must link libraw",
+            Regex("target_link_libraries\\(spektrafilm_engine[\\s\\S]*?\\blibraw\\b").containsMatchIn(cmake))
+        assertTrue(repoFile("app/src/main/cpp/third_party/libraw/libraw/libraw.h").isFile)
+        assertTrue(repoFile("app/src/main/cpp/third_party/libraw/src/libraw_c_api.cpp").isFile)
+        assertTrue(repoFile("app/src/main/cpp/third_party/libraw/LICENSE.LGPL").isFile)
+        assertTrue(repoFile("app/src/main/cpp/third_party/libraw/LICENSE.CDDL").isFile)
+    }
+
+    @Test
+    fun renderCoordinatorRoutesDngThroughRawLinearNotBitmapFactory() {
+        val rc = repoText("app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt")
+        assertFalse("old DNG JPEG fallback must be gone",
+            rc.contains("falling back to JPEG path"))
+        assertTrue("must open spectral session from linear buffer",
+            rc.contains("openSessionFromLinear"))
+        assertTrue("DNG branch must load RawLinearInput",
+            Regex("extension\\.equals\\(\"dng\"[\\s\\S]{0,200}RawLinearInput\\.loadNative").containsMatchIn(rc))
+        assertTrue("raw handle must be released", rc.contains("RawLinearInput.release("))
+        assertTrue("engine must expose openSessionFromLinear",
+            repoText("app/src/main/java/com/spektrashoot/app/render/SpectralEngine.kt")
+                .contains("fun openSessionFromLinear(buffer: ByteBuffer, width: Int, height: Int)"))
+    }
+
+    @Test
+    fun realDngFixtureIsPresentAndPlausible() {
+        val f = repoFile("app/src/androidTest/assets/dng/linear_test_64x64.dng")
+        val bytes = f.readBytes()
+        assertTrue("fixture must be a TIFF little-endian file", bytes.size > 1024 &&
+            bytes[0] == 'I'.code.toByte() && bytes[1] == 'I'.code.toByte() && bytes[2] == 42.toByte())
+        // IFD tag 50706 (DNGVersion) little-endian tag id 12 C6 appears in the IFD.
+        val dngVersionTag = byteArrayOf(0x12, 0xC6.toByte())
+        assertTrue("fixture must carry DNGVersion tag 50706",
+            (0..bytes.size - 2).any { i -> (0..1).all { k -> bytes[i + k] == dngVersionTag[k] } })
+    }
 }

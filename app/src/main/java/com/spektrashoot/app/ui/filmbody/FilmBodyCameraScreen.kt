@@ -140,10 +140,10 @@ fun FilmBodyCameraScreen(
     var body by rememberSaveable(stateSaver = FilmBodySaver) { mutableStateOf(FilmBodyMechanism.restore()) }
     val haptics = remember(context) { MechanicalHaptics(context) }
     val sounds = remember(context) { MechanicalSounds(context) }
-    val prefs = remember(context) { context.getSharedPreferences("camera_feedback", 0) }
-    var hapticOn by remember { mutableStateOf(prefs.getBoolean("haptic", true)) }
-    var soundOn by remember { mutableStateOf(prefs.getBoolean("sound", true)) }
-    var motionOn by remember { mutableStateOf(prefs.getBoolean("motion", true)) }
+    // DOTS-13：回饋偏好由 ViewModel 持有（設定面板可即時切換；不在畫面內另存一份）。
+    val hapticOn = viewModel.hapticFeedbackEnabled
+    val soundOn = viewModel.soundFeedbackEnabled
+    val motionOn = viewModel.motionFeedbackEnabled
 
     // R5 C1a1：機身選擇由 ViewModel 持有（applyBodyDefaults 真的把片幅/焦距/輸出畫幅
     // 寫進 Recipe）；已裝卷時 BodyDefaultsPolicy 拒絕變更。

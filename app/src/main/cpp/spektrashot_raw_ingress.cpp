@@ -45,9 +45,23 @@ namespace {
 #if defined(SPEKTRASHOT_HAVE_LIBRAW)
 struct RawEntry {
     std::shared_ptr<libraw_data_t> lr;
-    int width = 0;
-    int height = 0;
+    int width = 0;       // 來源（感測器方向）寬
+    int height = 0;      // 來源（感測器方向）高
+    int outWidth = 0;    // 套用 metadata flip 後的正立輸出寬
+    int outHeight = 0;   // 套用 metadata flip 後的正立輸出高
+    int flip = 0;        // 已套用到像素的 LibRaw flip code（0/3/5/6；含鏡像時 1/2/4/7）
 };
+
+/* vc40: LibRaw flip code 正規化：0..7 直接採用；角度（90/180/270 或負值）轉 bit-field。 */
+static int normalizeFlip(int flip) {
+    if (flip >= 0 && flip <= 7) return flip;
+    switch (((flip % 360) + 360) % 360) {
+        case 270: return 5;
+        case 180: return 3;
+        case 90:  return 6;
+        default:  return 0;
+    }
+}
 
 std::mutex g_raw_mutex;
 std::unordered_map<jlong, std::shared_ptr<RawEntry>> g_raw_handles;
@@ -127,7 +141,8 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
 
     // 線性 ProPhoto RGB（LibRaw output_color=4 為 ProPhoto D65；1-based）。
     // gamm 1.0/1.0 = 無 CCTF；no_auto_bright 保持像素可比較；half_size=0 全解拜耳。
-    // user_flip=0 保留感測器方向（orientation 由 metadata 另外回傳，上層不自行旋轉）。
+    // user_flip=0 保留感測器陣列方向；真正的方向 transform 在 nativeCopyLinearRgb 以
+    // metadata flip（DNG Orientation，於 open_file 後、dcraw_process 前讀取）一次套用。
     lr->params.output_color = 4;
     lr->params.gamm[0] = 1.0;
     lr->params.gamm[1] = 1.0;
@@ -140,6 +155,11 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     int ret = libraw_open_file(lr.get(), cpath);
     env->ReleaseStringUTFChars(path, cpath);
     if (ret != LIBRAW_SUCCESS) { return 0; }
+
+    // vc40: DNG Orientation → LibRaw metadata flip。必須在 dcraw_process 之前讀：
+    // raw2image_start 會用 params.user_flip（=0）覆寫 S.flip，之後 sizes.flip 恆為 0。
+    // 0/3/5/6 = 0°/180°/90°CCW/90°CW；含鏡像時 1/2/4/7。
+    const int metadataFlip = normalizeFlip(static_cast<int>(lr->sizes.flip));
 
     // libraw default user_qual = -1 is not a guaranteed AHD. Pick 2 + !fuji_width:
     // Bayer -> 3 (AHD), Fuji (fuji_width != 0) -> 2 (PPG).
@@ -171,21 +191,26 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     const int width = static_cast<int>(lr->sizes.iwidth);
     const int height = static_cast<int>(lr->sizes.iheight);
     if (width <= 0 || height <= 0) { return 0; }
+    // vc40: 輸出尺寸是套用 metadata flip 後的正立幾何（flip & 4 時交換寬高）。
+    const bool swapped = (metadataFlip & 4) != 0;
+    const int orientedWidth = swapped ? height : width;
+    const int orientedHeight = swapped ? width : height;
 
     jlong handle = g_next_handle.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(g_raw_mutex);
         g_raw_handles.emplace(
-            handle, std::make_shared<RawEntry>(RawEntry{lr, width, height}));
+            handle, std::make_shared<RawEntry>(
+                        RawEntry{lr, width, height, orientedWidth, orientedHeight, metadataFlip}));
     }
 
-    putInt(env, outWidth, width);
-    putInt(env, outHeight, height);
+    putInt(env, outWidth, orientedWidth);
+    putInt(env, outHeight, orientedHeight);
     putInt(env, outStride, static_cast<jint>(lr->sizes.raw_pitch));
     putInt(env, outBlack, static_cast<jint>(lr->color.black));
     putInt(env, outWhite, static_cast<jint>(lr->color.maximum));
     putInt(env, outCfa, static_cast<jint>(lr->idata.filters));
-    putInt(env, outOrientation, static_cast<jint>(lr->sizes.flip));
+    putInt(env, outOrientation, static_cast<jint>(metadataFlip));
     putInt(env, outQual, static_cast<jint>(demosaicQual));
     putString(env, outColorSpace, "ProPhoto-RGB-linear");
     putString(env, outTransferTag, "linear");
@@ -223,26 +248,37 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeCopyLinearRgb(
     const jlong capacity = env->GetDirectBufferCapacity(directBuffer);
     const int w = entry->width;
     const int h = entry->height;
-    if (w <= 0 || h <= 0) { return -1; }
-    const jlong needed = static_cast<jlong>(w) * static_cast<jlong>(h) * 3 * sizeof(float);
+    const int ow = entry->outWidth;
+    const int oh = entry->outHeight;
+    const int flip = normalizeFlip(entry->flip);
+    if (w <= 0 || h <= 0 || ow <= 0 || oh <= 0) { return -1; }
+    const jlong needed = static_cast<jlong>(ow) * static_cast<jlong>(oh) * 3 * sizeof(float);
     if (capacity < needed) { return -1; }
 
     float* dst = static_cast<float*>(data);
     const float inv = 1.0f / 65535.0f;
     const ushort (*src)[4] = lr->image;
-    for (int y = 0; y < h; ++y) {
+    for (int y = 0; y < oh; ++y) {
         // 每 64 列檢查取消：使用者轉換/關頁面時不在 native 卡完整張 50MP。
         if ((y & 63) == 0 && jniThreadInterrupted(env)) { return -1; }
-        for (int x = 0; x < w; ++x) {
-            const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
-            const ushort* p = src[idx];
-            dst[idx * 3 + 0] = static_cast<float>(p[0]) * inv;
-            dst[idx * 3 + 1] = static_cast<float>(p[1]) * inv;
-            dst[idx * 3 + 2] = static_cast<float>(p[2]) * inv;
+        for (int x = 0; x < ow; ++x) {
+            // vc40: 一次正確 transform（LibRaw flip_index 語意）：輸出 (y,x) 對應感測器
+            // 方向來源 (r,c)；flip&4 先轉置，flip&2 / flip&1 再反轉。輸出即正立像素。
+            int r = y;
+            int c = x;
+            if (flip & 4) { const int t = r; r = c; c = t; }
+            if (flip & 2) r = h - 1 - r;
+            if (flip & 1) c = w - 1 - c;
+            const size_t srcIdx = static_cast<size_t>(r) * static_cast<size_t>(w) + static_cast<size_t>(c);
+            const size_t dstIdx = static_cast<size_t>(y) * static_cast<size_t>(ow) + static_cast<size_t>(x);
+            const ushort* p = src[srcIdx];
+            dst[dstIdx * 3 + 0] = static_cast<float>(p[0]) * inv;
+            dst[dstIdx * 3 + 1] = static_cast<float>(p[1]) * inv;
+            dst[dstIdx * 3 + 2] = static_cast<float>(p[2]) * inv;
         }
     }
     // entry 在此解構 → shared_ptr<libraw_data_t> 歸零 → libraw_close 立即釋放 image。
-    return static_cast<jint>(static_cast<jlong>(w) * static_cast<jlong>(h));
+    return static_cast<jint>(static_cast<jlong>(ow) * static_cast<jlong>(oh));
 #else
     (void)env; (void)handle; (void)directBuffer;
     return -1;

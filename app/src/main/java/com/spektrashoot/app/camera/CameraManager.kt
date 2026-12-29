@@ -1798,8 +1798,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
             // ── 2. 主執行緒 unbind CameraX，並等待完成（避免與 Camera2 搶相機）──
             val unbindLatch = java.util.concurrent.CountDownLatch(1)
+            val rotationRef = java.util.concurrent.atomic.AtomicInteger(android.view.Surface.ROTATION_0)
             mainHandler.post {
                 try {
+                    // vc40: 拍下瞬間的裝置旋轉（主執行緒讀 View；unbind 前先取）。
+                    rotationRef.set(previewView.display?.rotation ?: android.view.Surface.ROTATION_0)
                     cameraProvider?.unbindAll()
                 } catch (e: Exception) {
                     Log.w(TAG, "RAW: unbindAll failed: ${e.message}")
@@ -1864,7 +1867,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     outFile, facing, preferredId,
                     requestMaximumResolution = qualityDecision?.requiresMaxResolution == true,
                     maxResRawSize = qualityDecision?.maxResRawSize,
-                    manualPlan = plan
+                    manualPlan = plan,
+                    deviceRotation = rotationRef.get()
                 )
             } catch (e: Throwable) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")

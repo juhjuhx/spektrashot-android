@@ -83,7 +83,13 @@ class DngCaptureSession(private val context: Context) {
          * 這裡只負責把值放進 request，不再做第二次判斷 ——
          * 兩處都判斷會讓「為什麼這個值被改了」無法追蹤。
          */
-        manualPlan: ManualCapturePlanner.Plan? = null
+        manualPlan: ManualCapturePlanner.Plan? = null,
+        /**
+         * vc40: 拍下瞬間的裝置旋轉（`Display.getRotation()` / `Surface.ROTATION_*`）。
+         * 用來算 DNG Orientation（0/90/180/270），讓 DNG 內建方向標籤正確；
+         * 不改動原始 DNG 像素。未提供時視為 ROTATION_0。
+         */
+        deviceRotation: Int = android.view.Surface.ROTATION_0
     ): DngCaptureOutcome {
         // Camera2 openCamera() 需要 CAMERA 權限。此 public API 是阻塞式背景呼叫，
         // 無法在此要求執行期授權；明確回報失敗，避免 SecurityException 崩潰（lint MissingPermission）。
@@ -134,6 +140,16 @@ class DngCaptureSession(private val context: Context) {
         } catch (e: Throwable) {
             return DngCaptureOutcome.Failure("CHARACTERISTICS_FAILED: ${e.message}")
         }
+        // vc40: DNG Orientation 由感測器方向 + 當次裝置旋轉決定（與 CameraX 同一公式）。
+        // 前鏡 mirror 是另一獨立 transform（DngCreator 只支援 0/90/180/270 旋轉）。
+        val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+        val frontFacing = chars.get(CameraCharacteristics.LENS_FACING) ==
+            CameraCharacteristics.LENS_FACING_FRONT
+        val dngOrientation = DngOrientationPolicy.orientationDegrees(
+            sensorOrientation = sensorOrientation,
+            deviceRotationSurface = deviceRotation,
+            frontFacing = frontFacing
+        )
 
         val sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.RAW_SENSOR)
@@ -391,6 +407,9 @@ class DngCaptureSession(private val context: Context) {
                 ?: return DngCaptureOutcome.Failure("NO_CAPTURE_RESULT")
             FileOutputStream(outputFile).use { fos ->
                 DngCreator(chars, captureResult).use { creator ->
+                    // vc40: 寫入 DNG Orientation（0/90/180/270）。少了這個，LibRaw 讀到的
+                    // metadata flip 恆為 0，橫向感測器在直向握持時輸出會側躺。
+                    creator.setOrientation(dngOrientation)
                     creator.writeImage(fos, image)
                 }
             }
@@ -403,7 +422,8 @@ class DngCaptureSession(private val context: Context) {
                 bytes = outputFile.length(),
                 pixelModeVerified = requestMaximumResolution,
                 manualControlNote = manualNote,
-                perControl = perControl
+                perControl = perControl,
+                dngOrientation = dngOrientation
             )
         } catch (e: Throwable) {
             Log.w(TAG, "RAW 擷取失敗", e)
@@ -436,7 +456,9 @@ sealed class DngCaptureOutcome {
          * R9.8-C3-02 (V13)：逐項結論，供 UI 分別更新曝光與對焦。
          * null 代表這次擷取沒有手動要求。
          */
-        val perControl: ManualControlVerdicts.PerControl? = null
+        val perControl: ManualControlVerdicts.PerControl? = null,
+        /** vc40: 寫入 DNG 的 Orientation（0/90/180/270；0 表示未設定）。 */
+        val dngOrientation: Int = 0
     ) : DngCaptureOutcome()
 
     data class Failure(val reason: String) : DngCaptureOutcome()

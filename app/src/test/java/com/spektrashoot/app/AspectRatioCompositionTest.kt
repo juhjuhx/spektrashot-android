@@ -1,6 +1,7 @@
 package com.spektrashoot.app
 
 import com.spektrashoot.app.finish.AspectRatioPolicy
+import com.spektrashoot.app.finish.OutputComposition
 import com.spektrashoot.app.model.FilmRecipe
 import org.junit.Assert.*
 import org.junit.Test
@@ -69,5 +70,58 @@ class AspectRatioCompositionTest {
         val r = FilmRecipe(filmFormatMm = 56.0f, outputAspectRatio = "16:9")
         assertEquals(56.0f, r.filmFormatMm, 0.001f)
         assertEquals("16:9", r.outputAspectRatio)
+    }
+
+    // ------------------------------------------------------------------
+    // C1-LIVE-PREVIEW：cropSpecFor 是取景器、即時預覽、成片共用的一份 CropSpec
+    // ------------------------------------------------------------------
+
+    @Test fun `cropSpecFor composes film format with output aspect`() {
+        // 35mm → FRAME_35MM preset 1:1.5（直立），再輸出 16:9。
+        val r = recipe("16:9")
+        val spec = OutputComposition.cropSpecFor(r, 4000, 3000)
+        // 1:1.5 → 2000x3000 @ x=1000；16:9 → 2000x1125 @ y=937
+        assertEquals(2000, spec.cropRect.width)
+        assertEquals(1125, spec.cropRect.height)
+        assertEquals(1000, spec.cropRect.left)
+        assertEquals(937, spec.cropRect.top)
+        assertTrue(spec.requiresCrop)
+    }
+
+    @Test fun `cropSpecFor maps filmFormatMm to the real film format preset`() {
+        val half = OutputComposition.cropSpecFor(
+            FilmRecipe(filmFormatMm = 17f, outputAspectRatio = "stock"), 4000, 3000
+        )
+        // 半格 1:1.414 → 2122x3000 @ x=939
+        assertEquals(2122, half.cropRect.width)
+        assertEquals(3000, half.cropRect.height)
+        assertEquals(939, half.cropRect.left)
+        val medium67 = OutputComposition.cropSpecFor(
+            FilmRecipe(filmFormatMm = 70f, outputAspectRatio = "stock"), 4000, 3000
+        )
+        // 6x7 → 2571x3000 @ x=714
+        assertEquals(2571, medium67.cropRect.width)
+        assertEquals(3000, medium67.cropRect.height)
+        assertEquals(714, medium67.cropRect.left)
+    }
+
+    @Test fun `cropSpecFor applies output crop to 4-3 even though CameraX has a native 4-3 ratio`() {
+        // C1 規格：成片 compose 對所有輸出比例都以共用 CropSpec 為權威。
+        // 35mm → FRAME_35MM 2000x3000 @ (1000, 0)；4:3 → 2000x1500 @ y=750。
+        val spec = OutputComposition.cropSpecFor(recipe("4:3"), 4000, 3000)
+        assertEquals(2000, spec.cropRect.width)
+        assertEquals(1500, spec.cropRect.height)
+        assertEquals(1000, spec.cropRect.left)
+        assertEquals(750, spec.cropRect.top)
+        assertTrue(spec.requiresCrop)
+
+        // 16:9 輸出在 16:9 來源上，選配 stock 片幅（filmFormatMm 不在任何範圍）→ 無裁切。
+        val stock16x9 = OutputComposition.cropSpecFor(
+            FilmRecipe(filmFormatMm = 0.0f, outputAspectRatio = "16:9"), 4000, 2250
+        )
+        // filmFormatMm=0 → presetForRecipe 走 else → MEDIUM_67，仍會裁片幅；
+        // 因此只釕住輸出比例 16:9 的結果寬高比為 16:9。
+        val ratio = stock16x9.cropRect.width.toFloat() / stock16x9.cropRect.height.toFloat()
+        assertEquals(16f / 9f, ratio, 0.01f)
     }
 }

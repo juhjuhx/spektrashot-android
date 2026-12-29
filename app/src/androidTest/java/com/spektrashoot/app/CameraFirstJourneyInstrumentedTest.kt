@@ -193,4 +193,80 @@ class CameraFirstJourneyInstrumentedTest {
                 stillThere || nowFlipped)
         }
     }
+
+    @Test
+    fun cameraFirstJourneyLivePreviewStateIsHonest() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val nodes = waitFor { list ->
+                list.any { nodeText(it).contains("取景窗") } &&
+                    list.any {
+                        val t = nodeText(it)
+                        t.contains("即時底片預覽") || t.contains("原生預覽（無即時底片效果）")
+                    }
+            }
+            val txt = texts(nodes)
+            val liveNodes = nodes.filter { nodeText(it).contains("即時底片預覽") }
+            val nativeOnly = txt.any { it.contains("原生預覽（無即時底片效果）") }
+            assertTrue(
+                "viewfinder must declare either the live film preview or the native-only state (saw: ${txt.take(30)})",
+                liveNodes.isNotEmpty() || nativeOnly
+            )
+            assertFalse(
+                "the old non-live wording must not linger once the honest label is shown",
+                txt.any { it.contains("即時取景 · 拍攝後成片") }
+            )
+            if (liveNodes.isNotEmpty()) {
+                // The live overlay draws inside the single viewfinder with real bounds.
+                val finder = findNode(nodes, "取景窗")
+                assertNotNull("live preview requires the single viewfinder", finder)
+                val fb = boundsOf(finder!!)
+                val lb = boundsOf(liveNodes.first())
+                assertTrue("live preview node must have non-zero bounds: $lb",
+                    lb.width() > 0 && lb.height() > 0)
+                assertTrue("live preview must sit within the viewfinder bounds ($lb vs $fb)",
+                    Rect.intersects(lb, fb))
+            }
+        }
+    }
+
+    @Test
+    fun cameraFirstJourneyViewfinderRatioTracksSharedCropSpec() {
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            val nodes = waitFor { list -> list.any { nodeText(it).contains("取景窗") } }
+            val finder = findNode(nodes, "取景窗")
+            assertNotNull("viewfinder must exist", finder)
+            val before = boundsOf(finder!!)
+            assertTrue("viewfinder must have real bounds: $before",
+                before.width() > 0 && before.height() > 0)
+
+            // 快捷選擇帶 → 1:1：取景窗比例必須跟著共用 CropSpec 變成正方形。
+            assertTrue("quick picker toggle must be clickable", clickNode("▾"))
+            val pickerNodes = waitFor { list -> list.any { nodeText(it) == "1:1" } }
+            assertNotNull("1:1 aspect option must be offered", findNode(pickerNodes, "1:1"))
+            assertTrue("1:1 aspect option must be clickable", clickNode("1:1"))
+
+            val deadline = SystemClock.uptimeMillis() + 8000
+            var ratio = 0f
+            var last = Rect()
+            while (SystemClock.uptimeMillis() < deadline) {
+                val n = findNode(collectNodes(), "取景窗")
+                if (n != null) {
+                    last = boundsOf(n)
+                    if (last.width() > 0 && last.height() > 0) {
+                        ratio = last.width().toFloat() / last.height().toFloat()
+                        if (kotlin.math.abs(ratio - 1f) <= 0.08f) break
+                    }
+                }
+                Thread.sleep(150)
+            }
+            assertTrue(
+                "viewfinder must follow shared CropSpec to ~1:1 after choosing 1:1 " +
+                    "(got $ratio bounds=$last)",
+                kotlin.math.abs(ratio - 1f) <= 0.08f
+            )
+            // 還原預設比例，避免影響同包其他測試。
+            clickNode("▾")
+            if (findNode(collectNodes(), "原始") != null) clickNode("原始")
+        }
+    }
 }

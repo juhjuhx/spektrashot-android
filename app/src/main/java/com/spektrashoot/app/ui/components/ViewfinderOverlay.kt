@@ -41,7 +41,11 @@ fun ViewfinderOverlay(
     aspectOption: AspectRatioPolicy.Option,
     confirmedZoomRatio: Float,
     tapFocusOffset: Offset?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    /** C1：直握時把 normalizedCropRect 轉到螢幕座標（旋轉 90 度）。 */
+    portrait: Boolean = false,
+    /** C1：即時底片預覽的誠實標籤（null 用預設文字）。 */
+    livePreviewLabel: String? = null
 ) {
     val skin = LocalCameraSkin.current
     val aspectLabel = if (aspectOption == AspectRatioPolicy.Option.STOCK) "原始比例" else aspectOption.label
@@ -49,11 +53,14 @@ fun ViewfinderOverlay(
     Box(modifier = modifier.fillMaxSize()) {
         // 幾何裁切遮罩與四角標尺
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val norm = cropSpec.normalizedCropRect
+            val norm = cropSpec.displayNormalizedRect(portrait)
             val cropLeft = norm.left * size.width
             val cropTop = norm.top * size.height
             val cropWidth = norm.width * size.width
             val cropHeight = norm.height * size.height
+            // 尚未收到第一幀分析影格時 cropSpec 為 0×0：不畫零尺寸遮罩/標尺，
+            // 避免把構圖導引擠成一團或讓 viewport 跳動。
+            if (cropWidth <= 0f || cropHeight <= 0f) return@Canvas
 
             // 繪製半透明遮罩（若需要裁切）
             if (cropSpec.requiresCrop) {
@@ -128,9 +135,9 @@ fun ViewfinderOverlay(
             }
         }
 
-        // 底部說明標籤
+        // 底部說明標籤（C1：改為即時底片預覽的誠實標籤）
         Text(
-            text = "即時取景 · 拍攝後成片",
+            text = livePreviewLabel ?: "即時取景 · 拍攝後成片",
             color = skin.primaryColor,
             style = MaterialTheme.typography.labelSmall,
             modifier = Modifier

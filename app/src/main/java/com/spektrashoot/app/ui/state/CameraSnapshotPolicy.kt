@@ -5,6 +5,7 @@ import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CaptureQualityDecision
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
+import com.spektrashoot.app.finish.CropSpec
 import com.spektrashoot.app.library.FilmRollEntity
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.ui.CaptureMode
@@ -55,7 +56,11 @@ object CameraSnapshotPolicy {
         selectedAspectRatio: AspectRatioPolicy.Option,
         activePreset: FilmPreset,
         captureMode: CaptureMode,
-        currentRoll: FilmRollEntity?
+        currentRoll: FilmRollEntity?,
+        /** C1：共用 CropSpec（預覽 viewport 與輸出裁切同一份計算）。 */
+        cropSpec: CropSpec = previous.cropSpec,
+        /** C1：即時底片預覽是否真的收到影格。 */
+        livePreviewActive: Boolean = previous.livePreviewActive
     ): CameraUiState = previous.copy(
         zoom = zoom,
         exposure = exposure,
@@ -68,6 +73,8 @@ object CameraSnapshotPolicy {
         selectedAspectRatio = selectedAspectRatio,
         activePreset = activePreset,
         captureMode = captureMode,
-        currentRoll = currentRoll
+        currentRoll = currentRoll,
+        cropSpec = cropSpec,
+        livePreviewActive = livePreviewActive
     )
 }

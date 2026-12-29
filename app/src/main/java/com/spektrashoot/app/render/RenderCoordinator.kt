@@ -13,6 +13,7 @@ import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.perf.PerfLog
+import com.spektrashoot.app.render.RawLinearInput
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
@@ -427,7 +428,20 @@ class RenderCoordinator(private val context: Context) {
             var decoded: Bitmap? = null
             timedPhase("decode") {
                 decoded = obtainSource(sourceKey) {
-                    decodePreview(sourceFile, policy().previewMaxLongEdge)
+                    // B1-RAW-LINEAR: attempt true RAW linear ingress for DNG sources.
+                    // nativeLoadRawLinear populates native memory (not JVM heap);
+                    // we still return a Bitmap for the existing preview pipeline
+                    // so C1/D1 can replace it with GPU-native render later.
+                    if (sourceFile.extension.equals("dng", ignoreCase = true)) {
+                        RawLinearInput.loadNative(sourceFile)?.also { raw ->
+                            // Stash the RAW linear input handle on the source key for
+                            // C1/D1 GPU-native render path (no-op in this build).
+                            Log.i(TAG, "RAW linear loaded: ${raw.width}x${raw.height} handle=${raw.nativeHandle}")
+                        } ?: Log.w(TAG, "RAW native ingress unavailable for ${sourceFile.name}, falling back to JPEG path")
+                        decodePreview(sourceFile, policy().previewMaxLongEdge)
+                    } else {
+                        decodePreview(sourceFile, policy().previewMaxLongEdge)
+                    }
                 }
             }
             val bitmap = decoded

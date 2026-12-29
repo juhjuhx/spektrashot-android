@@ -14,6 +14,15 @@
  *      linear float RGB（ProPhoto，無 CCTF）寫入 direct ByteBuffer
  *   5. 失敗時誠實回報（handle 0 / copy -1），不降採樣、不以 JPEG/縮圖偽裝 RAW
  *
+ * 所有權（#43 8179431539 acceptance）：
+ *   - handle 由 std::shared_ptr<RawEntry> 持有；libraw_close 是 shared_ptr 的
+ *     deleter。map 只負責分派，不長期快取 LibRaw image。
+ *   - nativeCopyLinearRgb 是「一次性消耗」：取走 map 裡的 shared_ptr 後在鎖外
+ *     複製，函式結束時 shared_ptr 歸零即 libraw_close，image 立刻釋放；晚到的
+ *     nativeReleaseRawLinear 對已消耗 handle 是安全 no-op（double-release safe）。
+ *   - nativeReleaseRawLinear 與 copy 併發時，各自持有 shared_ptr 參考，不會出現
+ *     unlock 後使用已釋放 raw pointer 的 use-after-free。
+ *
  * 若本機未連結 LibRaw，本檔編譯為存根：所有 native 函式回傳 0 / -1，讓 Kotlin
  * 上層誠實標示不可用，不偽裝 RAW。
  */
@@ -26,6 +35,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -34,14 +44,24 @@ namespace {
 
 #if defined(SPEKTRASHOT_HAVE_LIBRAW)
 struct RawEntry {
-    libraw_data_t* lr = nullptr;
+    std::shared_ptr<libraw_data_t> lr;
     int width = 0;
     int height = 0;
 };
 
 std::mutex g_raw_mutex;
-std::unordered_map<jlong, RawEntry> g_raw_handles;
+std::unordered_map<jlong, std::shared_ptr<RawEntry>> g_raw_handles;
 std::atomic<jlong> g_next_handle{1};
+
+/* 一次性取走 handle：map 不再持有；呼叫端持有 shared_ptr 期間 LibRaw 仍活著。 */
+static std::shared_ptr<RawEntry> takeRawEntry(jlong handle) {
+    std::lock_guard<std::mutex> lk(g_raw_mutex);
+    auto it = g_raw_handles.find(handle);
+    if (it == g_raw_handles.end()) return nullptr;
+    auto entry = it->second;
+    g_raw_handles.erase(it);
+    return entry;
+}
 
 static void putInt(JNIEnv* env, jintArray arr, jint value) {
     if (!arr || env->GetArrayLength(arr) < 1) return;
@@ -54,6 +74,27 @@ static void putString(JNIEnv* env, jobjectArray arr, const char* value) {
     if (!s) return;
     env->SetObjectArrayElement(arr, 0, s);
     env->DeleteLocalRef(s);
+}
+
+/* 呼叫端（render executor）被取消時，於解碼/拷貝的安全點提前放棄。 */
+static bool jniThreadInterrupted(JNIEnv* env) {
+    if (!env) return false;
+    jclass threadCls = env->FindClass("java/lang/Thread");
+    if (!threadCls) { env->ExceptionClear(); return false; }
+    jmethodID current = env->GetStaticMethodID(
+        threadCls, "currentThread", "()Ljava/lang/Thread;");
+    jmethodID isInterrupted = env->GetMethodID(threadCls, "isInterrupted", "()Z");
+    bool interrupted = false;
+    if (current && isInterrupted) {
+        jobject thread = env->CallStaticObjectMethod(threadCls, current);
+        if (thread) {
+            interrupted = env->CallBooleanMethod(thread, isInterrupted) == JNI_TRUE;
+            env->DeleteLocalRef(thread);
+        }
+    }
+    if (env->ExceptionCheck()) { env->ExceptionClear(); }
+    env->DeleteLocalRef(threadCls);
+    return interrupted;
 }
 #endif
 
@@ -74,11 +115,14 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     const char* cpath = env->GetStringUTFChars(path, nullptr);
     if (!cpath) { return 0; }
 
-    libraw_data_t* lr = libraw_init(0);
-    if (!lr) {
+    libraw_data_t* rawLr = libraw_init(0);
+    if (!rawLr) {
         env->ReleaseStringUTFChars(path, cpath);
         return 0;
     }
+    // 立刻交給 shared_ptr 管理：任何 early return 都會 libraw_close。
+    std::shared_ptr<libraw_data_t> lr(
+        rawLr, [](libraw_data_t* p) { if (p) libraw_close(p); });
 
     // 線性 ProPhoto RGB（LibRaw output_color=4 為 ProPhoto D65；1-based）。
     // gamm 1.0/1.0 = 無 CCTF；no_auto_bright 保持像素可比較；half_size=0 全解拜耳。
@@ -91,36 +135,28 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
     lr->params.user_flip = 0;
     lr->params.half_size = 0;
 
-    int ret = libraw_open_file(lr, cpath);
+    int ret = libraw_open_file(lr.get(), cpath);
     env->ReleaseStringUTFChars(path, cpath);
-    if (ret != LIBRAW_SUCCESS) {
-        libraw_close(lr);
-        return 0;
-    }
+    if (ret != LIBRAW_SUCCESS) { return 0; }
 
-    ret = libraw_unpack(lr);
-    if (ret != LIBRAW_SUCCESS) {
-        libraw_close(lr);
-        return 0;
-    }
+    ret = libraw_unpack(lr.get());
+    if (ret != LIBRAW_SUCCESS) { return 0; }
+    // 取消（任務被中斷）：unpack 後、demosaic 前放棄，shared_ptr 自動 libraw_close。
+    if (jniThreadInterrupted(env)) { return 0; }
 
-    ret = libraw_dcraw_process(lr);
-    if (ret != LIBRAW_SUCCESS || !lr->image) {
-        libraw_close(lr);
-        return 0;
-    }
+    ret = libraw_dcraw_process(lr.get());
+    if (ret != LIBRAW_SUCCESS || !lr->image) { return 0; }
+    if (jniThreadInterrupted(env)) { return 0; }
 
     const int width = static_cast<int>(lr->sizes.iwidth);
     const int height = static_cast<int>(lr->sizes.iheight);
-    if (width <= 0 || height <= 0) {
-        libraw_close(lr);
-        return 0;
-    }
+    if (width <= 0 || height <= 0) { return 0; }
 
     jlong handle = g_next_handle.fetch_add(1, std::memory_order_relaxed);
     {
         std::lock_guard<std::mutex> lk(g_raw_mutex);
-        g_raw_handles.emplace(handle, RawEntry{lr, width, height});
+        g_raw_handles.emplace(
+            handle, std::make_shared<RawEntry>(RawEntry{lr, width, height}));
     }
 
     putInt(env, outWidth, width);
@@ -146,6 +182,8 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeLoadRawLinear(
  * 將已 demosaic 的 16-bit ProPhoto linear 影像轉為 packed float RGB（w*h*3）
  * 寫入 direct ByteBuffer。回傳寫入的像素數；失敗回傳 -1。
  * 呼叫端需以 handle 對應的寬高配置 >= w*h*3*4 bytes。
+ *
+ * 一次性消耗：無論成功或失敗，LibRaw image 在函式返回前釋放（shared_ptr 歸零）。
  */
 JNIEXPORT jint JNICALL
 Java_com_spektrashoot_app_render_RawLinearInput_nativeCopyLinearRgb(
@@ -154,29 +192,25 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeCopyLinearRgb(
 #if defined(SPEKTRASHOT_HAVE_LIBRAW)
     if (!directBuffer) { return -1; }
 
-    RawEntry entry{};
-    {
-        std::lock_guard<std::mutex> lk(g_raw_mutex);
-        auto it = g_raw_handles.find(handle);
-        if (it == g_raw_handles.end()) { return -1; }
-        entry = it->second;
-    }
+    std::shared_ptr<RawEntry> entry = takeRawEntry(handle);
+    if (!entry || !entry->lr || !entry->lr->image) { return -1; }
+    libraw_data_t* lr = entry->lr.get();
 
     void* data = env->GetDirectBufferAddress(directBuffer);
     if (!data) { return -1; }
     const jlong capacity = env->GetDirectBufferCapacity(directBuffer);
-    const int w = entry.width;
-    const int h = entry.height;
+    const int w = entry->width;
+    const int h = entry->height;
+    if (w <= 0 || h <= 0) { return -1; }
     const jlong needed = static_cast<jlong>(w) * static_cast<jlong>(h) * 3 * sizeof(float);
     if (capacity < needed) { return -1; }
-
-    libraw_data_t* lr = entry.lr;
-    if (!lr || !lr->image) { return -1; }
 
     float* dst = static_cast<float*>(data);
     const float inv = 1.0f / 65535.0f;
     const ushort (*src)[4] = lr->image;
     for (int y = 0; y < h; ++y) {
+        // 每 64 列檢查取消：使用者轉換/關頁面時不在 native 卡完整張 50MP。
+        if ((y & 63) == 0 && jniThreadInterrupted(env)) { return -1; }
         for (int x = 0; x < w; ++x) {
             const size_t idx = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
             const ushort* p = src[idx];
@@ -185,6 +219,7 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeCopyLinearRgb(
             dst[idx * 3 + 2] = static_cast<float>(p[2]) * inv;
         }
     }
+    // entry 在此解構 → shared_ptr<libraw_data_t> 歸零 → libraw_close 立即釋放 image。
     return static_cast<jint>(static_cast<jlong>(w) * static_cast<jlong>(h));
 #else
     (void)env; (void)handle; (void)directBuffer;
@@ -198,17 +233,10 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeReleaseRawLinear(
 {
 #if defined(SPEKTRASHOT_HAVE_LIBRAW)
     if (!handle) return;
-    libraw_data_t* lr = nullptr;
-    {
-        std::lock_guard<std::mutex> lk(g_raw_mutex);
-        auto it = g_raw_handles.find(handle);
-        if (it == g_raw_handles.end()) return;
-        lr = it->second.lr;
-        g_raw_handles.erase(it);
-    }
-    if (lr) {
-        libraw_close(lr);
-    }
+    // 一次性取走；已消耗或重複呼叫皆為 no-op。解構在鎖外，避免 deleter 呼叫
+    // libraw_close 時仍持 mutex（也避免與 copy 持有的 shared_ptr 互等）。
+    std::shared_ptr<RawEntry> entry = takeRawEntry(handle);
+    (void)entry;
 #else
     (void)handle;
 #endif

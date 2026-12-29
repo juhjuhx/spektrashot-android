@@ -16,11 +16,15 @@ import java.security.MessageDigest
  * 不經過 BitmapFactory 8-bit 路徑，避免 50MP float RGB 約 600MB 與 raw/float
  * 同時達到峰值。
  *
- * 生命週期：由 [RenderCoordinator] / [SpectralEngine] 於 cancellation/error/close 時釋放。
+ * 生命週期（#43 8179431539 acceptance）：[loadNative] 在 try/finally 內完成 handle 取得、
+ * direct buffer 配置、native 拷貝與 SHA-256；native handle 是一次性消耗，拷貝完成
+ * （或任何失敗）都立刻 libraw_close 釋放 image，回傳的 RawLinearInput 只擁有 caller
+ * 的 direct ByteBuffer（nativeHandle = 0，不再有長命的 LibRaw 快取）。
  * 僅供現有同一 native session ingress overload 使用，保留 JNI ownership guard 與
  * 單隊列，不開立第二個相機或渲染管線。
  *
- * @param width 像素寬（LibRaw demosaic 後 iwidth）
+ * @param nativeHandle 保留欄位（舊版長命 LibRaw 句柄）；loadNative 現在回傳 0，
+ *   native image 已在拷貝後釋放。
  * @param height 像素高（LibRaw demosaic 後 iheight）
  * @param stride 每行 byte 位移（LibRaw imgdata.sizes.raw_pitch）
  * @param white 白位（LibRaw colour.maximum / whitelevel）
@@ -67,7 +71,11 @@ data class RawLinearInput(
     /**
      * FAST（非光譜）退路用：把已解出的線性 float RGB 轉成 sRGB 編碼的 8-bit Bitmap。
      * 這不是 BitmapFactory 解 RAW 的路徑；只有 FAST 引擎需要 Bitmap 時才建立。
-     * 色域以 ProPhoto 線性數值直接套 sRGB OETF（FAST 本身為近似管線）。
+     * 色域：ProPhoto linear → XYZ(D50) → Bradford D65 → linear sRGB → sRGB OETF
+     * （見 [RawColorConvert]）；不再把 ProPhoto 數值直接套 sRGB OETF。
+     *
+     * @param maxLongEdge >0 時以最近鄰取樣降到該長邊上限（preview 與 FAST 退路匯出都用有界上限；
+     *   避免記憶體准入拒絕後又配置全尺寸 IntArray/Bitmap）
      */
     fun toFastFallbackBitmap(maxLongEdge: Int = 0): Bitmap? {
         val buf = directByteBuffer ?: return null
@@ -87,10 +95,9 @@ data class RawLinearInput(
                 for (ox in 0 until outW) {
                     val sx = minOf(ox * step, width - 1)
                     val si = (sy * width + sx) * 3
-                    val r = linearToSrgb8(floats.get(si))
-                    val g = linearToSrgb8(floats.get(si + 1))
-                    val b = linearToSrgb8(floats.get(si + 2))
-                    pixels[oy * outW + ox] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    pixels[oy * outW + ox] = RawColorConvert.proPhotoLinearToSrgb8(
+                        floats.get(si), floats.get(si + 1), floats.get(si + 2)
+                    )
                 }
             }
             Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
@@ -123,11 +130,6 @@ data class RawLinearInput(
             else -> "UNKNOWN($cfa)"
         }
 
-        private fun linearToSrgb8(v: Float): Int {
-            val c = v.coerceIn(0f, 1f)
-            val s = if (c <= 0.0031308f) 12.92f * c else 1.055f * Math.pow(c.toDouble(), 1.0 / 2.4).toFloat() - 0.055f
-            return (s.coerceIn(0f, 1f) * 255f + 0.5f).toInt()
-        }
 
         /** B1-RAW-LINEAR: native LibRaw ingress（見 spektrashot_raw_ingress.cpp）。 */
         @JvmStatic
@@ -151,50 +153,60 @@ data class RawLinearInput(
         @JvmStatic
         external fun nativeReleaseRawLinear(handle: Long)
 
-        /** 載入 RAW 並回填欄位；失敗回傳 null。由 RenderCoordinator 呼叫。 */
+        /**
+         * 載入 RAW 並回填欄位；失敗回傳 null。由 RenderCoordinator 呼叫。
+         *
+         * 所有權：native handle 只在這個函式內短暫存在；`nativeCopyLinearRgb` 一次性消耗
+         * handle（成功或失敗都關閉 LibRaw），所以 `handle` 在成功 copy 後歸零，finally
+         * 只負責「還沒被消耗」的失敗路徑（例外、取消、copy 未跑）。回傳的物件只持有
+         * caller 的 direct ByteBuffer，nativeHandle = 0。
+         */
         fun loadNative(sourceFile: File): RawLinearInput? {
             val width = IntArray(1); val height = IntArray(1); val stride = IntArray(1)
             val black = IntArray(1); val white = IntArray(1); val cfa = IntArray(1)
             val orientation = IntArray(1)
             val colorSpace = arrayOfNulls<String>(1)
             val transferTag = arrayOfNulls<String>(1)
-            val handle = nativeLoadRawLinear(
-                sourceFile.absolutePath, width, height, stride,
-                black, white, cfa, orientation, colorSpace, transferTag
-            )
-            if (handle == 0L) return null
-            val w = width[0]
-            val h = height[0]
-            if (w <= 0 || h <= 0) {
-                release(handle)
+            var handle = 0L
+            try {
+                if (Thread.currentThread().isInterrupted) return null
+                handle = nativeLoadRawLinear(
+                    sourceFile.absolutePath, width, height, stride,
+                    black, white, cfa, orientation, colorSpace, transferTag
+                )
+                if (handle == 0L) return null
+                val w = width[0]
+                val h = height[0]
+                if (w <= 0 || h <= 0) return null
+                val pixelBytes = w.toLong() * h.toLong() * 3L * 4L
+                if (pixelBytes > Int.MAX_VALUE.toLong()) return null
+                val direct = ByteBuffer.allocateDirect(pixelBytes.toInt()).order(ByteOrder.nativeOrder())
+                val copied = nativeCopyLinearRgb(handle, direct)
+                // copy 是一次性消耗：無論成敗，LibRaw image 已在 native 端釋放。
+                handle = 0L
+                if (copied != w * h) return null
+                if (Thread.currentThread().isInterrupted) return null
+                direct.rewind()
+                val sha = sha256(sourceFile)
+                return RawLinearInput(
+                    width = w, height = h, stride = stride[0],
+                    white = white[0], black = black[0], cfa = cfa[0],
+                    orientation = orientation[0],
+                    sourceFile = sourceFile,
+                    sourceSha256 = sha,
+                    colorSpace = colorSpace[0] ?: "ProPhoto-RGB-linear",
+                    transferTag = transferTag[0] ?: "linear",
+                    nativeHandle = 0,
+                    directByteBuffer = direct
+                )
+            } catch (_: Throwable) {
                 return null
+            } finally {
+                if (handle != 0L) release(handle)
             }
-            val pixelBytes = w.toLong() * h.toLong() * 3L * 4L
-            if (pixelBytes > Int.MAX_VALUE.toLong()) {
-                release(handle)
-                return null
-            }
-            val direct = ByteBuffer.allocateDirect(pixelBytes.toInt()).order(ByteOrder.nativeOrder())
-            val copied = nativeCopyLinearRgb(handle, direct)
-            if (copied != w * h) {
-                release(handle)
-                return null
-            }
-            direct.rewind()
-            return RawLinearInput(
-                width = w, height = h, stride = stride[0],
-                white = white[0], black = black[0], cfa = cfa[0],
-                orientation = orientation[0],
-                sourceFile = sourceFile,
-                sourceSha256 = sha256(sourceFile),
-                colorSpace = colorSpace[0] ?: "ProPhoto-RGB-linear",
-                transferTag = transferTag[0] ?: "linear",
-                nativeHandle = handle,
-                directByteBuffer = direct
-            )
         }
 
-        /** 釋放 native handle。 */
+        /** 釋放 native handle（idempotent；已消耗/重複呼叫皆為 no-op）。 */
         fun release(handle: Long) {
             if (handle != 0L) nativeReleaseRawLinear(handle)
         }

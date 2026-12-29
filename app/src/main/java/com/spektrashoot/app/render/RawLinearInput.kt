@@ -25,13 +25,15 @@ import java.security.MessageDigest
  *
  * @param nativeHandle 保留欄位（舊版長命 LibRaw 句柄）；loadNative 現在回傳 0，
  *   native image 已在拷貝後釋放。
- * @param height 像素高（LibRaw demosaic 後 iheight）
+ * @param height 像素高（vc40 起為套用 DNG Orientation flip 後的正立高度）
  * @param stride 每行 byte 位移（LibRaw imgdata.sizes.raw_pitch）
  * @param white 白位（LibRaw colour.maximum / whitelevel）
  * @param black 黑位（LibRaw colour.black / cblack）
  * @param cfa Bayer CFA 模式（LibRaw imgdata.idata.filters）
- * @param orientation LibRaw flip（sizes.flip：0/90/180/270，含 5 的鏡像旗標），
- *   不是 EXIF 1..8。user_flip=0 保留感測器方向，原檔不改；上層不自行旋轉。
+ * @param orientation 已套用到 [directByteBuffer] 的 LibRaw flip code（0=不轉、3=180°、
+ *   5=90°CCW、6=90°CW；含鏡像時 1/2/4/7），不是 EXIF 1..8。vc40：DNG Orientation
+ *   在 native ingress 拷貝時以單一 transform 套用一次（nativeCopyLinearRgb），
+ *   width/height 已是正立幾何（flip&4 交換），原 DNG 不改；上層不得再旋轉。
  * @param demosaicQuality 實際傳給 LibRaw 的 user_qual（Bayer 3=AHD；fuji 2=PPG）。
  * @param wbSource LibRaw 白平衡來源："as_shot" 或 "fallback_daylight"（真 fallback 記錄）。
  * @param sourceFile 原始 DNG 檔（不變更，不覆寫）
@@ -39,7 +41,8 @@ import java.security.MessageDigest
  * @param colorSpace 色域名稱（預設 "ProPhoto-RGB-linear"）
  * @param transferTag 轉換標記（預設 "linear"，即無 CCTF）
  * @param nativeHandle native 層 LibRaw 句柄（0 表示尚未綁定）
- * @param directByteBuffer native direct buffer（packed linear float RGB，w*h*3*4 bytes）
+ * @param directByteBuffer native direct buffer（packed linear float RGB，已正立，
+ *   width*height*3*4 bytes）
  */
 data class RawLinearInput(
     val width: Int,

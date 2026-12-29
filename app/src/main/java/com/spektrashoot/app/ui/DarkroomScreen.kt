@@ -103,7 +103,11 @@ fun DarkroomScreen(
 ) {
     val context = LocalContext.current
     val skin = LocalCameraSkin.current
-    val photo = viewModel.resultPhoto ?: return
+    val photo = viewModel.resultPhoto
+    if (photo == null) {
+        DarkroomEmptyState(skin = skin, onBack = onRetake)
+        return
+    }
     val recipe = viewModel.currentRecipe
     val scrollState = rememberScrollState()
 
@@ -1008,5 +1012,40 @@ private fun ControlPanel(
                     )
                 }
             }
+    }
+}
+/**
+ * DOTS-14: 暗房沒有可檢視的照片時（尚未處理完成／已清除），不再直接 return
+ * 留下一片空白；顯示原因與下一步（返回取景重新拍攝，或從相簿匯入）。
+ */
+@Composable
+private fun DarkroomEmptyState(skin: CameraSkin, onBack: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(skin.backgroundColor)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "沒有可檢視的照片",
+            color = skin.onSurfaceColor,
+            style = MaterialTheme.typography.titleMedium
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "照片可能尚未完成處理，或已被清除。請返回取景重新拍攝，或從相簿匯入。",
+            color = skin.secondaryTextColor,
+            style = MaterialTheme.typography.bodyMedium
+        )
+        Spacer(Modifier.height(16.dp))
+        Button(
+            onClick = onBack,
+            modifier = Modifier.heightIn(min = 48.dp)
+        ) {
+            Text("返回取景", color = skin.backgroundColor)
+        }
     }
 }

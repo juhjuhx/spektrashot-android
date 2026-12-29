@@ -140,8 +140,11 @@ class DngCaptureSession(private val context: Context) {
         } catch (e: Throwable) {
             return DngCaptureOutcome.Failure("CHARACTERISTICS_FAILED: ${e.message}")
         }
-        // vc40: DNG Orientation 由感測器方向 + 當次裝置旋轉決定（與 CameraX 同一公式）。
-        // 前鏡 mirror 是另一獨立 transform（DngCreator.setOrientation 只收 EXIF tag 1..8）。
+        // vc40 / A01: DNG Orientation 與 resolved CameraX 1.6.2 oracle 一致：
+        //   back  = (sensor - surface) % 360、front = (sensor + surface) % 360
+        //   （CameraInfoAdapter 以 lensFacing == 1/BACK 作為 isOppositeFacing）。
+        // 前鏡 mirror 只是呈現層 transform，不改原始 DNG 像素；
+        // DngCreator.setOrientation 只寫 EXIF tag 1/3/6/8（非鏡像 tag）。
         val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
         val frontFacing = chars.get(CameraCharacteristics.LENS_FACING) ==
             CameraCharacteristics.LENS_FACING_FRONT
@@ -414,6 +417,8 @@ class DngCaptureSession(private val context: Context) {
                         // 少了這個，LibRaw 讀到的 metadata flip 恆為 0，橫向感測器
                         // 在直向握持時輸出會側躺。
                         creator.setOrientation(dngExifOrientation)
+                        // A01: 原始感測器像素原樣寫入；orientation 只是 metadata tag，
+                        // 前鏡 mirror 不在 DNG 像素上套用（presentation-only）。
                         creator.writeImage(fos, image)
                     }
                 }

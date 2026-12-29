@@ -133,7 +133,7 @@ class CameraFirstJourneyInstrumentedTest {
             // Status row: actual body + preset, roll name, aspect, focal mm, zoom ×, EV/ISO/shutter.
             assertTrue("status row must show actual body name (saw: ${txt.filter { it.contains("旁軸") }})",
                 txt.any { it.contains("135 旁軸 Graphite") })
-            assertTrue("status row must show selected preset name", txt.any { it.contains("·") && it.contains("135 旁軸 Graphite") })
+            assertTrue("status row must show selected preset name", txt.any { it.contains("底片風格") })
             assertTrue("status row must show focal in mm", txt.any { it.contains("等效") && it.contains("mm") })
             assertTrue("status row must show zoom multiplier", txt.any { it.contains("×") })
             assertTrue("status row must show mode", txt.any { it == "直出" || it.contains("直出") })
@@ -174,9 +174,9 @@ class CameraFirstJourneyInstrumentedTest {
     fun cameraFirstJourneyQuickPickerEngineToggleIsExplicit() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             waitFor { list -> list.any { nodeText(it).contains("取景窗") } }
-            // Open the compact quick picker (▾ toggle next to body switcher).
-            val opened = clickNode("▾")
-            assertTrue("quick picker must open from the ▾ control", opened)
+            // R5: engine toggle lives in the SETTINGS panel (explicit 完整光譜 / FAST 快顯 chip).
+            val opened = clickNode("相機設定")
+            assertTrue("settings panel must open from the 相機設定 control", opened)
             val nodes = waitFor { list -> findNode(list, "完整光譜") != null || findNode(list, "FAST 快顯") != null }
             val before = if (findNode(nodes, "完整光譜") != null) "完整光譜" else "FAST 快顯"
             assertTrue("quick picker must expose an explicit engine label", findNode(nodes, before) != null)
@@ -239,8 +239,8 @@ class CameraFirstJourneyInstrumentedTest {
             assertTrue("viewfinder must have real bounds: $before",
                 before.width() > 0 && before.height() > 0)
 
-            // 快捷選擇帶 → 1:1：取景窗比例必須跟著共用 CropSpec 變成正方形。
-            assertTrue("quick picker toggle must be clickable", clickNode("▾"))
+            // R5：畫幅欄位 → 1:1：取景窗比例必須跟著共用 CropSpec 變成正方形。
+            assertTrue("aspect field must be clickable to open 畫幅 panel", clickNode("畫幅"))
             val pickerNodes = waitFor { list -> list.any { nodeText(it) == "1:1" } }
             assertNotNull("1:1 aspect option must be offered", findNode(pickerNodes, "1:1"))
             assertTrue("1:1 aspect option must be clickable", clickNode("1:1"))
@@ -265,8 +265,9 @@ class CameraFirstJourneyInstrumentedTest {
                 kotlin.math.abs(ratio - 1f) <= 0.08f
             )
             // 還原預設比例，避免影響同包其他測試。
-            clickNode("▾")
-            if (findNode(collectNodes(), "原始") != null) clickNode("原始")
+            if (clickNode("畫幅")) {
+                if (findNode(collectNodes(), "原始") != null) clickNode("原始")
+            }
         }
     }
 }

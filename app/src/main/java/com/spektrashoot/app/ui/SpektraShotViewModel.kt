@@ -528,6 +528,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun prefs() = getApplication<Application>().getSharedPreferences("spektrashoot", Context.MODE_PRIVATE)
 
+    // DOTS-12: one-time, skippable welcome (stored in the same UI prefs file).
+    fun shouldShowWelcome(): Boolean =
+        PermissionOnboardingPolicy.shouldShowWelcome(
+            prefs().getBoolean(PermissionOnboardingPolicy.PREFS_WELCOME_SEEN, false)
+        )
+
+    fun markWelcomeSeen() {
+        prefs().edit().putBoolean(PermissionOnboardingPolicy.PREFS_WELCOME_SEEN, true).apply()
+    }
+
     private fun loadLastStock(): FilmStock {
         val id = prefs().getString("last_stock_id", "kodak_portra_400")
         return FilmStockCatalogue.byId(id ?: "kodak_portra_400") ?: FilmStockCatalogue.all.first()

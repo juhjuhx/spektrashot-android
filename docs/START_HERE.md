@@ -2,14 +2,14 @@
 
 > 最新交接請先讀 [HANDOFF 首節](HANDOFF.md) 與 [AGENTS.md](../AGENTS.md)。以下舊版流程及里程碑以各自記錄日期為準。
 
-## 2026-12-29 現況（R5 CAMERA-FIRST · vc34 in progress · Issue #43）
+## 2026-12-29 現況（R5 CAMERA-FIRST＋D1 RAW 收斂 · vc36 handoff · Issue #43）
 
 - 唯一權威回執在 GitHub Issue #43；本節僅摘要，數字與 SHA 以 #43 各 slice 留言為準。
-- 產品版本：`R9.9.2-rc-film-mech` vc33 已發 QA；`vc34`（R5 C1b 即時預覽 typed verdict＋有界交付）在 `feat/r9-r5b-preview-verdict` 施工中。套件 `com.spektrashoot.app.internalqa`（INTERNAL_TEST_ONLY、`CN=Android Debug` QA 簽章、arm64-v8a）。
-- 已合併 main（依序）：vc28 A1/A2 回歸＋版本守門＋manifest 同 run 綁定（PR #58）→ vc29 B1 真 LibRaw 解拜耳＋JNI 接線（PR #59）→ vc30 C1 同 session 即時底片預覽＋共用 CropSpec（PR #61）→ vc31 D1 記憶體/路由誠實回報＋冷熱 benchmark harness（PR #62）→ vc32 品牌圖示 PR #60 併入＋本交接更新（PR #63）→ vc33 R5 CAMERA-FIRST C1a1/C1a2 主介面＋鏡頭路由（PR #64，merge `229ea375b568c3b85d5f8c981d9bc86aee8b3524`）。
+- 產品版本：`R9.9.2-rc-film-mech` vc35 已發 QA；`vc36`（本交接文件更新）為最新 QA。套件 `com.spektrashoot.app.internalqa`（INTERNAL_TEST_ONLY、`CN=Android Debug` QA 簽章、arm64-v8a）。
+- 已合併 main（依序）：vc28 A1/A2 回歸＋版本守門＋manifest 同 run 綁定（PR #58）→ vc29 B1 真 LibRaw 解拜耳＋JNI 接線（PR #59）→ vc30 C1 同 session 即時底片預覽＋共用 CropSpec（PR #61）→ vc31 D1 記憶體/路由誠實回報＋冷熱 benchmark harness（PR #62）→ vc32 品牌圖示 PR #60 併入＋交接更新（PR #63）→ vc33 R5 CAMERA-FIRST C1a1/C1a2 主介面＋鏡頭路由（PR #64）→ vc34 R5 C1b 即時預覽 typed verdict＋有界交付（PR #65）→ vc35 D1 RAW 准入/所有權＋ProPhoto 主色矩陣（PR #66，merge `a68db0a2591d44c9bc43457dc73496fd9660e565`）。
 - 最新工單：Owner R5（CAMERA-FIRST R5）契約**不追蹤於 main**（`.ptc/packets/camera-first-r5/r1/` 只在控制分支）；請以 commit `0b2c3caa8ea48b7a48b78fdba158c02dcc794837` 為準：`https://github.com/juhjuhx/spektrashot-android/tree/0b2c3caa8ea48b7a48b78fdba158c02dcc794837/.ptc/packets/camera-first-r5/r1`。已 vendor 且附出處：`ui/components/CameraFirstChromeR5.kt`（payload/CameraFirstChromeR5.kt）、`camera/R5LensRoutePolicy.kt`（payload/R5LensRoutePolicy.kt＋0.08 浮點邊界容差修正）、`test/.../camera/R5LensRoutePolicyTest.kt`（checks/R5LensRoutePolicyTest.kt）。
-- 後續順序（Owner 8182382461）：vc34 C1b typed render verdict／有界 UI 交付／世代鍵失效；vc35+ RawLinearInput handle 生命週期、RAW 解碼前記憶體准入、ProPhoto 主色矩陣、instrumented fixture 實測；E1/FINAL。
-- 真機：`adb devices` 空 → `X200 Pro / MIAD01` 全部 **DEVICE_PENDING**，不得以 emulator 冒充；D1 harness 只寫實際樣本，未實測不報百分比/TPS。
+- 已完成（Owner 8182382461 項目）：vc34 typed `LiveFrameVerdict`（Applied/NativeOnly/Failed）＋`LiveDeliveryGate` 有界 UI 交付＋世代鍵（filmGeneration/bindEpoch/rotation/cropToken）失效；vc35 `RawLinearInput` 單次消費 handle（`shared_ptr`/`takeRawEntry`/立即 `libraw_close`）＋try/finally、解碼前記憶體准入（`RawAdmissionPolicy`，20 B/px、可取消）、FAST 退路重用 bounded RAW 不重載、ProPhoto D50→sRGB 主色矩陣＋OETF、instrumented fixture 修正。
+- 未結：真機 `X200 Pro / MIAD01` 全部 **DEVICE_PENDING**（`adb devices` 空）—— `checks/DEVICE-QA.md`、instrumented 套件（R5 journey、`RawLinearInputInstrumentedTest`、`D1PerformanceBenchmarkInstrumentedTest`）、實際 DNG/p50/p95/RSS 數字；不得以 emulator 冒充、未實測不報百分比/TPS。
 - 建置環境：`JAVA_HOME=C:/Program Files/Java/jdk-17.0.2`、`ANDROID_HOME=C:/Users/USER/AppData/Local/Android/Sdk`、NDK r28.2.13676358；本機只跑 targeted tests / compile，完整七關由 GitHub Actions 於同 SHA 執行。
 - 已知本機雜訊：repo root 的 `RELEASE_MANIFEST.json` / `INTERNAL_QA_MANIFEST.json` 仍是 vc17 舊檔，單跑 `:app:testDebugUnitTest` 會有 2 個 `ReleaseManifestTest` 失敗；CI 會在 JVM gate 前以同 run receipt 重生 manifest（同 SHA 綁定），發版以 Release 資產內 manifest 為準。
 - 工作樹：`D:/666/SpectraShot/repo/`；C 槽清理回執見 #43 `issuecomment-8176776093`（實際釋放 3,520,118,784 bytes）。

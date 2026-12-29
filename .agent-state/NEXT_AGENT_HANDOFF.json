@@ -1,13 +1,13 @@
 {
   "schemaVersion": 2,
-  "contextVersion": "R5-C1b",
-  "taskId": "SPEKTRASHOT-ISSUE43-R5-C1B",
+  "contextVersion": "R5-C1b+LIBRAW-FINAL",
+  "taskId": "SPEKTRASHOT-ISSUE43-VC36-HANDOFF",
   "repo": "juhjuhx/spektrashot-android",
-  "branch": "feat/r9-r5b-preview-verdict",
-  "headSha": "229ea375b568c3b85d5f8c981d9bc86aee8b3524",
-  "worktree": "D:/666/SpectraShot/repo/r5-camera",
+  "branch": "feat/r11-handoff-vc36",
+  "headSha": "a68db0a2591d44c9bc43457dc73496fd9660e565",
+  "worktree": "D:/666/SpectraShot/repo/handoff",
   "pullRequest": null,
-  "completedSlice": "vc28 A1/A2+manifest binding; vc29 B1 LibRaw; vc30 C1 live preview+CropSpec; vc31 D1 perf/memory harness; vc32 E1 brand #60 + handoff; vc33 R5 C1a1/C1a2 camera-first chrome + lens route; vc34 R5 C1b in progress",
+  "completedSlice": "vc28 A1/A2+manifest binding; vc29 B1 LibRaw; vc30 C1 live preview+CropSpec; vc31 D1 perf/memory harness; vc32 E1 brand #60 + handoff; vc33 R5 C1a1/C1a2 camera-first chrome + lens route; vc34 R5 C1b typed live verdict + bounded delivery; vc35 D1 RAW admission/ownership + ProPhoto primaries; vc36 handoff docs refresh",
   "slices": [
     {
       "versionCode": 28,
@@ -53,16 +53,27 @@
     },
     {
       "versionCode": 34,
-      "pr": null,
-      "headSha": "WORK_IN_PROGRESS",
-      "release": null,
-      "note": "R5 C1b typed live verdict + bounded UI delivery; not yet merged"
+      "pr": 65,
+      "headSha": "1abab61",
+      "mergeSha": "66c9b88d0e4d8297f2310ef7d1fedcca69703547",
+      "release": "vR9.9.2-rc-film-mech-vc34",
+      "apkSha256": "0d499e87829ff43f6b73933fdbc0cf6561bf3d847317efc51a876596dd3a0bbe"
+    },
+    {
+      "versionCode": 35,
+      "pr": 66,
+      "headSha": "d37ffbc",
+      "mergeSha": "a68db0a2591d44c9bc43457dc73496fd9660e565",
+      "release": "vR9.9.2-rc-film-mech-vc35",
+      "apkSha256": "73c8caa83460862ae85c19d6d6f8612b188689da93df82ce22cd124855a1624a"
     }
   ],
   "commandsExecuted": [
-    "./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --tests LiveFilmPreviewTest --tests CameraRouteBoundaryTest -> BUILD SUCCESSFUL",
-    "./gradlew :app:compileDebugAndroidTestKotlin -> BUILD SUCCESSFUL",
-    "gh run list / gh run watch -> exact-SHA 7-gate CI green; release verified with sha256sum -c SHA256SUMS 10/10, apksigner, aapt dump badging"
+    "./gradlew :app:compileDebugKotlin :app:externalNativeBuildDebug -> exit 0",
+    "./gradlew :app:testDebugUnitTest --tests RawLinearAdmissionTest --tests RawLinearInputTest -> 16+10 PASS",
+    "./gradlew :app:compileDebugAndroidTestKotlin -> exit 0",
+    "gh run list / gh pr view / gh release view -> exact-SHA 7-gate CI green vc28..vc35",
+    "sha256sum -c SHA256SUMS (10/10), apksigner verify, aapt dump badging on each QA release vc28..vc35"
   ],
   "invariants": [
     "package com.spektrashoot.app.internalqa and QA signing cert unchanged; no production signer/Play/payment",
@@ -72,14 +83,13 @@
     "no second camera session / renderer / persistence store"
   ],
   "openDefects": [
-    "vc34 R5 C1b not yet PR/merged (typed LiveFrameVerdict, bounded LiveDeliveryGate, staleness invalidation)",
-    "vc35+ D1 acceptance items from owner comment 8179431539: RawLinearInput handle lifecycle/ownership, RAW admission before decode, ProPhoto primary matrix, instrumented fixture context + golden tests",
-    "real-device acceptance (X200 Pro / MIAD01) DEVICE_PENDING",
-    "local-only ReleaseManifestTest 2 failures from stale root manifests (CI regenerates)"
+    "real-device acceptance (ASUS X200 Pro / MIAD01) DEVICE_PENDING — adb devices empty; no emulator/fabricated numbers",
+    "instrumented suites (R5 journey, RawLinearInputInstrumentedTest, D1PerformanceBenchmarkInstrumentedTest) not executed on hosted CI; require a real device",
+    "local-only ReleaseManifestTest 2 failures from stale root manifests (CI regenerates manifests before JVM gate; release assets are authoritative)"
   ],
-  "nextExactAction": "Finish vc34: commit/push feat/r9-r5b-preview-verdict -> PR -> exact-SHA 7-gate CI -> merge -> verify release vc34 -> #43 receipt. Then vc35 RawLinearInput ownership + RAW admission + ProPhoto primaries + instrumented fixture per #43 8179431539.",
-  "updatedAt": "2026-12-29T19:10:00+08:00",
-  "baseSha": "229ea375b568c3b85d5f8c981d9bc86aee8b3524",
+  "nextExactAction": "On a real device: run checks/DEVICE-QA.md + instrumented suites (app/src/androidTest) and record actual device results on Issue #43. Otherwise no open engineering slice: vc28-vc36 released.",
+  "updatedAt": "2026-12-29T20:15:00+08:00",
+  "baseSha": "a68db0a2591d44c9bc43457dc73496fd9660e565",
   "r5Packet": {
     "path": ".ptc/packets/camera-first-r5/r1/",
     "trackedOnMain": false,

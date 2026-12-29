@@ -54,6 +54,20 @@ import com.spektrashoot.app.ui.CaptureMode
 import com.spektrashoot.app.ui.CameraRouteController
 import com.spektrashoot.app.ui.LocalCameraSkin
 import com.spektrashoot.app.ui.SpektraShotViewModel
+import com.spektrashoot.app.camera.R5CameraCandidate
+import com.spektrashoot.app.camera.R5LensRoute
+import com.spektrashoot.app.camera.R5LensRoutePolicy
+import com.spektrashoot.app.camera.R5LogicalZoom
+import com.spektrashoot.app.camera.R5PhysicalVerdict
+import com.spektrashoot.app.ui.components.CameraFirstChromeR5
+import com.spektrashoot.app.ui.components.R5ChromeActions
+import com.spektrashoot.app.ui.components.R5ChromeState
+import com.spektrashoot.app.ui.components.R5LensStop
+import com.spektrashoot.app.ui.components.R5Mode
+import com.spektrashoot.app.ui.components.R5Panel
+import com.spektrashoot.app.ui.state.ControlStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.spektrashoot.app.ui.components.AspectRatioPicker
 import com.spektrashoot.app.ui.components.FilmPicker
 import com.spektrashoot.app.ui.components.LensSelector
@@ -128,12 +142,17 @@ fun FilmBodyCameraScreen(
     // F02–F06：機身型號切換（rf=旁軸 / hf=半格 / slr=單反 / mf=中片幅 / ccd=數位 / instant=即影）。
     // 開背空機時可切換；裝卷後由 loaded 卷決定。單張直出不依賴機身。
     var bodyVariant by rememberSaveable { mutableStateOf("rf") }
+    val bodyDisplayName = when (bodyVariant) {
+        "hf" -> "半格"; "slr" -> "單反"; "mf" -> "中片幅 6×7"
+        "ccd" -> "數位 CCD"; "instant" -> "即影"; else -> "135 旁軸 Graphite"
+    }
 
     // F04: 120 中片幅裝片儀式狀態（純暫態，重啟回 Closed；不持久化裝片中狀態）。
     var mfState by remember { mutableStateOf(Mf120State()) }
 
     var showConfig by rememberSaveable { mutableStateOf(false) }
     var showQuickPicker by rememberSaveable { mutableStateOf(false) } // 直出：膠卷/畫幅/鏡頭快捷小型選擇帶
+    var showLivePreview by rememberSaveable { mutableStateOf(true) } // R5: preview toggle only
 
     // 系統靜音時音效層靜默（不假裝有聲音）。
     val audio = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
@@ -380,7 +399,7 @@ fun FilmBodyCameraScreen(
                         )
                         // C1：同一 CameraX session 的即時底片效果（矩陣預覽）。
                         // 沒收到影格時不顯示，由下方白話標籤明示原生預覽。
-                        val live = viewModel.livePreviewBitmap
+                        val live = if (showLivePreview) viewModel.livePreviewBitmap else null
                         if (live != null && !live.isRecycled) {
                             Image(
                                 bitmap = live.asImageBitmap(),
@@ -397,7 +416,7 @@ fun FilmBodyCameraScreen(
                             modifier = Modifier.fillMaxSize(),
                             portrait = portrait,
                             livePreviewLabel = LiveFilmPreview
-                                .plan(viewModel.activeEngine, ui.livePreviewActive)
+                                .plan(viewModel.activeEngine, ui.livePreviewActive && showLivePreview)
                                 .previewLabel
                         )
                         // 不可用狀態明確寫在取景窗上，不假裝可以拍。
@@ -425,587 +444,240 @@ fun FilmBodyCameraScreen(
             }
         }
 
-        // ── 底部控制帶（只留直出／整卷切換、快門、設定、檢視） ──
-        val controlBar: @Composable () -> Unit = {
-            Row(
-                Modifier.fillMaxWidth().height(64.dp)
-                    .background(skin.surfaceColor)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                // 直出・整卷切換（按 Owner：快拍預設 AUTO，整卷可一拍一格）
-                TextButton(
-                    enabled = !busy,
-                    onClick = { viewModel.switchCaptureMode(if (rollMode) CaptureMode.SingleShot else CaptureMode.FilmRoll) }
-                ) { Text(if (rollMode) "直出" else "整卷", fontFamily = FontFamily.Monospace) }
-
-                // 格數／餘張
-                Text(
-                    loaded?.let { "${it.exposedCount}/${it.capacity}" } ?: "--/--",
-                    color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelMedium
-                )
-
-                // 主快門：48dp hit target，busy 時不可點
-                Box(
-                    Modifier.size(56.dp).clip(RoundedCornerShape(28.dp))
-                        .background(if (busy) Color.Gray else skin.primaryColor)
-                        .clickable(enabled = !busy) { pressShutter() },
-                    contentAlignment = Alignment.Center
-                ) { Text("●", color = Color.Black, fontSize = 20.sp) }
-
-                // 設定（進階面板，不佔一級）
-                TextButton(onClick = { showConfig = !showConfig }) {
-                    Text(if (showConfig) "收起" else "設定")
-                }
-
-                // 檢視上一格：有上一格就打開該負片，沒有則打開卷列表；不誤觸 gallery import
-                TextButton(enabled = !busy, onClick = {
-                    val p = previous
-                    if (p != null) onOpenFrame(p) else onOpenRollList()
-                }) { Text("檢視") }
-            }
-        }
-
-        // ── 機身殼（只在裝片流程展開；單張直出不顯示） ──
-        val shell: @Composable (Modifier) -> Unit = { area ->
-            if (bodyVariant == "mf") {
-                Mf67Body(
-                    mfState = mfState,
-                    visuals = FilmBodyVisuals(
-                        doorOpen = doorOpen,
-                        cartridgeIn = cartridgeIn,
-                        leaderPulled = leader,
-                        latchTurned = if (body.bay == com.spektrashoot.app.ui.filmbody.Bay.Closed) 0f else 1f,
-                        cocked = if (body.cocked) 1f else 0f,
-                        shutterPressed = shutterKick,
-                        windProgress = windKick,
-                        rewindSpin = 0f,
-                        counterValue = loaded?.exposedCount ?: 0,
-                        capacity = loaded?.capacity ?: 10,
-                    ),
-                    palette = com.spektrashoot.app.ui.filmbody.Mf67PaletteDefaults.black,
-                    modifier = area,
-                    enabled = !busy,
-                    motion = motionOn,
-                    onOpen = { mfState = com.spektrashoot.app.ui.filmbody.Mf120Mechanism.open(mfState) },
-                    onSeatSupply = {
-                        val pick = loaded?.rollId
-                        mfState = if (pick == null)
-                            com.spektrashoot.app.ui.filmbody.Mf120Mechanism.seatSupply(mfState, null)
-                        else com.spektrashoot.app.ui.filmbody.Mf120Mechanism.seatSupply(mfState, pick)
-                    },
-                    onThreadBacking = { mfState = com.spektrashoot.app.ui.filmbody.Mf120Mechanism.threadBacking(mfState) },
-                    onAlignStart = { mfState = com.spektrashoot.app.ui.filmbody.Mf120Mechanism.alignStart(mfState) },
-                    onClose = { mfState = com.spektrashoot.app.ui.filmbody.Mf120Mechanism.close(mfState) },
-                    onWindTo1 = { mfState = com.spektrashoot.app.ui.filmbody.Mf120Mechanism.windTo1(mfState) },
-                    onAdvance = {
-                        mfState = com.spektrashoot.app.ui.filmbody.Mf120Mechanism.advance(mfState)
-                        windKick = if (mfState.bay == com.spektrashoot.app.ui.filmbody.Mf120Bay.Ready) 1f else 0f
-                        if (mfState.hint != null) sounds.detent(null, 0, soundAllowed)
-                        haptics.play(
-                            if (mfState.hint != null) Cue.Reject else Cue.Tick, hapticOn
-                        )
-                    },
-                    onShutter = {
-                        if (mfState.bay == com.spektrashoot.app.ui.filmbody.Mf120Bay.Ready) pressShutter()
-                    },
-                    onDialTurn = { dir ->
-                        if (dir != 0) {
-                            val ev = ui.exposure
-                            val step = if (dir > 0) 1f else -1f
-                            var idx = ev.requestedIndex.toFloat()
-                            repeat(kotlin.math.abs(dir)) {
-                                val next = ev.offsetForStop(idx + step)
-                                if (next != null) {
-                                    cameraController.requestEvOffset(next)
-                                    idx += step
-                                }
-                            }
-                            sounds.detent(null, dir, soundAllowed)
-                            haptics.play(Cue.Tick, hapticOn)
-                        }
-                    },
-                )
-            } else if (bodyVariant == "ccd") {
-                CcdBody(
-                    visuals = FilmBodyVisuals(
-                        doorOpen = doorOpen,
-                        cartridgeIn = cartridgeIn,
-                        leaderPulled = leader,
-                        latchTurned = if (body.bay == com.spektrashoot.app.ui.filmbody.Bay.Closed) 0f else 1f,
-                        cocked = if (body.cocked) 1f else 0f,
-                        shutterPressed = shutterKick,
-                        windProgress = windKick,
-                        rewindSpin = 0f,
-                        counterValue = loaded?.exposedCount ?: 0,
-                        capacity = loaded?.capacity ?: 36,
-                    ),
-                    palette = com.spektrashoot.app.ui.filmbody.CcdBodyPaletteDefaults.graphite,
-                    modifier = area,
-                    enabled = !busy,
-                    motion = motionOn,
-                    onWtWide = {
-                        val z = ui.zoom
-                        val next = (z.requestedRatio * 0.75f).coerceIn(z.minRatio, z.maxRatio)
-                        cameraController.requestZoomRatio(next)
-                    },
-                    onWtTele = {
-                        val z = ui.zoom
-                        val next = (z.requestedRatio * 1.25f).coerceIn(z.minRatio, z.maxRatio)
-                        cameraController.requestZoomRatio(next)
-                    },
-                    onCapture = {},
-                    onPlayback = {},
-                    onMenu = {},
-                    onShutter = { pressShutter() },
-                )
-            } else if (bodyVariant == "instant") {
-                InstantBody(
-                    visuals = FilmBodyVisuals(
-                        doorOpen = doorOpen,
-                        cartridgeIn = cartridgeIn,
-                        leaderPulled = leader,
-                        latchTurned = if (body.bay == com.spektrashoot.app.ui.filmbody.Bay.Closed) 0f else 1f,
-                        cocked = if (body.cocked) 1f else 0f,
-                        shutterPressed = shutterKick,
-                        windProgress = windKick,
-                        rewindSpin = 0f,
-                        counterValue = loaded?.exposedCount ?: 0,
-                        capacity = loaded?.capacity ?: 8,
-                    ),
-                    palette = com.spektrashoot.app.ui.filmbody.InstantBodyPaletteDefaults.cream,
-                    modifier = area,
-                    enabled = !busy,
-                    motion = motionOn,
-                    onUnlock = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.unlock(body)) },
-                    onSeat = {
-                        val pick = loaded?.rollId
-                        if (pick == null) {
-                            apply(body.copy(hint = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
-                        } else apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.seat(body, pick))
-                    },
-                    onThread = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.thread(body)) },
-                    onLatch = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.latch(body), commitRoll = true) },
-                    onWind = {
-                        val step = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
-                        windKick = if (step.second == Cue.Tick) 1f else 0f
-                        apply(step)
-                    },
-                    onShutter = { pressShutter() },
-                    onReviewPrint = {
-                        val p = previous
-                        if (p != null) onOpenFrame(p) else onOpenRollList()
-                    },
-                    printSlideOut = printSlide,
-                )
-            } else if (bodyVariant == "slr") {
-                SlrBody(
-                    visuals = FilmBodyVisuals(
-                        doorOpen = doorOpen,
-                        cartridgeIn = cartridgeIn,
-                        leaderPulled = leader,
-                        latchTurned = if (body.bay == com.spektrashoot.app.ui.filmbody.Bay.Closed) 0f else 1f,
-                        cocked = if (body.cocked) 1f else 0f,
-                        shutterPressed = shutterKick,
-                        windProgress = windKick,
-                        rewindSpin = 0f,
-                        counterValue = loaded?.exposedCount ?: 0,
-                        capacity = loaded?.capacity ?: 36,
-                    ),
-                    palette = com.spektrashoot.app.ui.filmbody.SlrBodyPaletteDefaults.black,
-                    modifier = area,
-                    enabled = !busy,
-                    motion = motionOn,
-                    mirrorBlackout = false,
-                    onUnlock = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.unlock(body)) },
-                    onSeat = {
-                        val pick = loaded?.rollId
-                        if (pick == null) {
-                            apply(body.copy(hint = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
-                        } else apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.seat(body, pick))
-                    },
-                    onThread = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.thread(body)) },
-                    onLatch = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.latch(body), commitRoll = true) },
-                    onWind = {
-                        val step = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
-                        windKick = if (step.second == Cue.Tick) 1f else 0f
-                        apply(step)
-                    },
-                    onShutter = { pressShutter() },
-                    onDialTurn = { dir ->
-                        if (dir != 0) {
-                            val ev = ui.exposure
-                            val step = if (dir > 0) 1f else -1f
-                            var idx = ev.requestedIndex.toFloat()
-                            repeat(kotlin.math.abs(dir)) {
-                                val next = ev.offsetForStop(idx + step)
-                                if (next != null) {
-                                    cameraController.requestEvOffset(next)
-                                    idx += step
-                                }
-                            }
-                            sounds.detent(null, dir, soundAllowed)
-                            haptics.play(Cue.Tick, hapticOn)
-                        }
-                    },
-                )
-            } else if (bodyVariant == "hf") {
-                HalfFrameBody(
-                    visuals = FilmBodyVisuals(
-                        doorOpen = doorOpen,
-                        cartridgeIn = cartridgeIn,
-                        leaderPulled = leader,
-                        latchTurned = if (body.bay == com.spektrashoot.app.ui.filmbody.Bay.Closed) 0f else 1f,
-                        cocked = if (body.cocked) 1f else 0f,
-                        shutterPressed = shutterKick,
-                        windProgress = windKick,
-                        rewindSpin = 0f,
-                        counterValue = loaded?.exposedCount ?: 0,
-                        capacity = loaded?.capacity ?: 72,
-                    ),
-                    palette = com.spektrashoot.app.ui.filmbody.HfBodyPaletteDefaults.chrome,
-                    modifier = area,
-                    enabled = !busy,
-                    motion = motionOn,
-                    onUnlock = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.unlock(body)) },
-                    onSeat = {
-                        val pick = loaded?.rollId
-                        if (pick == null) {
-                            apply(body.copy(hint = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
-                        } else apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.seat(body, pick))
-                    },
-                    onThread = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.thread(body)) },
-                    onLatch = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.latch(body), commitRoll = true) },
-                    onWind = {
-                        val step = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
-                        windKick = if (step.second == Cue.Tick) 1f else 0f
-                        apply(step)
-                    },
-                    onShutter = { pressShutter() },
-                    onDialTurn = { dir ->
-                        if (dir != 0) {
-                            val ev = ui.exposure
-                            val step = if (dir > 0) 1f else -1f
-                            var idx = ev.requestedIndex.toFloat()
-                            repeat(kotlin.math.abs(dir)) {
-                                val next = ev.offsetForStop(idx + step)
-                                if (next != null) {
-                                    cameraController.requestEvOffset(next)
-                                    idx += step
-                                }
-                            }
-                            sounds.detent(null, dir, soundAllowed)
-                            haptics.play(Cue.Tick, hapticOn)
-                        }
-                    },
-                )
-            } else {
-                RangefinderBody(
-                    visuals = FilmBodyVisuals(
-                        doorOpen = doorOpen,
-                        cartridgeIn = cartridgeIn,
-                        leaderPulled = leader,
-                        latchTurned = if (body.bay == com.spektrashoot.app.ui.filmbody.Bay.Closed) 0f else 1f,
-                        cocked = if (body.cocked) 1f else 0f,
-                        shutterPressed = shutterKick,
-                        windProgress = windKick,
-                        rewindSpin = 0f,
-                        counterValue = loaded?.exposedCount ?: 0,
-                        capacity = loaded?.capacity ?: 36,
-                    ),
-                    palette = com.spektrashoot.app.ui.filmbody.BodyPaletteDefaults.graphite,
-                    modifier = area,
-                    enabled = !busy,
-                    motion = motionOn,
-                    onUnlock = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.unlock(body)) },
-                    onSeat = {
-                        val pick = loaded?.rollId
-                        if (pick == null) {
-                            apply(body.copy(hint = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.HINT_NEED_ROLL) to Cue.Reject)
-                        } else apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.seat(body, pick))
-                    },
-                    onThread = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.thread(body)) },
-                    onLatch = { apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.latch(body), commitRoll = true) },
-                    onWind = {
-                        val step = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.wind(body, loaded?.remainingCount ?: 0)
-                        windKick = if (step.second == Cue.Tick) 1f else 0f
-                        apply(step)
-                    },
-                    onShutter = { pressShutter() },
-                    onDialTurn = { dir ->
-                        if (dir != 0) {
-                            val ev = ui.exposure
-                            val step = if (dir > 0) 1f else -1f
-                            var idx = ev.requestedIndex.toFloat()
-                            repeat(kotlin.math.abs(dir)) {
-                                val next = ev.offsetForStop(idx + step)
-                                if (next != null) {
-                                    cameraController.requestEvOffset(next)
-                                    idx += step
-                                }
-                            }
-                            sounds.detent(null, dir, soundAllowed)
-                            haptics.play(Cue.Tick, hapticOn)
-                        }
-                    },
-                )
-            }
-        }
-
-        // A2: 狀態列（一級資訊誠實來源）：機型/膠卷名/畫幅/鏡頭等效焦距/變焦倍率/EV/ISO/快門。
-        // 不再硬編機型、不拿 rollId 當膠卷、不把等效焦距當變焦倍率、不顯示假 ISO 0。
-        val bodyDisplayName = when (bodyVariant) {
-            "hf" -> "半格"; "slr" -> "單反"; "mf" -> "中片幅 6×7"
-            "ccd" -> "數位 CCD"; "instant" -> "即影"; else -> "135 旁軸 Graphite"
-        }
+        // ── R5 CAMERA-FIRST chrome（Owner R5 契約；一級：機身／底片／直出整卷／快門／檢視）──
+        var r5PanelName by rememberSaveable { mutableStateOf<String?>(null) }
+        val r5Panel = r5PanelName?.let { runCatching { R5Panel.valueOf(it) }.getOrNull() }
         val me = viewModel.manualState.exposure
-        val lensText = ui.lens.mainEquivalentMm?.let {
-            "等效 ${String.format(java.util.Locale.US, "%.0f", it)}mm"
-        } ?: "鏡頭 --mm"
-        val zoomText = String.format(java.util.Locale.US, "%.1f×", ui.zoom.confirmedRatio)
-        val rollText = if (rollMode) loaded?.rollName ?: "未裝卷" else "直出"
-        val statusRow: @Composable (Modifier) -> Unit = { mod ->
-            Row(
-                mod.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("$bodyDisplayName · ${ui.activePreset.name}",
-                    color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall)
-                Text(rollText,
-                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall)
-                Text(if (aspect == AspectRatioPolicy.Option.STOCK) "原始比例" else aspect.label,
-                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall)
-                Text(lensText,
-                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall)
-                Text(zoomText,
-                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                    style = MaterialTheme.typography.labelSmall)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val ev = ui.exposure
-                    if (ev.offsetForStop(0f) != null) {
-                        Text(CameraControlDisplayPolicy.evValueText(ev),
-                            color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelSmall)
-                    } else {
-                        Text(CameraControlDisplayPolicy.evUnavailableText(),
-                            color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
-                    }
-                    Text(ManualControlDisplay.iso(me),
-                        color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
-                    Text(ManualControlDisplay.shutter(me),
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
+        val livePlan = LiveFilmPreview.plan(viewModel.activeEngine, ui.livePreviewActive && showLivePreview)
+        val streaming = ui.cameraState == CameraState.PREVIEW_STREAMING ||
+            ui.cameraState == CameraState.FRAME_RECEIVED ||
+            ui.cameraState == CameraState.SESSION_CONFIGURED
+        val backLenses = ui.lens.availableLenses.filter {
+            it.lensFacing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK
+        }
+        val frontLens = ui.lens.availableLenses.firstOrNull {
+            it.lensFacing == android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT && it.bindable
+        }
+        val candidates = remember(ui.lens.availableLenses) {
+            val logicalParents = backLenses.filter { it.isLogicalCamera }
+                .associate { l -> l.cameraId to l.physicalCameraIds }
+            backLenses.map { l ->
+                R5CameraCandidate(
+                    id = l.cameraId,
+                    parentLogicalId = logicalParents.entries
+                        .firstOrNull { (_, ids) -> l.cameraId in ids }?.key,
+                    backFacing = true,
+                    equivalentMm = l.equivalentFocalLengthMm?.takeIf { it.isFinite() && it > 0f },
+                    directlyExposed = l.bindable,
+                    logical = l.isLogicalCamera
+                )
+            }
+        }
+        val baseCameraId = ui.lens.confirmedCameraId
+            ?: backLenses.firstOrNull()?.cameraId ?: ""
+        val actualZoom = R5LogicalZoom(
+            baseCameraId = baseCameraId,
+            min = ui.zoom.minRatio,
+            max = ui.zoom.maxRatio,
+            confirmedDefaultEquivalentMm = ui.lens.mainEquivalentMm
+        )
+        val lensStops = R5LensRoutePolicy.stops(candidates, actualZoom)
+        val confirmedRatio = ui.zoom.confirmedRatio
+        val ratioConfirmed = ui.zoom.status == ControlStatus.CONFIRMED
+        val r5LensStops = lensStops.map { stop ->
+            val verdict = R5LensRoutePolicy.verdict(
+                route = stop.route,
+                streaming = streaming,
+                epochMatches = ui.lens.confirmedCameraId != null,
+                boundLogicalOrDirect = ui.lens.confirmedCameraId,
+                confirmedRatio = if (ratioConfirmed) confirmedRatio else null,
+                actualPhysicalId = null
+            )
+            val isConfirmed = when (val route = stop.route) {
+                is R5LensRoute.DirectExposed ->
+                    ui.lens.confirmedCameraId == route.id && verdict != R5PhysicalVerdict.UNAVAILABLE
+                is R5LensRoute.LogicalZoom ->
+                    ui.lens.confirmedCameraId == route.id && ratioConfirmed &&
+                        kotlin.math.abs(confirmedRatio - route.ratio) <= 0.08f
+            }
+            R5LensStop(
+                id = stop.stableId,
+                label = stop.label,
+                description = "${stop.label}：" + when (verdict) {
+                    R5PhysicalVerdict.CONFIRMED_PHYSICAL -> "已確認實體鏡頭"
+                    R5PhysicalVerdict.SYSTEM_SELECTED -> "系統選取（未確認實體）"
+                    R5PhysicalVerdict.DIFFERENT_PHYSICAL -> "由其他實體鏡頭服務"
+                    R5PhysicalVerdict.UNAVAILABLE -> "目前不可用"
+                    R5PhysicalVerdict.PENDING -> "等待確認"
+                },
+                enabled = verdict != R5PhysicalVerdict.UNAVAILABLE,
+                confirmed = isConfirmed,
+                pending = streaming && !isConfirmed
+            )
+        }
+        val selectLens: (String) -> Unit = { stopId ->
+            val stop = lensStops.firstOrNull { it.stableId == stopId }
+            when (val route = stop?.route) {
+                is R5LensRoute.DirectExposed -> cameraManager.selectLens(route.id)
+                is R5LensRoute.LogicalZoom -> {
+                    if (ui.lens.confirmedCameraId != route.id) cameraManager.selectLens(route.id)
+                    cameraController.requestZoomRatio(route.ratio)
                 }
+                null -> Unit
+            }
+        }
+        val eqText = ui.lens.mainEquivalentMm?.let { "等效 ${it.toInt()}mm" } ?: "鏡頭 --mm"
+        val lensStatus = when {
+            ui.lens.availableLenses.isEmpty() -> "鏡頭清單未就緒"
+            !ui.lens.catalogReady -> "鏡頭掃描中"
+            else -> "$eqText · ${String.format(Locale.US, "%.1f", confirmedRatio)}× " +
+                (if (ratioConfirmed) "已確認" else "未確認")
+        }
+        val r5State = R5ChromeState(
+            bodyName = bodyDisplayName,
+            filmName = ui.activePreset.name,
+            mode = if (rollMode) R5Mode.ROLL else R5Mode.DIRECT,
+            rollCount = loaded?.let { "${it.exposedCount}/${it.capacity}" },
+            rollLabel = loaded?.rollName,
+            aspectLabel = aspect.label,
+            evLabel = if (ui.exposure.isUsable) CameraControlDisplayPolicy.evValueText(ui.exposure)
+                else CameraControlDisplayPolicy.evUnavailableText(),
+            isoLabel = ManualControlDisplay.iso(me),
+            shutterLabel = ManualControlDisplay.shutter(me),
+            lensStops = r5LensStops,
+            lensStatus = lensStatus,
+            busy = busy,
+            cameraReady = ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED &&
+                ui.cameraState != CameraState.ERROR &&
+                ui.cameraState != CameraState.INITIALIZING,
+            hasPreviousPhoto = previous != null,
+            canFlip = frontLens != null,
+            hasFastPreview = ui.livePreviewActive,
+            previewLabel = livePlan.previewLabel,
+            panel = r5Panel
+        )
+        val r5Actions = R5ChromeActions(
+            openPanel = { p -> r5PanelName = p.name },
+            dismissPanel = { r5PanelName = null },
+            selectMode = { m ->
+                val target = if (m == R5Mode.ROLL) CaptureMode.FilmRoll else CaptureMode.SingleShot
+                if (viewModel.captureMode != target) viewModel.switchCaptureMode(target)
+            },
+            selectLens = selectLens,
+            togglePreview = { showLivePreview = !showLivePreview },
+            shoot = { pressShutter() },
+            review = {
+                val p = previous
+                if (p != null) onOpenFrame(p) else onOpenRollList()
+            },
+            flip = { frontLens?.let { cameraManager.selectLens(it.cameraId) } }
+        )
+        val reviewThumb by produceState<android.graphics.Bitmap?>(initialValue = null, previous?.photoId) {
+            val target = previous
+            value = if (target == null) null else withContext(Dispatchers.IO) {
+                val path = target.processedAssetUri ?: target.originalAssetUri
+                if (path != null) android.graphics.BitmapFactory.decodeFile(path) else null
             }
         }
 
-        // ── 主畫面：上部列（機型／膠卷／快捷）／取景窗／底部控制帶 ──
-        if (landscape) {
-            // A2: 橫向＝Column(狀態列) + Row(取景窗 weight(1f) + 控制側欄)；不留 0 寬、不重複 finder。
-            Column(Modifier.fillMaxSize()) {
-                statusRow(Modifier)
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    Column(Modifier.width(bodyWidth).fillMaxHeight()) {
-                        controlBar()
-                        if (body.bay != com.spektrashoot.app.ui.filmbody.Bay.Closed) {
-                            Box(Modifier.weight(1f).fillMaxWidth()) { shell(Modifier.fillMaxSize()) }
-                        }
-                    }
-                    finder(Modifier.weight(1f).fillMaxHeight())
-                }
-            }
-        } else {
-            Column(Modifier.fillMaxSize()) {
-                statusRow(Modifier)
-                // ── 取景窗：主視覺，佔盡可用空間，中間不畸變 ──
-                Box(Modifier.fillMaxWidth().weight(1f).fillMaxHeight()) {
-                    finder(Modifier.fillMaxSize())
-                    // A2: 快捷帶在取景窗上方浮層（點展開／收，不跳長設定頁；直接回取景）
-                    if (showQuickPicker) {
-                        Surface(
-                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                            color = skin.surfaceColor,
-                            shadowElevation = 8.dp
-                        ) {
-                            Column(Modifier.padding(16.dp)) {
-                                Text("畫幅", style = MaterialTheme.typography.labelSmall,
-                                    color = skin.secondaryTextColor)
-                                AspectRatioPicker(
-                                    selectedOption = ui.selectedAspectRatio,
-                                    onSelect = { option ->
-                                        viewModel.setOutputAspectRatio(option.id)
-                                        cameraManager.applyAspectRatio(option.id)
-                                        showQuickPicker = false
-                                    }
-                                )
-                                Text("膠卷／配方", style = MaterialTheme.typography.labelSmall,
-                                    color = skin.secondaryTextColor)
-                                FilmPicker(
-                                    presets = FilmPresets.all,
-                                    selectedId = ui.activePreset.id,
-                                    onSelect = { viewModel.selectPreset(it); showQuickPicker = false },
-                                    onOpenAll = { showQuickPicker = false }
-                                )
-                                Text("鏡頭", style = MaterialTheme.typography.labelSmall,
-                                    color = skin.secondaryTextColor)
-                                LensSelector(
-                                    lenses = ui.lens.availableLenses,
-                                    activeCameraId = ui.lens.confirmedCameraId,
-                                    mainEquivalentMm = ui.lens.mainEquivalentMm,
-                                    onSelectLens = { lens ->
-                                        cameraManager.selectLens(lens.cameraId)
-                                        showQuickPicker = false
-                                    }
-                                )
-                                // A2: 即時預覽顯影引擎，獨立兩種顯式選擇（不與機身/畫幅綁定）；
-                                // 經 ViewModel.toggleEngineType（更新 recipe／暗房／Vulkan 可用性檢查），不繞過。
-                                FilterChip(
-                                    selected = viewModel.activeEngine == EngineType.SPECTRAL,
-                                    onClick = { viewModel.toggleEngineType() },
-                                    label = { Text(if (viewModel.activeEngine == EngineType.SPECTRAL) "完整光譜" else "FAST 快顯") }
-                                )
-                                // A2: 過片模式 SAFE AUTO 預設 / 使用者明確選 Manual
-                                FilterChip(
-                                    selected = body.manualAdvance,
-                                    onClick = { body = body.copy(manualAdvance = !body.manualAdvance) },
-                                    label = { Text(if (body.manualAdvance) "MANUAL" else "SAFE AUTO") }
-                                )
+        CameraFirstChromeR5(
+            state = r5State,
+            actions = r5Actions,
+            finder = { mod -> finder(mod) },
+            panel = { p ->
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                    when (p) {
+                        R5Panel.BODY -> {
+                            listOf(
+                                "rf" to "135 旁軸 Graphite", "hf" to "半格 35mm",
+                                "slr" to "單反 35mm", "mf" to "中片幅 6×7",
+                                "ccd" to "數位 CCD", "instant" to "即影"
+                            ).forEach { (id, label) ->
+                                R5RowOption(label, selected = bodyVariant == id, enabled = !busy) {
+                                    bodyVariant = id
+                                }
                             }
                         }
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // 機型快捷（選完即回取景，不跳長設定頁）
-                    TextButton(enabled = !busy, onClick = {
-                        bodyVariant = when (bodyVariant) {
-                            "rf" -> "hf"; "hf" -> "slr"; "slr" -> "mf"
-                            "mf" -> "ccd"; "ccd" -> "instant"; else -> "rf"
-                        }
-                    }) { Text(when (bodyVariant) {
-                        "hf" -> "半格：開"; "slr" -> "單反：開"; "mf" -> "中片幅：開"
-                        "ccd" -> "數位：開"; "instant" -> "即影：開"; else -> "旁軸：開"
-                    }, fontFamily = FontFamily.Monospace) }
-
-                    // 快捷小型選擇帶開關（展/收，不進長設定頁）
-                    IconButton(onClick = { showQuickPicker = !showQuickPicker }) {
-                        Text("▾", fontFamily = FontFamily.Monospace)
-                    }
-
-                    // 膠卷／預覽效果快捷小型選擇帶（點「畫幅」「焦段」「膠卷」可一指展，選完即回）
-                    Row(
-                        Modifier.horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AspectRatioPolicy.Option.values().forEach { option ->
-                            TextButton(
-                                enabled = !busy,
-                                onClick = {
-                                    viewModel.setOutputAspectRatio(option.id)
-                                    cameraManager.applyAspectRatio(option.id)
+                        R5Panel.STOCK -> FilmPicker(
+                            presets = FilmPresets.all,
+                            selectedId = ui.activePreset.id,
+                            onSelect = { viewModel.selectPreset(it) },
+                            onOpenAll = { r5PanelName = null }
+                        )
+                        R5Panel.ROLL -> {
+                            if (viewModel.rollList.isEmpty()) {
+                                Text("尚未建立底片卷", color = skin.primaryColor)
+                            }
+                            viewModel.rollList.forEach { roll ->
+                                R5RowOption(
+                                    "${roll.rollName} · ${roll.filmStock} · ${roll.exposedCount}/${roll.capacity}",
+                                    selected = roll.rollId == viewModel.activeRollId,
+                                    enabled = !busy && roll.rollId != viewModel.activeRollId
+                                ) {
+                                    viewModel.selectRollForCapture(roll.rollId) { ok -> if (ok) r5PanelName = null }
                                 }
-                            ) { Text(option.label, fontFamily = FontFamily.Monospace) }
-                        }
-                        FilmPresets.all.forEach { preset ->
+                            }
                             TextButton(
+                                onClick = { r5PanelName = null; onOpenRollList() },
                                 enabled = !busy,
-                                onClick = { viewModel.selectPreset(preset) }
-                            ) { Text(preset.name, fontFamily = FontFamily.Monospace) }
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) { Text("建立／管理底片卷") }
                         }
-                        TextButton(
-                            enabled = !busy && ui.lens.availableLenses.size > 1,
-                            onClick = { showQuickPicker = true }
-                        ) { Text("鏡頭(${ui.lens.availableLenses.size})", fontFamily = FontFamily.Monospace) }
-                    }
-
-                    // 快捷小型選擇帶開關（展/收，不進長設定頁）
-                    IconButton(onClick = { showQuickPicker = !showQuickPicker }) {
-                        Text("▾", fontFamily = FontFamily.Monospace)
-                    }
-                }
-
-                // 取景窗：主視覺，大面積，中間不畸變
-
-                // 曝光／對焦一級參數：實際焦段 | 畫幅 | EV / ISO | 快門速度 | WB/AF（按需顯示）
-                Row(
-                    Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    // 實際鏡頭／等效視角（單一光學鏡頭時誠實顯示，不冒充多鏡）
-                    Text(
-                        ui.lens.mainBackLensLabel?.let { "等效 ${it}" } ?: "單一光學鏡頭",
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Text(
-                        if (aspect == AspectRatioPolicy.Option.STOCK) "原始比例" else aspect.label,
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val ev = ui.exposure
-                        if (ev.offsetForStop(0f) != null) {
-                            IconButton(
-                                onClick = { ev.offsetForStop(ev.requestedIndex - 1f)?.let(cameraController::requestEvOffset) },
-                                enabled = ev.requestedIndex.compareTo(ev.lowerIndex) > 0
-                            ) { Text("−") }
-                            Text(CameraControlDisplayPolicy.evValueText(ev),
-                                color = skin.primaryColor, fontFamily = FontFamily.Monospace)
-                            IconButton(
-                                onClick = { ev.offsetForStop(ev.requestedIndex + 1f)?.let(cameraController::requestEvOffset) },
-                                enabled = ev.requestedIndex.compareTo(ev.upperIndex) < 0
-                            ) { Text("+") }
-                        } else Text(CameraControlDisplayPolicy.evUnavailableText(),
-                            color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
-                    }
-                    // AE 鎖定／閃燈（依能力顯示，超出能力停用並附原因）
-                    TextButton(
-                        enabled = !busy && ui.finder.lockSupported && ui.qualityDecision?.requiresDngPath != true,
-                        onClick = { cameraManager.requestAutoOptions(lock = ui.finder.locked != true) }
-                    ) { Text(if (ui.finder.locked == true) "AE 已鎖 · 解除" else "鎖定 AE",
-                        fontFamily = FontFamily.Monospace) }
-                    TextButton(
-                        enabled = !busy && ui.finder.flash,
-                        onClick = { cameraManager.cycleFlashMode() }
-                    ) { Text(if (ui.finder.flash) "閃燈 ${FlashModePolicy.label(FlashMode.from(ui.flashMode))}" else "無閃燈",
-                        fontFamily = FontFamily.Monospace) }
-                }
-
-                // 底部控制帶
-                controlBar()
-
-                // 開背裝片流程：只有裝片時才展開完整機身腔室（可選體驗，不擋住快拍）
-                if (body.bay != com.spektrashoot.app.ui.filmbody.Bay.Closed) {
-                    Box(Modifier.fillMaxWidth().height(boxH * 0.45f)) {
-                        shell(Modifier.fillMaxSize())
-                    }
-                }
-
-                // 進階設定面板（解析度、RAW 品質、聲振、儲存、診斷）—— 拍攝必用功能不藏在此處
-                if (showConfig) {
-                    Surface(
-                        Modifier.fillMaxWidth().heightIn(max = boxH * 0.58f),
-                        color = skin.surfaceColor,
-                        shadowElevation = 8.dp
-                    ) {
-                        Column(
-                            Modifier.fillMaxWidth().padding(16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text("進階設定", style = MaterialTheme.typography.labelLarge,
-                                color = skin.primaryColor)
+                        R5Panel.ASPECT -> AspectRatioPicker(
+                            selectedOption = ui.selectedAspectRatio,
+                            onSelect = { option ->
+                                viewModel.setOutputAspectRatio(option.id)
+                                cameraManager.applyAspectRatio(option.id)
+                                r5PanelName = null
+                            }
+                        )
+                        R5Panel.EXPOSURE -> {
+                            val ev = ui.exposure
+                            if (ev.isUsable) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            ev.offsetForStop(ev.requestedIndex - 1f)?.let(cameraController::requestEvOffset)
+                                        },
+                                        enabled = !busy && ev.requestedIndex > ev.lowerIndex,
+                                        modifier = Modifier.size(48.dp)
+                                    ) { Text("−") }
+                                    Text(
+                                        CameraControlDisplayPolicy.evValueText(ev),
+                                        color = skin.primaryColor,
+                                        modifier = Modifier.weight(1f),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            ev.offsetForStop(ev.requestedIndex + 1f)?.let(cameraController::requestEvOffset)
+                                        },
+                                        enabled = !busy && ev.requestedIndex < ev.upperIndex,
+                                        modifier = Modifier.size(48.dp)
+                                    ) { Text("+") }
+                                }
+                                TextButton(
+                                    onClick = {
+                                        cameraManager.requestAutoOptions(lock = ui.finder.locked != true)
+                                    },
+                                    enabled = !busy && ui.finder.lockSupported &&
+                                        ui.qualityDecision?.requiresDngPath != true,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text(if (ui.finder.locked == true) "AE 已鎖 · 解除" else "鎖定 AE")
+                                }
+                            } else {
+                                Text(CameraControlDisplayPolicy.evUnavailableText(), color = skin.primaryColor)
+                            }
+                            TextButton(
+                                onClick = { cameraManager.cycleFlashMode() },
+                                enabled = !busy && ui.finder.flash,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(if (ui.finder.flash) "閃燈 ${FlashModePolicy.label(FlashMode.from(ui.flashMode))}" else "無閃燈")
+                            }
+                        }
+                        R5Panel.ISO, R5Panel.SHUTTER -> {
                             ManualControlPanel(
                                 state = viewModel.manualState,
                                 previewPlan = viewModel.manualState.previewPlan,
@@ -1014,14 +686,77 @@ fun FilmBodyCameraScreen(
                                 onExposureChange = cameraController::requestExposureTimeNs,
                                 onFocusChange = cameraController::requestFocusDiopters,
                             )
-                            TextButton(onClick = { showConfig = false }) {
-                                Text("收起")
+                        }
+                        R5Panel.SETTINGS -> {
+                            // 引擎切換必須先出現（面板高度上限 40%，不能被 manual 面板推出去）。
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(
+                                    selected = viewModel.activeEngine == EngineType.SPECTRAL,
+                                    onClick = { viewModel.toggleEngineType() },
+                                    label = {
+                                        Text(
+                                            if (viewModel.activeEngine == EngineType.SPECTRAL) "完整光譜"
+                                            else "FAST 快顯"
+                                        )
+                                    }
+                                )
+                                FilterChip(
+                                    selected = body.manualAdvance,
+                                    onClick = { body = body.copy(manualAdvance = !body.manualAdvance) },
+                                    label = { Text(if (body.manualAdvance) "MANUAL" else "SAFE AUTO") }
+                                )
+                            }
+                            ManualControlPanel(
+                                state = viewModel.manualState,
+                                previewPlan = viewModel.manualState.previewPlan,
+                                onModeChange = cameraController::setManualMode,
+                                onIsoChange = cameraController::requestIso,
+                                onExposureChange = cameraController::requestExposureTimeNs,
+                                onFocusChange = cameraController::requestFocusDiopters,
+                            )
+                            run {
+                                TextButton(
+                                    onClick = { r5PanelName = null; onOpenSettings() },
+                                    enabled = !busy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("進階設定與診斷") }
+                                TextButton(
+                                    onClick = { r5PanelName = null; onOpenRollList() },
+                                    enabled = !busy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("底片卷列表") }
+                                TextButton(
+                                    onClick = { r5PanelName = null; onPickGallery() },
+                                    enabled = !busy,
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("從相簿匯入") }
                             }
                         }
+                        R5Panel.LENS -> LensSelector(
+                            lenses = ui.lens.availableLenses,
+                            activeCameraId = ui.lens.confirmedCameraId,
+                            mainEquivalentMm = ui.lens.mainEquivalentMm,
+                            onSelectLens = { lens -> cameraManager.selectLens(lens.cameraId) }
+                        )
                     }
                 }
-            }
-        }
+            },
+            previousThumbnail = {
+                val thumb = reviewThumb
+                if (thumb != null && !thumb.isRecycled) {
+                    Image(
+                        bitmap = thumb.asImageBitmap(),
+                        contentDescription = "上一張",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text("檢視", color = Color(0xFFB5C0BF), fontSize = 10.sp)
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
     }
 }
 
@@ -1048,3 +783,19 @@ private val FilmBodySaver = androidx.compose.runtime.saveable.Saver<FilmBodyStat
     save = { listOf(it.manualAdvance) },
     restore = { FilmBodyState(manualAdvance = it.firstOrNull() as? Boolean ?: false) }
 )
+
+/** R5 panel option row: 48dp hit target, non-color selection marker (●/○). */
+@Composable
+private fun R5RowOption(label: String, selected: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    ) {
+        Text(
+            (if (selected) "● " else "○ ") + label,
+            color = LocalCameraSkin.current.primaryColor,
+            fontFamily = FontFamily.Monospace
+        )
+    }
+}

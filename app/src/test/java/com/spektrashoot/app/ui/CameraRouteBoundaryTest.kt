@@ -170,14 +170,18 @@ class CameraRouteBoundaryTest {
         val code = cameraScreen.lineSequence()
             .filterNot { it.trimStart().startsWith("//") }
             .joinToString("\n")
-        val finderCalls = Regex("""\bfinder\(Modifier""").findAll(code).count()
-        assertEquals("exactly two finder call sites (portrait + landscape)", 2, finderCalls)
-        assertFalse("landscape must not wrap everything in a horizontal Row", code.contains("Row(Modifier.fillMaxSize())"))
-        assertTrue(
-            "landscape must be Column(status) + Row(finder weight + sidebar)",
-            code.contains("Row(Modifier.weight(1f).fillMaxWidth())") &&
-                code.contains("finder(Modifier.weight(1f).fillMaxHeight())")
-        )
+        assertEquals("R5: exactly one real finder call site", 1, Regex("""\bfinder\(mod\)""").findAll(code).count())
+        assertTrue("R5 chrome owns the single finder slot", code.contains("CameraFirstChromeR5("))
+        assertTrue("R5 finder slot passes the one real preview", code.contains("finder = { mod -> finder(mod) }"))
+        assertFalse("R5 screen must not duplicate the finder", code.contains("finder(Modifier.fillMaxSize())"))
+        val chrome = listOf(
+            "app/src/main/java/com/spektrashoot/app/ui/components/CameraFirstChromeR5.kt",
+            "../app/src/main/java/com/spektrashoot/app/ui/components/CameraFirstChromeR5.kt"
+        ).first { File(it).isFile }.let { File(it).readText() }
+        assertEquals("R5 chrome has exactly one finder invocation", 1,
+            Regex("""\bfinder\(Modifier\.fillMaxSize\(\)\)""").findAll(chrome).count())
+        assertTrue("R5 chrome keeps portrait finder above controls", chrome.contains("finderSlot(Modifier.fillMaxWidth().weight(1f))"))
+        assertTrue("R5 chrome splits landscape into finder + sidebar", chrome.contains("finderSlot(Modifier.weight(1f).fillMaxHeight())"))
         assertFalse("hardcoded body label must be gone", code.contains("135旁軸（Graphite）"))
         assertTrue("status row must use real body name", code.contains("bodyDisplayName"))
         assertTrue("status row must show selected preset name", code.contains("ui.activePreset.name"))

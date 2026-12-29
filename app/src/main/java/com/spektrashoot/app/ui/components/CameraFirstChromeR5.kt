@@ -31,14 +31,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.spektrashoot.app.ui.theme.R5Palette
 
-private val R5Bg = Color(0xFF101417)
-private val R5Surface = Color(0xFF1B2226)
-private val R5Line = Color(0xFF344047)
-private val R5Ink = Color(0xFFF1EEE4)
-private val R5Muted = Color(0xFFB5C0BF)
-private val R5Amber = Color(0xFFE2AD66)
-private val R5Jade = Color(0xFF70B6AD)
+private val R5Bg = R5Palette.bg
+private val R5Surface = R5Palette.surface
+private val R5Line = R5Palette.line
+private val R5Ink = R5Palette.ink
+private val R5Muted = R5Palette.muted
+private val R5Amber = R5Palette.amber
+private val R5Jade = R5Palette.jade
 
 enum class R5Panel { BODY, STOCK, ROLL, ASPECT, EXPOSURE, ISO, SHUTTER, SETTINGS, LENS }
 enum class R5Mode { DIRECT, ROLL }

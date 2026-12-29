@@ -225,10 +225,26 @@ class DngOrientationPolicyTest {
     @Test
     fun captureWritesOrientationAndDecodeAppliesOneTransform() {
         val dng = readRepoFile("java/com/spektrashoot/app/camera/DngCaptureSession.kt")
-        assertTrue("DngCaptureSession must call creator.setOrientation", dng.contains("creator.setOrientation(dngOrientation)"))
+        assertTrue(
+            "vc47: DngCaptureSession must write the EXIF orientation tag, not raw degrees",
+            dng.contains("creator.setOrientation(dngExifOrientation)")
+        )
+        assertTrue(
+            "DngCaptureSession must map degrees to EXIF tag via exifOrientationForDegrees",
+            dng.contains("DngOrientationPolicy.exifOrientationForDegrees(dngOrientation)")
+        )
+        assertFalse(
+            "vc47: raw degrees must never be passed to DngCreator.setOrientation",
+            dng.contains("creator.setOrientation(dngOrientation)")
+        )
         assertTrue("DngCaptureSession must read SENSOR_ORIENTATION", dng.contains("SENSOR_ORIENTATION"))
         assertTrue("DngCaptureSession must use DngOrientationPolicy", dng.contains("DngOrientationPolicy.orientationDegrees"))
         assertTrue("DngCaptureSession must expose dngOrientation on Success", dng.contains("val dngOrientation: Int = 0"))
+        assertTrue(
+            "vc47: Success must expose the written EXIF tag",
+            dng.contains("val dngExifOrientation: Int = 1")
+        )
+        assertTrue("vc47: empty DNG write must be cleaned up", dng.contains("DNG_WRITE_EMPTY"))
 
         val manager = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
         assertTrue(
@@ -256,5 +272,63 @@ class DngOrientationPolicyTest {
         val rc = readRepoFile("java/com/spektrashoot/app/render/RenderCoordinator.kt")
         // 解碼後上層不得再自行旋轉（單一 transform）
         assertFalse("RenderCoordinator must not rotate again", rc.contains("rotate(") || rc.contains("Matrix.postRotate"))
+    }
+
+    // ── vc47 P0 (owner 8190437089): EXIF tag mapping ─────────────
+
+    @Test
+    fun exifOrientationForDegreesMatchesAospDngCreatorContract() {
+        // AOSP DngCreator.setOrientation(int) accepts EXIF 1..8 (0 == UNKNOWN).
+        assertEquals(1, DngOrientationPolicy.exifOrientationForDegrees(0))
+        assertEquals(6, DngOrientationPolicy.exifOrientationForDegrees(90))
+        assertEquals(3, DngOrientationPolicy.exifOrientationForDegrees(180))
+        assertEquals(8, DngOrientationPolicy.exifOrientationForDegrees(270))
+        assertEquals(8, DngOrientationPolicy.exifOrientationForDegrees(-90))
+        assertEquals(6, DngOrientationPolicy.exifOrientationForDegrees(450))
+        assertEquals(1, DngOrientationPolicy.exifOrientationForDegrees(360))
+        for (bad in listOf(45, 1, 7, 89)) {
+            var threw = false
+            try {
+                DngOrientationPolicy.exifOrientationForDegrees(bad)
+            } catch (e: IllegalArgumentException) {
+                threw = true
+            }
+            assertTrue("degrees=$bad must be rejected (not a right angle)", threw)
+        }
+    }
+
+    /**
+     * Oracle: CameraX `CameraInfo.getSensorRotationDegrees(targetRotation)` calls
+     * `CameraOrientationUtil.getRelativeImageRotation(surfaceRotationToDegrees(targetRotation),
+     * sensorOrientation, isFrontFacing)` → dest=surface, source=sensor, so
+     * back = (sensor + surface) % 360 and front = (sensor − surface + 360) % 360.
+     * (javap of CameraInfoAdapter: local3=surfaceDegrees, local2=SENSOR_ORIENTATION,
+     * local5=(lensFacing==1), call getRelativeImageRotation(local3, local2, local5).)
+     */
+    @Test
+    fun orientationDegreesMatchesCameraXGetSensorRotationDegreesOracle() {
+        val rotations = listOf(
+            android.view.Surface.ROTATION_0,
+            android.view.Surface.ROTATION_90,
+            android.view.Surface.ROTATION_180,
+            android.view.Surface.ROTATION_270
+        )
+        for (sensor in listOf(0, 90, 180, 270)) {
+            for (rot in rotations) {
+                val surfaceDegrees = DngOrientationPolicy.surfaceRotationToDegrees(rot)
+                val backOracle = (sensor + surfaceDegrees) % 360
+                assertEquals(
+                    "back sensor=$sensor rot=$rot",
+                    backOracle,
+                    DngOrientationPolicy.orientationDegrees(sensor, rot, frontFacing = false)
+                )
+                val frontOracle = ((sensor - surfaceDegrees) % 360 + 360) % 360
+                assertEquals(
+                    "front sensor=$sensor rot=$rot",
+                    frontOracle,
+                    DngOrientationPolicy.orientationDegrees(sensor, rot, frontFacing = true)
+                )
+            }
+        }
     }
 }

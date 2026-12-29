@@ -31,9 +31,10 @@ object DngOrientationPolicy {
     }
 
     /**
-     * DNG Orientation（`DngCreator.setOrientation`）要寫入的角度：把感測器像素
-     * 轉到目標裝置旋轉下正立所需的順時針角度。只會回傳 0/90/180/270
-     * （`DngCreator.setOrientation` 只接受這四個值）。
+     * DNG 正立所需的順時針角度（0/90/180/270）：把感測器像素轉到目標裝置
+     * 旋轉下正立。**這不是 `DngCreator.setOrientation` 的引數**——那個 API 吃
+     * EXIF Orientation tag（1..8，見 [exifOrientationForDegrees]）；vc40 曾直接
+     * 傳角度，90/180/270 會被 AOSP IllegalArgumentException 拒絕（vc47 修正）。
      */
     fun orientationDegrees(
         sensorOrientation: Int,
@@ -56,6 +57,22 @@ object DngOrientationPolicy {
     /** 四捨五入到最接近的 90 度（0/90/180/270）；防禦性處理非 90 倍數的 HAL 值。 */
     fun snapToRightAngle(degrees: Int): Int =
         ((normalizeDegrees(degrees) + 45) / 90 * 90) % 360
+
+    /**
+     * vc47 P0（owner 8190437089）：`DngCreator.setOrientation(int)` 接受的是
+     * EXIF Orientation tag（1..8，AOSP DngCreator.java：小於 ORIENTATION_UNDEFINED
+     * 或大於 ORIENTATION_ROTATE_270 丟 IllegalArgumentException；0 會映射成
+     * UNKNOWN 而非 NORMAL）。把順時針角度（0/90/180/270）轉成對應的 EXIF tag：
+     * 0→1 (NORMAL)、90→6 (ROTATE_90)、180→3 (ROTATE_180)、270→8 (ROTATE_270)。
+     * 來源像素維持感測器方向，viewer 依 tag 旋轉；front mirror 仍是獨立 transform。
+     */
+    fun exifOrientationForDegrees(degrees: Int): Int = when (normalizeDegrees(degrees)) {
+        0 -> 1
+        90 -> 6
+        180 -> 3
+        270 -> 8
+        else -> throw IllegalArgumentException("Invalid right-angle rotation: $degrees")
+    }
 
     /**
      * LibRaw flip code 正規化：0..7 直接回傳；其他角度（90/180/270 或負值）

@@ -1187,6 +1187,26 @@ fun DiagnosticsDialog(
                     }) { Text("開源致謝 ↗") }
                 }
                 item {
+                    // DOTS-20：隱私與權限摘要（誠實版；完整內容見 PRIVACY.md）。
+                    Text(
+                        text = "【隱私與權限】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    Text(
+                        text = "本 App 未宣告網際網路權限：沒有帳號、分析或雲端上傳。原片存於 App 專屬目錄（移除 App 會清除，請匯出保存）；成片匯出至 Pictures/SpektraShot。權限只用於相機、震動回饋與相簿匯入。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = skin.onSurfaceColor
+                    )
+                    androidx.compose.material3.TextButton(onClick = {
+                        val uri = android.net.Uri.parse("https://github.com/juhjuhx/spektrashot-android/blob/main/PRIVACY.md")
+                        try { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, uri)) }
+                        catch (_: android.content.ActivityNotFoundException) {
+                            android.widget.Toast.makeText(context, uri.toString(), android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }) { Text("隱私說明 ↗") }
+                }
+                item {
                     // R9.4-A2：App 版本 / Build SHA / 套件 ID 顯示於診斷最上方。
                     Text(
                         text = "【應用程式與建置資訊】",

@@ -1,5 +1,7 @@
 package com.spektrashoot.app.camera
 
+import java.util.concurrent.atomic.AtomicBoolean
+
 /**
  * R5 / B3(i) — CameraX `OUTPUT_FORMAT_RAW_JPEG` 雙回呼結果彙整器（純 Kotlin，JVM 可測）。
  *
@@ -111,4 +113,19 @@ class RawJpegCaptureTracker(
         /** 雙輸出的預設 deadline（毫秒）；逾時才由 [onTimeout] 收斂，不提前假成功。 */
         const val DEADLINE_MS = 8_000L
     }
+}
+
+/**
+ * vc47 P0（owner 8192165154）：tracker 是 terminal 的唯一發行者，本 gate 只負責
+ * 「同一 terminal 只交付一次」。vc43 曾讓 callback 與 deadline 各自 CAS 一個外部
+ * finished 旗標：deadline 先搶到 CAS、tracker.onTimeout() 因 tracker 已 finished
+ * 回 null，callback 的 CAS 又失敗 → 沒有人交付、capture slot 永不釋放。
+ * 現在所有路徑都走 gate.accept(tracker.onXxx())：只有取得非 null terminal 的
+ * 那一次 accept 會回 true，其餘回 false，因此必然恰好交付一次。
+ */
+class RawJpegDeliveryGate {
+    private val delivered = AtomicBoolean(false)
+
+    fun accept(terminal: RawJpegCaptureTracker.Terminal?): Boolean =
+        terminal != null && delivered.compareAndSet(false, true)
 }

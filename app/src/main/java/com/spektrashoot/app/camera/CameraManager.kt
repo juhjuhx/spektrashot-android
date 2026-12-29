@@ -231,6 +231,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         private set
 
     private var gpuPreviewEffect: FilmPreviewEffect? = null
+    private var gpuEffectGeneration: Long = 0L
+    private var gpuPendingRebindOwner: LifecycleOwner? = null
     private var gpuPreviewFailed = false
     private var gpuPreviewPreset: FilmPreset? = null
     private var gpuPreviewStrength: Float = 1f
@@ -538,8 +540,22 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     }
 
     private fun releaseCaptureSlot() {
+        val remaining: Int
         synchronized(captureLock) {
             if (pendingCaptures > 0) pendingCaptures--
+            remaining = pendingCaptures
+        }
+        if (remaining == 0) {
+            // vc47: GPU error 時若快門仍在途，延後到此處再重綁（CPU fallback）。
+            val deferredOwner = gpuPendingRebindOwner
+            gpuPendingRebindOwner = null
+            if (deferredOwner != null) {
+                mainHandler.post {
+                    if (boundOwner === deferredOwner && pendingCaptures == 0) {
+                        bindPreviewAndCapture(deferredOwner)
+                    }
+                }
+            }
         }
     }
 
@@ -725,6 +741,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         if (pendingCaptures > 0 && qualityDecision?.requiresDngPath != true) return
         val provider = cameraProvider ?: return
         val epoch = ++bindEpoch
+        gpuPendingRebindOwner = null
         stopLivePreview()
         gpuPreviewStatus = GpuPreviewStatus.IDLE
         streaming = false
@@ -1878,21 +1895,19 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val expectJpeg = plan.route == RawJpegRoutePolicy.Route.CAMERAX_RAW_JPEG
         val jpegFile = if (expectJpeg) File(dir, "cx_jpg_${stamp}_$seq.jpg") else null
         val tracker = RawJpegCaptureTracker(expectJpeg = expectJpeg)
-        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        // vc47 P0 (owner 8192165154): tracker is the ONLY terminal issuer. Every
+        // callback and the deadline go through handle(). RawJpegDeliveryGate only
+        // dedupes delivery of an already-issued terminal; it never owns terminal
+        // state (vc43 let deadline CAS an external flag before tracker.onTimeout(),
+        // so neither path delivered and the capture slot leaked).
+        val deliveryGate = RawJpegDeliveryGate()
         lateinit var deliver: (RawJpegCaptureTracker.Terminal) -> Unit
         val handle: (RawJpegCaptureTracker.Terminal?) -> Unit = { terminal ->
-            if (terminal != null && finished.compareAndSet(false, true)) {
-                mainHandler.post { deliver(terminal) }
+            if (deliveryGate.accept(terminal)) {
+                mainHandler.post { deliver(terminal!!) }
             }
         }
-        val deadline = Runnable {
-            if (finished.compareAndSet(false, true)) {
-                val terminal = tracker.onTimeout()
-                if (terminal != null) {
-                    mainHandler.post { deliver(terminal) }
-                }
-            }
-        }
+        val deadline = Runnable { handle(tracker.onTimeout()) }
         deliver = { terminal ->
             mainHandler.removeCallbacks(deadline)
             finishRawJpeg(terminal, plan, rawFile, jpegFile, onSuccess, onError)
@@ -2203,6 +2218,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private fun createGpuPreviewEffect(lifecycleOwner: LifecycleOwner): FilmPreviewEffect? {
         gpuPreviewEffect?.close()
         gpuPreviewEffect = null
+        // vc47 P0 (owner 8190437089): bump the generation on every attempt so any
+        // queued ACTIVE/UNAVAILABLE/ERROR callback from a previous bind/session is
+        // rejected on the main thread and cannot overwrite or close the new effect.
+        val effectToken = ++gpuEffectGeneration
         if (gpuPreviewFailed || !GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)) {
             if (gpuPreviewStatus != GpuPreviewStatus.UNAVAILABLE) gpuPreviewStatus = GpuPreviewStatus.IDLE
             return null
@@ -2212,6 +2231,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val effect = FilmPreviewEffect.create(object : FilmPreviewEffect.Listener {
             override fun onGpuPreviewActive() {
                 mainHandler.post {
+                    if (effectToken != gpuEffectGeneration) return@post
                     if (gpuPreviewStatus != GpuPreviewStatus.ACTIVE) {
                         gpuPreviewStatus = GpuPreviewStatus.ACTIVE
                         onGpuPreviewStatus?.invoke(GpuPreviewStatus.ACTIVE)
@@ -2221,6 +2241,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
             override fun onGpuPreviewUnavailable(reason: String) {
                 mainHandler.post {
+                    if (effectToken != gpuEffectGeneration) return@post
                     if (gpuPreviewStatus != GpuPreviewStatus.FAILED) {
                         gpuPreviewFailed = true
                         gpuPreviewStatus = GpuPreviewStatus.FAILED
@@ -2231,6 +2252,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
             override fun onGpuPreviewError(reason: String) {
                 mainHandler.post {
+                    if (effectToken != gpuEffectGeneration) return@post
                     if (gpuPreviewStatus == GpuPreviewStatus.FAILED) return@post
                     gpuPreviewFailed = true
                     gpuPreviewStatus = GpuPreviewStatus.FAILED
@@ -2238,8 +2260,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     gpuPreviewEffect?.close()
                     gpuPreviewEffect = null
                     // 以同一 owner 重新綁定（不再帶 effect）→ CPU 即時預覽路徑。
+                    // vc47: 若快門仍在途（pendingCaptures>0），延後到 slot 釋放後
+                    // 再重綁，避免打斷正在寫入的 RAW/JPEG。
                     if (boundOwner === ownerRef) {
-                        bindPreviewAndCapture(ownerRef)
+                        if (pendingCaptures > 0) {
+                            gpuPendingRebindOwner = ownerRef
+                        } else {
+                            bindPreviewAndCapture(ownerRef)
+                        }
                     }
                 }
             }
@@ -2258,6 +2286,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     fun release() {
         bindEpoch++
         stopLivePreview()
+        gpuEffectGeneration++
+        gpuPendingRebindOwner = null
         gpuPreviewEffect?.close()
         gpuPreviewEffect = null
         gpuPreviewStatus = GpuPreviewStatus.IDLE

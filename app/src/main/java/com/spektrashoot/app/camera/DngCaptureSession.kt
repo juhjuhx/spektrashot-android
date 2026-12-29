@@ -141,7 +141,7 @@ class DngCaptureSession(private val context: Context) {
             return DngCaptureOutcome.Failure("CHARACTERISTICS_FAILED: ${e.message}")
         }
         // vc40: DNG Orientation 由感測器方向 + 當次裝置旋轉決定（與 CameraX 同一公式）。
-        // 前鏡 mirror 是另一獨立 transform（DngCreator 只支援 0/90/180/270 旋轉）。
+        // 前鏡 mirror 是另一獨立 transform（DngCreator.setOrientation 只收 EXIF tag 1..8）。
         val sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
         val frontFacing = chars.get(CameraCharacteristics.LENS_FACING) ==
             CameraCharacteristics.LENS_FACING_FRONT
@@ -150,6 +150,8 @@ class DngCaptureSession(private val context: Context) {
             deviceRotationSurface = deviceRotation,
             frontFacing = frontFacing
         )
+        // vc47 P0: DngCreator.setOrientation 吃 EXIF tag 1..8，不是角度。
+        val dngExifOrientation = DngOrientationPolicy.exifOrientationForDegrees(dngOrientation)
 
         val sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.RAW_SENSOR)
@@ -405,13 +407,23 @@ class DngCaptureSession(private val context: Context) {
             // 却不是这台相机拍的 RAW」。所以结果缺失就直接失败。
             val captureResult = resultRef.get()
                 ?: return DngCaptureOutcome.Failure("NO_CAPTURE_RESULT")
-            FileOutputStream(outputFile).use { fos ->
-                DngCreator(chars, captureResult).use { creator ->
-                    // vc40: 寫入 DNG Orientation（0/90/180/270）。少了這個，LibRaw 讀到的
-                    // metadata flip 恆為 0，橫向感測器在直向握持時輸出會側躺。
-                    creator.setOrientation(dngOrientation)
-                    creator.writeImage(fos, image)
+            try {
+                FileOutputStream(outputFile).use { fos ->
+                    DngCreator(chars, captureResult).use { creator ->
+                        // vc47: 寫入 EXIF Orientation tag（1/3/6/8），不是角度。
+                        // 少了這個，LibRaw 讀到的 metadata flip 恆為 0，橫向感測器
+                        // 在直向握持時輸出會側躺。
+                        creator.setOrientation(dngExifOrientation)
+                        creator.writeImage(fos, image)
+                    }
                 }
+                if (outputFile.length() <= 0L) {
+                    throw IllegalStateException("DNG_WRITE_EMPTY")
+                }
+            } catch (e: Throwable) {
+                // 寫入失敗或被 AOSP 拒絕時不可留下 0 byte 假 RAW；刪除這次新建的輸出檔。
+                runCatching { outputFile.delete() }
+                throw e
             }
             Log.i(TAG, "DNG 已寫入: ${outputFile.absolutePath} (${outputFile.length()} bytes)")
 
@@ -423,7 +435,8 @@ class DngCaptureSession(private val context: Context) {
                 pixelModeVerified = requestMaximumResolution,
                 manualControlNote = manualNote,
                 perControl = perControl,
-                dngOrientation = dngOrientation
+                dngOrientation = dngOrientation,
+                dngExifOrientation = dngExifOrientation
             )
         } catch (e: Throwable) {
             Log.w(TAG, "RAW 擷取失敗", e)
@@ -457,8 +470,10 @@ sealed class DngCaptureOutcome {
          * null 代表這次擷取沒有手動要求。
          */
         val perControl: ManualControlVerdicts.PerControl? = null,
-        /** vc40: 寫入 DNG 的 Orientation（0/90/180/270；0 表示未設定）。 */
-        val dngOrientation: Int = 0
+        /** vc47: 套用的順時針角度（0/90/180/270）。 */
+        val dngOrientation: Int = 0,
+        /** vc47: 實際寫入 DNG TIFF Orientation tag 的 EXIF 值（1=NORMAL, 3=180, 6=90CW, 8=270）。 */
+        val dngExifOrientation: Int = 1
     ) : DngCaptureOutcome()
 
     data class Failure(val reason: String) : DngCaptureOutcome()

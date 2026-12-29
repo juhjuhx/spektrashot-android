@@ -57,6 +57,7 @@ import com.spektrashoot.app.ui.components.ManualControlPanel
 import com.spektrashoot.app.ui.components.ViewfinderOverlay
 import com.spektrashoot.app.ui.components.ZoomEVControl
 import com.spektrashoot.app.ui.state.CameraControlDisplayPolicy
+import com.spektrashoot.app.ui.state.ManualControlDisplay
 import com.spektrashoot.app.ui.state.EvState
 import com.spektrashoot.app.ui.state.finderRatio
 import com.spektrashoot.app.ui.state.offsetForStop
@@ -162,8 +163,10 @@ fun FilmBodyCameraScreen(
     }
 
     // A1: 回看直連真正同 ID 原片——整卷取該卷上一格；直出取最近未分配原片。
+    // A1: key 用 resultPhoto（非黏著舊 capture-kind 旗標）：連拍第二張時 resultPhoto 換新物件，
+    // produceState 必定重跑，不會沿用上一張的縮圖。
     val previous by produceState<PhotoEntity?>(
-        null, rollMode, loaded?.rollId, loaded?.exposedCount, viewModel.lastCaptureKind
+        null, rollMode, loaded?.rollId, loaded?.exposedCount, viewModel.resultPhoto
     ) {
         value = null
         if (rollMode && loaded != null) {
@@ -220,15 +223,18 @@ fun FilmBodyCameraScreen(
         val step = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.pressShutter(
             body, busy, targetRoll?.remainingCount ?: 0, targetRoll?.rollId
         )
-        apply(step)
-        if (step.second != Cue.Shutter) return
-        shutterKick = 1f
-        val frozen = viewModel.beginShutterCapture(cameraManager)
-        // A1: 已有 pending 拍攝時拒絕，不重送。
-        if (!viewModel.registerPendingCapture(frozen)) {
-            emit(Cue.Reject)
+        // A1: 非快門轉移直接套用（上弦／拒絕）。
+        if (step.second != Cue.Shutter) {
+            apply(step)
             return
         }
+        val frozen = viewModel.beginShutterCapture(cameraManager)
+        // A1: 先驗 admission，再依 plan 套用機械轉移；被拒絕時 body 保持原狀（不留下 exposing）。
+        val admitted = viewModel.registerPendingCapture(frozen)
+        val plan = com.spektrashoot.app.ui.filmbody.ShutterAdmission.plan(body, step, admitted)
+        apply(plan.body to plan.cue)
+        if (!plan.proceed) return
+        shutterKick = 1f
         viewModel.latestManualCapture = cameraManager.takePhoto(
             onSuccess = { file -> viewModel.processCapturedFile(file, context, cameraManager, frozen) },
             onError = {
@@ -718,77 +724,77 @@ fun FilmBodyCameraScreen(
             }
         }
 
-        // ── 主畫面：上部列（機型／膠卷／快捷）／取景窗／底部控制帶 ──
-        if (landscape) {
-            Row(Modifier.fillMaxSize()) {
-                // A2: status row (safe area): 機型 | 膠卷 | 畫幅 | 焦段 | EV/ISO/快門
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(if (aspect == AspectRatioPolicy.Option.STOCK) "原始比例" else aspect.label,
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
-                    Text("等效 ${ui.lens.mainEquivalentMm?.let { String.format(java.util.Locale.US, "%.1f×", it) } ?: "--×"}",
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val ev = ui.exposure
-                        if (ev.offsetForStop(0f) != null) {
-                            Text(CameraControlDisplayPolicy.evValueText(ev),
-                                color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall)
-                        } else {
-                            Text(CameraControlDisplayPolicy.evUnavailableText(),
-                                color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
-                        }
-                        Text("ISO ${viewModel.manualState.exposure.confirmedIso ?: 0}",
+        // A2: 狀態列（一級資訊誠實來源）：機型/膠卷名/畫幅/鏡頭等效焦距/變焦倍率/EV/ISO/快門。
+        // 不再硬編機型、不拿 rollId 當膠卷、不把等效焦距當變焦倍率、不顯示假 ISO 0。
+        val bodyDisplayName = when (bodyVariant) {
+            "hf" -> "半格"; "slr" -> "單反"; "mf" -> "中片幅 6×7"
+            "ccd" -> "數位 CCD"; "instant" -> "即影"; else -> "135 旁軸 Graphite"
+        }
+        val me = viewModel.manualState.exposure
+        val lensText = ui.lens.mainEquivalentMm?.let {
+            "等效 ${String.format(java.util.Locale.US, "%.0f", it)}mm"
+        } ?: "鏡頭 --mm"
+        val zoomText = String.format(java.util.Locale.US, "%.1f×", ui.zoom.confirmedRatio)
+        val rollText = if (rollMode) loaded?.rollName ?: "未裝卷" else "直出"
+        val statusRow: @Composable (Modifier) -> Unit = { mod ->
+            Row(
+                mod.fillMaxWidth().height(44.dp).padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("$bodyDisplayName · ${ui.activePreset.name}",
+                    color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall)
+                Text(rollText,
+                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall)
+                Text(if (aspect == AspectRatioPolicy.Option.STOCK) "原始比例" else aspect.label,
+                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall)
+                Text(lensText,
+                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall)
+                Text(zoomText,
+                    color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.labelSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val ev = ui.exposure
+                    if (ev.offsetForStop(0f) != null) {
+                        Text(CameraControlDisplayPolicy.evValueText(ev),
                             color = skin.primaryColor, fontFamily = FontFamily.Monospace,
                             style = MaterialTheme.typography.labelSmall)
+                    } else {
+                        Text(CameraControlDisplayPolicy.evUnavailableText(),
+                            color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
                     }
+                    Text(ManualControlDisplay.iso(me),
+                        color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
+                    Text(ManualControlDisplay.shutter(me),
+                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
                 }
-                Column(Modifier.width(bodyWidth).fillMaxHeight()) {
-                    controlBar()
-                    if (body.bay != com.spektrashoot.app.ui.filmbody.Bay.Closed) {
-                        Box(Modifier.weight(1f).fillMaxWidth()) { shell(Modifier.fillMaxSize()) }
+            }
+        }
+
+        // ── 主畫面：上部列（機型／膠卷／快捷）／取景窗／底部控制帶 ──
+        if (landscape) {
+            // A2: 橫向＝Column(狀態列) + Row(取景窗 weight(1f) + 控制側欄)；不留 0 寬、不重複 finder。
+            Column(Modifier.fillMaxSize()) {
+                statusRow(Modifier)
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.width(bodyWidth).fillMaxHeight()) {
+                        controlBar()
+                        if (body.bay != com.spektrashoot.app.ui.filmbody.Bay.Closed) {
+                            Box(Modifier.weight(1f).fillMaxWidth()) { shell(Modifier.fillMaxSize()) }
+                        }
                     }
+                    finder(Modifier.weight(1f).fillMaxHeight())
                 }
-                finder(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                // A2: status row (safe area): 機型 | 膠卷 | 畫幅 | 焦段 | EV/ISO/快門
-                Row(
-                    Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("135旁軸（Graphite）",
-                        color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
-                    Text("${loaded?.rollId ?: "--/--"}",
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
-                    Text(if (aspect == AspectRatioPolicy.Option.STOCK) "原始比例" else aspect.label,
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
-                    Text("等效 ${ui.lens.mainEquivalentMm?.let { String.format(java.util.Locale.US, "%.1f×", it) } ?: "--×"}",
-                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.labelSmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val ev = ui.exposure
-                        if (ev.offsetForStop(0f) != null) {
-                            Text(CameraControlDisplayPolicy.evValueText(ev),
-                                color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall)
-                        } else {
-                            Text(CameraControlDisplayPolicy.evUnavailableText(),
-                                color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
-                        }
-                        Text("ISO ${viewModel.manualState.exposure.confirmedIso ?: 0}",
-                            color = skin.primaryColor, fontFamily = FontFamily.Monospace,
-                            style = MaterialTheme.typography.labelSmall)
-                    }
-                }
+                statusRow(Modifier)
                 // ── 取景窗：主視覺，佔盡可用空間，中間不畸變 ──
                 Box(Modifier.fillMaxWidth().weight(1f).fillMaxHeight()) {
                     finder(Modifier.fillMaxSize())
@@ -829,11 +835,11 @@ fun FilmBodyCameraScreen(
                                         showQuickPicker = false
                                     }
                                 )
-                                // A2: 即時預覽顯影引擎，獨立兩種顯式選擇（不與機身/畫幅綁定）
+                                // A2: 即時預覽顯影引擎，獨立兩種顯式選擇（不與機身/畫幅綁定）；
+                                // 經 ViewModel.toggleEngineType（更新 recipe／暗房／Vulkan 可用性檢查），不繞過。
                                 FilterChip(
                                     selected = viewModel.activeEngine == EngineType.SPECTRAL,
-                                    onClick = { viewModel.activeEngine = if (viewModel.activeEngine == EngineType.SPECTRAL)
-                                        EngineType.FAST else EngineType.SPECTRAL },
+                                    onClick = { viewModel.toggleEngineType() },
                                     label = { Text(if (viewModel.activeEngine == EngineType.SPECTRAL) "完整光譜" else "FAST 快顯") }
                                 )
                                 // A2: 過片模式 SAFE AUTO 預設 / 使用者明確選 Manual
@@ -900,7 +906,6 @@ fun FilmBodyCameraScreen(
                 }
 
                 // 取景窗：主視覺，大面積，中間不畸變
-                finder(Modifier.weight(1f).fillMaxWidth())
 
                 // 曝光／對焦一級參數：實際焦段 | 畫幅 | EV / ISO | 快門速度 | WB/AF（按需顯示）
                 Row(

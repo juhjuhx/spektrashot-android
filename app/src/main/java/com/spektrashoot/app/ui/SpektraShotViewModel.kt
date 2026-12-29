@@ -133,8 +133,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 一次快門只會產生一個 terminal，且只在 durable 結果（或明確失敗）之後
      * 發出一次。UI 不得再用 live rollMode / feedback enum 推進機械。
      */
-    /** A1: 最近一次成功 capture 的類型（single / roll / import），供 Activity 路由。 */
-    var lastCaptureKind: String? by mutableStateOf(null)
+    /**
+     * A1: 明確的結果路由意圖（single 留在 finder；卷格／匯入／回看才進暗房）。
+     * 取代過去黏著的舊 capture-kind 旗標：每次寫 resultPhoto 都必須同時設定，
+     * 重拍／清除時一併清空，避免單拍過一次後所有回看都被擋在暗房外。
+     */
+    enum class ResultRoute { Finder, Darkroom }
+
+    var resultRoute: ResultRoute? by mutableStateOf(null)
 
     /** A1: terminal authority 純 reducer 狀態（FilmBodyCaptureTerminalTest 直接測它）。 */
     var terminalState: com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State
@@ -182,12 +188,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         )
     }
 
-    /** A1: UI 消費 terminal 一次。只有 photoId 相符才回傳 true。 */
+    /** A1: UI 消費 terminal 一次。只有 photoId 相符才回傳 true；狀態一律經 reducer。 */
     fun consumeCaptureTerminal(photoId: String): Boolean {
-        val terminal = captureTerminal ?: return false
-        if (terminal.photoId != photoId) return false
+        val (next, consumed) =
+            com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.consume(terminalState, photoId)
+        if (!consumed) return false
+        terminalState = next
         captureTerminal = null
-        terminalState = com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State()
         return true
     }
 
@@ -790,7 +797,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             }
             cameraManager.notifyCaptureCommitted()
             finishCapture(frozen, null)
-            lastCaptureKind = "single"
             recentPhotoFile = File(requireNotNull(saved.originalAssetUri))
             saveLastCapturedPhoto(saved.originalAssetUri)
             renderSingle(File(saved.originalAssetUri), context, cameraManager, frozen)
@@ -876,20 +882,22 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }
 
+            // A1: 成片失敗不得以原片冒充成片；原片仍可回看，processedFile 誠實為 null。
             resultPhoto = PhotoResult(
                 id = photoId,
                 sourceKey = sourceKey,
                 originalUri = null,
                 originalFile = rawFile,
                 processedUri = null,
-                processedFile = processedFile ?: rawFile,
+                processedFile = processedFile,
                 filmPresetId = recipe.filmProfileId,
                 timestampMs = System.currentTimeMillis(),
                 recipe = recipe,
                 engineUsed = usedEngine,
                 renderMs = elapsedMs
             )
-            showOriginal = false
+            showOriginal = processedFile == null
+            resultRoute = ResultRoute.Finder
             recentPhotoFile = rawFile
             // B-04：用凍結的 mode / rollId 決定是否與加入哪一卷，不重讀 live 狀態。
             // The durable, unassigned Room row was committed before rendering.
@@ -1020,15 +1028,19 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     lastRenderErrorMsg = errorMsg
                     lastRenderRoute = route
 
-                    var procFile: File = origFile
+                    var procFile: File? = null
                     if (previewBmp != null) {
                         try {
                             val f = File(dir, "import_proc_$photoId.jpg")
-                            FileOutputStream(f).use { out -> previewBmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
-                            procFile = f
+                            val wrote = FileOutputStream(f).use { out ->
+                                previewBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                            }
+                            if (wrote && f.length() > 0L) procFile = f
                         } catch (_: Throwable) {
                         }
                     }
+                    // A1: 匯入成片失敗同樣不得以原片冒充成片。
+                    if (procFile == null) errorMessage = "匯入成片失敗，已保留原片"
 
                     resultPhoto = PhotoResult(
                         id = photoId,
@@ -1043,9 +1055,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         engineUsed = usedEngine,
                         renderMs = elapsedMs
                     )
-                    showOriginal = false
-                    recentPhotoFile = procFile
-                    saveLastCapturedPhoto(procFile.absolutePath)
+                    showOriginal = procFile == null
+                    resultRoute = ResultRoute.Darkroom
+                    recentPhotoFile = procFile ?: origFile
+                    saveLastCapturedPhoto((procFile ?: origFile).absolutePath)
                     // External images remain a preview until explicitly saved. Never infer a roll.
                 }
             } catch (e: Exception) {
@@ -1291,6 +1304,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     timestampMs = photo.captureTimestamp,
                     recipe = recipe
                 )
+                resultRoute = ResultRoute.Darkroom
                 isProcessing = false
                 // 只有隸屬卷 / 有格號的幀才記住存回目標。
                 darkroomFrameRef = if (r.canSaveBack) ref else null
@@ -1353,6 +1367,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         pendingReprocess?.let { mainHandler.removeCallbacks(it) }
         pendingReprocess = null
         resultPhoto = null
+        resultRoute = null
         previewBitmap = null
         return true
     }

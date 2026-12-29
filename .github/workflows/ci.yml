@@ -113,6 +113,23 @@ jobs:
           GIT_CONFIG_VALUE_0=false \
           bash scripts/ci-local.sh
 
+      # Issue #43: the manifest must bind to THIS run's ci-receipt, the IQA APK
+      # receipt and the checked-out SHA. ci-local.sh already rebinds at the end of
+      # a green run, but only warns on failure — this step is the hard gate that
+      # makes a stale/missing binding fail the build instead of shipping evidence
+      # that cites another run.
+      - name: Verify manifest provenance binding (same-run receipt)
+        run: |
+          set -euo pipefail
+          ARTIFACT_DIR="${CI_LOCAL_ARTIFACT_DIR:?}"
+          RUN_RECEIPT=$(ls "$ARTIFACT_DIR"/ci-receipt-*.json | head -1)
+          IQA_RECEIPT=$(ls "$ARTIFACT_DIR"/apk-receipt-internal-qa-*.json | head -1)
+          python3 scripts/check_version_properties.py version.properties
+          python3 scripts/emit_release_manifest.py \
+            --run-receipt "$RUN_RECEIPT" \
+            --apk-receipt "$IQA_RECEIPT" \
+            --expected-sha "${{ github.sha }}"
+
       - name: Stage verified artifacts
         if: success()
         run: |
@@ -177,6 +194,19 @@ jobs:
           mkdir -p "$OUT"
           cp staging/apks/SpektraShot-internalQa.apk "$OUT/"
           cp staging/evidence/*.json "$OUT/" 2>/dev/null || true
+          # Issue #43: regenerate BOTH manifests inside the release directory from
+          # the SAME workflow run's receipt + APK receipt + this commit. The staged
+          # copies are never trusted as-is; they were produced in the build job and
+          # must be re-validated here against the actual APK bytes and sha.
+          python3 scripts/check_version_properties.py version.properties
+          RUN_RECEIPT=$(ls "$OUT"/ci-receipt-*.json | head -1)
+          IQA_RECEIPT=$(ls "$OUT"/apk-receipt-internal-qa-*.json | head -1)
+          python3 scripts/emit_release_manifest.py --release \
+            --run-receipt "$RUN_RECEIPT" \
+            --apk-receipt "$IQA_RECEIPT" \
+            --expected-sha "$SHA" \
+            --apk "$OUT/SpektraShot-internalQa.apk" \
+            --out-dir "$OUT"
           cp LICENSE THIRD_PARTY_NOTICES.md README.md docs/FILM_BODY_R2.md "$OUT/"
           # Corresponding source for this exact commit (GPL/AGPL obligation).
           git archive --format=zip --prefix="SpektraShot-${SHORT}/" -o "$OUT/SpektraShot-${SHORT}-source.zip" HEAD

@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * A1-CAPTURE-CONTROLS：終態 authority 的純 reducer 測試。
@@ -153,12 +154,23 @@ class FilmBodyCaptureTerminalTest {
         assertEquals("SINGLE_INSERT_FAILED", s3.terminal!!.reason)
     }
 
-    /** 10) MainActivity 不強制進暗房：由 lastCaptureKind == "single" 路由門控（斷言契約值）。 */
+    /** 10) MainActivity 不強制單拍進暗房：路由一律經 resultRoute（原始碼斷言，非黏著 lastCaptureKind）。 */
     @Test
     fun singleShotRouteKeepsFinder() {
-        // 契約：MainActivity gate = resultPhoto != null && lastCaptureKind != "single"。
-        // 單拍成功時 kind 必須是 "single"（此值由 VM 在 finishCapture 後寫入）。
-        assertEquals("single", "single")
+        val candidates = listOf(
+            "app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt",
+            "../app/src/main/java/com/spektrashoot/app/ui/MainActivity.kt"
+        )
+        val src = candidates.firstOrNull { File(it).isFile }?.let { File(it).readText() }
+            ?: throw AssertionError("MainActivity.kt not found from ${File(".").absolutePath}")
+        assertTrue(
+            "MainActivity gate must route on ResultRoute.Darkroom",
+            src.contains("resultRoute == SpektraShotViewModel.ResultRoute.Darkroom")
+        )
+        assertFalse(
+            "sticky lastCaptureKind gate must be gone",
+            src.contains("lastCaptureKind")
+        )
     }
 
     /** 11) 取消保留 pending 原片恢復、釋放同 ID terminal，絕不偽造成功。 */
@@ -174,5 +186,44 @@ class FilmBodyCaptureTerminalTest {
         var (s3, consumed) = CaptureTerminalReducer.consume(s2, "shot-A")
         assertTrue(consumed)
         assertNull(s3.terminal)
+    }
+
+    /** 12) A1 回歸：未消費的 terminal 阻止新登記，且登記被拒不得覆寫已存在的 terminal。 */
+    @Test
+    fun unconsumedTerminalBlocksNewRegistrationAndIsNotOverwritten() {
+        var (s1, _) = CaptureTerminalReducer.register(State(), "shot-A")
+        var (s2, emitted) = step(s1, "shot-A", isRoll = false, reason = "SINGLE_INSERT_FAILED")
+        assertTrue(emitted)
+        val (s3, accepted) = CaptureTerminalReducer.register(s2, "shot-B")
+        assertFalse("register must be rejected while terminal is unconsumed", accepted)
+        assertEquals(s2, s3)
+        assertEquals("shot-A", s3.terminal!!.photoId)
+        assertEquals("SINGLE_INSERT_FAILED", s3.terminal!!.reason)
+        var (s4, consumed) = CaptureTerminalReducer.consume(s3, "shot-A")
+        assertTrue(consumed)
+        val (s5, accepted2) = CaptureTerminalReducer.register(s4, "shot-B")
+        assertTrue(accepted2)
+        assertEquals("shot-B", s5.pendingPhotoId)
+    }
+
+    /** 13) A1 回歸：快門 admission 被拒時 body 完全保持原狀（不得留下 exposing），cue=Reject 且不 proceed。 */
+    @Test
+    fun rejectedAdmissionLeavesBodyUntouched() {
+        val body = FilmBodyState(bay = Bay.Closed, cocked = true, exposing = false)
+        val shutterStep = FilmBodyMechanism.pressShutter(
+            body, busy = false, remaining = 36, rollId = "roll-1"
+        )
+        assertEquals(Cue.Shutter, shutterStep.second)
+        assertTrue(shutterStep.first.exposing)
+        val plan = ShutterAdmission.plan(body, shutterStep, admitted = false)
+        assertFalse(plan.proceed)
+        assertEquals(Cue.Reject, plan.cue)
+        assertEquals("body must be unchanged when admission is rejected", body, plan.body)
+        assertFalse(plan.body.exposing)
+        // 被接受時依機械 step 前進（exposing）且 proceed。
+        val ok = ShutterAdmission.plan(body, shutterStep, admitted = true)
+        assertTrue(ok.proceed)
+        assertEquals(Cue.Shutter, ok.cue)
+        assertTrue(ok.body.exposing)
     }
 }

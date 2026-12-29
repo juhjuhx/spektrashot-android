@@ -234,10 +234,14 @@ object CaptureTerminalReducer {
         val idle: Boolean get() = pendingPhotoId == null && terminal == null
     }
 
-    /** 已有 pending 時拒絕登記，回 State 不變且 [accepted] = false。 */
+    /**
+     * A1: 已有 pending 或尚有未消費 terminal 時一律拒絕登記，回 State 不變且
+     * [accepted] = false。未消費的 terminal 不得被新登記覆蓋——它必須先被 UI
+     * 消費，否則機械與 UI 會各自看到不同的拍攝結果。
+     */
     fun register(state: State, photoId: String): Pair<State, Boolean> =
-        if (state.pendingPhotoId != null) state to false
-        else state.copy(pendingPhotoId = photoId, terminal = null) to true
+        if (state.pendingPhotoId != null || state.terminal != null) state to false
+        else state.copy(pendingPhotoId = photoId) to true
 
     /**
      * 唯一 terminal 出口：photoId 必須等於 pending，匹配才清 pending 並發出
@@ -255,6 +259,31 @@ object CaptureTerminalReducer {
         val t = state.terminal ?: return state to false
         if (t.photoId != photoId) return state to false
         return state.copy(terminal = null) to true
+    }
+}
+
+/**
+ * A1: 快門 admission 與機械轉移的唯一順序。
+ *
+ * admission 必須先於任何機械狀態變更（exposing / cocked）決定；被拒絕時
+ * 回傳原本的 [body] 與 [Cue.Reject]，機械維持原狀，不得留下無法回收的
+ * exposing 狀態。
+ */
+object ShutterAdmission {
+    data class Plan(
+        val body: FilmBodyState,
+        val cue: Cue?,
+        val proceed: Boolean,
+    )
+
+    fun plan(
+        body: FilmBodyState,
+        shutterStep: Pair<FilmBodyState, Cue?>,
+        admitted: Boolean,
+    ): Plan = when {
+        shutterStep.second != Cue.Shutter -> Plan(shutterStep.first, shutterStep.second, false)
+        admitted -> Plan(shutterStep.first, shutterStep.second, true)
+        else -> Plan(body, Cue.Reject, false)
     }
 }
 

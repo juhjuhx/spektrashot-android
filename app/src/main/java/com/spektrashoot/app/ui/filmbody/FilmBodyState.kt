@@ -212,6 +212,52 @@ object FilmBodyMechanism {
     fun restore(): FilmBodyState = FilmBodyState()
 }
 
+/**
+ * A1-CAPTURE-CONTROLS：拍攝終態純 reducer（唯一 terminal authority）。
+ *
+ * 一次快門只產生一個 terminal，且只在 durable 結果（成功）或明確失敗後
+ * 發出一次。photoId 不匹配（晚到事件）一律忽略。UI 不得再用 live
+ * rollMode / feedback enum 推進機械。
+ */
+object CaptureTerminalReducer {
+
+    data class Terminal(
+        val photoId: String,
+        val isFilmRoll: Boolean,
+        val reason: String?,
+    )
+
+    data class State(
+        val pendingPhotoId: String? = null,
+        val terminal: Terminal? = null,
+    ) {
+        val idle: Boolean get() = pendingPhotoId == null && terminal == null
+    }
+
+    /** 已有 pending 時拒絕登記，回 State 不變且 [accepted] = false。 */
+    fun register(state: State, photoId: String): Pair<State, Boolean> =
+        if (state.pendingPhotoId != null) state to false
+        else state.copy(pendingPhotoId = photoId, terminal = null) to true
+
+    /**
+     * 唯一 terminal 出口：photoId 必須等於 pending，匹配才清 pending 並發出
+     * 一次 terminal；否則忽略（晚到事件不得覆蓋新的拍攝）。
+     * 回 true 表示本次呼叫產生了新 terminal。
+     */
+    fun finish(state: State, photoId: String, isFilmRoll: Boolean, reason: String?): Pair<State, Boolean> {
+        val pending = state.pendingPhotoId ?: return state to false
+        if (pending != photoId) return state to false
+        return state.copy(pendingPhotoId = null, terminal = Terminal(photoId, isFilmRoll, reason)) to true
+    }
+
+    /** UI 消費 terminal 一次；只有 photoId 相符才清掉並回 true。 */
+    fun consume(state: State, photoId: String): Pair<State, Boolean> {
+        val t = state.terminal ?: return state to false
+        if (t.photoId != photoId) return state to false
+        return state.copy(terminal = null) to true
+    }
+}
+
 /** 刻度輪（EV／快門／ISO）的 detent：同刻度不重播，限頻。 */
 object DetentPolicy {
     /** 每秒最多播放的刻度音數，避免快速掃刻度時的連續轟鳴。 */

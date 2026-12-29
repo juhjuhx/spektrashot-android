@@ -321,7 +321,9 @@ class MainActivity : ComponentActivity() {
                         filmScreens.SaveableStateProvider("sheet:$id") {
                             ContactSheetScreen(viewModel, id, onBack = { openRollDetail(id) }, onOpenFrame = ::editFrame)
                         }
-                    } else if (viewModel.resultPhoto != null) {
+                    } else if (viewModel.resultPhoto != null && viewModel.lastCaptureKind != "single") {
+                        // A1: 直出（single）留在 finder，不強迫進暗房；
+                        // 只有卷格 / 匯入 / 重新處理明確回看才進 Darkroom。
                         // R9.9-B / R04: Activity-coupled share logic lives in
                         // DarkroomRoute; MainActivity stays an App Shell.
                         DarkroomRoute(viewModel, cameraManager) {

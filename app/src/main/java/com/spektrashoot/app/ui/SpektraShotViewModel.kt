@@ -126,6 +126,80 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // 會 dispose CameraScreen，remember 重置會把手動模式丟回 AUTO。
     var manualState: ManualControlState by mutableStateOf(ManualControlTransitions.initial())
     var latestManualCapture: CaptureContext? by mutableStateOf(null)
+
+    /**
+     * A1-CAPTURE-CONTROLS: 唯一的拍攝終態權威。
+     *
+     * 一次快門只會產生一個 terminal，且只在 durable 結果（或明確失敗）之後
+     * 發出一次。UI 不得再用 live rollMode / feedback enum 推進機械。
+     */
+    /** A1: 最近一次成功 capture 的類型（single / roll / import），供 Activity 路由。 */
+    var lastCaptureKind: String? by mutableStateOf(null)
+
+    /** A1: terminal authority 純 reducer 狀態（FilmBodyCaptureTerminalTest 直接測它）。 */
+    var terminalState: com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State
+        by mutableStateOf(com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State())
+
+    /** pending 的凍結 context（UI 依此判斷是否有進行中拍攝）。 */
+    var pendingCapture: com.spektrashoot.app.library.CaptureContextPolicy.Context? by mutableStateOf(null)
+
+    /** A1: 最近一次待消費的 terminal（UI 消費後清空）。 */
+    var captureTerminal: CaptureTerminal? by mutableStateOf(null)
+
+    /**
+     * A1: 快門登記。已有 pending 時拒絕，不重送（回 false）。只在主執行緒呼叫。
+     */
+    fun registerPendingCapture(
+        frozen: com.spektrashoot.app.library.CaptureContextPolicy.Context
+    ): Boolean {
+        val (next, accepted) = com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.register(
+            terminalState, frozen.photoId
+        )
+        if (!accepted) return false
+        terminalState = next
+        pendingCapture = frozen
+        return true
+    }
+
+    /**
+     * A1: 唯一 terminal 出口。比對 photoId，匹配才清 pending 並發出一次 terminal；
+     * 否則忽略（晚到事件不得覆蓋新的拍攝）。
+     */
+    fun finishCapture(
+        frozen: com.spektrashoot.app.library.CaptureContextPolicy.Context,
+        reason: String?,
+    ) {
+        val (next, emitted) = com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.finish(
+            terminalState, frozen.photoId, frozen.isFilmRoll, reason
+        )
+        if (!emitted) return
+        terminalState = next
+        pendingCapture = null
+        captureTerminal = CaptureTerminal(
+            photoId = frozen.photoId,
+            isFilmRoll = frozen.isFilmRoll,
+            reason = reason,
+        )
+    }
+
+    /** A1: UI 消費 terminal 一次。只有 photoId 相符才回傳 true。 */
+    fun consumeCaptureTerminal(photoId: String): Boolean {
+        val terminal = captureTerminal ?: return false
+        if (terminal.photoId != photoId) return false
+        captureTerminal = null
+        terminalState = com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State()
+        return true
+    }
+
+    /** 一次拍攝的終態（UI 只消費一次）。 */
+    data class CaptureTerminal(
+        val photoId: String,
+        val isFilmRoll: Boolean,
+        val reason: String?,
+    ) {
+        companion object
+    }
+
     /**
      * 目前暗房預覽 Bitmap。slider 變動時只更新這張圖，
      * 不寫出新的 JPEG 暫存檔。
@@ -663,7 +737,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             mode = if (captureMode == CaptureMode.FilmRoll)
                 com.spektrashoot.app.library.CaptureContextPolicy.Mode.FILM_ROLL
             else com.spektrashoot.app.library.CaptureContextPolicy.Mode.SINGLE_SHOT,
-            rollId = activeRollId,                 // 快門當下的卷
+            rollId = activeRollId.takeIf { captureMode == CaptureMode.FilmRoll }, // 單拍不佔卷
             photoId = photoId,
             recipeSignature = currentRecipe.recipeId,
             recipeSnapshotJson = recipeSnapshotJson,
@@ -704,13 +778,19 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
                     runCatching { filmRollUseCase.persistPendingCapture(rawFile, frozen, "SINGLE_INSERT_FAILED", alreadyDurable = rawFile) }
                 }
-                if (e is kotlinx.coroutines.CancellationException) throw e
+                if (e is kotlinx.coroutines.CancellationException) {
+                    withContext(Dispatchers.Main) { finishCapture(frozen, "SINGLE_INSERT_FAILED") }
+                    throw e
+                }
                 cameraManager.notifyCaptureFailed()
                 isProcessing = false
                 errorMessage = "單張未入庫，請保留原檔並檢查空間"
+                finishCapture(frozen, "SINGLE_INSERT_FAILED")
                 return@launch
             }
             cameraManager.notifyCaptureCommitted()
+            finishCapture(frozen, null)
+            lastCaptureKind = "single"
             recentPhotoFile = File(requireNotNull(saved.originalAssetUri))
             saveLastCapturedPhoto(saved.originalAssetUri)
             renderSingle(File(saved.originalAssetUri), context, cameraManager, frozen)
@@ -765,22 +845,36 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 integrityOk = previewBmp != null
             )
 
-            cameraManager.logState(
-                CameraState.RENDER_SUCCEEDED,
-                message = "底片模擬渲染成功 ($usedEngine, ${elapsedMs}ms)"
-            )
-
-            // 首次進入暗房寫一張代表圖（僅一次，不是每個 slider 都寫）
+            // A1: durable original 與 render/export output 分離。
+            // null / encode false / IOException 都不得標成成功；原片仍保存。
             val processedFile = previewBmp?.let { bmp ->
                 try {
                     val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
                     val f = File(dir, "spektra_${recipe.filmProfileId}_${System.currentTimeMillis()}.jpg")
-                    FileOutputStream(f).use { out -> bmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
-                    f
+                    val wrote = FileOutputStream(f).use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+                    val decodable = wrote && f.length() > 0L &&
+                        BitmapFactory.decodeFile(f.absolutePath) != null
+                    if (decodable) f else null
                 } catch (_: Throwable) {
-                    rawFile
+                    null
                 }
-            } ?: rawFile
+            }
+
+            if (processedFile != null) {
+                cameraManager.logState(
+                    CameraState.RENDER_SUCCEEDED,
+                    message = "底片模擬渲染成功 ($usedEngine, ${elapsedMs}ms)"
+                )
+            } else {
+                errorMessage = "原片已存，成片未成功"
+                cameraManager.logState(
+                    CameraState.ERROR,
+                    errorCode = "RENDER_OUTPUT_FAILED",
+                    message = "成片輸出失敗 ($usedEngine, ${elapsedMs}ms)"
+                )
+            }
 
             resultPhoto = PhotoResult(
                 id = photoId,
@@ -788,7 +882,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 originalUri = null,
                 originalFile = rawFile,
                 processedUri = null,
-                processedFile = processedFile,
+                processedFile = processedFile ?: rawFile,
                 filmPresetId = recipe.filmProfileId,
                 timestampMs = System.currentTimeMillis(),
                 recipe = recipe,
@@ -858,6 +952,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         emptyList()
                     }
                     cameraManager.notifyCaptureCommitted()
+                    finishCapture(captureContext, null)
                     OperationTrace.mark("roll", "frame_commit", "success", "frame=${outcome.frameNumber}")
                     // F-21-03：拍攝卷計數只從 activeRollId 對應的 Roll 取，
                     // 不用瀏覽中的 currentRoll。
@@ -872,6 +967,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     )
                 } else {
                     cameraManager.notifyCaptureFailed()
+                    finishCapture(captureContext, outcome.failureReason ?: "FRAME_COMMIT_FAILED")
                     // R9.1 / P0-02：明確錯誤，不再謊報「原始照片仍已保存」。
                     // 持久化失敗時來源仍在 cache，可重試；Frame 尚未 Commit，容量未消耗。
                     OperationTrace.mark("roll", "frame_commit", "failure", outcome.failureReason ?: "UNKNOWN")
@@ -1631,6 +1727,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // Room is authoritative even when the user is browsing a different roll.
     suspend fun lastNegative(rollId: String): PhotoEntity? = withContext(Dispatchers.IO) {
         filmRollRepository.getPhotosByRoll(rollId).maxByOrNull { it.frameNumber }
+    }
+
+    /**
+     * A1: 直出（SingleShot）回看只查真正未分配的最近一張原片，
+     * 不新增 DB schema、不猜測卷。
+     */
+    suspend fun lastSingleNegative(): PhotoEntity? = withContext(Dispatchers.IO) {
+        filmRollRepository.getUnassignedPhotos().firstOrNull()
     }
 
     fun refreshRolls() {

@@ -36,6 +36,12 @@ import java.security.MessageDigest
  *   width/height 已是正立幾何（flip&4 交換），原 DNG 不改；上層不得再旋轉。
  * @param demosaicQuality 實際傳給 LibRaw 的 user_qual（Bayer 3=AHD；fuji 2=PPG）。
  * @param wbSource LibRaw 白平衡來源："as_shot" 或 "fallback_daylight"（真 fallback 記錄）。
+ * @param whitePoint 輸出白點（LibRaw output_color=4 的 ProPhoto primaries 已為 D65 適應，
+ *   見 [RawColorConvert.LIBRAW_PROPHOTO_FROM_SRGB]，故為 "D65"）。
+ * @param cameraProfileSource 相機色彩設定來源（由 [cameraProfileSourceOf] 從 wbSource 推導：
+ *   "LIBRAW_AS_SHOT_WB" / "LIBRAW_FALLBACK_DAYLIGHT_WB" / "UNKNOWN"）。
+ * @param calibrationStatus 每顆鏡頭實測校正狀態；目前無設備量測校正，固定
+ *   "UNSUPPORTED_UNKNOWN"（不冒充已校正）。
  * @param sourceFile 原始 DNG 檔（不變更，不覆寫）
  * @param sourceSha256 原始 DNG 的 SHA-256（與 emit_release_manifest 驗證鏈共用）
  * @param colorSpace 色域名稱（預設 "ProPhoto-RGB-linear"）
@@ -54,6 +60,9 @@ data class RawLinearInput(
     val orientation: Int = 1,
     val demosaicQuality: Int = -1,
     val wbSource: String = "unknown",
+    val whitePoint: String = "D65",
+    val cameraProfileSource: String = CAMERA_PROFILE_UNKNOWN,
+    val calibrationStatus: String = CALIBRATION_UNSUPPORTED_UNKNOWN,
     val sourceFile: File,
     val sourceSha256: String,
     val colorSpace: String = "ProPhoto-RGB-linear",
@@ -129,6 +138,19 @@ data class RawLinearInput(
                 }
             }
             return digest.digest().joinToString("") { "%02x".format(it) }
+        }
+
+        /** 無實測相機/鏡頭色彩校正；輸出誠實標記。 */
+        const val CALIBRATION_UNSUPPORTED_UNKNOWN = "UNSUPPORTED_UNKNOWN"
+        const val CAMERA_PROFILE_AS_SHOT = "LIBRAW_AS_SHOT_WB"
+        const val CAMERA_PROFILE_FALLBACK = "LIBRAW_FALLBACK_DAYLIGHT_WB"
+        const val CAMERA_PROFILE_UNKNOWN = "UNKNOWN"
+
+        /** 由 LibRaw WB 來源推導相機色彩設定來源（不新增任何未量測的校正）。 */
+        fun cameraProfileSourceOf(wbSource: String): String = when (wbSource) {
+            "as_shot" -> CAMERA_PROFILE_AS_SHOT
+            "fallback_daylight" -> CAMERA_PROFILE_FALLBACK
+            else -> CAMERA_PROFILE_UNKNOWN
         }
 
         /** CFA 模式名稱（偵錯用，不影響渲染）。 */
@@ -220,6 +242,9 @@ data class RawLinearInput(
                     orientation = orientation[0],
                     demosaicQuality = qual[0],
                     wbSource = wbSource[0] ?: "unknown",
+                    whitePoint = "D65",
+                    cameraProfileSource = cameraProfileSourceOf(wbSource[0] ?: "unknown"),
+                    calibrationStatus = CALIBRATION_UNSUPPORTED_UNKNOWN,
                     sourceFile = sourceFile,
                     sourceSha256 = sha,
                     colorSpace = colorSpace[0] ?: "ProPhoto-RGB-linear",

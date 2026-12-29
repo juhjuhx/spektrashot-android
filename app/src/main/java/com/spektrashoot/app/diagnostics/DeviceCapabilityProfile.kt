@@ -114,10 +114,20 @@ data class DeviceCapabilityProfile(
  */
 class RenderBackendPolicy(val profile: DeviceCapabilityProfile) {
 
+    /**
+     * D1：SPECTRAL 不可用的具體原因（null = 可用）。
+     * 原本只有 boolean，事後看報告只知「變 FAST」不知為何；現在原因會帶進
+     * RenderCoordinator 的 stats 與 bench 樣本（`fallback=...`）。
+     */
+    val spectralUnavailableReason: String? = when {
+        !profile.vulkanAvailable -> "VULKAN_UNAVAILABLE"
+        profile.maxComputeWorkGroupInvocations in 1..63 ->
+            "WORKGROUP_INVOCATIONS_LT_64(${profile.maxComputeWorkGroupInvocations})"
+        else -> null
+    }
+
     /** 是否允許 SPECTRAL：Vulkan 可用且 compute workgroup 合理。 */
-    val canUseSpectral: Boolean =
-        profile.vulkanAvailable &&
-            (profile.maxComputeWorkGroupInvocations == 0 || profile.maxComputeWorkGroupInvocations >= 64)
+    val canUseSpectral: Boolean get() = spectralUnavailableReason == null
 
     /**
      * 預覽解碼的長邊上限。
@@ -156,6 +166,7 @@ class RenderBackendPolicy(val profile: DeviceCapabilityProfile) {
         append(", lowRam=").append(profile.isLowRamDevice)
         append(", memMb=").append(profile.totalMemMb)
         append(", vulkan=").append(profile.vulkanAvailable)
+        append(", spectralFallback=").append(spectralUnavailableReason ?: "none")
         append(", gpu=").append(profile.vulkanDeviceName ?: "N/A")
     }
 }

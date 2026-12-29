@@ -813,6 +813,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val photoId = CaptureQueuePolicy.photoId(
             "capture", System.currentTimeMillis(), captureIdSequence.incrementAndGet()
         )
+        // D1: opt-in trace mark (no-op unless PerfLog enabled) for shutter→durable timing.
+        PerfLog.mark("shutter_admit", photoId)
         // T-01：在 shutter onClick 當下序列化**完整配方**為不可變 JSON 字串。
         // 之後 UI 改 currentRecipe / 色調參數 / 曲線控制點都不會影響這張曝光。
         val recipeSnapshotJson = currentRecipe.toJsonString()
@@ -868,10 +870,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 cameraManager.notifyCaptureFailed()
                 isProcessing = false
                 errorMessage = "單張未入庫，請保留原檔並檢查空間"
+                PerfLog.mark("shutter_durable_failed", "SINGLE_INSERT_FAILED ${rawFile.name}")
                 finishCapture(frozen, "SINGLE_INSERT_FAILED")
                 return@launch
             }
             cameraManager.notifyCaptureCommitted()
+            // D1: single-shot shutter→durable elapsed (opt-in; no-op when PerfLog disabled).
+            PerfLog.mark(
+                "shutter_durable",
+                "${System.currentTimeMillis() - frozen.capturedAtMs}ms mode=single photo=${frozen.photoId}"
+            )
             finishCapture(frozen, null)
             recentPhotoFile = File(requireNotNull(saved.originalAssetUri))
             saveLastCapturedPhoto(saved.originalAssetUri)
@@ -1027,6 +1035,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             withContext(Dispatchers.Main) {
                 isProcessing = false
                 if (outcome.isSuccess) {
+                    // D1: roll frame shutter→durable elapsed; per-shot commit does not wait for development.
+                    PerfLog.mark(
+                        "shutter_durable",
+                        "${System.currentTimeMillis() - captureContext.capturedAtMs}ms mode=roll frame=${outcome.frameNumber}"
+                    )
                     // Reject older asynchronous refreshes until this commit's capacity is visible.
                     rollRefreshEpoch++
                     rollList = try { filmRollRepository.getAllRolls() }
@@ -1050,6 +1063,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         message = "Film Roll 第 ${outcome.frameNumber} 格已寫入（未顯影，剩餘 ${rollRemainingFrames}）"
                     )
                 } else {
+                    PerfLog.mark(
+                        "shutter_durable_failed",
+                        "ROLL ${outcome.failureReason ?: "FRAME_COMMIT_FAILED"}"
+                    )
                     cameraManager.notifyCaptureFailed()
                     finishCapture(captureContext, outcome.failureReason ?: "FRAME_COMMIT_FAILED")
                     // R9.1 / P0-02：明確錯誤，不再謊報「原始照片仍已保存」。
@@ -1560,6 +1577,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             // 的 transform 在同一條背景任務內、複製之前完成。
             // 整條鏈只用 request 的不可變快照，不再讀任何「目前」狀態。
             if (success && request.outputFile.exists() && request.outputFile.length() > 0) {
+                PerfLog.mark(
+                    "export_render_done",
+                    "${elapsedMs}ms engine=${usedEngine.name} tier=${tier.name} success=true"
+                )
                 saveFileToMediaStore(
                     context = context,
                     sourceFile = request.outputFile,
@@ -1584,6 +1605,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     onDone(saved)
                 }
             } else {
+                PerfLog.mark(
+                    "export_render_done",
+                    "${elapsedMs}ms engine=${usedEngine.name} tier=${tier.name} success=false"
+                )
                 clearExportBusy(exportId)
                 errorMessage = "成片導出失敗: ${err ?: "未知原因"}"
                 onDone(false)

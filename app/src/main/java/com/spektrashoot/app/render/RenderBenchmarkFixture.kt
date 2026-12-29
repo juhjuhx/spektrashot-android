@@ -22,6 +22,71 @@ object RenderBenchmarkFixture {
     /** 固定階段順序：任何一版要比較都必須用同一組名稱。 */
     fun phases(): List<String> = listOf("decode", "native_compute", "encode", "total")
 
+    /**
+     * D1-PERFORMANCE：誠實的記憶體快照語義。
+     *
+     * `peakMemBytes` 沿用的是舊欄位（Java heap used：Runtime.totalMemory-freeMemory），
+     * 它不是 RSS / native / GPU 峰值。這個 data class 把程序層級數據分開列出，
+     * 並明確標記 GPU 記憶體無法由 Android 公開 API 可靠取得（不捏造數字）。
+     */
+    data class MemoryProfile(
+        val javaHeapUsedBytes: Long = 0L,
+        val javaHeapMaxBytes: Long = 0L,
+        val nativeHeapAllocatedBytes: Long = 0L,
+        val nativeHeapSizeBytes: Long = 0L,
+        val rssBytes: Long = 0L,
+        val vmHwmBytes: Long = 0L,
+        val totalPssBytes: Long = 0L,
+        val nativePssBytes: Long = 0L,
+        val dalvikPssBytes: Long = 0L,
+        val thermalStatus: Int? = null,
+        val gpuMemory: String = "UNAVAILABLE_PUBLIC_API",
+        val source: String = DEFAULT_MEMORY_SOURCE
+    ) {
+        fun isMeasured(): Boolean =
+            javaHeapUsedBytes > 0L || nativeHeapAllocatedBytes > 0L ||
+                rssBytes > 0L || totalPssBytes > 0L
+
+        fun toJson(): JSONObject {
+            val o = JSONObject()
+            o.put("javaHeapUsedBytes", javaHeapUsedBytes)
+            o.put("javaHeapMaxBytes", javaHeapMaxBytes)
+            o.put("nativeHeapAllocatedBytes", nativeHeapAllocatedBytes)
+            o.put("nativeHeapSizeBytes", nativeHeapSizeBytes)
+            o.put("rssBytes", rssBytes)
+            o.put("vmHwmBytes", vmHwmBytes)
+            o.put("totalPssBytes", totalPssBytes)
+            o.put("nativePssBytes", nativePssBytes)
+            o.put("dalvikPssBytes", dalvikPssBytes)
+            o.put("thermalStatus", thermalStatus ?: -1)
+            o.put("gpuMemory", gpuMemory)
+            o.put("source", source)
+            return o
+        }
+
+        companion object {
+            const val PEAK_MEM_BYTES_SEMANTICS = "JAVA_HEAP_USED_RUNTIME"
+            const val DEFAULT_MEMORY_SOURCE =
+                "snapshot at report time: java heap=Runtime, rss/vmHwm=/proc/self/status, " +
+                    "native heap=Debug.getNativeHeapAllocatedSize/Size, pss=Debug.MemoryInfo; " +
+                    "GPU memory is not available from Android public APIs"
+            val EMPTY = MemoryProfile()
+        }
+    }
+
+    /**
+     * `/proc/self/status` 解析：回傳 (VmRSS bytes, VmHWM bytes)，缺少則 0。
+     * 純函式（不碰 Android API），JVM 測試可直接驗證。
+     */
+    fun parseProcStatusBytes(status: String): Pair<Long, Long> {
+        fun field(name: String): Long {
+            val line = status.lineSequence().firstOrNull { it.startsWith("$name:") } ?: return 0L
+            val kb = line.substringAfter(':').trim().substringBefore(' ').toLongOrNull() ?: return 0L
+            return kb * 1024L
+        }
+        return field("VmRSS") to field("VmHWM")
+    }
+
     data class Fixture(
         val deviceLabel: String,
         val width: Int,
@@ -54,7 +119,11 @@ object RenderBenchmarkFixture {
         val maxMs: Long,
         val peakMemBytes: Long,
         val valid: Boolean,
-        val violations: List<String>
+        val violations: List<String>,
+        val memory: MemoryProfile = MemoryProfile.EMPTY,
+        val actualEngine: String = "UNKNOWN",
+        val actualRoute: String = "UNKNOWN",
+        val fallbackReason: String? = null
     ) {
         val sampleCount: Int get() = samplesMs.size
 
@@ -78,6 +147,12 @@ object RenderBenchmarkFixture {
             o.put("p95Ms", p95Ms)
             o.put("maxMs", maxMs)
             o.put("peakMemBytes", peakMemBytes)
+            o.put("peakMemBytesSemantics", MemoryProfile.PEAK_MEM_BYTES_SEMANTICS)
+            o.put("memory", memory.toJson())
+            o.put("memoryMeasuredAtReportTime", true)
+            o.put("actualEngine", actualEngine)
+            o.put("actualRoute", actualRoute)
+            o.put("fallbackReason", fallbackReason ?: "NONE")
             o.put("valid", valid)
             o.put("violations", JSONArray(violations))
             return o
@@ -89,7 +164,15 @@ object RenderBenchmarkFixture {
      * 不補零、不假設常態分布；違規樣本（空集合 / 負值 / 無效 iterations）直接
      * 標 valid=false，而不是靜默默認成 0。
      */
-    fun fromSamples(fixture: Fixture, samplesMs: List<Long>, peakMemBytes: Long): Result {
+    fun fromSamples(
+        fixture: Fixture,
+        samplesMs: List<Long>,
+        peakMemBytes: Long,
+        memory: MemoryProfile = MemoryProfile.EMPTY,
+        actualEngine: String = "UNKNOWN",
+        actualRoute: String = "UNKNOWN",
+        fallbackReason: String? = null
+    ): Result {
         val violations = mutableListOf<String>()
         if (fixture.iterations <= 0) violations.add("INVALID_ITERATIONS: ${fixture.iterations}")
         if (fixture.warmupRuns < 0) violations.add("INVALID_WARMUP: ${fixture.warmupRuns}")
@@ -99,7 +182,12 @@ object RenderBenchmarkFixture {
         if (peakMemBytes < 0) violations.add("NEGATIVE_PEAK_MEMORY")
 
         if (violations.isNotEmpty()) {
-            return Result(fixture, samplesMs, 0, 0, 0, 0, 0, peakMemBytes, false, violations)
+            return Result(
+                fixture = fixture, samplesMs = samplesMs, minMs = 0, meanMs = 0, p50Ms = 0,
+                p95Ms = 0, maxMs = 0, peakMemBytes = peakMemBytes, valid = false,
+                violations = violations, memory = memory, actualEngine = actualEngine,
+                actualRoute = actualRoute, fallbackReason = fallbackReason
+            )
         }
 
         val sorted = samplesMs.sorted()
@@ -120,7 +208,11 @@ object RenderBenchmarkFixture {
             maxMs = max,
             peakMemBytes = peakMemBytes,
             valid = true,
-            violations = emptyList()
+            violations = emptyList(),
+            memory = memory,
+            actualEngine = actualEngine,
+            actualRoute = actualRoute,
+            fallbackReason = fallbackReason
         )
     }
 
@@ -128,6 +220,9 @@ object RenderBenchmarkFixture {
     fun summary(r: Result): String =
         "fixture=${r.fixture.id()} n=${r.sampleCount} min=${r.minMs}ms mean=${r.meanMs}ms " +
             "p50=${r.p50Ms}ms p95=${r.p95Ms}ms max=${r.maxMs}ms " +
-            "peakMem=${r.peakMemBytes}B valid=${r.valid}" +
+            "peakMem=${r.peakMemBytes}B(${MemoryProfile.PEAK_MEM_BYTES_SEMANTICS}) " +
+            "engine=${r.actualEngine} route=${r.actualRoute} " +
+            "valid=${r.valid}" +
+            (r.fallbackReason?.let { " fallback=$it" } ?: "") +
             (if (r.fixture.isDevicePending()) " DEVICE_PENDING" else "")
 }

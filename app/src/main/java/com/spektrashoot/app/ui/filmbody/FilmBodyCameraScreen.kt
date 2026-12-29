@@ -534,6 +534,10 @@ fun FilmBodyCameraScreen(
                 is R5LensRoute.LogicalZoom ->
                     ui.lens.confirmedCameraId == route.id && ratioConfirmed &&
                         kotlin.math.abs(confirmedRatio - route.ratio) <= 0.08f
+                is R5LensRoute.DigitalCrop ->
+                    ui.lens.confirmedCameraId == route.id && ratioConfirmed &&
+                        kotlin.math.abs(confirmedRatio - route.ratio) <= 0.08f
+                is R5LensRoute.Unavailable -> false
             }
             R5LensStop(
                 id = stop.stableId,
@@ -542,7 +546,9 @@ fun FilmBodyCameraScreen(
                     R5PhysicalVerdict.CONFIRMED_PHYSICAL -> "已確認實體鏡頭"
                     R5PhysicalVerdict.SYSTEM_SELECTED -> "系統選取（未確認實體）"
                     R5PhysicalVerdict.DIFFERENT_PHYSICAL -> "由其他實體鏡頭服務"
-                    R5PhysicalVerdict.UNAVAILABLE -> "目前不可用"
+                    R5PhysicalVerdict.DIGITAL_CROP -> "數位裁切（非光學）"
+                    R5PhysicalVerdict.UNAVAILABLE ->
+                        (stop.route as? R5LensRoute.Unavailable)?.let { "不可用（${it.reason}）" } ?: "目前不可用"
                     R5PhysicalVerdict.PENDING -> "等待確認"
                 },
                 enabled = verdict != R5PhysicalVerdict.UNAVAILABLE,
@@ -558,7 +564,7 @@ fun FilmBodyCameraScreen(
                     pendingLensZoom = null
                     cameraManager.selectLens(route.id)
                 }
-                is R5LensRoute.LogicalZoom -> when (
+                is R5LensRoute.LogicalZoom, is R5LensRoute.DigitalCrop -> when (
                     val outcome = R5LensApplyPolicy.onSelect(
                         route, ui.lens.confirmedCameraId, cameraManager.bindEpoch
                     )
@@ -571,6 +577,15 @@ fun FilmBodyCameraScreen(
                         pendingLensZoom = outcome.pending
                         cameraManager.selectLens(outcome.cameraId)
                     }
+                    is LensSelectOutcome.Unavailable -> {
+                        pendingLensZoom = null
+                        viewModel.errorMessage = "鏡頭不可用（${outcome.reason}）"
+                    }
+                }
+                is R5LensRoute.Unavailable -> {
+                    // R5 C1b：不送 bind/zoom，只回報原因；其他可用 stop 仍在清單中可選。
+                    pendingLensZoom = null
+                    viewModel.errorMessage = "鏡頭不可用（${route.reason}）"
                 }
                 null -> Unit
             }

@@ -6,6 +6,9 @@ package com.spektrashoot.app.camera
  * 選 LogicalZoom 站點時，若目前綁定的相機不是該 logical id，必須先
  * selectLens，等新綁定完成（confirmedCameraId 回讀、epoch 更新）後才送
  * zoom ratio；不能對「上一個綁定」立刻 requestZoomRatio。
+ *
+ * R5 C1b：DigitalCrop 走同一條「先綁定、後送 ratio」路徑（它是同一個
+ * 鏡頭的裁切倍率，不是另一顆鏡頭）；Unavailable 不送任何 bind/zoom。
  */
 data class PendingLensZoom(
     val cameraId: String,
@@ -17,6 +20,7 @@ sealed interface LensSelectOutcome {
     data class Direct(val cameraId: String) : LensSelectOutcome
     data class RebindThenZoom(val cameraId: String, val pending: PendingLensZoom) : LensSelectOutcome
     data class ZoomOnly(val ratio: Float) : LensSelectOutcome
+    data class Unavailable(val reason: String) : LensSelectOutcome
 }
 
 sealed interface PendingZoomAction {
@@ -26,21 +30,32 @@ sealed interface PendingZoomAction {
 }
 
 object R5LensApplyPolicy {
+    private fun zoomOutcome(
+        cameraId: String,
+        ratio: Float,
+        confirmedCameraId: String?,
+        currentEpoch: Long
+    ): LensSelectOutcome =
+        if (confirmedCameraId == cameraId) {
+            LensSelectOutcome.ZoomOnly(ratio)
+        } else {
+            LensSelectOutcome.RebindThenZoom(
+                cameraId,
+                PendingLensZoom(cameraId, ratio, currentEpoch)
+            )
+        }
+
     fun onSelect(
         route: R5LensRoute,
         confirmedCameraId: String?,
         currentEpoch: Long
     ): LensSelectOutcome = when (route) {
+        is R5LensRoute.Unavailable -> LensSelectOutcome.Unavailable(route.reason)
         is R5LensRoute.DirectExposed -> LensSelectOutcome.Direct(route.id)
         is R5LensRoute.LogicalZoom ->
-            if (confirmedCameraId == route.id) {
-                LensSelectOutcome.ZoomOnly(route.ratio)
-            } else {
-                LensSelectOutcome.RebindThenZoom(
-                    route.id,
-                    PendingLensZoom(route.id, route.ratio, currentEpoch)
-                )
-            }
+            zoomOutcome(route.id, route.ratio, confirmedCameraId, currentEpoch)
+        is R5LensRoute.DigitalCrop ->
+            zoomOutcome(route.id, route.ratio, confirmedCameraId, currentEpoch)
     }
 
     /**

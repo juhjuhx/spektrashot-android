@@ -51,6 +51,7 @@ import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.diagnostics.OperationTrace
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.GlesFilmRenderer
+import com.spektrashoot.app.render.GpuPreviewStatus
 import com.spektrashoot.app.render.LiveDeliveryGate
 import com.spektrashoot.app.render.LiveFilmPreview
 import com.spektrashoot.app.render.LiveFilmPreviewPipeline
@@ -116,6 +117,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var livePreviewActive: Boolean by mutableStateOf(false)
         private set
 
+    /** DOTS-02：GPU PREVIEW（CameraX PREVIEW-only CameraEffect）狀態。 */
+    var gpuPreviewStatus: GpuPreviewStatus by mutableStateOf(GpuPreviewStatus.IDLE)
+        private set
+
     private data class LivePreviewDelivery(
         val verdict: LiveFrameVerdict,
         val key: PreviewFrameKey
@@ -153,7 +158,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 不在這裡 post 主執行緒，主執行緒阻塞時才不會累積 bitmap。
      */
     private val livePreviewSink: (Bitmap, Int, Long) -> Unit = { frame, rotation, epoch ->
-        if (livePreviewCleared) {
+        if (livePreviewCleared || gpuPreviewStatus.isGpuActive) {
+            // onCleared 之後，或 GPU PREVIEW 生效中：CPU 管線不再收幀，
+            // 避免與 GPU 輸出形成雙覆蓋層。
             if (!frame.isRecycled) frame.recycle()
         } else {
             val key = previewKeyFor(rotation, epoch)
@@ -806,6 +813,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // 預設值 —— 一個「看起來接好了、其實從沒被填充」的死狀態。
         // C1：即時底片預覽 sink（CameraManager 影格 → 有界管線 → 此處顯示）。
         cameraManager.onLivePreviewFrame = if (livePreviewCleared) null else livePreviewSink
+        // DOTS-02 GPU PREVIEW：狀態回報 + 當前底片同步（不改綁定）。
+        cameraManager.onGpuPreviewStatus = if (livePreviewCleared) null else { status ->
+            gpuPreviewStatus = status
+            if (status.isGpuActive) invalidateLivePreviewFrames()
+        }
+        cameraManager.setGpuPreviewFilm(currentPreset, customStrength)
         val wasLivePreviewActive = livePreviewActive
         livePreviewActive = cameraManager.livePreviewActive
         // 停止/rebind：撤掉舊覆蓋層與在途影格，不殘留上一台鏡頭的畫面。
@@ -1938,6 +1951,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         livePreviewRetired = null
         livePreviewEffectApplied = false
         livePreviewActive = false
+        gpuPreviewStatus = GpuPreviewStatus.IDLE
         // R9.9-C: onCleared() fires only on final ViewModel destruction (a
         // configuration change reuses the same instance). clearCaches() alone
         // only queues session cleanup onto renderExecutor and leaves that

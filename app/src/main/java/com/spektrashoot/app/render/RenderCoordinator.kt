@@ -137,14 +137,15 @@ class RenderCoordinator(private val context: Context) {
         // #43 8179431539：先讀幾何、對照預算准入，再決定要不要 decode/配置。
         val geom = RawAdmissionPolicy.readGeometry(sourceFile)
         if (geom == null) {
-            lastRawAdmissionReason = RawAdmissionPolicy.REASON_BAD_GEOMETRY
+            lastRawAdmissionReason = RawAdmissionPolicy.REASON_METADATA_UNAVAILABLE
             return null
         }
         val decision = RawAdmissionPolicy.decide(
             width = geom.width,
             height = geom.height,
             ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
-            cancelled = Thread.currentThread().isInterrupted
+            cancelled = Thread.currentThread().isInterrupted,
+            reservedBytes = RawAdmissionPolicy.RawReservation.currentBytes()
         )
         if (!decision.admitted) {
             lastRawAdmissionReason = decision.reason
@@ -155,14 +156,22 @@ class RenderCoordinator(private val context: Context) {
             )
             return null
         }
-        val loaded = RawLinearInput.loadNative(sourceFile) ?: return null
+        val loaded = RawLinearInput.loadNative(sourceFile)
+        if (loaded == null) {
+            lastRawAdmissionReason = if (Thread.currentThread().isInterrupted) {
+                RawAdmissionPolicy.REASON_CANCELLED
+            } else {
+                RawAdmissionPolicy.REASON_LOAD_FAILED
+            }
+            return null
+        }
         cachedRaw = loaded
         cachedRawKey = sourceKey
         return loaded
     }
 
     private fun releaseCachedRaw() {
-        cachedRaw?.let { RawLinearInput.release(it.nativeHandle) }
+        cachedRaw?.let { RawLinearInput.releaseAll(it) }
         cachedRaw = null
         cachedRawKey = null
     }
@@ -846,13 +855,15 @@ class RenderCoordinator(private val context: Context) {
                             if (sourceFile.extension.equals("dng", ignoreCase = true)) {
                                 val geom = RawAdmissionPolicy.readGeometry(sourceFile)
                                 if (geom == null) {
-                                    rawAdmissionReason = RawAdmissionPolicy.REASON_BAD_GEOMETRY
+                                    rawAdmissionReason = RawAdmissionPolicy.REASON_METADATA_UNAVAILABLE
+                                    fallbackReason = rawAdmissionReason
                                 } else {
                                     val decision = RawAdmissionPolicy.decide(
                                         width = geom.width,
                                         height = geom.height,
                                         ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
-                                        cancelled = Thread.currentThread().isInterrupted
+                                        cancelled = Thread.currentThread().isInterrupted,
+                                        reservedBytes = RawAdmissionPolicy.RawReservation.currentBytes()
                                     )
                                     if (!decision.admitted) {
                                         rawAdmissionReason = decision.reason
@@ -864,7 +875,16 @@ class RenderCoordinator(private val context: Context) {
                                         )
                                     } else {
                                         rawExport = RawLinearInput.loadNative(sourceFile)
-                                        rawExportRetained = rawExport
+                                        if (rawExport == null) {
+                                            rawAdmissionReason = if (Thread.currentThread().isInterrupted) {
+                                                RawAdmissionPolicy.REASON_CANCELLED
+                                            } else {
+                                                RawAdmissionPolicy.REASON_LOAD_FAILED
+                                            }
+                                            fallbackReason = rawAdmissionReason
+                                        } else {
+                                            rawExportRetained = rawExport
+                                        }
                                     }
                                 }
                             } else {
@@ -978,12 +998,13 @@ class RenderCoordinator(private val context: Context) {
                                 throw IllegalStateException("RAW 記憶體准入拒絕（保留原檔，不重載）: $rawAdmissionReason")
                             }
                             val geom = RawAdmissionPolicy.readGeometry(sourceFile)
-                                ?: throw IllegalStateException("RAW 幾何讀取失敗（保留原檔）: ${RawAdmissionPolicy.REASON_BAD_GEOMETRY}")
+                                ?: throw IllegalStateException("RAW 幾何讀取失敗（保留原檔）: ${RawAdmissionPolicy.REASON_METADATA_UNAVAILABLE}")
                             val decision = RawAdmissionPolicy.decide(
                                 width = geom.width,
                                 height = geom.height,
                                 ceilingBytes = MemoryBudgetController.effectiveCeilingBytes(),
-                                cancelled = Thread.currentThread().isInterrupted
+                                cancelled = Thread.currentThread().isInterrupted,
+                                reservedBytes = RawAdmissionPolicy.RawReservation.currentBytes()
                             )
                             if (!decision.admitted) {
                                 throw IllegalStateException("RAW 記憶體准入拒絕（保留原檔，不重載）: ${decision.reason}")
@@ -998,7 +1019,7 @@ class RenderCoordinator(private val context: Context) {
                             raw.toFastFallbackBitmap(policy().previewMaxLongEdge)
                                 ?: throw IllegalStateException("RAW 無法轉換為 FAST 來源")
                         } finally {
-                            RawLinearInput.release(raw.nativeHandle)
+                            RawLinearInput.releaseAll(raw)
                             if (rawExportRetained === raw) rawExportRetained = null
                         }
                     } else {
@@ -1030,7 +1051,7 @@ class RenderCoordinator(private val context: Context) {
                     errorMsg = (errorMsg?.let { "$it; " } ?: "") + "FAST 輸出錯誤: ${t.message}"
                 }
             }
-            rawExportRetained?.let { RawLinearInput.release(it.nativeHandle) }
+            rawExportRetained?.let { RawLinearInput.releaseAll(it) }
             rawExportRetained = null
 
             // R9.8-C4-01: 匯出結束後把用不到的裝置記憶體還回去。

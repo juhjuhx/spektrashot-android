@@ -242,4 +242,45 @@ Java_com_spektrashoot_app_render_RawLinearInput_nativeReleaseRawLinear(
 #endif
 }
 
+/*
+ * LibRaw metadata-only probe：只 libraw_open_file（解析中繼資料，不 unpack、不 demosaic），
+ * 回傳 full RAW 幾何 raw_width × raw_height（為 0 才退回 width × height）後立刻 close。
+ * 回傳 1 表示成功，0 表示失敗/無 LibRaw（呼叫端拒絕解碼，不猜測）。
+ * 與 nativeLoadRawLinear 用同一來源／同一個 LibRaw，避免 IFD0 預覽幾何誤判。
+ */
+JNIEXPORT jint JNICALL
+Java_com_spektrashoot_app_render_RawAdmissionPolicy_nativeProbeGeometry(
+    JNIEnv* env, jclass, jstring path, jintArray outDimensions)
+{
+#if defined(SPEKTRASHOT_HAVE_LIBRAW)
+    if (!env || !path || !outDimensions) return 0;
+    if (env->GetArrayLength(outDimensions) < 2) return 0;
+    const char* cpath = env->GetStringUTFChars(path, nullptr);
+    if (!cpath) return 0;
+    std::string filePath(cpath);
+    env->ReleaseStringUTFChars(path, cpath);
+
+    libraw_data_t* rawLr = libraw_init(0);
+    if (!rawLr) return 0;
+    // shared_ptr 確保任何 early return 都 libraw_close；metadata-only，不碰 image。
+    std::shared_ptr<libraw_data_t> lr(
+        rawLr, [](libraw_data_t* p) { if (p) libraw_close(p); });
+
+    if (libraw_open_file(lr.get(), filePath.c_str()) != LIBRAW_SUCCESS) return 0;
+    int width = static_cast<int>(lr->sizes.raw_width);
+    int height = static_cast<int>(lr->sizes.raw_height);
+    if (width <= 0 || height <= 0) {
+        width = static_cast<int>(lr->sizes.width);
+        height = static_cast<int>(lr->sizes.height);
+    }
+    if (width <= 0 || height <= 0) return 0;
+    jint dims[2] = { static_cast<jint>(width), static_cast<jint>(height) };
+    env->SetIntArrayRegion(outDimensions, 0, 2, dims);
+    return 1;
+#else
+    (void)env; (void)path; (void)outDimensions;
+    return 0;
+#endif
+}
+
 } // extern "C"

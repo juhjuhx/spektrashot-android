@@ -51,7 +51,9 @@ data class RawLinearInput(
     val colorSpace: String = "ProPhoto-RGB-linear",
     val transferTag: String = "linear",
     val nativeHandle: Long = 0,
-    val directByteBuffer: ByteBuffer? = null
+    val directByteBuffer: ByteBuffer? = null,
+    /** 這個 buffer 在 [RawAdmissionPolicy.RawReservation] 中保留的位元組（sustained packed）。 */
+    val reservedBytes: Long = 0L
 ) {
     /** 像素總數。 */
     val pixelCount: Long = width.toLong() * height.toLong()
@@ -168,6 +170,7 @@ data class RawLinearInput(
             val colorSpace = arrayOfNulls<String>(1)
             val transferTag = arrayOfNulls<String>(1)
             var handle = 0L
+            var peakReserved = 0L
             try {
                 if (Thread.currentThread().isInterrupted) return null
                 handle = nativeLoadRawLinear(
@@ -180,12 +183,23 @@ data class RawLinearInput(
                 if (w <= 0 || h <= 0) return null
                 val pixelBytes = w.toLong() * h.toLong() * 3L * 4L
                 if (pixelBytes > Int.MAX_VALUE.toLong()) return null
+                // 解碼瞬間 ingress peak（image + packed）先保留；copy 完成後改留 sustained packed。
+                val ceiling = MemoryBudgetController.effectiveCeilingBytes()
+                val peak = RawAdmissionPolicy.estimatePeakBytes(w, h)
+                if (peak <= 0L || peak == Long.MAX_VALUE || peak > ceiling) return null
+                if (!RawAdmissionPolicy.RawReservation.tryReserve(peak, ceiling)) return null
+                peakReserved = peak
                 val direct = ByteBuffer.allocateDirect(pixelBytes.toInt()).order(ByteOrder.nativeOrder())
                 val copied = nativeCopyLinearRgb(handle, direct)
                 // copy 是一次性消耗：無論成敗，LibRaw image 已在 native 端釋放。
                 handle = 0L
                 if (copied != w * h) return null
                 if (Thread.currentThread().isInterrupted) return null
+                val sustained = RawAdmissionPolicy.estimateSustainedPackedBytes(w, h)
+                if (sustained <= 0L || sustained == Long.MAX_VALUE) return null
+                RawAdmissionPolicy.RawReservation.release(peakReserved)
+                peakReserved = 0L
+                if (!RawAdmissionPolicy.RawReservation.tryReserve(sustained, ceiling)) return null
                 direct.rewind()
                 val sha = sha256(sourceFile)
                 return RawLinearInput(
@@ -197,11 +211,13 @@ data class RawLinearInput(
                     colorSpace = colorSpace[0] ?: "ProPhoto-RGB-linear",
                     transferTag = transferTag[0] ?: "linear",
                     nativeHandle = 0,
-                    directByteBuffer = direct
+                    directByteBuffer = direct,
+                    reservedBytes = sustained
                 )
             } catch (_: Throwable) {
                 return null
             } finally {
+                if (peakReserved != 0L) RawAdmissionPolicy.RawReservation.release(peakReserved)
                 if (handle != 0L) release(handle)
             }
         }
@@ -209,6 +225,13 @@ data class RawLinearInput(
         /** 釋放 native handle（idempotent；已消耗/重複呼叫皆為 no-op）。 */
         fun release(handle: Long) {
             if (handle != 0L) nativeReleaseRawLinear(handle)
+        }
+
+        /** 釋放 raw 擁有的 native handle 與 [RawAdmissionPolicy.RawReservation] sustained 保留。 */
+        fun releaseAll(input: RawLinearInput?) {
+            if (input == null) return
+            release(input.nativeHandle)
+            if (input.reservedBytes > 0L) RawAdmissionPolicy.RawReservation.release(input.reservedBytes)
         }
 
         init {

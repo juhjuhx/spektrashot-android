@@ -44,9 +44,10 @@ import com.spektrashoot.app.camera.FlashModePolicy
 import com.spektrashoot.app.camera.FinderPolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.library.PhotoEntity
+import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPresets
-import com.spektrashoot.app.ui.CameraRouteController
 import com.spektrashoot.app.ui.CaptureMode
+import com.spektrashoot.app.ui.CameraRouteController
 import com.spektrashoot.app.ui.LocalCameraSkin
 import com.spektrashoot.app.ui.SpektraShotViewModel
 import com.spektrashoot.app.ui.components.AspectRatioPicker
@@ -720,19 +721,133 @@ fun FilmBodyCameraScreen(
         // ── 主畫面：上部列（機型／膠卷／快捷）／取景窗／底部控制帶 ──
         if (landscape) {
             Row(Modifier.fillMaxSize()) {
-                finder(Modifier.weight(1f).fillMaxHeight())
+                // A2: status row (safe area): 機型 | 膠卷 | 畫幅 | 焦段 | EV/ISO/快門
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(if (aspect == AspectRatioPolicy.Option.STOCK) "原始比例" else aspect.label,
+                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
+                    Text("等效 ${ui.lens.mainEquivalentMm?.let { String.format(java.util.Locale.US, "%.1f×", it) } ?: "--×"}",
+                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val ev = ui.exposure
+                        if (ev.offsetForStop(0f) != null) {
+                            Text(CameraControlDisplayPolicy.evValueText(ev),
+                                color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall)
+                        } else {
+                            Text(CameraControlDisplayPolicy.evUnavailableText(),
+                                color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text("ISO ${viewModel.manualState.exposure.confirmedIso ?: 0}",
+                            color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
                 Column(Modifier.width(bodyWidth).fillMaxHeight()) {
                     controlBar()
                     if (body.bay != com.spektrashoot.app.ui.filmbody.Bay.Closed) {
                         Box(Modifier.weight(1f).fillMaxWidth()) { shell(Modifier.fillMaxSize()) }
                     }
                 }
+                finder(Modifier.weight(1f).fillMaxHeight())
             }
         } else {
             Column(Modifier.fillMaxSize()) {
-                // 上部列：機型 ▼ | 膠卷／預覽效果 ▼ | ⚙
+                // A2: status row (safe area): 機型 | 膠卷 | 畫幅 | 焦段 | EV/ISO/快門
                 Row(
                     Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("135旁軸（Graphite）",
+                        color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
+                    Text("${loaded?.rollId ?: "--/--"}",
+                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
+                    Text(if (aspect == AspectRatioPolicy.Option.STOCK) "原始比例" else aspect.label,
+                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
+                    Text("等效 ${ui.lens.mainEquivalentMm?.let { String.format(java.util.Locale.US, "%.1f×", it) } ?: "--×"}",
+                        color = skin.secondaryTextColor, fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.labelSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val ev = ui.exposure
+                        if (ev.offsetForStop(0f) != null) {
+                            Text(CameraControlDisplayPolicy.evValueText(ev),
+                                color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall)
+                        } else {
+                            Text(CameraControlDisplayPolicy.evUnavailableText(),
+                                color = skin.secondaryTextColor, style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text("ISO ${viewModel.manualState.exposure.confirmedIso ?: 0}",
+                            color = skin.primaryColor, fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+                // ── 取景窗：主視覺，佔盡可用空間，中間不畸變 ──
+                Box(Modifier.fillMaxWidth().weight(1f).fillMaxHeight()) {
+                    finder(Modifier.fillMaxSize())
+                    // A2: 快捷帶在取景窗上方浮層（點展開／收，不跳長設定頁；直接回取景）
+                    if (showQuickPicker) {
+                        Surface(
+                            Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            color = skin.surfaceColor,
+                            shadowElevation = 8.dp
+                        ) {
+                            Column(Modifier.padding(16.dp)) {
+                                Text("畫幅", style = MaterialTheme.typography.labelSmall,
+                                    color = skin.secondaryTextColor)
+                                AspectRatioPicker(
+                                    selectedOption = ui.selectedAspectRatio,
+                                    onSelect = { option ->
+                                        viewModel.setOutputAspectRatio(option.id)
+                                        cameraManager.applyAspectRatio(option.id)
+                                        showQuickPicker = false
+                                    }
+                                )
+                                Text("膠卷／配方", style = MaterialTheme.typography.labelSmall,
+                                    color = skin.secondaryTextColor)
+                                FilmPicker(
+                                    presets = FilmPresets.all,
+                                    selectedId = ui.activePreset.id,
+                                    onSelect = { viewModel.selectPreset(it); showQuickPicker = false },
+                                    onOpenAll = { showQuickPicker = false }
+                                )
+                                Text("鏡頭", style = MaterialTheme.typography.labelSmall,
+                                    color = skin.secondaryTextColor)
+                                LensSelector(
+                                    lenses = ui.lens.availableLenses,
+                                    activeCameraId = ui.lens.confirmedCameraId,
+                                    mainEquivalentMm = ui.lens.mainEquivalentMm,
+                                    onSelectLens = { lens ->
+                                        cameraManager.selectLens(lens.cameraId)
+                                        showQuickPicker = false
+                                    }
+                                )
+                                // A2: 即時預覽顯影引擎，獨立兩種顯式選擇（不與機身/畫幅綁定）
+                                FilterChip(
+                                    selected = viewModel.activeEngine == EngineType.SPECTRAL,
+                                    onClick = { viewModel.activeEngine = if (viewModel.activeEngine == EngineType.SPECTRAL)
+                                        EngineType.FAST else EngineType.SPECTRAL },
+                                    label = { Text(if (viewModel.activeEngine == EngineType.SPECTRAL) "完整光譜" else "FAST 快顯") }
+                                )
+                                // A2: 過片模式 SAFE AUTO 預設 / 使用者明確選 Manual
+                                FilterChip(
+                                    selected = body.manualAdvance,
+                                    onClick = { body = body.copy(manualAdvance = !body.manualAdvance) },
+                                    label = { Text(if (body.manualAdvance) "MANUAL" else "SAFE AUTO") }
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -746,6 +861,11 @@ fun FilmBodyCameraScreen(
                         "hf" -> "半格：開"; "slr" -> "單反：開"; "mf" -> "中片幅：開"
                         "ccd" -> "數位：開"; "instant" -> "即影：開"; else -> "旁軸：開"
                     }, fontFamily = FontFamily.Monospace) }
+
+                    // 快捷小型選擇帶開關（展/收，不進長設定頁）
+                    IconButton(onClick = { showQuickPicker = !showQuickPicker }) {
+                        Text("▾", fontFamily = FontFamily.Monospace)
+                    }
 
                     // 膠卷／預覽效果快捷小型選擇帶（點「畫幅」「焦段」「膠卷」可一指展，選完即回）
                     Row(
@@ -867,47 +987,6 @@ fun FilmBodyCameraScreen(
                 }
             }
         }
-
-        // 快捷小型選擇帶（浮層，選完即回取景且仍可拍）
-        if (showQuickPicker) {
-            Surface(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(vertical = 8.dp),
-                color = skin.surfaceColor,
-                shadowElevation = 8.dp
-            ) {
-                Column(Modifier.padding(16.dp)) {
-                    Text("畫幅", style = MaterialTheme.typography.labelSmall,
-                        color = skin.secondaryTextColor)
-                    AspectRatioPicker(
-                        selectedOption = ui.selectedAspectRatio,
-                        onSelect = { option ->
-                            viewModel.setOutputAspectRatio(option.id)
-                            cameraManager.applyAspectRatio(option.id)
-                            showQuickPicker = false
-                        }
-                    )
-                    Text("膠卷／配方", style = MaterialTheme.typography.labelSmall,
-                        color = skin.secondaryTextColor)
-                    FilmPicker(
-                        presets = FilmPresets.all,
-                        selectedId = ui.activePreset.id,
-                        onSelect = { viewModel.selectPreset(it); showQuickPicker = false },
-                        onOpenAll = { showQuickPicker = false }
-                    )
-                    Text("鏡頭", style = MaterialTheme.typography.labelSmall,
-                        color = skin.secondaryTextColor)
-                    LensSelector(
-                        lenses = ui.lens.availableLenses,
-                        activeCameraId = ui.lens.confirmedCameraId,
-                        mainEquivalentMm = ui.lens.mainEquivalentMm,
-                        onSelectLens = { lens ->
-                            cameraManager.selectLens(lens.cameraId)
-                            showQuickPicker = false
-                        }
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -932,5 +1011,5 @@ private fun FinderMarks(color: Color) {
 /** 機械狀態的 saveable 包裝：程序重啟回到合蓋空機，不偽造已裝卷。 */
 private val FilmBodySaver = androidx.compose.runtime.saveable.Saver<FilmBodyState, List<Any>>(
     save = { listOf(it.manualAdvance) },
-    restore = { FilmBodyState(manualAdvance = it.firstOrNull() as? Boolean ?: true) }
+    restore = { FilmBodyState(manualAdvance = it.firstOrNull() as? Boolean ?: false) }
 )

@@ -151,6 +151,17 @@ class FilmBodyMechanismTest {
         assertEquals(FilmBodyMechanism.HINT_NEED_WIND, again.hint)
     }
 
+    // A2: SAFE AUTO default — manualAdvance=false (previous default true)
+    @Test
+    fun safeAutoDefaultCocksImmediatelyAfterSave() {
+        val s = FilmBodyMechanism.pressShutter(loaded(), busy = false, remaining = 36).first
+        // committed() uses s.manualAdvance when not overridden → FilmBodyState() default is now false.
+        val (after, cue) = FilmBodyMechanism.committed(s.copy(manualAdvance = false))
+        assertEquals(Cue.Confirm, cue)
+        assertTrue("SAFE AUTO: 寫入後立即上弦，可連拍", after.cocked)
+        assertFalse(after.exposing)
+    }
+
     @Test
     fun saveSuccessUsesConfirmCueDistinctFromShutter() {
         var s = loaded()

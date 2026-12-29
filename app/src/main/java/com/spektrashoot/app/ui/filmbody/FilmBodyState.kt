@@ -85,8 +85,10 @@ data class FilmBodyState(
     val cocked: Boolean = false,
     /** 上一個機械動作造成的待處理錯誤訊息（例如「片頭未拉過」）。 */
     val hint: String? = null,
-    /** 手動過片：拍完一格需要撥桿才進下一格。 */
-    val manualAdvance: Boolean = true,
+    /** 手動過片：拍完一格需要撥桿才進下一格。預設 SAFE AUTO（false），
+     * 使用者明確選 Manual 才保留；程序恢復亦以 false 為 fallback，避免
+     * 裝片後第一格卡住無法拍攝。 */
+    val manualAdvance: Boolean = false,
     /** 快門按到底但尚未寫入完成。 */
     val exposing: Boolean = false,
     /** 機身型號：rf=旁軸（Graphite），hf=半格（Pentax-style 輕巧窄身）。 */

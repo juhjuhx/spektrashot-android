@@ -25,6 +25,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.material3.*
 import androidx.compose.ui.semantics.contentDescription
@@ -98,6 +99,11 @@ fun FilmBodyCameraScreen(
     onRequestPermission: () -> Unit,
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
+    var tapFocusOffset by remember { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(tapFocusOffset) {
+        if (tapFocusOffset != null) { delay(900); tapFocusOffset = null }
+    }
     val skin = LocalCameraSkin.current
     val ui = viewModel.cameraUiState
     val loaded = viewModel.rollList.firstOrNull { it.rollId == viewModel.activeRollId }
@@ -154,8 +160,9 @@ fun FilmBodyCameraScreen(
         }
     }
 
+    // A1: 回看直連真正同 ID 原片——整卷取該卷上一格；直出取最近未分配原片。
     val previous by produceState<PhotoEntity?>(
-        null, rollMode, loaded?.rollId, loaded?.exposedCount
+        null, rollMode, loaded?.rollId, loaded?.exposedCount, viewModel.lastCaptureKind
     ) {
         value = null
         if (rollMode && loaded != null) {
@@ -163,6 +170,12 @@ fun FilmBodyCameraScreen(
                 value = viewModel.lastNegative(loaded.rollId)
             } catch (e: android.database.SQLException) {
                 viewModel.errorMessage = "無法讀取上一格，請重新開啟底片卷"
+            }
+        } else if (!rollMode) {
+            try {
+                value = viewModel.lastSingleNegative()
+            } catch (e: android.database.SQLException) {
+                viewModel.errorMessage = "無法讀取上一張，請重新開啟底片卷"
             }
         }
     }
@@ -187,35 +200,54 @@ fun FilmBodyCameraScreen(
     var shutterKick by remember { mutableStateOf(0f) }
     var printKick by remember { mutableStateOf(0f) } // F06: 即影出片滑出（存檔成功後才動）
 
-    // 半按：真的對中央測光並鎖定，與快門釋放分離。
-    fun halfPress() {
+    // 半按：使用取景器上的實際觸點，與快門釋放分離。
+    fun halfPress(normX: Float, normY: Float) {
         apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.halfPress(body))
         if (body.bay == com.spektrashoot.app.ui.filmbody.Bay.Closed)
-            cameraManager.focusAndMeter(0.5f, 0.5f, !ui.finder.hold)
+            cameraManager.focusAndMeter(normX, normY, !ui.finder.hold)
     }
 
     // 快門按到底：只發一次既有拍攝意圖；busy 時不重送。
     // SingleShot（rollId==null、bay Closed）：直接拍，不需卷/上弦（F01 P0）。
     fun pressShutter() {
-        val remaining = loaded?.remainingCount ?: 0
+        val targetRoll = loaded.takeIf { rollMode }
+        if (rollMode && targetRoll == null) {
+            viewModel.errorMessage = "請先選擇可拍攝的底片卷"
+            emit(Cue.Reject)
+            return
+        }
         val step = com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.pressShutter(
-            body, busy, remaining, loaded?.rollId
+            body, busy, targetRoll?.remainingCount ?: 0, targetRoll?.rollId
         )
         apply(step)
         if (step.second != Cue.Shutter) return
         shutterKick = 1f
         val frozen = viewModel.beginShutterCapture(cameraManager)
+        // A1: 已有 pending 拍攝時拒絕，不重送。
+        if (!viewModel.registerPendingCapture(frozen)) {
+            emit(Cue.Reject)
+            return
+        }
         viewModel.latestManualCapture = cameraManager.takePhoto(
             onSuccess = { file -> viewModel.processCapturedFile(file, context, cameraManager, frozen) },
-            onError = { viewModel.errorMessage = it }
+            onError = {
+                // A1: 早退 / 快門未就緒也必須釋放同 ID terminal。
+                viewModel.finishCapture(frozen, it)
+                viewModel.errorMessage = it
+            }
         )
+        // A1: takePhoto 早退（回 null）時 onError 已回呼；若未回呼則在此釋放。
+        if (viewModel.latestManualCapture == null && viewModel.pendingCapture?.photoId == frozen.photoId) {
+            viewModel.finishCapture(frozen, "CAPTURE_NOT_ADMITTED")
+        }
     }
 
-    // 寫入結果：成功才增格並進入下一格；失敗停在原格。
-    LaunchedEffect(captureFeedback, rollMode, loaded?.exposedCount) {
-        if (!rollMode) return@LaunchedEffect
-        when (captureFeedback) {
-            CaptureQueuePolicy.Feedback.COMMITTED -> {
+    // A1: 唯一 terminal 權威。成功才增格並進入下一格；失敗停在原格。
+    LaunchedEffect(viewModel.captureTerminal) {
+        val terminal = viewModel.captureTerminal ?: return@LaunchedEffect
+        if (!viewModel.consumeCaptureTerminal(terminal.photoId)) return@LaunchedEffect
+        if (terminal.isFilmRoll) {
+            if (terminal.reason == null) {
                 if (body.exposing) apply(
                     com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.committed(
                         body, bodyVariant, loaded?.exposedCount ?: 0, body.manualAdvance
@@ -223,12 +255,25 @@ fun FilmBodyCameraScreen(
                 )
                 // F06: 即影機身存檔成功才出片一張（動畫不增格、不重拍）
                 if (bodyVariant == "instant") printKick = 1f
+            } else {
+                // 卷失敗：MANUAL 保持原失敗規則（cocked=false，需撥桿）；
+                // AUTO 可直接 retry（重新上弦）。
+                if (body.exposing) {
+                    val step = if (body.manualAdvance)
+                        com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.failed(
+                            body, "寫入失敗：停在原格")
+                    else
+                        body.copy(exposing = false, cocked = true, hint = "寫入失敗：停在原格") to Cue.Reject
+                    apply(step)
+                }
             }
-            CaptureQueuePolicy.Feedback.FAILED -> {
-                if (body.exposing) apply(com.spektrashoot.app.ui.filmbody.FilmBodyMechanism.failed(
-                    body, "寫入失敗：停在原格"))
+        } else {
+            // 單張：成功清 exposing/hint，不改 cocked、卷 ID 或格數。
+            if (terminal.reason == null) {
+                if (body.exposing) apply(body.copy(exposing = false, hint = null) to Cue.Confirm)
+            } else {
+                if (body.exposing) apply(body.copy(exposing = false, hint = terminal.reason) to Cue.Reject)
             }
-            else -> Unit
         }
     }
 
@@ -274,17 +319,25 @@ fun FilmBodyCameraScreen(
                     Box(
                         Modifier.aspectRatio(frameRatio).background(Color.Black).clipToBounds()
                             .semantics { contentDescription = "取景窗" }
-                            .pointerInput(cameraManager) {
+                            .pointerInput(cameraManager, ui.finder.hold, density) {
                                 detectTapGestures(
                                     onLongPress = { p ->
-                                        cameraManager.focusAndMeter(
-                                            p.x / size.width, p.y / size.height, hold = true
-                                        )
+                                        if (size.width > 0 && size.height > 0) {
+                                            tapFocusOffset = with(density) { Offset(p.x.toDp().value, p.y.toDp().value) }
+                                            cameraManager.focusAndMeter(
+                                                (p.x / size.width).coerceIn(0f, 1f),
+                                                (p.y / size.height).coerceIn(0f, 1f), hold = true
+                                            )
+                                        }
                                     }
                                 ) { p ->
                                     // 取景窗點按＝半按：在該位置測光並鎖 AE，
                                     // 同時發一次輕量機械半按回饋（Cue.HalfPress）。
-                                    halfPress()
+                                    if (size.width > 0 && size.height > 0) {
+                                        tapFocusOffset = with(density) { Offset(p.x.toDp().value, p.y.toDp().value) }
+                                        halfPress((p.x / size.width).coerceIn(0f, 1f),
+                                            (p.y / size.height).coerceIn(0f, 1f))
+                                    }
                                 }
                             }
                             .pointerInput(cameraManager, ui.qualityDecision?.requiresDngPath) {
@@ -307,7 +360,7 @@ fun FilmBodyCameraScreen(
                             cropSpec = ui.cropSpec,
                             aspectOption = aspect,
                             confirmedZoomRatio = ui.zoom.confirmedRatio,
-                            tapFocusOffset = null,
+                            tapFocusOffset = tapFocusOffset,
                             modifier = Modifier.fillMaxSize()
                         )
                         // 不可用狀態明確寫在取景窗上，不假裝可以拍。
@@ -716,7 +769,7 @@ fun FilmBodyCameraScreen(
                         }
                         TextButton(
                             enabled = !busy && ui.lens.availableLenses.size > 1,
-                            onClick = { cameraManager.switchCamera(context as LifecycleOwner) }
+                            onClick = { showQuickPicker = true }
                         ) { Text("鏡頭(${ui.lens.availableLenses.size})", fontFamily = FontFamily.Monospace) }
                     }
 
@@ -764,7 +817,7 @@ fun FilmBodyCameraScreen(
                     }
                     // AE 鎖定／閃燈（依能力顯示，超出能力停用並附原因）
                     TextButton(
-                        enabled = !busy && ui.finder.locked != true,
+                        enabled = !busy && ui.finder.lockSupported && ui.qualityDecision?.requiresDngPath != true,
                         onClick = { cameraManager.requestAutoOptions(lock = ui.finder.locked != true) }
                     ) { Text(if (ui.finder.locked == true) "AE 已鎖 · 解除" else "鎖定 AE",
                         fontFamily = FontFamily.Monospace) }
@@ -848,8 +901,7 @@ fun FilmBodyCameraScreen(
                         activeCameraId = ui.lens.confirmedCameraId,
                         mainEquivalentMm = ui.lens.mainEquivalentMm,
                         onSelectLens = { lens ->
-                            // lens selection intent: switch to chosen camera id (handled by CameraManager)
-                            cameraManager.switchCamera(context as LifecycleOwner)
+                            cameraManager.selectLens(lens.cameraId)
                             showQuickPicker = false
                         }
                     )

@@ -209,7 +209,8 @@ object SpectralEngine {
 
         return try {
             val nativeSession = eng.openSession(byteBuffer, w, h, channels)
-            SpectralSession(nativeSession, w, h)
+            // 8-bit bitmap ingress = sRGB encoded; encoding 固定在此，不由配方改。
+            SpectralSession(nativeSession, w, h, SourceEncoding.SRGB_ENCODED)
         } catch (t: Throwable) {
             Log.e(TAG, "eng.openSession 失敗: ${t.message}", t)
             null
@@ -233,7 +234,8 @@ object SpectralEngine {
         return try {
             buffer.rewind()
             val nativeSession = eng.openSession(buffer, width, height, channels)
-            SpectralSession(nativeSession, width, height)
+            // LibRaw packed linear float ingress = ProPhoto linear, 無 CCTF。
+            SpectralSession(nativeSession, width, height, SourceEncoding.PROPHOTO_LINEAR)
         } catch (t: Throwable) {
             Log.e(TAG, "openSessionFromLinear 失敗: ${t.message}", t)
             null

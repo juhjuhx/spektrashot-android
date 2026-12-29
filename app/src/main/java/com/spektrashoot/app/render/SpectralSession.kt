@@ -9,11 +9,16 @@ import java.io.File
 /**
  * 代表單張影像的 SpektraLab 光譜渲染會話。
  * 負責設定底片/相紙/顆粒/光暈物理參數，並驅動 Vulkan Compute 管線。
+ *
+ * [sourceEncoding] 在開會話時由 ingress 固定（bitmap → SRGB_ENCODED；
+ * LibRaw 線性 float → PROPHOTO_LINEAR），所有 applyRecipe* 路徑都把它寫進
+ * `input_color_space` / `input_cctf_decoding`，配方本身不得覆寫。
  */
 class SpectralSession(
     private val nativeSession: SpektraLabEngine.Session,
     val sourceWidth: Int,
-    val sourceHeight: Int
+    val sourceHeight: Int,
+    val sourceEncoding: SourceEncoding = SourceEncoding.DEFAULT
 ) : AutoCloseable {
 
     companion object {
@@ -28,7 +33,7 @@ class SpectralSession(
      */
     fun applyRecipe(recipe: FilmRecipe) {
         check(!isClosed) { "Session 已關閉" }
-        val json = recipe.toSpektraLabParamsJson()
+        val json = recipe.toSpektraLabParamsJson(sourceEncoding)
         nativeSession.setParams(json)
         lastInvalidationJson = null
         lastInvalidationAsked = false
@@ -48,7 +53,7 @@ class SpectralSession(
      */
     fun applyRecipeWithInvalidation(recipe: FilmRecipe): Boolean {
         check(!isClosed) { "Session 已關閉" }
-        val json = recipe.toSpektraLabParamsJson()
+        val json = recipe.toSpektraLabParamsJson(sourceEncoding)
         val reply = try {
             nativeSession.setParamsWithInvalidation(json)
         } catch (t: Throwable) {

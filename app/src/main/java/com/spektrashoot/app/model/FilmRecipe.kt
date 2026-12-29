@@ -1,5 +1,6 @@
 package com.spektrashoot.app.model
 
+import com.spektrashoot.app.render.SourceEncoding
 import org.json.JSONObject
 
 enum class EngineType(val label: String) {
@@ -68,7 +69,7 @@ data class FilmRecipe(
      * 送給 Native 引擎的參數 JSON。
      * 每個值都在 Native schema 宣告的合法範圍內。
      */
-    fun toSpektraLabParamsJson(): String {
+    fun toSpektraLabParamsJson(sourceEncoding: SourceEncoding = SourceEncoding.DEFAULT): String {
         val root = JSONObject()
 
         root.put("film_stock", filmProfileId)
@@ -111,8 +112,10 @@ data class FilmRecipe(
         // Native schema: preflash_exposure 合法範圍 0.0 - 1.0
         root.put("preflash_exposure", preflashExposure.coerceIn(0.0f, 1.0f).toDouble())
 
-        root.put("input_color_space", "sRGB")
-        root.put("input_cctf_decoding", true)
+        // Source encoding is an ingress contract fixed by the session that opened the pixels,
+        // never by the recipe (RAW linear ProPhoto must not be re-labelled as encoded sRGB).
+        root.put("input_color_space", sourceEncoding.colorSpace)
+        root.put("input_cctf_decoding", sourceEncoding.cctfDecoding)
         root.put("output_color_space", outputColorSpace)
         root.put("output_cctf_encoding", true)
 

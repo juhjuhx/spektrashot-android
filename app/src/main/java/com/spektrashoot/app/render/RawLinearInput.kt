@@ -30,7 +30,10 @@ import java.security.MessageDigest
  * @param white 白位（LibRaw colour.maximum / whitelevel）
  * @param black 黑位（LibRaw colour.black / cblack）
  * @param cfa Bayer CFA 模式（LibRaw imgdata.idata.filters）
- * @param orientation EXIF/DNG 方向（1..8），上層不自行旋轉，由 ingress 轉交 native
+ * @param orientation LibRaw flip（sizes.flip：0/90/180/270，含 5 的鏡像旗標），
+ *   不是 EXIF 1..8。user_flip=0 保留感測器方向，原檔不改；上層不自行旋轉。
+ * @param demosaicQuality 實際傳給 LibRaw 的 user_qual（Bayer 3=AHD；fuji 2=PPG）。
+ * @param wbSource LibRaw 白平衡來源："as_shot" 或 "fallback_daylight"（真 fallback 記錄）。
  * @param sourceFile 原始 DNG 檔（不變更，不覆寫）
  * @param sourceSha256 原始 DNG 的 SHA-256（與 emit_release_manifest 驗證鏈共用）
  * @param colorSpace 色域名稱（預設 "ProPhoto-RGB-linear"）
@@ -46,6 +49,8 @@ data class RawLinearInput(
     val black: Int = 0,
     val cfa: Int = 0,
     val orientation: Int = 1,
+    val demosaicQuality: Int = -1,
+    val wbSource: String = "unknown",
     val sourceFile: File,
     val sourceSha256: String,
     val colorSpace: String = "ProPhoto-RGB-linear",
@@ -144,8 +149,10 @@ data class RawLinearInput(
             outWhite: IntArray,
             outCfa: IntArray,
             outOrientation: IntArray,
+            outQual: IntArray,
             outColorSpace: Array<String?>,
-            outTransferTag: Array<String?>
+            outTransferTag: Array<String?>,
+            outWbSource: Array<String?>
         ): Long
 
         /** 將 native 已解出的 linear RGB 複製到 direct ByteBuffer（w*h*3 floats）。 */
@@ -167,15 +174,17 @@ data class RawLinearInput(
             val width = IntArray(1); val height = IntArray(1); val stride = IntArray(1)
             val black = IntArray(1); val white = IntArray(1); val cfa = IntArray(1)
             val orientation = IntArray(1)
+            val qual = IntArray(1)
             val colorSpace = arrayOfNulls<String>(1)
             val transferTag = arrayOfNulls<String>(1)
+            val wbSource = arrayOfNulls<String>(1)
             var handle = 0L
             var peakReserved = 0L
             try {
                 if (Thread.currentThread().isInterrupted) return null
                 handle = nativeLoadRawLinear(
                     sourceFile.absolutePath, width, height, stride,
-                    black, white, cfa, orientation, colorSpace, transferTag
+                    black, white, cfa, orientation, qual, colorSpace, transferTag, wbSource
                 )
                 if (handle == 0L) return null
                 val w = width[0]
@@ -206,6 +215,8 @@ data class RawLinearInput(
                     width = w, height = h, stride = stride[0],
                     white = white[0], black = black[0], cfa = cfa[0],
                     orientation = orientation[0],
+                    demosaicQuality = qual[0],
+                    wbSource = wbSource[0] ?: "unknown",
                     sourceFile = sourceFile,
                     sourceSha256 = sha,
                     colorSpace = colorSpace[0] ?: "ProPhoto-RGB-linear",

@@ -1,16 +1,17 @@
 {
   "schemaVersion": 2,
-  "contextVersion": "R5-C1b+LIBRAW-FINAL-R2",
-  "taskId": "SPEKTRASHOT-ISSUE43-VC37-RAW-ADMISSION",
-  "repo": "juhjuhx/spektrashot-android",
-  "branch": "feat/r12-raw-admission-v2",
-  "headSha": "984b1bf5228d4290b760d91caff9b5f118115148",
-  "worktree": "D:/666/SpectraShot/repo/handoff",
+  "contextVersion": "R5+DOTS vc52",
+  "taskId": "SPEKTRASHOT-ISSUE43-VC52-HANDOFF",
+  "repo": "https://github.com/juhjuhx/spektrashot-android",
+  "branch": "main",
+  "headSha": "de737d11f0966b9f02bf314978317a96724d2d69",
+  "worktree": "D:/666/SpectraShot/repo/",
   "pullRequest": null,
-  "completedSlice": "vc28 A1/A2+manifest binding; vc29 B1 LibRaw; vc30 C1 live preview+CropSpec; vc31 D1 perf/memory harness; vc32 E1 brand #60 + handoff; vc33 R5 C1a1/C1a2 camera-first chrome + lens route; vc34 R5 C1b typed live verdict + bounded delivery; vc35 D1 RAW admission/ownership + ProPhoto primaries; vc36 handoff docs refresh; vc37 RAW admission v2 (metadata probe + strict IFD tree + reservation)",
+  "completedSlice": "vc52 (DOTS-17 design tokens)",
   "slices": [
     {
       "versionCode": 28,
+      "title": "A1/A2 regressions + version guard + manifest same-run binding",
       "pr": 58,
       "mergeSha": "2719a0859669504a1ab922638d7654b5ce955d85",
       "release": "vR9.9.2-rc-film-mech-vc28",
@@ -18,6 +19,7 @@
     },
     {
       "versionCode": 29,
+      "title": "B1 real LibRaw demosaic + JNI bridge",
       "pr": 59,
       "mergeSha": "f5336239c965e65ddeaefbcbc37f341647c6e73a",
       "release": "vR9.9.2-rc-film-mech-vc29",
@@ -25,6 +27,7 @@
     },
     {
       "versionCode": 30,
+      "title": "C1 live film preview (ImageAnalysis, shared CropSpec)",
       "pr": 61,
       "mergeSha": "2426ec991d44c80db3c5517d9408674a9cea30b9",
       "release": "vR9.9.2-rc-film-mech-vc30",
@@ -32,6 +35,7 @@
     },
     {
       "versionCode": 31,
+      "title": "D1 perf: honest memory/route attribution + cold/warm harness + 10-shot durable roll",
       "pr": 62,
       "mergeSha": "1648eaec9bc117d7421077f74b4027bdc31cad74",
       "release": "vR9.9.2-rc-film-mech-vc31",
@@ -39,13 +43,15 @@
     },
     {
       "versionCode": 32,
-      "brandPr": 60,
+      "title": "E1 brand PR #60 + handoff docs",
+      "pr": 63,
       "mergeSha": "868d3114ca25b783eec0d506903d89d0ec875712",
       "release": "vR9.9.2-rc-film-mech-vc32",
       "apkSha256": "5c42c936bfc9b6cb55115d8432fdc1121e1fe32615cd611dc65d487e8e09d98d"
     },
     {
       "versionCode": 33,
+      "title": "R5 C1a1/C1a2 camera-first chrome",
       "pr": 64,
       "mergeSha": "229ea375b568c3b85d5f8c981d9bc86aee8b3524",
       "release": "vR9.9.2-rc-film-mech-vc33",
@@ -53,48 +59,188 @@
     },
     {
       "versionCode": 34,
+      "title": "R5 C1b typed live-frame verdict + bounded delivery",
       "pr": 65,
-      "headSha": "1abab61",
       "mergeSha": "66c9b88d0e4d8297f2310ef7d1fedcca69703547",
       "release": "vR9.9.2-rc-film-mech-vc34",
       "apkSha256": "0d499e87829ff43f6b73933fdbc0cf6561bf3d847317efc51a876596dd3a0bbe"
     },
     {
       "versionCode": 35,
+      "title": "D1 RAW admission/ownership + ProPhoto primaries",
       "pr": 66,
-      "headSha": "d37ffbc",
       "mergeSha": "a68db0a2591d44c9bc43457dc73496fd9660e565",
       "release": "vR9.9.2-rc-film-mech-vc35",
       "apkSha256": "73c8caa83460862ae85c19d6d6f8612b188689da93df82ce22cd124855a1624a"
+    },
+    {
+      "versionCode": 36,
+      "title": "E1 handoff docs (vc36)",
+      "pr": 67,
+      "mergeSha": "984b1bf5228d4290b760d91caff9b5f118115148",
+      "release": "vR9.9.2-rc-film-mech-vc36",
+      "apkSha256": "01df90a821d2f50dfcc957d48fc6e597e0337d0e3badf903402e9caa62532fdd"
+    },
+    {
+      "versionCode": 37,
+      "title": "D1 RAW admission v2 (LibRaw metadata probe, strict IFD/SubIFD, RawReservation)",
+      "pr": 68,
+      "mergeSha": "72bf89817beceed1e1ac4c73fc33c9ebfe7c2b35",
+      "release": "vR9.9.2-rc-film-mech-vc37",
+      "apkSha256": "640f4db79118ad197a315c037360730717f903d95478c8ca1930ec74c9f6918e"
+    },
+    {
+      "versionCode": 38,
+      "title": "R5 C1a1/a2 gaps: body defaults, stock guard, lens epoch/physical verdict, darkroom header, sampled thumb",
+      "pr": 70,
+      "mergeSha": "13d5d099125989485383314f29fa8956d39bba79",
+      "release": "vR9.9.2-rc-film-mech-vc38",
+      "apkSha256": "dda83bb449eb74daf2c8449131838f1876975e429bc908ec81f1855ec3ab94f1"
+    },
+    {
+      "versionCode": 39,
+      "title": "RAW source encoding contract (SourceEncoding) + as-shot WB/demosaic quality",
+      "pr": 71,
+      "mergeSha": "b0f97e759d9d69550f0a4295cd12a9d8834a5288",
+      "release": "vR9.9.2-rc-film-mech-vc39",
+      "apkSha256": "a45b7378f62d1b0b627304b6793c3402d20da969307e0b1b96ce96aefded47d2"
+    },
+    {
+      "versionCode": 40,
+      "title": "DNG orientation (capture EXIF + single LibRaw flip transform)",
+      "pr": 72,
+      "mergeSha": "628d6c856a8dbb844ab2deab2b792361d9820a3e",
+      "release": "vR9.9.2-rc-film-mech-vc40",
+      "apkSha256": "2fd4aaa911775b9cd1a5403dace51cbce076c2af1f21eaef49b16a94d216f5fe"
+    },
+    {
+      "versionCode": 41,
+      "title": "DOTS-02/B2 PREVIEW-only GPU film effect (CameraEffect/SurfaceProcessor EGL+GLSL) + typed CPU fallback",
+      "pr": 73,
+      "mergeSha": "59789d24b3c18f0f7585ce48c3805a4b8f3f33e7",
+      "release": "vR9.9.2-rc-film-mech-vc41",
+      "apkSha256": "e669f8bde7b3a59c64053a13205a2c1a406a9bef73117d97d3e48ab839fcba3e"
+    },
+    {
+      "versionCode": 42,
+      "title": "R5 C1b lens DigitalCrop/Unavailable + verdict",
+      "pr": 74,
+      "mergeSha": "07b1947d7bd04ff4b1efc8ca93951c587365d2db",
+      "release": "vR9.9.2-rc-film-mech-vc42",
+      "apkSha256": "2122acc994d1dfcd743e76de654098784f41e14771ef0b22c7dedfab67498d10"
+    },
+    {
+      "versionCode": 43,
+      "title": "DOTS-03/B3(i) CameraX RAW/RAW_JPEG route policy + dual-callback tracker",
+      "pr": 75,
+      "mergeSha": "02fd74bb68feddbeb9c1b326791d40b01346b30d",
+      "release": "vR9.9.2-rc-film-mech-vc43",
+      "apkSha256": "35f1805f3d440fc9cf277341d0db629ae9708543fa92764aebb1aa2bcbd8a378"
+    },
+    {
+      "versionCode": 44,
+      "title": "B3(ii) colour contract: LibRaw ProPhoto D65 matrix verified + RAW provenance metadata",
+      "pr": 76,
+      "mergeSha": "87c64320d32df902fd68ae7297cc8a71dbeba381",
+      "release": "vR9.9.2-rc-film-mech-vc44",
+      "apkSha256": "e6e8071a13491a8a6b1b406b3081779a071292401c7bcd2c0580b27e83911494"
+    },
+    {
+      "versionCode": 45,
+      "title": "DOTS-14/15/16 export completion dialog + durable MediaStore URI share",
+      "pr": 77,
+      "mergeSha": "d25421ecddcb4970891b3b62ec1fb2ec4b77c9ec",
+      "release": "vR9.9.2-rc-film-mech-vc45",
+      "apkSha256": "65668039e52317c84befe1b4533fd87634f4a85f79124cd87e226b661d0bf300"
+    },
+    {
+      "versionCode": 46,
+      "title": "DOTS-14/16 darkroom empty state + 48dp error-banner close",
+      "pr": 78,
+      "mergeSha": "cec4fea67775bf7009d487434215159069d2cb1f",
+      "release": "vR9.9.2-rc-film-mech-vc46",
+      "apkSha256": "23dd8a06f3e1f0da356934fef74f30428d24c2b2bd576ef69c30f80def5f22bc"
+    },
+    {
+      "versionCode": 47,
+      "title": "P0 fixes: DngCreator EXIF tag mapping + RAW/JPEG single-terminal delivery + GPU callback generation guard",
+      "pr": 79,
+      "mergeSha": "51b30bc8b538952b12e96bd9f6af9ceba572250b",
+      "release": "vR9.9.2-rc-film-mech-vc47",
+      "apkSha256": "ac0bb1177e53383340c8079d1c5c95732e35fbff56e8630a98a2aa6b6d487f3c"
+    },
+    {
+      "versionCode": 48,
+      "title": "B3(ii) durable RAW+JPEG companion persistence + Room photos.companionJpegAssetUri (v5)",
+      "pr": 80,
+      "mergeSha": "2e7bfb204f5910fa386bf517c34744f04f355198",
+      "release": "vR9.9.2-rc-film-mech-vc48",
+      "apkSha256": "fe430aeee7e74a4eb542f210a386fe46e93cd95b46e903f82b1427843cb2e80e"
+    },
+    {
+      "versionCode": 49,
+      "title": "DOTS-12 permission rationale, permanent-denial settings recovery, skippable welcome",
+      "pr": 81,
+      "mergeSha": "c5fc0be1800cc727e1fd467127e436906e9c2f52",
+      "release": "vR9.9.2-rc-film-mech-vc49",
+      "apkSha256": "949b7a24b5197df78fb054b2d56abec3601366fc496f1bc08163bc6cc204b4c5"
+    },
+    {
+      "versionCode": 50,
+      "title": "DOTS-13 settings panel: quality, shutter feedback toggles, storage summary",
+      "pr": 82,
+      "mergeSha": "97730cd95b031931f0597b7fb5d9179b04708c52",
+      "release": "vR9.9.2-rc-film-mech-vc50",
+      "apkSha256": "e3b0a079a84b9e8d00b614481abbb995dcc968ac626d53fb9a7a1f7699ff6cb3"
+    },
+    {
+      "versionCode": 51,
+      "title": "DOTS-20 privacy & permission notice (PRIVACY.md) + settings summary + release packaging",
+      "pr": 83,
+      "mergeSha": "a1d73b92cee1c283e269211671a703cd14d901ea",
+      "release": "vR9.9.2-rc-film-mech-vc51",
+      "apkSha256": "df2253901e7e6ac7f237a1442bf54789e1703290c4a6e22a983b9427d8379b89"
+    },
+    {
+      "versionCode": 52,
+      "title": "DOTS-17 shared R5 design tokens + WCAG contrast contract",
+      "pr": 84,
+      "mergeSha": "de737d11f0966b9f02bf314978317a96724d2d69",
+      "release": "vR9.9.2-rc-film-mech-vc52",
+      "apkSha256": null
     }
   ],
   "commandsExecuted": [
-    "./gradlew :app:compileDebugKotlin :app:externalNativeBuildDebug -> exit 0",
-    "./gradlew :app:testDebugUnitTest --tests RawLinearAdmissionTest --tests RawLinearInputTest -> 16+10 PASS",
-    "./gradlew :app:compileDebugAndroidTestKotlin -> exit 0",
-    "gh run list / gh pr view / gh release view -> exact-SHA 7-gate CI green vc28..vc35",
-    "sha256sum -c SHA256SUMS (10/10), apksigner verify, aapt dump badging on each QA release vc28..vc35"
+    "gh run list --branch main --limit 1 --json databaseId,status,conclusion",
+    "gh release download vR9.9.2-rc-film-mech-vc52 -D D:/Temp/verify/vc52",
+    "sha256sum -c SHA256SUMS",
+    "aapt dump badging SpektraShot-internalQa.apk | head -1",
+    "apksigner verify --print-certs SpektraShot-internalQa.apk",
+    "python verify of apk-receipt / ci-receipt / RELEASE_MANIFEST.json / INTERNAL_QA_MANIFEST.json"
   ],
   "invariants": [
-    "package com.spektrashoot.app.internalqa and QA signing cert unchanged; no production signer/Play/payment",
-    "monotonic VERSION_CODE; never retag old release",
-    "hosted exact-SHA 7-gate CI is authority; local only targeted tests/compile",
-    "DEVICE_PENDING until real X200 Pro/MIAD01; no emulator or fabricated numbers",
-    "no second camera session / renderer / persistence store"
+    "package com.spektrashoot.app.internalqa and internal QA signing cert (CN=Android Debug, SHA-1 8eb560fd25cc8a854bc54ae56082090f86ce8ca3) unchanged; no production signer/Play/payment",
+    "monotonic VERSION_CODE; never retag old release; old tags kept",
+    "hosted exact-SHA 7-gate CI is authority; local only targeted tests/compile per owner rule",
+    "DEVICE_PENDING until real X200 Pro/MIAD01 attached (adb empty); no emulator or fabricated numbers",
+    "single writer; no new worker; no PR69 merge; single camera/render route; no weakened tests",
+    "no INTERNET permission; allowBackup=false; QA build not production"
   ],
   "openDefects": [
-    "RAW admission v2 (vc37): RawAdmissionPolicy metadata probe via LibRaw open (metadata-only) + strict bounded IFD/SubIFD walk; metadata failure/uncertain refuses decode and preserves original",
-    "RAW estimate is ingress lower bound only (INGRESS_LOWER_BOUND_NOT_PIPELINE_PEAK); RawReservation stages peak->sustained; full pipeline peak requires real 12/50MP DNG calibration (DEVICE_PENDING)",
-    "R5 C1a1/a2 gaps per #43 8183898749: body defaults real geometry/aspect/focal/CropSpec; stock/roll incompatible guard; R5DarkroomHeader wired to actual result page + header/tab overlap + duplicate ISO",
-    "R5 lens verdict: real physical readback + confirmed-epoch gating; Camera2 logical children focal metadata; vertical flip front/back toggle restore; expose available ratios",
-    "R5 review thumbnail full-size decode -> sampled/Coil to 54dp; GPU PREVIEW SurfaceProcessor path later (typed bounded delivery is not GPU path)",
-    "real-device acceptance (ASUS X200 Pro / MIAD01) DEVICE_PENDING — adb devices empty; no emulator/fabricated numbers",
-    "instrumented suites (R5 journey, RawLinearInputInstrumentedTest, D1PerformanceBenchmarkInstrumentedTest) not executed on hosted CI; require a real device",
-    "local-only ReleaseManifestTest 2 failures from stale root manifests (CI regenerates manifests before JVM gate; release assets are authoritative)"
+    "DEVICE_PENDING: real X200 Pro / MIAD01 acceptance — camera journey, RAW/JPEG instrumented capture, DNG orientation TIFF-tag readback, D1 12/50MP p50/p95/RSS, R5 24fps/150ms, DOTS-17 device visual/TalkBack; checklists exist in issue #43 receipts",
+    "DOTS-11: strings.xml + values-en i18n extraction NOT started (many structural tests assert Chinese literals; needs careful migration)",
+    "DOTS-08/09: switchable gentle denoise + device/camera profile correction NOT implemented (needs real data/calibration; honest UNKNOWN fallback only)",
+    "DOTS-19/U3: scene-linear RAW burst alignment/merge spike NOT started (same-exposure 3-5 frames before spectral; requires real RAW burst device)",
+    "DOTS-17 remainder: screenshot/visual regression framework (Roborazzi OR Paparazzi, one only) not added; splash/micro-motion polish not started",
+    "DOTS-14/15/16 remainder: TalkBack/Compose UI regression tests not run on device; partial semantics already exist in CameraFirstChromeR5",
+    "GPU PREVIEW shared ViewPort/CropSpec + non-cropped original/output contract and real-device FPS/first-frame are NOT done; UseCaseGroup has no setViewPort; no claim of 24fps/150ms",
+    "U1: upstream coverage matrix (params.cpp schema vs FilmRecipe JSON keys vs UI exposure) not produced as code/test; U2: 16-bit TIFF/PNG output not implemented; U4: device acceptance pending",
+    "local-only ReleaseManifestTest 2 failures come from stale root manifests (vc17); CI regenerates manifests before JVM gate; release assets are authoritative",
+    "R5 darkroom area: DOTS-14 header/tab wiring done in vc38; real-device darkroom checks pending"
   ],
-  "nextExactAction": "vc37: RawAdmissionPolicy LibRaw metadata probe + strict IFD/SubIFD geometry + overflow-safe estimates + RawReservation; CI -> merge -> release vc37 -> verify -> #43 receipt; then vc38 R5 C1a1/a2 gaps.",
-  "updatedAt": "2026-12-29T20:15:00+08:00",
-  "baseSha": "a68db0a2591d44c9bc43457dc73496fd9660e565",
+  "nextExactAction": "vc53: finish handoff docs update (docs/START_HERE.md + .agent-state/NEXT_AGENT_HANDOFF.json) with vc52 truth, run targeted tests + compile, commit/PR/CI/merge/release vc53, verify, post #43 receipt; then continue DOTS-11 i18n, DOTS-17 screenshot framework, DOTS-08/09, DOTS-19/U3, U1/U2; when a real device is attached, run checks and record DEVICE_PENDING items.",
+  "updatedAt": "2026-12-30T04:10:00+08:00",
+  "baseSha": "de737d11f0966b9f02bf314978317a96724d2d69",
   "r5Packet": {
     "path": ".ptc/packets/camera-first-r5/r1/",
     "trackedOnMain": false,
@@ -107,14 +253,12 @@
       },
       {
         "repoPath": "app/src/main/java/com/spektrashoot/app/camera/R5LensRoutePolicy.kt",
-        "source": "payload/R5LensRoutePolicy.kt",
-        "note": "0.08 floating-point boundary tolerance fix"
+        "source": "payload/R5LensRoutePolicy.kt"
       },
       {
         "repoPath": "app/src/test/java/com/spektrashoot/app/camera/R5LensRoutePolicyTest.kt",
         "source": "checks/R5LensRoutePolicyTest.kt"
       }
-    ],
-    "specNote": "SPEC.md, START.md, visual-contract.svg, prototype.html, queue.json, checks/verification.md only at pinCommit"
+    ]
   }
 }

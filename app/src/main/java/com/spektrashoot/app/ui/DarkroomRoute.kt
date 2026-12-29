@@ -42,6 +42,16 @@ fun DarkroomRoute(
 /** Share the newest darkroom preview (processedFile may be stale after a slider change). */
 private fun shareCurrentPhoto(context: android.content.Context, viewModel: SpektraShotViewModel) {
     val photo = viewModel.resultPhoto ?: return
+    // DOTS-14: 已成功匯出到 MediaStore → 直接分享相簿那一筆 durable content URI，
+    // 不再把預覽 bitmap 重編碼進 cache（cache 可被清除，也不是相簿的正式檔案）。
+    viewModel.lastSavedMediaUri?.let { savedUri ->
+        try {
+            shareMediaUri(context, savedUri, viewModel.lastSavedMediaMimeType ?: "image/jpeg")
+        } catch (e: Exception) {
+            Toast.makeText(context, "分享失敗: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+        return
+    }
     val preview = viewModel.previewBitmap
     if (preview != null) {
         // F03: JPEG encode off the UI thread using the lifecycle-owned IO
@@ -77,6 +87,17 @@ private fun shareCurrentPhoto(context: android.content.Context, viewModel: Spekt
         return
     }
     shareExistingFile(context, photo.processedFile ?: photo.originalFile)
+}
+
+/** DOTS-14: share an already-persisted MediaStore content URI (durable, no cache re-encode). */
+private fun shareMediaUri(context: android.content.Context, uri: Uri, mime: String) {
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        putExtra(Intent.EXTRA_SUBJECT, "SpektraShot 底片相片")
+    }
+    context.startActivity(Intent.createChooser(intent, "分享相片"))
 }
 
 /** Publish the share intent for a finished file (runs on the UI thread). */

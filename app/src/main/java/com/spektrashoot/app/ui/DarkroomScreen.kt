@@ -109,6 +109,7 @@ fun DarkroomScreen(
 
     var recipeDialog by remember { mutableStateOf(false) }
     var saveNameDialog by remember { mutableStateOf(false) }
+    var exportSavedDialog by remember { mutableStateOf(false) }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -154,6 +155,7 @@ fun DarkroomScreen(
                     scrollState = scrollState,
                     onOpenSaveNameDialog = { saveNameDialog = true },
                     onOpenRecipeDialog = { viewModel.refreshRecipes(); recipeDialog = true },
+                    onExportSaved = { exportSavedDialog = true },
                     modifier = Modifier
                         .weight(AdaptiveLayoutPolicy.CONTROLS_WEIGHT)
                         .fillMaxHeight()
@@ -181,6 +183,7 @@ fun DarkroomScreen(
                 scrollState = scrollState,
                 onOpenSaveNameDialog = { saveNameDialog = true },
                 onOpenRecipeDialog = { viewModel.refreshRecipes(); recipeDialog = true },
+                onExportSaved = { exportSavedDialog = true },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(max = panelMaxHeight)
@@ -257,6 +260,22 @@ fun DarkroomScreen(
             },
             dismissButton = {
                 TextButton(onClick = { saveNameDialog = false }) { Text("取消", color = skin.secondaryTextColor) }
+            }
+        )
+    }
+    if (exportSavedDialog) {
+        AlertDialog(
+            onDismissRequest = { exportSavedDialog = false },
+            title = { Text("已儲存至相簿") },
+            text = { Text("相片已匯出至 Pictures/SpektraShot。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    exportSavedDialog = false
+                    onShare()
+                }) { Text("分享", color = skin.primaryColor) }
+            },
+            dismissButton = {
+                TextButton(onClick = { exportSavedDialog = false }) { Text("關閉", color = skin.secondaryTextColor) }
             }
         )
     }
@@ -846,6 +865,7 @@ private fun ControlPanel(
     scrollState: ScrollState,
     onOpenSaveNameDialog: () -> Unit,
     onOpenRecipeDialog: () -> Unit,
+    onExportSaved: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier) {
@@ -958,11 +978,11 @@ private fun ControlPanel(
                 Button(
                     onClick = {
                         viewModel.savePhotoToGallery(context, cameraManager) { success ->
-                            Toast.makeText(
-                                context,
-                                if (success) "已儲存至相簿 (Pictures/SpektraShot)" else "儲存失敗",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            if (success) {
+                                onExportSaved()
+                            } else {
+                                Toast.makeText(context, "儲存失敗", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),

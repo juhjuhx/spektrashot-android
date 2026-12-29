@@ -316,6 +316,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     var resultRoute: ResultRoute? by mutableStateOf(null)
 
+    /**
+     * DOTS-14/15/16: 最近一次成功匯出到 MediaStore 的 durable content URI 與 MIME。
+     * 分享優先使用這份（相簿真正持久化的那一筆），不再把預覽 bitmap 重新編碼到 cache 檔；
+     * 重拍／清除時一併清空，避免舊 URI 被當成新照片分享。
+     */
+    var lastSavedMediaUri: Uri? by mutableStateOf(null)
+        private set
+    var lastSavedMediaMimeType: String? by mutableStateOf(null)
+        private set
+
     /** A1: terminal authority 純 reducer 狀態（FilmBodyCaptureTerminalTest 直接測它）。 */
     var terminalState: com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State
         by mutableStateOf(com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State())
@@ -1610,6 +1620,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         pendingReprocess = null
         resultPhoto = null
         resultRoute = null
+        lastSavedMediaUri = null
+        lastSavedMediaMimeType = null
         previewBitmap = null
         return true
     }
@@ -1667,6 +1679,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
         activeExportId = exportId
+        // DOTS-14: 新匯出開始即清空上一筆已儲存 URI，失敗時不殘留舊分享目標。
+        lastSavedMediaUri = null
+        lastSavedMediaMimeType = null
 
         isProcessing = true
 
@@ -1689,7 +1704,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 extension = ext,
                 uniqueSuffix = photo.id,
             )
-            saveFileToMediaStore(context, original, displayName, mimeType = mime) { success ->
+            saveFileToMediaStore(context, original, displayName, mimeType = mime) { success, savedUri ->
+                lastSavedMediaUri = if (success) savedUri else null
+                lastSavedMediaMimeType = if (success) mime else null
                 clearExportBusy(exportId)
                 cameraManager.logState(
                     if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
@@ -1735,7 +1752,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     sourceFile = request.outputFile,
                     displayName = request.displayName,
                     transform = { composeFileInPlace(request.outputFile, request.recipe, request.frameNo) }
-                ) { saved ->
+                ) { saved, savedUri ->
+                    lastSavedMediaUri = if (saved) savedUri else null
+                    lastSavedMediaMimeType = if (saved) "image/jpeg" else null
                     clearExportBusy(exportId)
                     lastRenderTier = tier
                     lastRenderEngine = usedEngine
@@ -1788,7 +1807,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         displayName: String,
         transform: (() -> Unit)? = null,
         mimeType: String = "image/jpeg",
-        onDone: (Boolean) -> Unit
+        onDone: (Boolean, Uri?) -> Unit
     ) {
         ioExecutor.execute {
             // transform 移入受控 try：合成失敗不讓存檔整體崩潰，保留原成片。
@@ -1801,7 +1820,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 mainHandler.post { errorMessage = "輸出編組失敗，已儲存原始成片" }
             }
             if (transformFailed) {
-                mainHandler.post { onDone(false) }
+                mainHandler.post { onDone(false, null) }
                 return@execute
             }
 
@@ -1914,7 +1933,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 savedUri?.let { cleanupMediaStoreEntry(context.contentResolver, it) }
                 false
             }
-            mainHandler.post { onDone(success) }
+            mainHandler.post { onDone(success, if (success) savedUri else null) }
         }
     }
 

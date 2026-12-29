@@ -1,5 +1,6 @@
 package com.spektrashoot.app.ui
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -133,6 +134,70 @@ class CameraRouteBoundaryTest {
         assertTrue(panel.contains("onExposureChange = cameraController::requestExposureTimeNs"))
         assertTrue(panel.contains("onFocusChange = cameraController::requestFocusDiopters"))
         assertFalse(panel.contains("viewModel.manualState ="))
+    }
+
+    /** A2: 單一拍攝後路由不得黏著：MainActivity 只認 resultRoute，VM 定義 ResultRoute。 */
+    @Test
+    fun resultRouteReplacesStickyLastCaptureKind() {
+        val vm = source("SpektraShotViewModel.kt")
+        assertFalse("sticky lastCaptureKind gate must be gone", mainActivity.contains("lastCaptureKind"))
+        assertTrue(
+            "MainActivity must gate on ResultRoute.Darkroom",
+            mainActivity.contains("resultRoute == SpektraShotViewModel.ResultRoute.Darkroom")
+        )
+        assertTrue("VM must define ResultRoute", vm.contains("enum class ResultRoute { Finder, Darkroom }"))
+        assertFalse("renderSingle must not fake success with raw fallback", vm.contains("processedFile ?: rawFile"))
+        assertFalse("import must not seed processed output with raw original", vm.contains("var procFile: File = origFile"))
+    }
+
+    /** A2: 單拍直出留在 finder；只有明確回看／匯入才進暗房；成片失敗誠實為 null。 */
+    @Test
+    fun singleShotUsesFinderRouteAndHonestFailure() {
+        val vm = source("SpektraShotViewModel.kt")
+        val render = vm.substringAfter("private fun renderSingle(")
+        assertTrue("renderSingle must set Finder route", render.contains("resultRoute = ResultRoute.Finder"))
+        assertTrue(
+            "renderSingle must expose original when processed output failed",
+            render.contains("showOriginal = processedFile == null")
+        )
+        val importBlock = vm.substringAfter("importPhoto(", "")
+        assertTrue("import must set Darkroom route", importBlock.contains("resultRoute = ResultRoute.Darkroom"))
+    }
+
+    /** A2: 取景窗唯一、橫向不零寬；狀態列資訊一律真實來源。 */
+    @Test
+    fun viewfinderIsSingleAndStatusRowIsTruthful() {
+        val code = cameraScreen.lineSequence()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        val finderCalls = Regex("""\bfinder\(Modifier""").findAll(code).count()
+        assertEquals("exactly two finder call sites (portrait + landscape)", 2, finderCalls)
+        assertFalse("landscape must not wrap everything in a horizontal Row", code.contains("Row(Modifier.fillMaxSize())"))
+        assertTrue(
+            "landscape must be Column(status) + Row(finder weight + sidebar)",
+            code.contains("Row(Modifier.weight(1f).fillMaxWidth())") &&
+                code.contains("finder(Modifier.weight(1f).fillMaxHeight())")
+        )
+        assertFalse("hardcoded body label must be gone", code.contains("135旁軸（Graphite）"))
+        assertTrue("status row must use real body name", code.contains("bodyDisplayName"))
+        assertTrue("status row must show selected preset name", code.contains("ui.activePreset.name"))
+        assertTrue("status row must show roll name not rollId", code.contains("loaded?.rollName"))
+        assertTrue("status row must show ISO readback", code.contains("ManualControlDisplay.iso(me)"))
+        assertTrue("status row must show shutter readback", code.contains("ManualControlDisplay.shutter(me)"))
+        assertTrue("status row must show zoom multiplier", code.contains("ui.zoom.confirmedRatio"))
+        assertTrue("status row must show focal in mm", code.contains("mainEquivalentMm") && code.contains("mm\""))
+    }
+
+    /** A2: FAST/完整光譜 走 VM.toggleEngineType（Vulkan 檢查／recipe／暗房同步），不得直寫。 */
+    @Test
+    fun engineSwitchGoesThroughViewModelAndReviewKeyIsNotSticky() {
+        val code = cameraScreen.lineSequence()
+            .filterNot { it.trimStart().startsWith("//") }
+            .joinToString("\n")
+        assertFalse("screen must not write activeEngine directly", code.contains("viewModel.activeEngine ="))
+        assertTrue("screen must delegate to toggleEngineType()", code.contains("viewModel.toggleEngineType()"))
+        assertFalse("produceState must not key on lastCaptureKind", code.contains("viewModel.lastCaptureKind"))
+        assertTrue("produceState must key on resultPhoto", code.contains("viewModel.resultPhoto"))
     }
 
 }

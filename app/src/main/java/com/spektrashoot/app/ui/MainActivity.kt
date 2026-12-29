@@ -321,9 +321,11 @@ class MainActivity : ComponentActivity() {
                         filmScreens.SaveableStateProvider("sheet:$id") {
                             ContactSheetScreen(viewModel, id, onBack = { openRollDetail(id) }, onOpenFrame = ::editFrame)
                         }
-                    } else if (viewModel.resultPhoto != null && viewModel.lastCaptureKind != "single") {
-                        // A1: 直出（single）留在 finder，不強迫進暗房；
+                    } else if (viewModel.resultPhoto != null &&
+                        viewModel.resultRoute == SpektraShotViewModel.ResultRoute.Darkroom) {
+                        // A1: 明確路由意圖：直出（Finder）留在 finder，不強迫進暗房；
                         // 只有卷格 / 匯入 / 重新處理明確回看才進 Darkroom。
+                        // 不再依賴黏著的 lastCaptureKind（單拍一次後會永久擋掉回看／匯入）。
                         // R9.9-B / R04: Activity-coupled share logic lives in
                         // DarkroomRoute; MainActivity stays an App Shell.
                         DarkroomRoute(viewModel, cameraManager) {

@@ -762,7 +762,7 @@ fi
 # factually stale document always passed.
 if gate_selected tooling; then
 run_gate "Repository tooling tests (scripts/tests)" \
-  bash -c 'cd "$1" && "$PYTHON_CMD" -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR"
+  bash -c 'cd "$1" && "$2" scripts/check_version_properties.py "$1/version.properties" && "$2" -m unittest discover -s scripts/tests -p "test_*.py" -q' _ "$ROOT_DIR" "$PYTHON_CMD"
 fi
 
 # Cross-check summaries against gates. A gate can exit 0 while its summary says the
@@ -899,15 +899,20 @@ else:
 PYEOF
 
 # Rebind RELEASE_MANIFEST.json to the APK bytes this run produced, and to the
-# receipt of record this run just wrote.
-#
-# This must happen AFTER the receipt is written, not after the APK build: the
-# manifest cites the receipt's sourceSha, so rebinding earlier made it cite the
-# PREVIOUS run's receipt and left the two committed artifacts disagreeing. Only a
-# green run rebinds — a red gate must not relabel an artifact it did not certify.
+# receipt this run just wrote — EXPLICITLY (Issue #43 8175440107: the historical
+# resolver preferred the tracked RECEIPT_OF_RECORD.json, so CI manifests cited a
+# stale commit). Passing the exact receipt path + expected source SHA makes the
+# binding same-run; there is no fallback to a previous run's evidence.
 if [[ $FAILURES -eq 0 ]] && gate_selected apk && [[ -f "$ROOT_DIR/scripts/emit_release_manifest.py" ]]; then
-  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" >> "$GATE_LOG" 2>&1; then
-    echo "RELEASE_MANIFEST.json rebound to this run's APKs and receipt" | tee -a "$GATE_LOG"
+  EMIT_EXTRA=()
+  IQA_APK_RECEIPT="$ARTIFACT_DIR/apk-receipt-internal-qa-$TIMESTAMP.json"
+  if [[ -f "$IQA_APK_RECEIPT" ]]; then
+    EMIT_EXTRA+=(--apk-receipt "$IQA_APK_RECEIPT")
+  fi
+  if "$PYTHON_CMD" "$ROOT_DIR/scripts/emit_release_manifest.py" \
+      --run-receipt "$RECEIPT_FILE" --expected-sha "$SOURCE_SHA" \
+      "${EMIT_EXTRA[@]}" >> "$GATE_LOG" 2>&1; then
+    echo "RELEASE_MANIFEST.json rebound to THIS run's APKs and receipt" | tee -a "$GATE_LOG"
   else
     echo "WARNING: emit_release_manifest.py failed; manifest may describe an earlier run" | tee -a "$GATE_LOG"
   fi

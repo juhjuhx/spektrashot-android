@@ -452,6 +452,28 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var showOriginal: Boolean by mutableStateOf(false)
     var recentPhotoFile: File? by mutableStateOf(loadLastCapturedPhoto())
     var showSettingsDialog: Boolean by mutableStateOf(false)
+
+    // DOTS-13：快門回饋（觸感/音效/動態）由 ViewModel 持有並持久化，設定面板與相機畫面共用同一份狀態。
+    private fun feedbackPrefs() =
+        getApplication<Application>().getSharedPreferences("camera_feedback", Context.MODE_PRIVATE)
+    var hapticFeedbackEnabled: Boolean by mutableStateOf(feedbackPrefs().getBoolean("haptic", true))
+        private set
+    var soundFeedbackEnabled: Boolean by mutableStateOf(feedbackPrefs().getBoolean("sound", true))
+        private set
+    var motionFeedbackEnabled: Boolean by mutableStateOf(feedbackPrefs().getBoolean("motion", true))
+        private set
+    fun setHapticFeedback(enabled: Boolean) {
+        hapticFeedbackEnabled = enabled
+        feedbackPrefs().edit().putBoolean("haptic", enabled).apply()
+    }
+    fun setSoundFeedback(enabled: Boolean) {
+        soundFeedbackEnabled = enabled
+        feedbackPrefs().edit().putBoolean("sound", enabled).apply()
+    }
+    fun setMotionFeedback(enabled: Boolean) {
+        motionFeedbackEnabled = enabled
+        feedbackPrefs().edit().putBoolean("motion", enabled).apply()
+    }
     var evIndex: Int by mutableIntStateOf(0)
     var currentDarkroomTab: Int by mutableIntStateOf(0) // 0: Film, 1: Print, 2: Detail
 

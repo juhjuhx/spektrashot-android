@@ -396,7 +396,13 @@ class MainActivity : ComponentActivity() {
                             perfTracingEnabled = perfTracingEnabled,
                             onPerfTracingChanged = { setPerfTracing(it) },
                             operationTracingEnabled = operationTracingEnabled,
-                            onOperationTracingChanged = { setOperationTracing(it) }
+                            onOperationTracingChanged = { setOperationTracing(it) },
+                            hapticFeedbackEnabled = viewModel.hapticFeedbackEnabled,
+                            onHapticFeedbackChanged = { viewModel.setHapticFeedback(it) },
+                            soundFeedbackEnabled = viewModel.soundFeedbackEnabled,
+                            onSoundFeedbackChanged = { viewModel.setSoundFeedback(it) },
+                            motionFeedbackEnabled = viewModel.motionFeedbackEnabled,
+                            onMotionFeedbackChanged = { viewModel.setMotionFeedback(it) }
                         )
                     }
                 }
@@ -1026,7 +1032,14 @@ fun DiagnosticsDialog(
     onPerfTracingChanged: (Boolean) -> Unit = {},
     // R9.1 / DIAG-11：操作事件 opt-in 開關
     operationTracingEnabled: Boolean = false,
-    onOperationTracingChanged: (Boolean) -> Unit = {}
+    onOperationTracingChanged: (Boolean) -> Unit = {},
+    // DOTS-13：快門回饋狀態（ViewModel 持有並持久化）
+    hapticFeedbackEnabled: Boolean = true,
+    onHapticFeedbackChanged: (Boolean) -> Unit = {},
+    soundFeedbackEnabled: Boolean = true,
+    onSoundFeedbackChanged: (Boolean) -> Unit = {},
+    motionFeedbackEnabled: Boolean = true,
+    onMotionFeedbackChanged: (Boolean) -> Unit = {}
 ) {
     val skin = LocalCameraSkin.current
     val diag = remember { DeviceDiagnostics.collect(context, cameraManager) }
@@ -1058,6 +1071,111 @@ fun DiagnosticsDialog(
                     .fillMaxWidth()
                     .height(360.dp)
             ) {
+                item {
+                    // DOTS-13：既有「設定與關於」面板內集中拍攝設定（不新增第二個設定畫面）。
+                    val availableQualityModes = cameraManager.availableQualityModes()
+                    var qualityMode by remember { mutableStateOf(cameraManager.qualityMode) }
+                    Text(
+                        text = "【拍攝設定】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "拍攝品質：${com.spektrashoot.app.ui.SettingsPanelPolicy.qualityLabel(qualityMode)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.onSurfaceColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = {
+                                val next = com.spektrashoot.app.ui.SettingsPanelPolicy.nextQualityMode(
+                                    qualityMode,
+                                    cameraManager.availableQualityModes()
+                                )
+                                if (next != qualityMode) {
+                                    cameraManager.applyQualityMode(next)
+                                    qualityMode = next
+                                }
+                            },
+                            enabled = availableQualityModes.size > 1
+                        ) {
+                            Text(text = "切換", color = skin.primaryColor)
+                        }
+                    }
+                    Text(
+                        text = "品質切換會重新綁定相機；RAW / RAW+JPEG 只在硬體與 HAL 實際支援時提供。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = skin.secondaryTextColor
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "【快門回饋】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "觸感（馬達）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.onSurfaceColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = hapticFeedbackEnabled,
+                            onCheckedChange = onHapticFeedbackChanged,
+                            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "音效",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.onSurfaceColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = soundFeedbackEnabled,
+                            onCheckedChange = onSoundFeedbackChanged,
+                            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "動態",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = skin.onSurfaceColor,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(
+                            checked = motionFeedbackEnabled,
+                            onCheckedChange = onMotionFeedbackChanged,
+                            colors = SwitchDefaults.colors(checkedThumbColor = skin.primaryColor)
+                        )
+                    }
+                    Text(
+                        text = "系統靜音或沒有馬達時不會假裝有回饋。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = skin.secondaryTextColor
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "【儲存位置】",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = skin.primaryColor
+                    )
+                    val freeBytes = remember {
+                        runCatching {
+                            context.getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES)?.usableSpace ?: -1L
+                        }.getOrDefault(-1L)
+                    }
+                    Text(
+                        text = com.spektrashoot.app.ui.SettingsPanelPolicy.storageSummary(freeBytes),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = skin.secondaryTextColor
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
                 item {
                     Text("Film Body R2 · 離線底片相機\n從 GitHub Releases 下載 internalQa APK（Pre-release，需 GitHub 帳號），核對 SHA256SUMS。非正式版、非商業穩定版。鏡頭 ID 是綁定讀回，不代表實體換鏡。X200 Pro／MIAD01 實拍待驗；備份含原片與中繼資料，請私下保存。\nApp Apache-2.0 · SpektraLab / JNI 與整合 APK GPL-3.0-or-later · 光譜資料 CC BY-SA", color = skin.onSurfaceColor)
                     androidx.compose.material3.TextButton(onClick = {

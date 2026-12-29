@@ -69,6 +69,7 @@ class D1PerformanceBenchmarkInstrumentedTest {
     private var rollDb: FilmRollDatabase? = null
     private val generatedFiles = mutableListOf<File>()
     private val durableRoots = mutableListOf<File>()
+    private val durableBefore = mutableMapOf<File, Set<String>>()
 
     @Before
     fun setUp() {
@@ -79,6 +80,7 @@ class D1PerformanceBenchmarkInstrumentedTest {
         durableRoots.clear()
         durableRoots.add(File(context.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: context.filesDir, CaptureAssetPolicy.ORIGINALS_SUBDIR))
         durableRoots.add(File(context.filesDir, CaptureAssetPolicy.ORIGINALS_SUBDIR))
+        durableRoots.forEach { root -> durableBefore[root] = root.list()?.toSet() ?: emptySet() }
     }
 
     @After
@@ -87,11 +89,12 @@ class D1PerformanceBenchmarkInstrumentedTest {
         rollDbName?.let { runCatching { context.deleteDatabase(it) } }
         generatedFiles.forEach { runCatching { it.delete() } }
         durableRoots.forEach { root ->
-            // 只刪本測試建立的持久原圖（以時間戳 filter 避免誤刪其他資料）。
+            // 只刪本測試新增的持久原圖（setUp 快照差集），絕不碰既有資料。
             runCatching {
                 if (root.isDirectory) {
+                    val before = durableBefore[root] ?: emptySet()
                     root.listFiles()?.forEach { f ->
-                        if (f.name.contains("d1_perf_capture")) f.delete()
+                        if (f.name !in before) f.delete()
                     }
                 }
             }
@@ -410,6 +413,7 @@ class D1PerformanceBenchmarkInstrumentedTest {
             root.put("report", rollReport.toJson())
             root.put("memory", memory.toJson())
             root.put("reopenedPhotoCount", reopened.size)
+            root.put("durableOriginalBytesTotal", reopened.sumOf { p -> p.originalAssetUri?.let { File(it).length() } ?: 0L })
             root.put("allFrameNumbers", reopened.map { it.frameNumber }.sorted().joinToString(","))
             root.put("allPendingRawOnly", reopened.all { it.renderStatus == "raw_only" })
             root.put("overflowRejected", !overflow.isSuccess)

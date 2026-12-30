@@ -70,6 +70,7 @@ import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ExportCallbackPolicy
 import com.spektrashoot.app.ui.state.ExportSnapshot
 import com.spektrashoot.app.ui.state.PreviewIdentity
+import com.spektrashoot.app.ui.state.PreviewProvenance
 import com.spektrashoot.app.ui.state.SavedExportRef
 import com.spektrashoot.app.ui.state.Rendition
 import com.spektrashoot.app.ui.state.ShareSelectionPolicy
@@ -78,6 +79,7 @@ import com.spektrashoot.app.ui.state.ShareSource
 import com.spektrashoot.app.ui.state.ShareSourceType
 import com.spektrashoot.app.ui.state.ZoomState
 import com.spektrashoot.app.ui.state.canonicalRecipeDigest
+import com.spektrashoot.app.ui.state.baseRecipeDigest
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -394,7 +396,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
-    /** B02b rework: preview identity — bound to photoId/sourceKey/recipe digest at assignment. */
+    /** B02b review2: tone provenance state machine — single source of shareable preview identity. */
+    private val previewProvenance = PreviewProvenance()
+
+    /** B02b rework: mirrored shareable preview identity for snapshot freeze/revalidation. */
     @Volatile private var previewIdentity: PreviewIdentity? = null
 
     /** B02b rework: showOriginal 變更世代，讓 true→false→true 迴轉也能判 stale。 */
@@ -476,20 +481,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             && savedExportMatches
     }
 
-    /** B02b rework: 綁定 preview 到當前照片與配方身份；任一欄位 null 代表沒有可分享 preview。 */
-    private fun bindPreview(photoId: String?, sourceKey: String?, recipeDigest: String?) {
-        previewIdentity = if (photoId != null && sourceKey != null && recipeDigest != null) {
-            PreviewIdentity(photoId = photoId, sourceKey = sourceKey, recipeDigest = recipeDigest)
-        } else {
-            null
-        }
-    }
-
-    /** B02b rework: 清除 preview 與其身份（換照片／換配方／重拍時呼叫）。 */
+    /** B02b review2: 清除 preview 與其 provenance（換照片／換配方／重拍時呼叫）。 */
     private fun clearPreview() {
         previewBitmap = null
         previewIdentity = null
         basePreviewBitmap = null
+        previewProvenance.clear()
         previewGeneration++
         toneGeneration++
     }
@@ -1152,48 +1149,72 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun updatePostPrintTone(tone: com.spektrashoot.app.finish.PostPrintTone) {
         invalidateSavedExport()
         detachActiveExport()
+        // B02b review2: tone 編輯立即撤銷舊 shareable；計算完成前不得分享 base 或舊 tone。
+        previewProvenance.revokeShareable()
+        previewIdentity = null
         postPrintTone = tone
         currentRecipe = currentRecipe.copy(postPrintToneJson = tone.toJsonString())
         applyToneToPreview()
     }
 
-    /** Native 預覽到達時更新「未調色」基準，並立即顯示、隨後非同步套色調。 */
+    /** Native 預覽到達時更新「未調色」基準，記錄 base provenance 後非同步套色調。 */
     private fun setNativePreview(
         bmp: Bitmap?,
         photoId: String? = resultPhoto?.id,
         sourceKey: String? = resultPhoto?.sourceKey,
-        recipeDigest: String? = currentCanonicalRecipeDigest,
+        baseDigest: String? = baseRecipeDigest(currentRecipeState),
     ) {
         basePreviewBitmap = bmp
         toneGeneration++
-        previewBitmap = bmp
-        previewGeneration++
         if (bmp != null) {
-            bindPreview(photoId, sourceKey, recipeDigest)
+            previewProvenance.onBase(photoId, sourceKey, baseDigest, toneGeneration)
+            previewIdentity = previewProvenance.shareable
+            previewBitmap = bmp
+            previewGeneration++
             applyToneToPreview()
         } else {
-            bindPreview(null, null, null)
+            previewProvenance.onBase(null, null, null, toneGeneration)
+            previewIdentity = null
+            previewBitmap = null
+            previewGeneration++
         }
     }
 
     private fun applyToneToPreview() {
         val gen = ++toneGeneration
-        val base = basePreviewBitmap ?: return
-        // B3: toned preview 仍是這張 base 的產物；身分沿用 base，不重讀可能已變更的 live digest。
-        val baseIdentity = previewIdentity
+        val base = basePreviewBitmap
+        if (base == null) {
+            previewProvenance.onToneFailure(gen)
+            previewIdentity = null
+            previewGeneration++
+            return
+        }
+        val baseIdentity = previewProvenance.base
+        val targetFullDigest = currentCanonicalRecipeDigest
         val tone = postPrintTone
+        previewProvenance.onToneRequested(gen, targetFullDigest, tone)
+        // B02b review2: 計算期間 shareable 必須為 null，freeze 不得落到 base。
+        previewIdentity = previewProvenance.shareable
         ioExecutor.execute {
             val toned = try {
                 com.spektrashoot.app.finish.PostPrintToneRenderer.apply(base, tone)
             } catch (e: Throwable) {
                 Log.w("SpektraShotVM", "Post-Print Tone 套用失敗: ${e.message}")
-                base
+                null
             }
             if (gen != toneGeneration) return@execute
             mainHandler.post {
-                if (gen == toneGeneration) {
+                if (gen != toneGeneration) return@post
+                val stillTarget = currentCanonicalRecipeDigest == targetFullDigest
+                if (toned != null && stillTarget &&
+                    previewProvenance.onToneSuccess(gen, baseIdentity, targetFullDigest)
+                ) {
                     previewBitmap = toned
-                    previewIdentity = baseIdentity
+                    previewIdentity = previewProvenance.shareable
+                    previewGeneration++
+                } else {
+                    previewProvenance.onToneFailure(gen)
+                    previewIdentity = null
                     previewGeneration++
                 }
             }
@@ -1349,7 +1370,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     previewBmp,
                     photoId = photoId,
                     sourceKey = sourceKey,
-                    recipeDigest = canonicalRecipeDigest(recipe),
+                    baseDigest = baseRecipeDigest(recipe),
                 )
             } else {
                 errorMessage = "原片已存，預覽失敗"
@@ -1569,7 +1590,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                             previewBmp,
                             photoId = photoId,
                             sourceKey = sourceKey,
-                            recipeDigest = canonicalRecipeDigest(recipe),
+                            baseDigest = baseRecipeDigest(recipe),
                         )
                     }
                     if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
@@ -1657,7 +1678,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     bmp,
                     photoId = photo.id,
                     sourceKey = photo.sourceKey,
-                    recipeDigest = canonicalRecipeDigest(recipe),
+                    baseDigest = baseRecipeDigest(recipe),
                 )
             }
             lastRenderTier = tier
@@ -1860,7 +1881,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r))),
                     photoId = photo.photoId,
                     sourceKey = frameSourceKey,
-                    recipeDigest = canonicalRecipeDigest(recipe),
+                    baseDigest = baseRecipeDigest(recipe),
                 )
                 // R9.9-B：切換到不同照片時，讓任何仍在飛行中的舊照片預覽回呼過期。
                 darkroomPreviewTracker.switchSource(frameSourceKey)

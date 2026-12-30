@@ -276,4 +276,68 @@ class ShareSelectionPolicyTest {
             ShareSelectionPolicy.isCurrentShareRef(ref, null, "src-A", false, "d-r1")
         )
     }
+
+    @Test
+    fun photoSwitchKeepsOriginalAndRenderedProvenanceSeparate() {
+        // A 的 rendered ref 與 preview，切到 B 後都不得被當成 B 的成片。
+        val refA = renderedRef(photoId = "A", sourceKey = "src-A", digest = "d-A-rendered")
+        val previewA = preview(photoId = "A", sourceKey = "src-A", digest = "d-A-rendered")
+        assertEquals(
+            "A→B 後 rendered 模式不得沿用 A 的 ref，且 B 無 preview 時必須 None",
+            ShareSource.None,
+            resolve(
+                ref = refA, photoId = "B", sourceKey = "src-B", showOriginal = false,
+                digest = "d-B-rendered", preview = null, hasOriginalFile = true,
+            ),
+        )
+        assertEquals(
+            "B 的原檔存在時 original 模式只走 B 的 OriginalFile",
+            ShareSource.OriginalFile,
+            resolve(
+                ref = refA, photoId = "B", sourceKey = "src-B", showOriginal = true,
+                digest = "d-B-rendered", preview = previewA, hasOriginalFile = true,
+            ),
+        )
+        assertEquals(
+            "B 沒有原檔時即使有 A 的 preview/ref 也必須 None",
+            ShareSource.None,
+            resolve(
+                ref = refA, photoId = "B", sourceKey = "src-B", showOriginal = true,
+                digest = "d-B-rendered", preview = previewA, hasOriginalFile = false,
+            ),
+        )
+        assertEquals(
+            "A 自身匹配的 preview 仍可分享",
+            ShareSource.PreviewBitmap,
+            resolve(
+                ref = null, photoId = "A", sourceKey = "src-A", showOriginal = false,
+                digest = "d-A-rendered", preview = previewA, hasOriginalFile = true,
+            ),
+        )
+    }
+
+    @Test
+    fun showOriginalToggleSelectsMatchingRenditionOnly() {
+        val ref = renderedRef(digest = "d-r1")
+        val preview = preview(digest = "d-r1")
+        assertTrue(
+            "showOriginal=false + matching ref → SavedExport",
+            resolve(ref = ref, preview = preview, showOriginal = false) is ShareSource.SavedExport,
+        )
+        assertEquals(
+            "showOriginal=true + original file → OriginalFile，不混用 rendered preview/ref",
+            ShareSource.OriginalFile,
+            resolve(ref = ref, preview = preview, showOriginal = true, hasOriginalFile = true),
+        )
+        assertEquals(
+            "showOriginal=true + 無原檔 → None，不得 fallback 到 rendered",
+            ShareSource.None,
+            resolve(ref = ref, preview = preview, showOriginal = true, hasOriginalFile = false),
+        )
+        assertEquals(
+            "showOriginal=false + ref 失效但 preview 符合 → PreviewBitmap",
+            ShareSource.PreviewBitmap,
+            resolve(ref = ref, hasUri = false, preview = preview, showOriginal = false),
+        )
+    }
 }

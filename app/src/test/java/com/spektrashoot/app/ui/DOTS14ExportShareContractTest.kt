@@ -226,4 +226,51 @@ class DOTS14ExportShareContractTest {
         val stillActiveBranches = Regex("if \\(stillActive\\)").findAll(tail).count()
         assertTrue("original/rendered/failure callbacks must branch on stillActive, found $stillActiveBranches", stillActiveBranches >= 3)
     }
+
+    @Test
+    fun toneProvenanceSplitIsWiredIntoViewModel() {
+        fun bodyOf(signature: String): String {
+            val idx = viewModel.indexOf(signature)
+            assertTrue("$signature missing", idx >= 0)
+            val open = viewModel.indexOf('{', idx)
+            assertTrue("$signature body open brace missing", open >= 0)
+            var depth = 0
+            for (i in open until viewModel.length) {
+                when (viewModel[i]) {
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return viewModel.substring(open, i)
+                    }
+                }
+            }
+            throw AssertionError("unterminated $signature")
+        }
+
+        val setNative = bodyOf("private fun setNativePreview(")
+        assertTrue("setNativePreview must record base provenance", setNative.contains("previewProvenance.onBase("))
+        assertTrue(
+            "setNativePreview default base digest must exclude tone",
+            viewModel.contains("baseDigest: String? = baseRecipeDigest(currentRecipeState)"),
+        )
+        assertFalse("setNativePreview must not use full digest as base", setNative.contains("currentCanonicalRecipeDigest"))
+        assertTrue("setNativePreview mirrors state-machine shareable (null until tone succeeds)", setNative.contains("previewIdentity = previewProvenance.shareable"))
+        assertTrue("setNativePreview starts tone application", setNative.contains("applyToneToPreview()"))
+
+        val tone = bodyOf("private fun applyToneToPreview()")
+        assertTrue("tone request recorded in state machine", tone.contains("previewProvenance.onToneRequested("))
+        assertTrue("tone request captures current full digest", tone.contains("currentCanonicalRecipeDigest"))
+        assertTrue("tone success gated by state machine", tone.contains("previewProvenance.onToneSuccess("))
+        assertTrue("tone failure clears state", tone.contains("previewProvenance.onToneFailure("))
+        assertFalse("old bug: reusing base identity for toned preview must be gone", tone.contains("previewIdentity = baseIdentity"))
+
+        val update = bodyOf("fun updatePostPrintTone(")
+        assertTrue("tone edit revokes shareable synchronously", update.contains("previewProvenance.revokeShareable()"))
+        assertTrue("tone edit clears mirrored previewIdentity", update.contains("previewIdentity = null"))
+        assertTrue("tone edit invalidates saved export", update.contains("invalidateSavedExport()"))
+        assertTrue("tone edit detaches active export", update.contains("detachActiveExport()"))
+
+        val clear = bodyOf("private fun clearPreview()")
+        assertTrue("clearPreview clears provenance state", clear.contains("previewProvenance.clear()"))
+    }
 }

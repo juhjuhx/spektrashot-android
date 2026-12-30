@@ -69,22 +69,39 @@ private val NON_OPTICAL_RECIPE_KEYS = setOf(
     "engineVersion",
 )
 
-/** 將 recipe JSON 解析後遞迴排序 key、排除非光學欄位，產生穩定的 canonical JSON。 */
-fun canonicalRecipeJson(recipeJson: String): String = canonicalizeJsonValue(JSONObject(recipeJson))
+/** base provenance 額外排除 post-print tone，避免 tone-only 變更更動 native 基底身份。 */
+private val BASE_RECIPE_EXCLUDED_KEYS = NON_OPTICAL_RECIPE_KEYS + "postPrintToneJson"
 
-private fun canonicalizeJsonValue(value: Any?): String = when (value) {
+/** 將 recipe JSON 解析後遞迴排序 key、排除非光學欄位，產生穩定的 canonical JSON。 */
+fun canonicalRecipeJson(recipeJson: String): String =
+    canonicalizeJsonValue(JSONObject(recipeJson), NON_OPTICAL_RECIPE_KEYS)
+
+/**
+ * B02b review2 — native 基底 provenance 的 canonical JSON。
+ *
+ * 除了一般的非光學欄位外，再排除 `postPrintToneJson`：tone 只屬於最後的
+ * shareable preview，不改變 Native 基底成片；因此 tone-only 變更必須讓 full
+ * canonical digest 改變、base digest 保持不變。
+ */
+fun canonicalBaseRecipeJson(recipeJson: String): String =
+    canonicalizeJsonValue(JSONObject(recipeJson), BASE_RECIPE_EXCLUDED_KEYS)
+
+private fun canonicalizeJsonValue(
+    value: Any?,
+    excludedKeys: Set<String>,
+): String = when (value) {
     null, JSONObject.NULL -> "null"
     is JSONObject -> {
         val keys = value.keys().asSequence()
-            .filterNot { it in NON_OPTICAL_RECIPE_KEYS }
+            .filterNot { it in excludedKeys }
             .sorted()
             .toList()
         keys.joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
-            JSONObject.quote(key) + ":" + canonicalizeJsonValue(value.opt(key))
+            JSONObject.quote(key) + ":" + canonicalizeJsonValue(value.opt(key), excludedKeys)
         }
     }
     is JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]") { index ->
-        canonicalizeJsonValue(value.opt(index))
+        canonicalizeJsonValue(value.opt(index), excludedKeys)
     }
     is String -> JSONObject.quote(value)
     is Boolean, is Number -> value.toString()
@@ -98,6 +115,10 @@ fun frozenRecipeDigest(recipeJson: String): String =
 /** 提交匯出與分享比對共用同一個 canonical 摘要函數。 */
 fun canonicalRecipeDigest(recipe: FilmRecipe): String =
     frozenRecipeDigest(recipe.toJsonString())
+
+/** B02b review2 — native 基底摘要：full digest 排除 postPrintTone 後的結果。 */
+fun baseRecipeDigest(recipe: FilmRecipe): String =
+    sha256Hex(canonicalBaseRecipeJson(recipe.toJsonString()))
 
 private fun sha256Hex(input: String): String {
     val digest = MessageDigest.getInstance("SHA-256")

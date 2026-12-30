@@ -19,6 +19,7 @@ import androidx.camera.core.SurfaceOutput
 import androidx.camera.core.SurfaceProcessor
 import androidx.camera.core.SurfaceRequest
 import androidx.core.util.Consumer
+import com.spektrashoot.app.finish.CropSpec
 import com.spektrashoot.app.model.FilmPreset
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -42,6 +43,20 @@ class FilmPreviewEffect private constructor(
 
     fun setFilm(preset: FilmPreset?, strength: Float) {
         processor.setFilm(preset, strength)
+    }
+
+    /**
+     * A02 — 把同一份 CropSpec 交給 GPU processor（旋轉 / 前鏡 mirror / 裁切）。
+     * cropAppliedByViewPort=true 時 Preview ViewPort 已套用 cropRect，GPU 不得
+     * 再裁一次（no double-crop），只消費 CropSpec 導出的 orientation matrix。
+     */
+    fun setPreviewCropSpec(
+        cropSpec: CropSpec,
+        rotationDegrees: Int,
+        isMirrored: Boolean,
+        cropAppliedByViewPort: Boolean
+    ) {
+        processor.setPreviewCropSpec(cropSpec, rotationDegrees, isMirrored, cropAppliedByViewPort)
     }
 
     override fun close() {
@@ -126,10 +141,42 @@ internal class FilmPreviewSurfaceProcessor(
 
     private val texMatrix = FloatArray(16)
     private val updatedMatrix = FloatArray(16)
+    private val composedMatrix = FloatArray(16)
+
+    private data class PreviewCropState(
+        val cropSpec: CropSpec?,
+        val rotationDegrees: Int,
+        val mirrored: Boolean,
+        val cropAppliedByViewPort: Boolean
+    )
+
+    // A02 — one immutable snapshot per frame: all crop inputs are read together
+    // so geometry (image rotation, mirror, ViewPort-baked flag) can never mix
+    // between concurrent setPreviewCropSpec calls.
+    @Volatile private var previewCropState = PreviewCropState(
+        cropSpec = null,
+        rotationDegrees = 0,
+        mirrored = false,
+        cropAppliedByViewPort = true
+    )
 
     fun setFilm(preset: FilmPreset?, strength: Float) {
         filmPreset = preset
         filmStrength = GpuPreviewPolicy.clampStrength(strength)
+    }
+
+    fun setPreviewCropSpec(
+        cropSpec: CropSpec,
+        rotationDegrees: Int,
+        isMirrored: Boolean,
+        cropAppliedByViewPort: Boolean
+    ) {
+        previewCropState = PreviewCropState(
+            cropSpec = cropSpec,
+            rotationDegrees = rotationDegrees,
+            mirrored = isMirrored,
+            cropAppliedByViewPort = cropAppliedByViewPort
+        )
     }
 
     // ---- SurfaceProcessor ----
@@ -208,6 +255,23 @@ internal class FilmPreviewSurfaceProcessor(
             surfaceTexture.getTransformMatrix(texMatrix)
             output.updateTransformMatrix(updatedMatrix, texMatrix)
 
+            // A02 — 消費 CropSpec pure helper 導出的 matrix。
+            // Preview ViewPort 已套用 cropRect 時 includeCrop=false → identity，
+            // 不會 double-crop；Preview 未套 ViewPort 的管線則補上裁切/方向。
+            val cropState = previewCropState
+            val activeCropSpec = cropState.cropSpec
+            val finalMatrix = if (activeCropSpec != null) {
+                val helper = activeCropSpec.glCropQuadMatrix(
+                    cropState.rotationDegrees,
+                    cropState.mirrored,
+                    includeCrop = !cropState.cropAppliedByViewPort
+                )
+                multiplyColumnMajor(updatedMatrix, helper, composedMatrix)
+                composedMatrix
+            } else {
+                updatedMatrix
+            }
+
             GLES20.glViewport(0, 0, outputSize.width.coerceAtLeast(1), outputSize.height.coerceAtLeast(1))
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glClearColor(0f, 0f, 0f, 1f)
@@ -217,7 +281,7 @@ internal class FilmPreviewSurfaceProcessor(
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, textureId)
             GLES20.glUniform1i(samplerLoc, 0)
-            GLES20.glUniformMatrix4fv(texMatrixLoc, 1, false, updatedMatrix, 0)
+            GLES20.glUniformMatrix4fv(texMatrixLoc, 1, false, finalMatrix, 0)
 
             val preset = filmPreset
             if (preset != null && filmStrength > 0.001f) {
@@ -264,6 +328,17 @@ internal class FilmPreviewSurfaceProcessor(
     }
 
     // ---- internals (GL thread only) ----
+
+    /** Column-major 4x4 matrix multiplication: out = lhs * rhs. */
+    private fun multiplyColumnMajor(lhs: FloatArray, rhs: FloatArray, out: FloatArray) {
+        for (c in 0..3) {
+            for (r in 0..3) {
+                var sum = 0f
+                for (k in 0..3) sum += lhs[k * 4 + r] * rhs[c * 4 + k]
+                out[c * 4 + r] = sum
+            }
+        }
+    }
 
     private fun ensureEgl() {
         if (eglContext != EGL14.EGL_NO_CONTEXT) return

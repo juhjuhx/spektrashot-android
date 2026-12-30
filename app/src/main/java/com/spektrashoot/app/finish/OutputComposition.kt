@@ -211,6 +211,43 @@ object OutputComposition {
     }
 
     /**
+     * A02 — preview / export 一致性檢查。
+     *
+     * Preview 端的 source 是 CameraManager.previewFrameWidth/Height（ImageAnalysis
+     * 影格，例如 640×480），export 端是最終解碼的來源尺寸（例如 4000×3000）。
+     * 兩者尺寸可以不同，但同一份 [cropSpecFor] 產生的 normalizedCropRect 必須在
+     * [AspectRatioPolicy.CROP_EPSILON] 內一致 —— 這就是「預覽與輸出同一塊 sensor ROI」
+     * 的可執行驗證。CameraX Preview ViewPort 只把同一 normalizedCropRect 縮放到
+     * Preview stream 解析度，不會改寫來源照片位元組。
+     */
+    fun previewExportCropConsistent(
+        previewSpec: CropSpec,
+        exportSpec: CropSpec,
+        tolerance: Float = AspectRatioPolicy.CROP_EPSILON
+    ): Boolean {
+        if (previewSpec.sourceWidth <= 0 || previewSpec.sourceHeight <= 0) return false
+        if (exportSpec.sourceWidth <= 0 || exportSpec.sourceHeight <= 0) return false
+        if (exportSpec.cropRect.width > exportSpec.sourceWidth ||
+            exportSpec.cropRect.height > exportSpec.sourceHeight
+        ) return false
+        if (previewSpec.cropRect.width > previewSpec.sourceWidth ||
+            previewSpec.cropRect.height > previewSpec.sourceHeight
+        ) return false
+        // AspectRatioPolicy 以整數像素取整；preview 影格（例如 640×480）每邊少於
+        // 1px 的量化誤差換算成 normalized 約 1/480，必須納入容差，否則同一個
+        // 食譜在不同解析度會被誤判為不一致。
+        val allowed = tolerance +
+            1f / previewSpec.sourceWidth.coerceAtMost(previewSpec.sourceHeight) +
+            1f / exportSpec.sourceWidth.coerceAtMost(exportSpec.sourceHeight)
+        val p = previewSpec.normalizedCropRect
+        val e = exportSpec.normalizedCropRect
+        return kotlin.math.abs(p.left - e.left) <= allowed &&
+            kotlin.math.abs(p.top - e.top) <= allowed &&
+            kotlin.math.abs(p.width - e.width) <= allowed &&
+            kotlin.math.abs(p.height - e.height) <= allowed
+    }
+
+    /**
      * 中心裁切到指定片幅比例（保持最大可用面積，不變形）。
      *
      * R97-V8-T3 — 幾何一律委派給 [centerCropForAspect]。

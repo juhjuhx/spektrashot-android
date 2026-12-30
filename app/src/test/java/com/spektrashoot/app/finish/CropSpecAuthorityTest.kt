@@ -1,5 +1,6 @@
 package com.spektrashoot.app.finish
 
+import com.spektrashoot.app.model.FilmRecipe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -154,5 +155,105 @@ class CropSpecAuthorityTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun viewPortRectMatchesCropRectAndNormalizedAuthority() {
+        val aspects = listOf(
+            Triple("stock", AspectRatioPolicy.Option.STOCK, 0f),
+            Triple("3:2", AspectRatioPolicy.Option.THREE_TWO, 0f),
+            Triple("4:3", AspectRatioPolicy.Option.FOUR_THREE, 0f),
+            Triple("1:1", AspectRatioPolicy.Option.SQUARE, 0f),
+            Triple("16:9", AspectRatioPolicy.Option.SIXTEEN_NINE, 0f),
+            Triple("half", AspectRatioPolicy.Option.STOCK, 1.414f),
+            Triple("6x7", AspectRatioPolicy.Option.STOCK, 7f)
+        )
+        for ((label, option, filmHeight) in aspects) {
+            val filmW = if (filmHeight > 0f) (if (label == "6x7") 6f else 1f) else 0f
+            for ((w, h) in listOf(4000 to 3000, 3000 to 4000)) {
+                val spec = CropSpec.calculate(
+                    w, h, option,
+                    filmFormatAspectW = filmW,
+                    filmFormatAspectH = filmHeight
+                )
+                val viewPort = spec.viewPortRect(w, h)
+                assertEquals("$label ${w}x$h viewport == cropRect", spec.cropRect, viewPort)
+                assertEquals("$label ${w}x$h viewport == normalizedCropRect", spec.normalizedCropRect, spec.viewPortNormalizedRect())
+                assertTrue("$label ${w}x$h viewport inside stream", viewPort.left >= 0 && viewPort.top >= 0 && viewPort.right <= w && viewPort.bottom <= h)
+                // Preview stream runs at analysis resolution (640x480); same ROI proportion.
+                val preview = spec.viewPortRect(640, 480)
+                val n = spec.normalizedCropRect
+                val tol = AspectRatioPolicy.CROP_EPSILON + 1f / 480f
+                assertEquals("$label ${w}x$h preview left", n.left, preview.left / 640f, tol)
+                assertEquals("$label ${w}x$h preview top", n.top, preview.top / 480f, tol)
+                assertEquals("$label ${w}x$h preview width", n.width, preview.width / 640f, tol)
+                assertEquals("$label ${w}x$h preview height", n.height, preview.height / 480f, tol)
+            }
+        }
+    }
+
+    @Test
+    fun viewPortAspectRatioIsReducedCropAspect() {
+        assertEquals(4 to 3, CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.STOCK).viewPortAspectRatio())
+        assertEquals(16 to 9, CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE).viewPortAspectRatio())
+        assertEquals(1 to 1, CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SQUARE).viewPortAspectRatio())
+        assertEquals(1 to 1, CropSpec.calculate(0, 0, AspectRatioPolicy.Option.SQUARE).viewPortAspectRatio())
+    }
+
+    @Test
+    fun degenerateZeroPreviewProducesEmptyViewPortNotNegative() {
+        val spec = CropSpec.calculate(0, 0, AspectRatioPolicy.Option.SQUARE)
+        val rect = spec.viewPortRect(640, 480)
+        assertEquals(AspectRatioPolicy.CropRect(0, 0, 0, 0), rect)
+    }
+
+    @Test
+    fun previewAndExportShareOneNormalizedRoiAcrossRecipesAndSizes() {
+        val filmFormats = listOf(10f, 35f, 50f, 62f, 70f)
+        for (filmMm in filmFormats) {
+            for (option in AspectRatioPolicy.Option.values()) {
+                val recipe = FilmRecipe(filmFormatMm = filmMm, outputAspectRatio = option.id)
+                // Preview feeds from ImageAnalysis frames; export decodes full-resolution source.
+                val previewSpec = OutputComposition.cropSpecFor(recipe, 640, 480)
+                val exportSpec = OutputComposition.cropSpecFor(recipe, 4000, 3000)
+                assertTrue(
+                    "filmMm=$filmMm option=${option.id} preview/export ROI must match",
+                    OutputComposition.previewExportCropConsistent(previewSpec, exportSpec)
+                )
+                val previewViewPort = previewSpec.viewPortRect(640, 480)
+                val exportViewPort = exportSpec.viewPortRect(4000, 3000)
+                assertEquals("filmMm=$filmMm option=${option.id} export viewport == cropRect", exportSpec.cropRect, exportViewPort)
+                val tol = AspectRatioPolicy.CROP_EPSILON + 1f / 480f
+                assertEquals(
+                    "filmMm=$filmMm option=${option.id} preview viewport left",
+                    exportSpec.normalizedCropRect.left,
+                    previewViewPort.left / 640f,
+                    tol
+                )
+                assertEquals(
+                    "filmMm=$filmMm option=${option.id} preview viewport top",
+                    exportSpec.normalizedCropRect.top,
+                    previewViewPort.top / 480f,
+                    tol
+                )
+            }
+        }
+    }
+
+    @Test
+    fun previewExportConsistencyRejectsMismatchedOrOutOfBoundsSpecs() {
+        val square = OutputComposition.cropSpecFor(
+            FilmRecipe(filmFormatMm = 35f, outputAspectRatio = AspectRatioPolicy.Option.SQUARE.id),
+            4000, 3000
+        )
+        val wide = OutputComposition.cropSpecFor(
+            FilmRecipe(filmFormatMm = 35f, outputAspectRatio = AspectRatioPolicy.Option.SIXTEEN_NINE.id),
+            4000, 3000
+        )
+        assertFalse(OutputComposition.previewExportCropConsistent(square, wide))
+        val empty = CropSpec.calculate(0, 0, AspectRatioPolicy.Option.SQUARE)
+        assertFalse(OutputComposition.previewExportCropConsistent(empty, wide))
+        val outOfBounds = wide.copy(cropRect = AspectRatioPolicy.CropRect(0, 0, 5000, 3000))
+        assertFalse(OutputComposition.previewExportCropConsistent(wide, outOfBounds))
     }
 }

@@ -1,5 +1,10 @@
 package com.spektrashoot.app.render
 
+import com.spektrashoot.app.finish.AspectRatioPolicy
+import com.spektrashoot.app.finish.CropSpec
+import com.spektrashoot.app.finish.PreviewCropAction
+import com.spektrashoot.app.finish.PreviewCropPolicy
+import com.spektrashoot.app.finish.PreviewRebindPlan
 import com.spektrashoot.app.model.FilmPreset
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -143,6 +148,166 @@ class GpuPreviewPolicyTest {
         assertTrue(
             scr.contains("hasFastPreview = ui.livePreviewActive && (viewModel.livePreviewEffectApplied || gpuPreviewActive)")
         )
+    }
+
+    @Test
+    fun cropSpecTextureMatrixEndpointsCoverFourRotationsAndMirror() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SQUARE)
+        val crop = spec.normalizedCropRect
+        fun apply(m: FloatArray, x: Float, y: Float): Pair<Float, Float> =
+            (m[0] * x + m[4] * y + m[12]) to (m[1] * x + m[5] * y + m[13])
+        for (rot in listOf(0, 90, 180, 270)) {
+            for (mirror in listOf(false, true)) {
+                val m = spec.textureMatrix(rot, mirror)
+                // Center of displayed crop always maps to the center of the sensor crop.
+                val (cx, cy) = apply(m, 0.5f, 0.5f)
+                assertEquals("rot=$rot mirror=$mirror center X", crop.left + crop.width / 2f, cx, 0.0002f)
+                assertEquals("rot=$rot mirror=$mirror center Y", crop.top + crop.height / 2f, cy, 0.0002f)
+                // All four displayed corners stay inside the authoritative crop rect.
+                for ((x, y) in listOf(0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f)) {
+                    val (u, v) = apply(m, x, y)
+                    assertTrue("rot=$rot mirror=$mirror u=$u in crop", u >= crop.left - 0.0002f && u <= crop.right + 0.0002f)
+                    assertTrue("rot=$rot mirror=$mirror v=$v in crop", v >= crop.top - 0.0002f && v <= crop.bottom + 0.0002f)
+                }
+            }
+        }
+        // 90/270 and mirrored/unmirrored matrices must actually differ.
+        assertFalse(spec.textureMatrix(90, false).contentEquals(spec.textureMatrix(270, false)))
+        assertFalse(spec.textureMatrix(0, false).contentEquals(spec.textureMatrix(0, true)))
+        assertFalse(spec.textureMatrix(0, false).contentEquals(spec.textureMatrix(180, false)))
+    }
+
+    @Test
+    fun glCropQuadMatrixIsIdentityWhenPreviewViewPortAlreadyCropped() {
+        val identity = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f
+        )
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE)
+        for (rot in listOf(0, 90, 180, 270)) {
+            for (mirror in listOf(false, true)) {
+                assertTrue(
+                    "rot=$rot mirror=$mirror: no double crop",
+                    spec.glCropQuadMatrix(rot, mirror, includeCrop = false).contentEquals(identity)
+                )
+                val m = spec.glCropQuadMatrix(rot, mirror, includeCrop = true)
+                val display = spec.displayNormalizedRect(rot, mirror)
+                assertEquals("rot=$rot mirror=$mirror scale X", display.width, m[0], 0.0001f)
+                assertEquals("rot=$rot mirror=$mirror scale Y", display.height, m[5], 0.0001f)
+            }
+        }
+    }
+
+    @Test
+    fun cameraManagerAppliesCropOnlyToPreviewViewPortNeverImageCapture() {
+        val cm = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
+        assertTrue("Preview ViewPort crop wired", cm.contains("setViewPortCropRect(rect)"))
+        assertTrue("ViewPort rect derived from CropSpec", cm.contains("spec.viewPortRect(streamSize.width, streamSize.height)"))
+        assertTrue("ViewModel syncs preview crop", cm.contains("fun syncPreviewCrop("))
+        assertTrue("GPU receives same CropSpec", cm.contains("setPreviewCropSpec("))
+        assertTrue(
+            "No group-level ViewPort (would crop ImageCapture too)",
+            !cm.contains("UseCaseGroup.Builder().setViewPort") && !Regex("\\.setViewPort\\(").containsMatchIn(cm)
+        )
+        assertFalse("ImageCapture must not receive a crop rect", cm.contains("imageCapture?.setViewPortCropRect"))
+    }
+
+    // ---- A02 review fixes: image rotation, double-crop, deferred rebind ----
+
+    @Test
+    fun imageRotationIsSensorRelativeNotDisplaySurfaceRotation() {
+        // Back camera sensor 90: upright display (target 0) → image rotation 90;
+        // landscape (target 90) → 0; upside-down → 270. Display rotation itself
+        // is never the value fed into CropSpec projection.
+        assertEquals(90, PreviewCropPolicy.imageRotationDegrees(90, 0))
+        assertEquals(0, PreviewCropPolicy.imageRotationDegrees(90, 90))
+        assertEquals(270, PreviewCropPolicy.imageRotationDegrees(90, 180))
+        assertEquals(180, PreviewCropPolicy.imageRotationDegrees(90, 270))
+        // Front camera sensor 270 (typical).
+        assertEquals(270, PreviewCropPolicy.imageRotationDegrees(270, 0))
+        assertEquals(180, PreviewCropPolicy.imageRotationDegrees(270, 90))
+        assertEquals(90, PreviewCropPolicy.imageRotationDegrees(270, 180))
+        assertEquals(0, PreviewCropPolicy.imageRotationDegrees(270, 270))
+        // For a 90-sensor camera the portrait image rotation (90) differs from
+        // the display rotation (0) — the old bug fed 0 and cropped the wrong axis.
+        assertFalse(
+            PreviewCropPolicy.imageRotationDegrees(90, 0) == 0
+        )
+    }
+
+    @Test
+    fun resolveImageRotationPrefersBoundResolutionInfoThenSensorRelative() {
+        assertEquals(90, PreviewCropPolicy.resolveImageRotation(90, 270))
+        assertEquals(270, PreviewCropPolicy.resolveImageRotation(null, 270))
+        assertEquals(0, PreviewCropPolicy.resolveImageRotation(null, null))
+        assertEquals(270, PreviewCropPolicy.resolveImageRotation(-90, null))
+        assertEquals(90, PreviewCropPolicy.resolveImageRotation(450, null))
+    }
+
+    @Test
+    fun decideAfterBindNeverAllowsDoubleCropOnMismatch() {
+        // Baked preview with matching resolution → keep.
+        assertEquals(
+            PreviewCropAction.KEEP,
+            PreviewCropPolicy.decideAfterBind(true, 640, 480, 640, 480, false)
+        )
+        // Unknown bound resolution stays on the safe baked assumption.
+        assertEquals(
+            PreviewCropAction.KEEP,
+            PreviewCropPolicy.decideAfterBind(true, 640, 480, null, null, false)
+        )
+        // First mismatch retries with the bound size.
+        assertEquals(
+            PreviewCropAction.RETRY_WITH_BOUND_SIZE,
+            PreviewCropPolicy.decideAfterBind(true, 640, 480, 800, 600, false)
+        )
+        // Persistent mismatch falls back to a crop-free Preview (GPU owns crop).
+        assertEquals(
+            PreviewCropAction.FALLBACK_CROP_FREE,
+            PreviewCropPolicy.decideAfterBind(true, 640, 480, 800, 600, true)
+        )
+        // A crop-free Preview never triggers ViewPort mismatch retries.
+        assertEquals(
+            PreviewCropAction.KEEP,
+            PreviewCropPolicy.decideAfterBind(false, 640, 480, 800, 600, false)
+        )
+        // GPU applies the crop only when no ViewPort crop was baked.
+        assertFalse(PreviewCropPolicy.gpuShouldApplyCrop(bakedCrop = true))
+        assertTrue(PreviewCropPolicy.gpuShouldApplyCrop(bakedCrop = false))
+    }
+
+    @Test
+    fun deferredRebindIsNeverDroppedWhileCaptureIsPending() {
+        assertEquals(PreviewRebindPlan.NONE, PreviewCropPolicy.planRebind(false, 0, true))
+        assertEquals(PreviewRebindPlan.DEFER, PreviewCropPolicy.planRebind(true, 2, true))
+        assertEquals(PreviewRebindPlan.REBIND_NOW, PreviewCropPolicy.planRebind(true, 0, true))
+        assertEquals(PreviewRebindPlan.NONE, PreviewCropPolicy.planRebind(true, 0, false))
+
+        assertTrue(PreviewCropPolicy.shouldRunDeferredRebind(true, 0, true))
+        assertFalse(PreviewCropPolicy.shouldRunDeferredRebind(true, 1, true))
+        assertFalse(PreviewCropPolicy.shouldRunDeferredRebind(false, 0, true))
+        assertFalse(PreviewCropPolicy.shouldRunDeferredRebind(true, 0, false))
+    }
+
+    @Test
+    fun cameraManagerUsesResolutionInfoAndImageRotationNotDisplayRotation() {
+        val cm = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
+        assertFalse(
+            "@RestrictedApi attachedSurfaceResolution must not be used",
+            cm.contains("attachedSurfaceResolution")
+        )
+        assertTrue("Bound rotation comes from public resolutionInfo", cm.contains("resolutionInfo?.rotationDegrees"))
+        assertTrue("Pre-bind rotation comes from public CameraInfo", cm.contains("getSensorRotationDegrees(displayRotation)"))
+        assertTrue("GPU effect gets image rotation", cm.contains("rotationDegrees = lastPreviewImageRotation"))
+        assertTrue("CropSpec stores image rotation", cm.contains("sensorRotation = lastPreviewImageRotation"))
+        assertTrue("GPU crop follows baked ViewPort state", cm.contains("cropAppliedByViewPort = previewCropBaked"))
+        assertFalse(
+            "Display rotation must never be passed to GPU crop matrix",
+            cm.contains("rotationDegrees = lastPreviewDisplayRotation")
+        )
+        assertTrue("Deferred rebind gate present", cm.contains("maybeRunDeferredPreviewCropRebind"))
     }
 
     private fun readRepoFile(rel: String): String {

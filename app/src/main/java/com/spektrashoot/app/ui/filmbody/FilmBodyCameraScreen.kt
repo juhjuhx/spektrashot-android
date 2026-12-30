@@ -328,6 +328,15 @@ fun FilmBodyCameraScreen(
     }
 
     val rotation = (context as? android.app.Activity)?.window?.decorView?.display?.rotation
+    LaunchedEffect(rotation) {
+        val degrees = when (rotation) {
+            android.view.Surface.ROTATION_90 -> 90
+            android.view.Surface.ROTATION_180 -> 180
+            android.view.Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        cameraManager.onPreviewDisplayRotationChanged(degrees)
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(skin.backgroundColor).safeDrawingPadding()) {
         // 一般區域取用，避免 nested lambda 觸發 LayoutScopeMarker 限制。
         val boxW = maxWidth
@@ -343,11 +352,28 @@ fun FilmBodyCameraScreen(
         // ImageAnalysis 影格）；尚未收到影格前沿用既有比例。
         val srcW = ui.cropSpec.sourceWidth
         val srcH = ui.cropSpec.sourceHeight
-        val frameRatio = if (srcW > 0 && srcH > 0) {
+        // A02: CameraX Preview ViewPort 已把預覽裁成 CropSpec.cropRect（WYSIWYG），
+        // 取景框比例要跟裁切後畫面一致，否則 FIT_CENTER 會多出黑邊。
+        val cropW = ui.cropSpec.cropRect.width
+        val cropH = ui.cropSpec.cropRect.height
+        val frameRatio = if (cropW > 0 && cropH > 0) {
+            val r = cropW.toFloat() / cropH.toFloat()
+            if (portrait) 1f / r else r
+        } else if (srcW > 0 && srcH > 0) {
             val r = srcW.toFloat() / srcH.toFloat()
             if (portrait) 1f / r else r
         } else {
             finderRatio(AspectRatioPolicy.ratio(aspect), portrait)
+        }
+        // ViewPort 已裁切時，overlay 不可再套同一裁切（避免雙重遮罩）；
+        // 改傳 full-rect CropSpec，只保留格線/對焦點等裝飾。
+        val overlayCropSpec = if (cameraManager.previewViewPortCropActive) {
+            ui.cropSpec.copy(
+                cropRect = AspectRatioPolicy.CropRect(0, 0, srcW.coerceAtLeast(1), srcH.coerceAtLeast(1)),
+                normalizedCropRect = com.spektrashoot.app.finish.CropSpec.NormalizedRect(0f, 0f, 1f, 1f)
+            )
+        } else {
+            ui.cropSpec
         }
         val bodyHeight = if (landscape) boxH * 0.92f else boxH * 0.52f
         val bodyWidth = if (landscape) boxW * 0.46f else boxW
@@ -406,15 +432,21 @@ fun FilmBodyCameraScreen(
                         // 不再疊 CPU 影格（避免雙覆蓋層）。
                         val live = if (showLivePreview && !gpuPreviewActive) viewModel.livePreviewBitmap else null
                         if (live != null && !live.isRecycled) {
+                            // CPU 即時影格仍是全幀分析影格；取景框已是 CropSpec 的
+                            // 中央裁切比例，Center-crop 呈現與 ViewPort 相同的 ROI。
                             Image(
                                 bitmap = live.asImageBitmap(),
                                 contentDescription = "即時底片預覽",
-                                contentScale = ContentScale.Fit,
+                                contentScale = if (cameraManager.previewViewPortCropActive) {
+                                    ContentScale.Crop
+                                } else {
+                                    ContentScale.Fit
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
                         ViewfinderOverlay(
-                            cropSpec = ui.cropSpec,
+                            cropSpec = overlayCropSpec,
                             aspectOption = aspect,
                             confirmedZoomRatio = ui.zoom.confirmedRatio,
                             tapFocusOffset = tapFocusOffset,

@@ -205,4 +205,207 @@ class CropSpecTest {
         assertEquals(1f, display.width, 0.0001f)
         assertEquals(1f, display.height, 0.0001f)
     }
+
+    private data class AspectCase(
+        val label: String,
+        val option: AspectRatioPolicy.Option,
+        val filmW: Float = 0f,
+        val filmH: Float = 0f
+    )
+
+    private fun aspectMatrixCases(): List<AspectCase> = listOf(
+        AspectCase("stock", AspectRatioPolicy.Option.STOCK),
+        AspectCase("3:2", AspectRatioPolicy.Option.THREE_TWO),
+        AspectCase("35mm-film", AspectRatioPolicy.Option.STOCK, 1f, 1.5f),
+        AspectCase("half-frame", AspectRatioPolicy.Option.STOCK, 1f, 1.414f),
+        AspectCase("6x7", AspectRatioPolicy.Option.STOCK, 6f, 7f),
+        AspectCase("1:1", AspectRatioPolicy.Option.SQUARE),
+        AspectCase("4:3", AspectRatioPolicy.Option.FOUR_THREE),
+        AspectCase("16:9", AspectRatioPolicy.Option.SIXTEEN_NINE)
+    )
+
+    private fun specFor(aspect: AspectCase, w: Int = 4000, h: Int = 3000): CropSpec =
+        CropSpec.calculate(w, h, aspect.option, filmFormatAspectW = aspect.filmW, filmFormatAspectH = aspect.filmH)
+
+    @Test
+    fun `displayNormalizedRect covers four rotations and mirror for every aspect`() {
+        for (aspect in aspectMatrixCases()) {
+            val spec = specFor(aspect)
+            val base = spec.normalizedCropRect
+            for (rot in listOf(0, 90, 180, 270)) {
+                val rect = spec.displayNormalizedRect(rot, false)
+                val tag = "${aspect.label} rot=$rot"
+                assertTrue("$tag width positive", rect.width > 0f)
+                assertTrue("$tag height positive", rect.height > 0f)
+                assertTrue("$tag left >= 0", rect.left >= -0.0001f)
+                assertTrue("$tag top >= 0", rect.top >= -0.0001f)
+                assertTrue("$tag right <= 1", rect.right <= 1.0001f)
+                assertTrue("$tag bottom <= 1", rect.bottom <= 1.0001f)
+                assertEquals("$tag area preserved", base.width * base.height, rect.width * rect.height, 0.0002f)
+                when (rot) {
+                    0 -> {
+                        assertEquals(base.left, rect.left, 0.0001f)
+                        assertEquals(base.top, rect.top, 0.0001f)
+                        assertEquals(base.width, rect.width, 0.0001f)
+                        assertEquals(base.height, rect.height, 0.0001f)
+                    }
+                    90 -> {
+                        assertEquals(1f - base.bottom, rect.left, 0.0001f)
+                        assertEquals(base.left, rect.top, 0.0001f)
+                        assertEquals(base.height, rect.width, 0.0001f)
+                        assertEquals(base.width, rect.height, 0.0001f)
+                    }
+                    180 -> {
+                        assertEquals(1f - base.right, rect.left, 0.0001f)
+                        assertEquals(1f - base.bottom, rect.top, 0.0001f)
+                        assertEquals(base.width, rect.width, 0.0001f)
+                        assertEquals(base.height, rect.height, 0.0001f)
+                    }
+                    270 -> {
+                        assertEquals(base.top, rect.left, 0.0001f)
+                        assertEquals(1f - base.right, rect.top, 0.0001f)
+                        assertEquals(base.height, rect.width, 0.0001f)
+                        assertEquals(base.width, rect.height, 0.0001f)
+                    }
+                }
+
+                // Mirror is a pure display-layer horizontal flip around x=0.5.
+                val mirrored = spec.displayNormalizedRect(rot, true)
+                assertEquals("$tag mirror left", 1f - rect.right, mirrored.left, 0.0001f)
+                assertEquals("$tag mirror top", rect.top, mirrored.top, 0.0001f)
+                assertEquals("$tag mirror width", rect.width, mirrored.width, 0.0001f)
+                assertEquals("$tag mirror height", rect.height, mirrored.height, 0.0001f)
+                // Self-inverse: flipping the mirrored rect again restores the unmirrored rect.
+                val flipBackLeft = 1f - (mirrored.left + mirrored.width)
+                assertEquals("$tag mirror self-inverse", rect.left, flipBackLeft, 0.0001f)
+            }
+            // Backwards compatibility: portrait == 90° unmirrored.
+            val legacy = spec.displayNormalizedRect(portrait = true)
+            val modern = spec.displayNormalizedRect(90, false)
+            assertEquals(aspect.label + " legacy portrait left", modern.left, legacy.left, 0.0001f)
+            assertEquals(aspect.label + " legacy portrait top", modern.top, legacy.top, 0.0001f)
+            assertEquals(aspect.label + " legacy portrait width", modern.width, legacy.width, 0.0001f)
+            assertEquals(aspect.label + " legacy portrait height", modern.height, legacy.height, 0.0001f)
+        }
+    }
+
+    @Test
+    fun `viewPortRect maps normalizedCropRect identically for every aspect and stream size`() {
+        val streamSizes = listOf(640 to 480, 1280 to 960, 4000 to 3000)
+        for (aspect in aspectMatrixCases()) {
+            val spec = specFor(aspect)
+            assertEquals("${aspect.label} viewPortNormalizedRect", spec.normalizedCropRect, spec.viewPortNormalizedRect())
+            val ratio = spec.viewPortAspectRatio()
+            assertTrue("${aspect.label} reduced aspect positive", ratio.first > 0 && ratio.second > 0)
+            for ((sw, sh) in streamSizes) {
+                val rect = spec.viewPortRect(sw, sh)
+                val tag = "${aspect.label} stream=${sw}x$sh"
+                assertTrue("$tag left >= 0", rect.left >= 0)
+                assertTrue("$tag top >= 0", rect.top >= 0)
+                assertTrue("$tag right <= stream", rect.right <= sw)
+                assertTrue("$tag bottom <= stream", rect.bottom <= sh)
+                val n = spec.normalizedCropRect
+                val tol = AspectRatioPolicy.CROP_EPSILON + 1f / sw.coerceAtMost(sh).toFloat()
+                assertEquals("$tag normalized left", n.left, rect.left.toFloat() / sw, tol)
+                assertEquals("$tag normalized top", n.top, rect.top.toFloat() / sh, tol)
+                assertEquals("$tag normalized width", n.width, rect.width.toFloat() / sw, tol)
+                assertEquals("$tag normalized height", n.height, rect.height.toFloat() / sh, tol)
+            }
+            // At native source resolution the viewport rect is exactly cropRect.
+            assertEquals("${aspect.label} native viewport equals cropRect", spec.cropRect, spec.viewPortRect(4000, 3000))
+        }
+    }
+
+    @Test
+    fun `full frame stock produces full sensor viewport and identity matrices`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.STOCK)
+        assertFalse(spec.requiresCrop)
+        assertEquals(AspectRatioPolicy.CropRect(0, 0, 1280, 960), spec.viewPortRect(1280, 960))
+        val tex = spec.textureMatrix(0, false)
+        val identity = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f
+        )
+        assertTrue("full-frame textureMatrix is identity", tex.contentEquals(identity))
+        assertTrue("viewport-cropped gl matrix must be identity (no double crop)", spec.glCropQuadMatrix(90, true, includeCrop = false).contentEquals(identity))
+    }
+
+    @Test
+    fun `textureMatrix endpoints map display corners to sensor crop corners for four rotations and mirror`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SQUARE)
+        assertEquals(0.125f, spec.normalizedCropRect.left, 0.0001f)
+        assertEquals(0.75f, spec.normalizedCropRect.width, 0.0001f)
+        assertEquals(1f, spec.normalizedCropRect.height, 0.0001f)
+        fun apply(m: FloatArray, x: Float, y: Float): Pair<Float, Float> {
+            val u = m[0] * x + m[4] * y + m[12]
+            val v = m[1] * x + m[5] * y + m[13]
+            return u to v
+        }
+        for (rot in listOf(0, 90, 180, 270)) {
+            for (mirror in listOf(false, true)) {
+                val m = spec.textureMatrix(rot, mirror)
+                val display = spec.displayNormalizedRect(rot, mirror)
+                val tag = "rot=$rot mirror=$mirror"
+                for ((x, y) in listOf(0f to 0f, 1f to 0f, 0f to 1f, 1f to 1f, 0.5f to 0.5f)) {
+                    val dx = display.left + x * display.width
+                    val dy = display.top + y * display.height
+                    val ux = if (mirror) 1f - dx else dx
+                    val expected = when (rot) {
+                        90 -> dy to (1f - ux)
+                        180 -> (1f - ux) to (1f - dy)
+                        270 -> (1f - dy) to ux
+                        else -> ux to dy
+                    }
+                    val (gotX, gotY) = apply(m, x, y)
+                    assertEquals("$tag corner ($x,$y) sensor X", expected.first, gotX, 0.0002f)
+                    assertEquals("$tag corner ($x,$y) sensor Y", expected.second, gotY, 0.0002f)
+                }
+            }
+        }
+        // Explicit orientation checks on the square crop.
+        val rot0 = apply(spec.textureMatrix(0, false), 0f, 0f)
+        assertEquals(0.125f, rot0.first, 0.0001f)
+        assertEquals(0f, rot0.second, 0.0001f)
+        val rot90 = apply(spec.textureMatrix(90, false), 0f, 0f)
+        assertEquals(0.125f, rot90.first, 0.0001f)
+        assertEquals(1f, rot90.second, 0.0001f)
+        val mirrored = apply(spec.textureMatrix(0, true), 0f, 0f)
+        assertEquals(0.875f, mirrored.first, 0.0001f)
+        assertEquals(0f, mirrored.second, 0.0001f)
+    }
+
+    @Test
+    fun `glCropQuadMatrix selects display rect only when includeCrop is true`() {
+        val spec = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE)
+        val identity = floatArrayOf(
+            1f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f,
+            0f, 0f, 1f, 0f,
+            0f, 0f, 0f, 1f
+        )
+        fun apply(m: FloatArray, x: Float, y: Float): Pair<Float, Float> {
+            val u = m[0] * x + m[4] * y + m[12]
+            val v = m[1] * x + m[5] * y + m[13]
+            return u to v
+        }
+        for (rot in listOf(0, 90, 180, 270)) {
+            for (mirror in listOf(false, true)) {
+                assertTrue(
+                    "ViewPort already cropped: rot=$rot mirror=$mirror must be identity",
+                    spec.glCropQuadMatrix(rot, mirror, includeCrop = false).contentEquals(identity)
+                )
+                val m = spec.glCropQuadMatrix(rot, mirror, includeCrop = true)
+                val display = spec.displayNormalizedRect(rot, mirror)
+                val expectedGlY0 = 1f - display.bottom
+                val (x0, glY0) = apply(m, 0f, 0f)
+                assertEquals("rot=$rot mirror=$mirror gl left", display.left, x0, 0.0001f)
+                assertEquals("rot=$rot mirror=$mirror gl bottom", expectedGlY0, glY0, 0.0001f)
+                val (x1, glY1) = apply(m, 1f, 1f)
+                assertEquals("rot=$rot mirror=$mirror gl right", display.right, x1, 0.0001f)
+                assertEquals("rot=$rot mirror=$mirror gl top", 1f - display.top, glY1, 0.0001f)
+            }
+        }
+    }
 }

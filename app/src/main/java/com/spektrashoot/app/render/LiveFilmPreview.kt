@@ -132,13 +132,15 @@ object LiveFilmPreview {
         return h
     }
 
-    /** 幾何鍵：旋轉角度 + 共用 CropSpec 的來源尺寸與裁切矩形。 */
+    /** 幾何鍵：旋轉角度 + 前鏡 mirror + 共用 CropSpec 的來源尺寸與裁切矩形。 */
     fun cropToken(cropSpec: CropSpec?, rotationDegrees: Int): String {
+        val normalizedRotation = ((rotationDegrees % 360) + 360) % 360
+        val mirror = if (cropSpec?.isMirrored == true) 1 else 0
         if (cropSpec == null || cropSpec.sourceWidth <= 0 || cropSpec.sourceHeight <= 0) {
-            return "rot=$rotationDegrees;crop=none"
+            return "rot=$normalizedRotation;mirror=$mirror;crop=none"
         }
         val r = cropSpec.cropRect
-        return "rot=$rotationDegrees;src=${cropSpec.sourceWidth}x${cropSpec.sourceHeight};" +
+        return "rot=$normalizedRotation;mirror=$mirror;src=${cropSpec.sourceWidth}x${cropSpec.sourceHeight};" +
             "crop=${r.left},${r.top},${r.width},${r.height}"
     }
 

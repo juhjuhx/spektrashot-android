@@ -67,7 +67,10 @@ import com.spektrashoot.app.ui.state.EvState
 import com.spektrashoot.app.ui.state.LensState
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
+import com.spektrashoot.app.ui.state.SavedExportRef
+import com.spektrashoot.app.ui.state.Rendition
 import com.spektrashoot.app.ui.state.ZoomState
+import com.spektrashoot.app.ui.state.frozenRecipeDigest
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -325,6 +328,26 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         private set
     var lastSavedMediaMimeType: String? by mutableStateOf(null)
         private set
+
+    /**
+     * R06-R99 / R9.9-B：匯出來源的不可變身份。與 `lastSavedMediaUri` 並存：
+     * 分享時優先以 `lastSavedExportRef` 做身份閘門（只有 exportId/photoId 與
+     * 當前匯出相符才分享），`lastSavedMediaUri` 保留為 DOTS-14 結構合約的
+     * 後端欄位。失敗不重用舊 URI，遲到回呼不得污染 active share。
+     */
+    var lastSavedExportRef: SavedExportRef? by mutableStateOf(null)
+        private set
+
+    /**
+     * R06-R99 / R9.9-B：可安全分享的當前匯出身份。
+     *
+     * 只有當 `lastSavedExportRef` 的 photoId 與 `resultPhoto` 相同時才回傳，
+     * 確保分享的是「當前畫面的照片」而非舊匯出的殘餘。切換照片（resultPhoto
+     * 更換）後，舊 ref 的 photoId 不符，自動回傳 null，由 DarkroomRoute
+     * 回退到當前 preview/原檔流程。
+     */
+    val currentShareRef: SavedExportRef?
+        get() = lastSavedExportRef?.takeIf { it.photoId == resultPhoto?.id }
 
     /** A1: terminal authority 純 reducer 狀態（FilmBodyCaptureTerminalTest 直接測它）。 */
     var terminalState: com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State
@@ -1684,6 +1707,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         resultRoute = null
         lastSavedMediaUri = null
         lastSavedMediaMimeType = null
+        lastSavedExportRef = null
         previewBitmap = null
         return true
     }
@@ -1744,6 +1768,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // DOTS-14: 新匯出開始即清空上一筆已儲存 URI，失敗時不殘留舊分享目標。
         lastSavedMediaUri = null
         lastSavedMediaMimeType = null
+        lastSavedExportRef = null
 
         isProcessing = true
 
@@ -1767,9 +1792,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 uniqueSuffix = photo.id,
             )
             saveFileToMediaStore(context, original, displayName, mimeType = mime) { success, savedUri ->
-                lastSavedMediaUri = if (success) savedUri else null
-                lastSavedMediaMimeType = if (success) mime else null
-                clearExportBusy(exportId)
+                // R06-R99: 只有本匯出的回呼（exportId 仍為 active）才寫入身份；
+                // 遲到或他次匯出的回呼不得污染 active share/畫面。
+                if (exportId == activeExportId) {
+                    lastSavedMediaUri = if (success) savedUri else null
+                    lastSavedMediaMimeType = if (success) mime else null
+                    if (success) {
+                        lastSavedExportRef = SavedExportRef(
+                            exportId = exportId,
+                            photoId = photo.id,
+                            sourceKey = photo.sourceKey,
+                            frozenRecipeDigest = "",
+                            rendition = Rendition.ORIGINAL,
+                            uri = savedUri,
+                            mime = mime,
+                        )
+                    }
+                    clearExportBusy(exportId)
+                }
                 cameraManager.logState(
                     if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
                     message = if (success) "原始照片已儲存至相簿" else "原始照片儲存失敗"
@@ -1815,9 +1855,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     displayName = request.displayName,
                     transform = { composeFileInPlace(request.outputFile, request.recipe, request.frameNo) }
                 ) { saved, savedUri ->
-                    lastSavedMediaUri = if (saved) savedUri else null
-                    lastSavedMediaMimeType = if (saved) "image/jpeg" else null
-                    clearExportBusy(exportId)
+                    // R06-R99: 只有本匯出的回呼（exportId 仍為 active）才寫入身份；
+                    // 遲到或他次匯出的回呼不得污染 active share/畫面。
+                    if (exportId == activeExportId) {
+                        lastSavedMediaUri = if (saved) savedUri else null
+                        lastSavedMediaMimeType = if (saved) "image/jpeg" else null
+                        if (saved) {
+                            lastSavedExportRef = SavedExportRef(
+                                exportId = exportId,
+                                photoId = request.photoId,
+                                sourceKey = request.sourceKey,
+                                frozenRecipeDigest = frozenRecipeDigest(request.recipe.toJsonString()),
+                                rendition = Rendition.RENDERED,
+                                uri = savedUri,
+                                mime = "image/jpeg",
+                            )
+                        }
+                        clearExportBusy(exportId)
+                    }
                     lastRenderTier = tier
                     lastRenderEngine = usedEngine
                     lastRenderElapsedMs = elapsedMs

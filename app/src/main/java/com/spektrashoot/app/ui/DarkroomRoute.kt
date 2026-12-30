@@ -42,6 +42,18 @@ fun DarkroomRoute(
 /** Share the newest darkroom preview (processedFile may be stale after a slider change). */
 private fun shareCurrentPhoto(context: android.content.Context, viewModel: SpektraShotViewModel) {
     val photo = viewModel.resultPhoto ?: return
+    // R06-R99: 優先分享與當前照片身份相符的不可變匯出 ref（只有同一張照片的匯出才可分享）。
+    // 舊輸出有效但不可占新選圖：lastSavedExportRef.photoId 與 resultPhoto 不符時回退。
+    viewModel.currentShareRef?.let { ref ->
+        ref.uri?.let { uri ->
+            try {
+                shareMediaUri(context, uri, ref.mime)
+            } catch (e: Exception) {
+                Toast.makeText(context, "分享失敗: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }
+        return
+    }
     // DOTS-14: 已成功匯出到 MediaStore → 直接分享相簿那一筆 durable content URI，
     // 不再把預覽 bitmap 重編碼進 cache（cache 可被清除，也不是相簿的正式檔案）。
     viewModel.lastSavedMediaUri?.let { savedUri ->

@@ -165,3 +165,13 @@
 ---
 
 **狀態**：D0–D1 已完成並如實記錄（樣本 `OWNER_SAMPLE` 已辨識；官方 Dazz 本體 `APK_BYTES_PENDING`）；D2–D6 依可用資料與 NOT_EXECUTED 標記完成設計與建議；等待 Owner 確認 OMO Rolls 樣本是否保留為同類獨立對照、是否提供官方 Dazz 合法正版樣本，以及 X200 Pro 實機以解除 DEVICE_PENDING。
+
+---
+
+## R2 更新（2026-12-30，docs-only 重寫）
+
+- 本文件已隨 #93（`docs/dazz-clean-room-r2`，基於最新 main `380a898`）重寫為 **docs-only** 差異：僅含 #90 白名單三份研究文件，不含 `.agent-state/RUN_STATE.json`；前版 #92 head `2dfe805` 依初審意見不合併、已關閉。
+- 樣本一律以匿名 `OWNER_SAMPLE` 稱呼；本機路徑、私有 storage locator 與宿主工作目錄已从公開文件移除，原始檔案與原始 log 留本機。
+- D0 明確區分「已辨識提供樣本」（OMO Rolls，`com.camerafilm.lofiretro`）與「官方 Dazz 本體仍待」（`APK_BYTES_PENDING`）；hash/簽章只證檔案完整性，不證原廠來源；樣本靜態證據不得當作 Dazz 內部架構證明。
+- 基準測試協定 `platform` 欄位拆為 `dazz_official` / `owner_sample_omo` / `spektrashot`，OMO Rolls 量測不得冒充官方 Dazz。
+- 與 main 既有 `docs/research/R6_CAMERA_REFERENCES.md/.json`（#91，REF-DAZZ-SAMPLE-OMO-ROLL）銜接：本文件即其 `PENDING_REPORT (#90)` 之报告，供 PI 回收進 D00/F01/P01/P02/L02。

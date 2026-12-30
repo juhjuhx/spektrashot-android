@@ -1,7 +1,10 @@
 package com.spektrashoot.app.ui.state
 
 import android.net.Uri
+import com.spektrashoot.app.model.FilmRecipe
 import java.security.MessageDigest
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * R9.9-B / R06 — 匯出來源的不可變身份。
@@ -12,8 +15,8 @@ import java.security.MessageDigest
  * 遲到回呼不得污染 active share/畫面。
  *
  * [rendition] 區分原片（ORIGINAL，不依賴 recipe 改色）與渲染成片（RENDERED，
- * 必須與凍結的 recipe digest 相符）。[frozenRecipeDigest] 是提交時 recipe JSON
- * 的穩定摘要，讓晚到回呼能判斷配方是否已被後續更動覆蓋。
+ * 必須與凍結的 recipe digest 相符）。[frozenRecipeDigest] 是提交時 recipe 的
+ * canonical 摘要，讓晚到回呼與分享能判斷配方是否已被後續更動覆蓋。
  */
 data class SavedExportRef(
     val exportId: Long,
@@ -24,12 +27,26 @@ data class SavedExportRef(
     val uri: Uri? = null,
     val mime: String,
 ) {
-    /** 是否與給定的匯出身份相符（用於 gate 分享與回呼）。 */
-    fun matches(exportId: Long, photoId: String): Boolean =
-        this.exportId == exportId && this.photoId == photoId
-
-    /** 是否與給定的 recipe 摘要相符（用於判斷配方是否已漂移）。 */
-    fun recipeMatches(digest: String): Boolean = frozenRecipeDigest == digest
+    /**
+     * 單一身份判定：照片、來源、rendition 與 showOriginal 必須相符；
+     * RENDERED 額外要求 canonical recipe digest 相符，ORIGINAL 不依賴 recipe。
+     */
+    fun matchesCurrent(
+        photoId: String?,
+        sourceKey: String?,
+        showOriginal: Boolean,
+        currentRecipeDigest: String,
+    ): Boolean {
+        if (photoId == null || this.photoId != photoId) return false
+        if (sourceKey == null || this.sourceKey != sourceKey) return false
+        val expectedRendition = if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED
+        if (rendition != expectedRendition) return false
+        return if (rendition == Rendition.RENDERED) {
+            frozenRecipeDigest == currentRecipeDigest
+        } else {
+            true
+        }
+    }
 }
 
 /** 匯出成片的兩種呈現形式。 */
@@ -40,9 +57,50 @@ enum class Rendition {
     RENDERED,
 }
 
-/** 將 recipe JSON 序列化後計算穩定摘要，作為 SavedExportRef 的 recipe 身份識別。 */
-fun frozenRecipeDigest(recipeJson: String): String {
+/**
+ * 不影響最終成像的 recipe 欄位：識別名稱與 schema/engine 版本字串。
+ * canonical digest 排除它們，避免配方改名、版本字串造成假性漂移；
+ * 其餘欄位（含輸出合成與色調）全部保留，任何可能改變成片的欄位都會改變 digest。
+ */
+private val NON_OPTICAL_RECIPE_KEYS = setOf(
+    "recipeId",
+    "recipeName",
+    "schemaVersion",
+    "engineVersion",
+)
+
+/** 將 recipe JSON 解析後遞迴排序 key、排除非光學欄位，產生穩定的 canonical JSON。 */
+fun canonicalRecipeJson(recipeJson: String): String = canonicalizeJsonValue(JSONObject(recipeJson))
+
+private fun canonicalizeJsonValue(value: Any?): String = when (value) {
+    null, JSONObject.NULL -> "null"
+    is JSONObject -> {
+        val keys = value.keys().asSequence()
+            .filterNot { it in NON_OPTICAL_RECIPE_KEYS }
+            .sorted()
+            .toList()
+        keys.joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
+            JSONObject.quote(key) + ":" + canonicalizeJsonValue(value.opt(key))
+        }
+    }
+    is JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]") { index ->
+        canonicalizeJsonValue(value.opt(index))
+    }
+    is String -> JSONObject.quote(value)
+    is Boolean, is Number -> value.toString()
+    else -> JSONObject.quote(value.toString())
+}
+
+/** 對 canonical JSON 計算 SHA-256 十六進位摘要。 */
+fun frozenRecipeDigest(recipeJson: String): String =
+    sha256Hex(canonicalRecipeJson(recipeJson))
+
+/** 提交匯出與分享比對共用同一個 canonical 摘要函數。 */
+fun canonicalRecipeDigest(recipe: FilmRecipe): String =
+    frozenRecipeDigest(recipe.toJsonString())
+
+private fun sha256Hex(input: String): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    digest.update(recipeJson.toByteArray(Charsets.UTF_8))
+    digest.update(input.toByteArray(Charsets.UTF_8))
     return digest.digest().joinToString("") { "%02x".format(it) }
 }

@@ -8,8 +8,11 @@ import java.io.File
 /**
  * DOTS-14/15/16 (owner #43 comment 8188353258): export completion + durable MediaStore share.
  *
- * JVM structural contract only (Compose/Android UI behaviour is covered by compile +
- * instrumented journeys on a real device, which stays DEVICE_PENDING until hardware exists).
+ * B02 rework: share contract updated from the legacy unconditional `lastSavedMediaUri`
+ * fallback to the identity-gated immutable [com.spektrashoot.app.ui.state.SavedExportRef]
+ * + [com.spektrashoot.app.ui.state.ShareSelectionPolicy]. Behaviour is covered by real JVM
+ * policy tests (ShareSelectionPolicyTest / ExportCallbackPolicyTest / SavedExportRefTest);
+ * this file keeps the structural wiring contract only.
  */
 class DOTS14ExportShareContractTest {
 
@@ -59,16 +62,33 @@ class DOTS14ExportShareContractTest {
         val retakeBody = viewModel.substring(retakeIdx, minOf(viewModel.length, retakeIdx + 1200))
         assertTrue(retakeBody.contains("lastSavedMediaUri = null"))
         assertTrue(retakeBody.contains("lastSavedMediaMimeType = null"))
+        // R06-R99 / B02: immutable export identity + full identity invalidation.
+        assertTrue(viewModel.contains("var lastSavedExportRef: SavedExportRef? by mutableStateOf(null)"))
+        assertTrue(viewModel.contains("private fun invalidateSavedExport()"))
+        assertTrue(viewModel.contains("private fun detachActiveExport()"))
+        assertTrue(viewModel.contains("ShareSelectionPolicy.isCurrentShareRef("))
+        assertTrue(viewModel.contains("ExportCallbackPolicy.snapshotFor("))
+        assertTrue(viewModel.contains("ExportCallbackPolicy.isStillActive("))
     }
 
     @Test
-    fun sharePrefersDurableMediaStoreUriBeforePreviewCacheReencode() {
-        val durableIdx = route.indexOf("viewModel.lastSavedMediaUri?.let")
+    fun sharePrefersIdentityMatchingDurableMediaStoreUriBeforePreviewCacheReencode() {
+        // B02: legacy unconditional lastSavedMediaUri fallback must be gone.
+        assertFalse(
+            "legacy unconditional lastSavedMediaUri share fallback must not exist in route",
+            route.contains("viewModel.lastSavedMediaUri")
+        )
+        val durableIdx = route.indexOf("ShareSelectionPolicy.selectShareSource(")
+        val savedBranchIdx = route.indexOf("is ShareSource.SavedExport")
         val previewIdx = route.indexOf("val preview = viewModel.previewBitmap")
-        assertTrue("durable URI branch missing", durableIdx >= 0)
+        assertTrue("policy-driven share selection missing", durableIdx >= 0)
+        assertTrue("identity-gated durable branch missing", savedBranchIdx >= 0)
         assertTrue("preview fallback missing", previewIdx >= 0)
-        assertTrue("durable URI must be tried before cache re-encode", durableIdx < previewIdx)
-        assertTrue(route.contains("shareMediaUri(context, savedUri, viewModel.lastSavedMediaMimeType ?: \"image/jpeg\")"))
+        assertTrue("durable URI branch must be decided before cache re-encode", durableIdx < previewIdx)
+        assertTrue("durable branch must use ref MIME", route.contains("shareMediaUri(context, uri, decision.ref.mime)"))
+        assertTrue("route must pass current recipe digest into policy", route.contains("currentRecipeDigest = viewModel.currentCanonicalRecipeDigest"))
+        assertTrue("route must pass showOriginal rendition into policy", route.contains("showOriginal = viewModel.showOriginal"))
+        assertTrue("route must gate on durable uri presence", route.contains("hasUri = ref?.uri != null"))
         assertTrue(route.contains("private fun shareMediaUri("))
         assertTrue(route.contains("type = mime"))
         assertTrue(route.contains("putExtra(Intent.EXTRA_STREAM, uri)"))
@@ -102,8 +122,58 @@ class DOTS14ExportShareContractTest {
         assertTrue(saveCall.contains("onExportSaved()"))
         assertTrue(saveCall.contains("儲存失敗"))
         // Route: durable share failure is reported (no silent success).
-        val durableIdx = route.indexOf("viewModel.lastSavedMediaUri?.let")
+        val durableIdx = route.indexOf("is ShareSource.SavedExport")
+        assertTrue(durableIdx >= 0)
         val durableBlock = route.substring(durableIdx, minOf(route.length, durableIdx + 700))
         assertTrue(durableBlock.contains("分享失敗"))
+    }
+
+    @Test
+    fun identityChangingActionsInvalidateSavedExportAndDetachInFlightExport() {
+        fun bodyOf(signature: String, length: Int): String {
+            val idx = viewModel.indexOf(signature)
+            assertTrue("$signature missing", idx >= 0)
+            return viewModel.substring(idx, minOf(viewModel.length, idx + length))
+        }
+        val openFrame = bodyOf("fun openFrameInDarkroom(photo: PhotoEntity): Boolean {", 500)
+        assertTrue("openFrame must invalidate share identity on photo switch", openFrame.contains("invalidateSavedExport()"))
+        assertTrue("openFrame must detach in-flight export on photo switch", openFrame.contains("detachActiveExport()"))
+
+        for (sig in listOf(
+            "fun updateRecipe(recipe: FilmRecipe) {",
+            "fun updatePostPrintTone(tone: com.spektrashoot.app.finish.PostPrintTone) {",
+            "fun selectFilmStock(stock: FilmStock) {",
+            "fun selectPreset(preset: FilmPreset) {",
+            "fun reprocessCurrentPhoto() {",
+        )) {
+            val body = bodyOf(sig, 400)
+            assertTrue("$sig must invalidate saved export", body.contains("invalidateSavedExport()"))
+            assertTrue("$sig must detach in-flight export", body.contains("detachActiveExport()"))
+        }
+        val showOriginalIdx = viewModel.indexOf("var showOriginal: Boolean")
+        assertTrue(showOriginalIdx >= 0)
+        val showOriginalBlock = viewModel.substring(showOriginalIdx, minOf(viewModel.length, showOriginalIdx + 600))
+        assertTrue("showOriginal switch must invalidate saved export", showOriginalBlock.contains("invalidateSavedExport()"))
+        assertTrue("showOriginal switch must detach in-flight export", showOriginalBlock.contains("detachActiveExport()"))
+    }
+
+    @Test
+    fun callbacksAreGatedOnFrozenSnapshotBeforeUiStateAndOnDone() {
+        val saveIdx = viewModel.indexOf("fun savePhotoToGallery(")
+        assertTrue(saveIdx >= 0)
+        val saveBody = viewModel.substring(saveIdx, minOf(viewModel.length, saveIdx + 9000))
+        assertTrue(saveBody.contains("ExportCallbackPolicy.snapshotFor("))
+        val snapshotIdx = saveBody.indexOf("val snapshot = ExportCallbackPolicy.snapshotFor(")
+        assertTrue(snapshotIdx >= 0)
+        val tail = saveBody.substring(snapshotIdx)
+        // original callback + rendered save callback + rendered transform isActive + render failure
+        val gateCount = Regex("isExportSnapshotStillActive\\(snapshot\\)").findAll(tail).count()
+        assertTrue("expected snapshot gate in original/rendered/failure paths, found $gateCount", gateCount >= 4)
+        assertTrue(tail.contains("clearExportBusy(exportId)"))
+        val firstGate = tail.indexOf("isExportSnapshotStillActive(snapshot)")
+        val firstOnDone = tail.indexOf("onDone(")
+        assertTrue("onDone must appear only after snapshot gate", firstGate >= 0 && firstOnDone > firstGate)
+        val stillActiveBranches = Regex("if \\(stillActive\\)").findAll(tail).count()
+        assertTrue("original/rendered/failure callbacks must branch on stillActive, found $stillActiveBranches", stillActiveBranches >= 3)
     }
 }

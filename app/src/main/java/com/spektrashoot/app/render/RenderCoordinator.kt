@@ -185,6 +185,23 @@ class RenderCoordinator(private val context: Context) {
     @Volatile
     private var lastRawAdmissionReason: String? = null
 
+    /** M01：process-wide RAW ingress lease 的單調 generation 計數。 */
+    private val rawLeaseGeneration = AtomicLong(0L)
+
+    /**
+     * M01：以 process-wide ledger 取得 RAW ingress 租約。
+     * 回傳 null 代表預算不足/尺寸不合法/世代過期 — 呼叫端必須停止，不得繼續 decode。
+     */
+    private fun reserveRawLease(geom: RawAdmissionPolicy.Size, owner: String): ReservationLease? {
+        val plan = RawAdmissionPolicy.allocationPlan(geom.width, geom.height, stage = owner) ?: return null
+        return MemoryBudgetController.reserve(
+            plan = plan,
+            owner = owner,
+            generation = rawLeaseGeneration.incrementAndGet(),
+            ceilingBytes = MemoryBudgetController.effectiveCeilingBytes()
+        )
+    }
+
     private fun rawForPreview(sourceFile: File, sourceKey: String): RawLinearInput? {
         val existing = cachedRaw
         if (existing != null && cachedRawKey == sourceKey) return existing
@@ -212,7 +229,17 @@ class RenderCoordinator(private val context: Context) {
             )
             return null
         }
-        val loaded = RawLinearInput.loadNative(sourceFile)
+        val lease = reserveRawLease(geom, owner = "preview_raw")
+        if (lease == null) {
+            lastRawAdmissionReason =
+                "${RawAdmissionPolicy.REASON_RESERVATION_DENIED}:OVER_CEILING_${MemoryBudgetController.effectiveCeilingBytes()}"
+            Log.w(
+                TAG,
+                "RAW 預覽解碼前保留拒絕: $lastRawAdmissionReason ${geom.width}x${geom.height}"
+            )
+            return null
+        }
+        val loaded = RawLinearInput.loadNative(sourceFile, lease, geom)
         if (loaded == null) {
             lastRawAdmissionReason = if (Thread.currentThread().isInterrupted) {
                 RawAdmissionPolicy.REASON_CANCELLED
@@ -1042,16 +1069,23 @@ class RenderCoordinator(private val context: Context) {
                                                 "est=${decision.estimatedBytes}B ceiling=${MemoryBudgetController.effectiveCeilingBytes()}B"
                                         )
                                     } else {
-                                        rawExport = RawLinearInput.loadNative(sourceFile)
-                                        if (rawExport == null) {
-                                            rawAdmissionReason = if (Thread.currentThread().isInterrupted) {
-                                                RawAdmissionPolicy.REASON_CANCELLED
-                                            } else {
-                                                RawAdmissionPolicy.REASON_LOAD_FAILED
-                                            }
+                                        val lease = reserveRawLease(geom, owner = "export_raw")
+                                        if (lease == null) {
+                                            rawAdmissionReason =
+                                                "${RawAdmissionPolicy.REASON_RESERVATION_DENIED}:OVER_CEILING_${MemoryBudgetController.effectiveCeilingBytes()}"
                                             fallbackReason = rawAdmissionReason
                                         } else {
-                                            rawExportRetained = rawExport
+                                            rawExport = RawLinearInput.loadNative(sourceFile, lease, geom)
+                                            if (rawExport == null) {
+                                                rawAdmissionReason = if (Thread.currentThread().isInterrupted) {
+                                                    RawAdmissionPolicy.REASON_CANCELLED
+                                                } else {
+                                                    RawAdmissionPolicy.REASON_LOAD_FAILED
+                                                }
+                                                fallbackReason = rawAdmissionReason
+                                            } else {
+                                                rawExportRetained = rawExport
+                                            }
                                         }
                                     }
                                 }
@@ -1185,7 +1219,12 @@ class RenderCoordinator(private val context: Context) {
                             if (!decision.admitted) {
                                 throw IllegalStateException("RAW 記憶體准入拒絕（保留原檔，不重載）: ${decision.reason}")
                             }
-                            val loaded = RawLinearInput.loadNative(sourceFile)
+                            val lease = reserveRawLease(geom, owner = "fast_raw")
+                                ?: throw IllegalStateException(
+                                    "RAW 記憶體准入拒絕（保留原檔，不重載）: " +
+                                        "${RawAdmissionPolicy.REASON_RESERVATION_DENIED}:OVER_CEILING_${MemoryBudgetController.effectiveCeilingBytes()}"
+                                )
+                            val loaded = RawLinearInput.loadNative(sourceFile, lease, geom)
                                 ?: throw IllegalStateException("RAW 無法解碼: ${sourceFile.name}")
                             rawExportRetained = loaded
                             loaded

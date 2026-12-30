@@ -6,6 +6,7 @@ import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * B1-RAW-LINEAR: 真 RAW 線性輸入。
@@ -69,8 +70,10 @@ data class RawLinearInput(
     val transferTag: String = "linear",
     val nativeHandle: Long = 0,
     val directByteBuffer: ByteBuffer? = null,
-    /** 這個 buffer 在 [RawAdmissionPolicy.RawReservation] 中保留的位元組（sustained packed）。 */
-    val reservedBytes: Long = 0L
+    /** 這個 buffer 在 process-wide 預算 ledger 中保留的位元組（sustained packed）。 */
+    val reservedBytes: Long = 0L,
+    /** M01：持有這份 RAW 的 process-wide 預算租約（null = 舊版手動建構的測試實例）。 */
+    val lease: ReservationLease? = null
 ) {
     /** 像素總數。 */
     val pixelCount: Long = width.toLong() * height.toLong()
@@ -187,15 +190,32 @@ data class RawLinearInput(
         @JvmStatic
         external fun nativeReleaseRawLinear(handle: Long)
 
+        /** M01：單一 process-wide 預算 ledger 的 generation 計數（owner = "raw_ingress"）。 */
+        private val rawLeaseGeneration = AtomicLong(0L)
+
         /**
          * 載入 RAW 並回填欄位；失敗回傳 null。由 RenderCoordinator 呼叫。
          *
+         * M01（#43 8217600072）順序：
+         * 1. 唯讀 probe 幾何（[RawAdmissionPolicy.readGeometry]，不配置像素）。
+         * 2. 在呼叫昂貴 native decode **之前**，以 process-wide ledger 取得 [ReservationLease]
+         *    （保留 ingress peak：native image 8 B/px + retained packed 12 B/px）。
+         *    無法保留 → 立即回 null，不啟動 decode。
+         * 3. probe 幾何必須與 lease 尺寸、native 實際輸出尺寸三者一致；不一致即停止。
+         * 4. native 拷貝完成後以 [ReservationLease.resize] 原子縮為 sustained（12 B/px）；
+         *    不會有「先釋放 peak、再重搶 sustained」被其他操作插隊的窗口。
+         * 5. 任何失敗／取消／例外都在 finally 關閉 lease（rollback），native handle 也在此釋放。
+         *
          * 所有權：native handle 只在這個函式內短暫存在；`nativeCopyLinearRgb` 一次性消耗
-         * handle（成功或失敗都關閉 LibRaw），所以 `handle` 在成功 copy 後歸零，finally
-         * 只負責「還沒被消耗」的失敗路徑（例外、取消、copy 未跑）。回傳的物件只持有
-         * caller 的 direct ByteBuffer，nativeHandle = 0。
+         * handle（成功或失敗都關閉 LibRaw），所以 `handle` 在成功 copy 後歸零。
+         * 傳入的 [preReservedLease] 在成功時由回傳的 [RawLinearInput.lease] 接手，
+         * 失敗時由本函式關閉（單一擁有權轉移，呼叫端不得再 close）。
          */
-        fun loadNative(sourceFile: File): RawLinearInput? {
+        fun loadNative(
+            sourceFile: File,
+            preReservedLease: ReservationLease? = null,
+            expectedGeometry: RawAdmissionPolicy.Size? = null
+        ): RawLinearInput? {
             val width = IntArray(1); val height = IntArray(1); val stride = IntArray(1)
             val black = IntArray(1); val white = IntArray(1); val cfa = IntArray(1)
             val orientation = IntArray(1)
@@ -204,8 +224,30 @@ data class RawLinearInput(
             val transferTag = arrayOfNulls<String>(1)
             val wbSource = arrayOfNulls<String>(1)
             var handle = 0L
-            var peakReserved = 0L
+            var lease: ReservationLease? = preReservedLease
+            var handedOff = false
             try {
+                if (Thread.currentThread().isInterrupted) return null
+                val geom = expectedGeometry ?: RawAdmissionPolicy.readGeometry(sourceFile) ?: return null
+                val activeLease: ReservationLease
+                if (lease == null) {
+                    val plan = RawAdmissionPolicy.allocationPlan(
+                        width = geom.width,
+                        height = geom.height,
+                        stage = "raw_ingress"
+                    ) ?: return null
+                    val created = MemoryBudgetController.reserve(
+                        plan = plan,
+                        owner = "raw_ingress",
+                        generation = rawLeaseGeneration.incrementAndGet(),
+                        ceilingBytes = MemoryBudgetController.effectiveCeilingBytes()
+                    ) ?: return null
+                    lease = created
+                    activeLease = created
+                } else {
+                    activeLease = lease
+                }
+                if (activeLease.width != geom.width || activeLease.height != geom.height) return null
                 if (Thread.currentThread().isInterrupted) return null
                 handle = nativeLoadRawLinear(
                     sourceFile.absolutePath, width, height, stride,
@@ -215,27 +257,23 @@ data class RawLinearInput(
                 val w = width[0]
                 val h = height[0]
                 if (w <= 0 || h <= 0) return null
+                // M01：probe 幾何必須與 native 實際輸出、lease 尺寸一致，否則停止。
+                if (w != geom.width || h != geom.height || w != activeLease.width || h != activeLease.height) return null
                 val pixelBytes = w.toLong() * h.toLong() * 3L * 4L
-                if (pixelBytes > Int.MAX_VALUE.toLong()) return null
-                // 解碼瞬間 ingress peak（image + packed）先保留；copy 完成後改留 sustained packed。
-                val ceiling = MemoryBudgetController.effectiveCeilingBytes()
-                val peak = RawAdmissionPolicy.estimatePeakBytes(w, h)
-                if (peak <= 0L || peak == Long.MAX_VALUE || peak > ceiling) return null
-                if (!RawAdmissionPolicy.RawReservation.tryReserve(peak, ceiling)) return null
-                peakReserved = peak
+                if (pixelBytes <= 0L || pixelBytes > Int.MAX_VALUE.toLong()) return null
+                val sustained = RawAdmissionPolicy.estimateSustainedPackedBytes(w, h)
+                if (sustained <= 0L || sustained == Long.MAX_VALUE) return null
                 val direct = ByteBuffer.allocateDirect(pixelBytes.toInt()).order(ByteOrder.nativeOrder())
                 val copied = nativeCopyLinearRgb(handle, direct)
                 // copy 是一次性消耗：無論成敗，LibRaw image 已在 native 端釋放。
                 handle = 0L
                 if (copied != w * h) return null
                 if (Thread.currentThread().isInterrupted) return null
-                val sustained = RawAdmissionPolicy.estimateSustainedPackedBytes(w, h)
-                if (sustained <= 0L || sustained == Long.MAX_VALUE) return null
-                RawAdmissionPolicy.RawReservation.release(peakReserved)
-                peakReserved = 0L
-                if (!RawAdmissionPolicy.RawReservation.tryReserve(sustained, ceiling)) return null
+                // 原子 peak → sustained：單一 ledger 差值，失敗即 rollback lease。
+                if (!activeLease.resize(sustained)) return null
                 direct.rewind()
                 val sha = sha256(sourceFile)
+                handedOff = true
                 return RawLinearInput(
                     width = w, height = h, stride = stride[0],
                     white = white[0], black = black[0], cfa = cfa[0],
@@ -251,12 +289,13 @@ data class RawLinearInput(
                     transferTag = transferTag[0] ?: "linear",
                     nativeHandle = 0,
                     directByteBuffer = direct,
-                    reservedBytes = sustained
+                    reservedBytes = activeLease.reservedBytes,
+                    lease = activeLease
                 )
             } catch (_: Throwable) {
                 return null
             } finally {
-                if (peakReserved != 0L) RawAdmissionPolicy.RawReservation.release(peakReserved)
+                if (!handedOff) lease?.close()
                 if (handle != 0L) release(handle)
             }
         }
@@ -266,11 +305,17 @@ data class RawLinearInput(
             if (handle != 0L) nativeReleaseRawLinear(handle)
         }
 
-        /** 釋放 raw 擁有的 native handle 與 [RawAdmissionPolicy.RawReservation] sustained 保留。 */
+        /** 釋放 raw 擁有的 native handle 與 process-wide 預算租約（close 為 idempotent）。 */
         fun releaseAll(input: RawLinearInput?) {
             if (input == null) return
             release(input.nativeHandle)
-            if (input.reservedBytes > 0L) RawAdmissionPolicy.RawReservation.release(input.reservedBytes)
+            val lease = input.lease
+            if (lease != null) {
+                lease.close()
+            } else if (input.reservedBytes > 0L) {
+                // 相容舊版（或手動建構）沒有 lease 的實例。
+                RawAdmissionPolicy.RawReservation.release(input.reservedBytes)
+            }
         }
 
         init {

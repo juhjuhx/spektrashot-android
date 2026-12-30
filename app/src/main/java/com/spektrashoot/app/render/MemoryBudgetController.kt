@@ -1,5 +1,112 @@
 package com.spektrashoot.app.render
 
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * M01（#43 8217600072）：品質層級（對應既有 RenderTier 的 FAST / FULL）。
+ */
+enum class MemoryQualityTier { FAST, FULL }
+
+/**
+ * M01：一次操作／配置的不可變記憶體計畫。
+ *
+ * 欄位語意（誠實界線）：
+ * - [javaBytes]：JVM heap（Bitmap / IntArray 等）。
+ * - [nativeBytes]：native 端尖峰（例如 LibRaw demosaic image 8 B/px，decode 後釋放）。
+ * - [gpuBytesOrUnknown]：`null` 代表沒有可觀測的 GPU 記憶體 API（不以 0 冒充已知）。
+ * - [retainedBytes]：操作完成後仍持續持有的 native 記憶體（例如 packed float RGB 12 B/px）。
+ *
+ * [peakBytes] 使用 checked Long 加總（溢位回 [Long.MAX_VALUE]，一律視為拒絕）。
+ * 20 B/px 只是 RAW ingress 的下界，不是 whole-pipeline 峰值。
+ */
+data class AllocationPlan(
+    val stage: String,
+    val width: Int,
+    val height: Int,
+    val javaBytes: Long,
+    val nativeBytes: Long,
+    val gpuBytesOrUnknown: Long?,
+    val retainedBytes: Long,
+    val qualityTier: MemoryQualityTier
+) {
+    val pixels: Long get() = checkedPixels(width, height)
+    val gpuUnknown: Boolean get() = gpuBytesOrUnknown == null
+    val peakBytes: Long get() = checkedSum3(javaBytes, nativeBytes, retainedBytes)
+
+    val valid: Boolean
+        get() = stage.isNotBlank() &&
+            width in 1..RawAdmissionPolicy.MAX_DIMENSION &&
+            height in 1..RawAdmissionPolicy.MAX_DIMENSION &&
+            javaBytes >= 0L && nativeBytes >= 0L && retainedBytes >= 0L &&
+            (gpuBytesOrUnknown == null || gpuBytesOrUnknown >= 0L)
+
+    companion object {
+        fun checkedPixels(width: Int, height: Int): Long {
+            if (width <= 0 || height <= 0) return 0L
+            return try {
+                Math.multiplyExact(width.toLong(), height.toLong())
+            } catch (_: ArithmeticException) {
+                Long.MAX_VALUE
+            }
+        }
+
+        fun checkedSum3(a: Long, b: Long, c: Long): Long = try {
+            Math.addExact(Math.addExact(a, b), c)
+        } catch (_: ArithmeticException) {
+            Long.MAX_VALUE
+        }
+    }
+}
+
+/**
+ * M01：process-wide 記憶體預算租約（AutoCloseable）。
+ *
+ * 生命週期保證：
+ * - 保留/釋放由 [MemoryBudgetController] 的單一 ledger 原子記帳，checked Long 算術。
+ * - [resize] 原子調整（尖峰 native → sustained retained）；縮小是單一加減，
+ *   不會有「先釋放、再重搶」被其他操作插隊的窗口。
+ * - [close] 以 CAS 保證只執行一次（double-close 不會重複扣帳）。
+ * - ownership 綁 [owner] + [generation]：較新 generation 出現後，舊租約不可再放大
+ *   （[isSuperseded]），但仍可縮小與關閉。
+ * - 呼叫端必須在 finally 或例外/取消路徑 close；[RawLinearInput.loadNative] 會在失敗時
+ *   關閉傳入的租約（單一擁有權轉移）。
+ */
+class ReservationLease internal constructor(
+    val owner: String,
+    val generation: Long,
+    val stage: String,
+    val qualityTier: MemoryQualityTier,
+    val width: Int,
+    val height: Int,
+    initialReservedBytes: Long,
+    private val ceilingBytes: Long
+) : AutoCloseable {
+    private val bytes = AtomicLong(initialReservedBytes)
+    private val closed = AtomicBoolean(false)
+
+    val reservedBytes: Long get() = bytes.get()
+    val isClosed: Boolean get() = closed.get()
+    val isActive: Boolean get() = !closed.get() && bytes.get() > 0L
+    val isSuperseded: Boolean get() = MemoryBudgetController.isGenerationSuperseded(owner, generation)
+
+    /**
+     * 原子 resize（peak → sustained）。縮小永遠成功；放大需仍在 ceiling 內且未被取代。
+     * 已關閉或非正數回 false。
+     */
+    fun resize(newBytes: Long): Boolean =
+        MemoryBudgetController.resizeLease(this, newBytes, ceilingBytes)
+
+    override fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        val held = bytes.getAndSet(0L)
+        if (held != 0L) MemoryBudgetController.releaseLedger(held)
+    }
+
+    internal fun currentBytes(): Long = bytes.get()
+    internal fun commitBytes(newBytes: Long) { bytes.set(newBytes) }
+}
+
 /**
  * R9.7 T03 — Process-level memory admission gate for large bitmap / native
  * buffer allocations.
@@ -87,6 +194,12 @@ object MemoryBudgetController {
     @Volatile
     private var lowRamDevice = false
 
+    // -- M01：process-wide 預算 ledger（單一權威；lease 與 legacy RawReservation 共用）--
+
+    private val ledgerLock = Any()
+    private val ledgerReserved = AtomicLong(0L)
+    private val latestGeneration = HashMap<String, Long>()
+
     /**
      * 目前實際生效的單次配置上限。
      *
@@ -117,22 +230,36 @@ object MemoryBudgetController {
     fun initialise(
         totalMemMb: Long = 0,
         isLowRamDevice: Boolean = false,
-        deviceLocalHeapBytes: Long = 0L
+        deviceLocalHeapBytes: Long = 0L,
+        availableMemMb: Long = 0L
     ) {
         synchronized(lock) {
             lowRamDevice = isLowRamDevice
-            maxSingleAllocationBytes = if (isLowRamDevice) {
-                LOW_RAM_MAX_SINGLE_ALLOCATION_BYTES
-            } else {
-                ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES
+            // M01：預算依可觀測 heap / available RAM / low-memory status / device limits 推導，
+            // 不把裝置總 RAM 當成可用預算，也不讓任何非低 RAM 裝置一律拿固定 128MB。
+            var ceiling = ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES
+            if (deviceLocalHeapBytes > 0L) {
+                ceiling = minOf(ceiling, deviceLocalHeapBytes / 4L)
             }
+            if (totalMemMb > 0L) {
+                val totalBytes = totalMemMb * 1024L * 1024L
+                ceiling = minOf(ceiling, totalBytes / 8L)
+            }
+            if (availableMemMb > 0L) {
+                val availableBytes = availableMemMb * 1024L * 1024L
+                ceiling = minOf(ceiling, availableBytes / 4L)
+            }
+            if (isLowRamDevice) {
+                ceiling = minOf(ceiling, LOW_RAM_MAX_SINGLE_ALLOCATION_BYTES)
+            }
+            maxSingleAllocationBytes = ceiling.coerceAtLeast(1L)
             // 重新初始化代表環境假設已更新，舊的收緊結論不再有效。
             oomTightening = false
             consecutiveOomCount = 0
         }
         logInfo(
             "initialise totalMemMb=$totalMemMb lowRam=$isLowRamDevice " +
-                "deviceHeap=$deviceLocalHeapBytes -> maxSingleAlloc=" +
+                "deviceHeap=$deviceLocalHeapBytes availableMemMb=$availableMemMb -> maxSingleAlloc=" +
                 "${maxSingleAllocationBytes / 1024 / 1024}MB"
         )
     }
@@ -151,10 +278,12 @@ object MemoryBudgetController {
             val mi = android.app.ActivityManager.MemoryInfo()
             am?.getMemoryInfo(mi)
             val totalMb = if (am != null) mi.totalMem / (1024L * 1024L) else 0L
+            val availableMb = if (am != null) mi.availMem / (1024L * 1024L) else 0L
             initialise(
                 totalMemMb = totalMb,
                 isLowRamDevice = am?.isLowRamDevice ?: false,
-                deviceLocalHeapBytes = Runtime.getRuntime().maxMemory()
+                deviceLocalHeapBytes = Runtime.getRuntime().maxMemory(),
+                availableMemMb = availableMb
             )
         } catch (e: Throwable) {
             logWarn("initialiseFromContext failed: " + e.javaClass.name + ": " + e.message)
@@ -208,6 +337,132 @@ object MemoryBudgetController {
     fun canAllocateNativeBuffer(requestedBytes: Long): Boolean {
         // Native buffers are harder to reclaim — use a stricter threshold
         return canAllocateBitmap(requestedBytes * 2) // double-check: requested * 2 <= safeBudget
+    }
+
+    // ------------------------------------------------------------------ M01 單一 ledger
+
+    /** 目前 process-wide 已保留的位元組（lease + legacy 合計）。 */
+    fun reservedBytes(): Long = ledgerReserved.get()
+
+    /**
+     * M01：以單一 process-wide ledger 取代／取得一份配置租約。
+     *
+     * 原子檢查 `reserved + plan.peakBytes <= ceilingBytes`（checked Long 加總），成功回傳
+     * [ReservationLease]（初始持有 peakBytes）；任何不合法/超額/過期 generation/零預算
+     * 一律回傳 null（呼叫端必須停止並誠實回報，不可自行跳過預算）。
+     */
+    fun reserve(
+        plan: AllocationPlan,
+        owner: String,
+        generation: Long,
+        ceilingBytes: Long = effectiveCeilingBytes()
+    ): ReservationLease? {
+        if (!plan.valid || owner.isBlank() || generation < 1L) return null
+        if (ceilingBytes <= 0L) return null
+        val peak = plan.peakBytes
+        if (peak <= 0L || peak == Long.MAX_VALUE) return null
+        synchronized(ledgerLock) {
+            val latest = latestGeneration[owner] ?: Long.MIN_VALUE
+            if (generation < latest) return null
+            if (!tryReserveLocked(peak, ceilingBytes)) return null
+            if (generation > latest) latestGeneration[owner] = generation
+            return ReservationLease(
+                owner = owner,
+                generation = generation,
+                stage = plan.stage,
+                qualityTier = plan.qualityTier,
+                width = plan.width,
+                height = plan.height,
+                initialReservedBytes = peak,
+                ceilingBytes = ceilingBytes
+            )
+        }
+    }
+
+    /**
+     * M01：宣告某 owner 進入新 generation（即使這次沒有成功保留）。
+     * 之後舊 generation 的租約不可再放大，新保留也必須帶 >= generation。
+     */
+    fun supersede(owner: String, generation: Long) {
+        if (owner.isBlank() || generation < 1L) return
+        synchronized(ledgerLock) {
+            val latest = latestGeneration[owner] ?: Long.MIN_VALUE
+            if (generation > latest) latestGeneration[owner] = generation
+        }
+    }
+
+    fun isGenerationSuperseded(owner: String, generation: Long): Boolean =
+        synchronized(ledgerLock) {
+            (latestGeneration[owner] ?: Long.MIN_VALUE) > generation
+        }
+
+    /**
+     * 原子 resize（M01）：peak → sustained 縮小是單一差額加減（無先釋放再重搶的窗口）；
+     * 放大需仍在 ceiling 內且未被新 generation 取代。
+     */
+    internal fun resizeLease(lease: ReservationLease, newBytes: Long, ceilingBytes: Long): Boolean {
+        if (newBytes <= 0L) return false
+        synchronized(ledgerLock) {
+            if (lease.isClosed) return false
+            val old = lease.currentBytes()
+            if (newBytes == old) return true
+            if (newBytes > old) {
+                if (isGenerationSuperseded(lease.owner, lease.generation)) return false
+                val delta = newBytes - old
+                if (delta <= 0L || !tryReserveLocked(delta, ceilingBytes)) return false
+                lease.commitBytes(newBytes)
+                return true
+            }
+            val delta = old - newBytes
+            while (true) {
+                val current = ledgerReserved.get()
+                val next = if (delta >= current) 0L else current - delta
+                if (ledgerReserved.compareAndSet(current, next)) break
+            }
+            lease.commitBytes(newBytes)
+            return true
+        }
+    }
+
+    internal fun releaseLedger(bytes: Long) {
+        if (bytes <= 0L) return
+        synchronized(ledgerLock) {
+            while (true) {
+                val current = ledgerReserved.get()
+                val next = if (bytes >= current) 0L else current - bytes
+                if (ledgerReserved.compareAndSet(current, next)) return
+            }
+        }
+    }
+
+    private fun tryReserveLocked(bytes: Long, ceilingBytes: Long): Boolean {
+        if (bytes <= 0L || ceilingBytes <= 0L) return false
+        synchronized(ledgerLock) {
+            while (true) {
+                val current = ledgerReserved.get()
+                if (current >= ceilingBytes) return false
+                val available = ceilingBytes - current
+                if (bytes > available) return false
+                val next = current + bytes
+                if (next < 0L) return false
+                if (ledgerReserved.compareAndSet(current, next)) return true
+            }
+        }
+    }
+
+    /**
+     * M01 legacy（unattributed）保留：只供 [RawAdmissionPolicy.RawReservation] 相容 shim
+     * 與其既有測試使用；新程式碼一律走 [reserve] / [ReservationLease]。
+     */
+    fun tryReserveLegacy(bytes: Long, ceilingBytes: Long): Boolean = tryReserveLocked(bytes, ceilingBytes)
+
+    fun releaseLegacy(bytes: Long) = releaseLedger(bytes)
+
+    fun resetReservationsForTesting() {
+        synchronized(ledgerLock) {
+            ledgerReserved.set(0L)
+            latestGeneration.clear()
+        }
     }
 
     /**
@@ -301,7 +556,8 @@ object MemoryBudgetController {
             "max=${max / 1024 / 1024}MB oomTightening=$oomTightening " +
             "consecutiveOom=$consecutiveOomCount lowRam=$lowRamDevice " +
             "minFree=${MIN_FREE_HEAP_BYTES / 1024 / 1024}MB safetyFactor=$ALLOCATION_SAFETY_FACTOR " +
-            "maxAlloc=${maxSingleAllocationBytes / 1024 / 1024}MB"
+            "maxAlloc=${maxSingleAllocationBytes / 1024 / 1024}MB " +
+            "reserved=${ledgerReserved.get() / 1024 / 1024}MB"
     }
 
     /**
@@ -314,11 +570,17 @@ object MemoryBudgetController {
             maxSingleAllocationBytes = ABSOLUTE_MAX_SINGLE_ALLOCATION_BYTES
             lowRamDevice = false
         }
+        resetReservationsForTesting()
     }
 
     /** For JVM unit tests: initialise without Android Context. */
-    fun initialiseForTesting(totalMemMb: Long, isLowRamDevice: Boolean, deviceLocalHeapBytes: Long) {
-        initialise(totalMemMb, isLowRamDevice, deviceLocalHeapBytes)
+    fun initialiseForTesting(
+        totalMemMb: Long,
+        isLowRamDevice: Boolean,
+        deviceLocalHeapBytes: Long,
+        availableMemMb: Long = 0L
+    ) {
+        initialise(totalMemMb, isLowRamDevice, deviceLocalHeapBytes, availableMemMb)
     }
 
     /** For JVM unit tests: the currently effective single-allocation ceiling. */

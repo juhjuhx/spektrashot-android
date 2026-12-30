@@ -26,6 +26,29 @@ object DeviceMemoryProbe {
 
     private const val STATUS_PATH = "/proc/self/status"
 
+    /**
+     * P01: aggregate multiple snapshots into per-field maxima. Each metric
+     * stays separate (Java/native/PSS/RSS/VMHWM); thermal is the highest
+     * reported status, never invented when unknown. GPU stays UNAVAILABLE.
+     */
+    fun peak(profiles: List<RenderBenchmarkFixture.MemoryProfile>): RenderBenchmarkFixture.MemoryProfile {
+        if (profiles.isEmpty()) return RenderBenchmarkFixture.MemoryProfile.EMPTY
+        return RenderBenchmarkFixture.MemoryProfile(
+            javaHeapUsedBytes = profiles.maxOf { it.javaHeapUsedBytes },
+            javaHeapMaxBytes = profiles.maxOf { it.javaHeapMaxBytes },
+            nativeHeapAllocatedBytes = profiles.maxOf { it.nativeHeapAllocatedBytes },
+            nativeHeapSizeBytes = profiles.maxOf { it.nativeHeapSizeBytes },
+            rssBytes = profiles.maxOf { it.rssBytes },
+            vmHwmBytes = profiles.maxOf { it.vmHwmBytes },
+            totalPssBytes = profiles.maxOf { it.totalPssBytes },
+            nativePssBytes = profiles.maxOf { it.nativePssBytes },
+            dalvikPssBytes = profiles.maxOf { it.dalvikPssBytes },
+            thermalStatus = profiles.mapNotNull { it.thermalStatus }.maxOrNull(),
+            gpuMemory = "UNAVAILABLE_PUBLIC_API",
+            source = "peak(max) over ${profiles.size} snapshots; " + RenderBenchmarkFixture.MemoryProfile.DEFAULT_MEMORY_SOURCE
+        )
+    }
+
     fun snapshot(context: Context? = null): RenderBenchmarkFixture.MemoryProfile {
         val runtime = Runtime.getRuntime()
         val javaUsed = runtime.totalMemory() - runtime.freeMemory()

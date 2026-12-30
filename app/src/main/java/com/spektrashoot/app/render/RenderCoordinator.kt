@@ -12,6 +12,7 @@ import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmRecipe
 import com.spektrashoot.app.model.FilmStockCatalogue
+import com.spektrashoot.app.perf.DeviceMemoryProbe
 import com.spektrashoot.app.perf.PerfLog
 import com.spektrashoot.app.render.RawLinearInput
 import java.io.File
@@ -43,18 +44,73 @@ import java.util.concurrent.atomic.AtomicLong
 class RenderCoordinator(private val context: Context) {
 
     /**
-     * R9.2-B：opt-in 階段計時。關閉時完全不取 nanoTime、不配置 JSONObject；
-     * 開啟時把 decode / native_compute / encode / total 記進既有的
-     * PerfTraceBuffer（有界、本機、不上傳）。統計由 RenderBenchmarkFixture
-     * 負責，這裡只誠實記原始毫秒，不計算也不宣稱任何「提升 %」。
+     * P01: scoped 12-stage contract trace. Only allocates when PerfLog is
+     * opt-in enabled; the context is built after the block so it can carry
+     * the measured resolution and the engine/tier that actually ran.
      */
-    private inline fun timedPhase(phase: String, block: () -> Unit) {
+    private inline fun stageTimed(
+        stage: String,
+        context: () -> RenderBenchmarkFixture.OperationContext,
+        block: () -> Unit
+    ) {
         if (!PerfLog.enabled) { block(); return }
         val t0 = System.nanoTime()
         block()
         val ms = (System.nanoTime() - t0) / 1_000_000L
-        PerfLog.mark("bench_$phase", "${ms}ms")
+        PerfLog.markStage(stage, context(), ms)
     }
+
+    /** P01: value-returning variant for setup steps that open a session. */
+    private inline fun <T> stageMeasured(
+        stage: String,
+        context: () -> RenderBenchmarkFixture.OperationContext,
+        block: () -> T
+    ): T {
+        if (!PerfLog.enabled) return block()
+        val t0 = System.nanoTime()
+        val result = block()
+        val ms = (System.nanoTime() - t0) / 1_000_000L
+        PerfLog.markStage(stage, context(), ms)
+        return result
+    }
+
+    /** Short SHA-256 digest (hex). Digests only — never a raw filename/path in traces. */
+    private fun sha256Short(value: String): String = try {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        md.digest(value.toByteArray(Charsets.UTF_8)).take(6).joinToString("") { "%02x".format(it) }
+    } catch (t: Throwable) {
+        "unavailable"
+    }
+
+    /**
+     * P01: immutable operation identity shared by every stage trace of one
+     * render. Digests/opaque ids only; thermal is read once per operation.
+     */
+    private fun traceContext(
+        operationId: String,
+        sourceKey: String,
+        recipe: FilmRecipe,
+        engine: EngineType,
+        tier: RenderTier,
+        resolution: String,
+        cacheEvent: String,
+        coldWarm: String,
+        thermalStatus: Int?
+    ): RenderBenchmarkFixture.OperationContext =
+        RenderBenchmarkFixture.OperationContext(
+            operationId = operationId,
+            sourceDigest = sha256Short(sourceKey),
+            recipeDigest = sha256Short(
+                "${recipe.filmFingerprint()}|${recipe.engineType.name}|${recipe.filmProfileId}|${recipe.paperProfileId}"
+            ),
+            profileDigest = sha256Short("${recipe.filmProfileId}|${recipe.paperProfileId}"),
+            actualEngine = engine.name,
+            tier = tier.name,
+            resolution = resolution,
+            thermalStatus = thermalStatus,
+            cacheEvent = cacheEvent,
+            coldWarm = coldWarm
+        )
 
     companion object {
         private const val TAG = "RenderCoordinator"
@@ -463,7 +519,22 @@ class RenderCoordinator(private val context: Context) {
     ) {
         val requestId = requestCounter.incrementAndGet()
         currentTask?.cancel(true)
+        val submitNanos = System.nanoTime()
         val task = renderExecutor.submit {
+            if (PerfLog.enabled) {
+                val ctx = traceContext(
+                    operationId = "preview-$requestId",
+                    sourceKey = sourceKey,
+                    recipe = recipe,
+                    engine = recipe.engineType,
+                    tier = if (recipe.engineType == EngineType.SPECTRAL) RenderTier.SPECTRAL_PREVIEW else RenderTier.FAST,
+                    resolution = "${sourceBitmap.width}x${sourceBitmap.height}",
+                    cacheEvent = "bitmap_direct",
+                    coldWarm = if (hasRenderedOnce) "warm" else "cold",
+                    thermalStatus = DeviceMemoryProbe.snapshot(null).thermalStatus
+                )
+                PerfLog.markStage("queue_wait", ctx, (System.nanoTime() - submitNanos) / 1_000_000L)
+            }
             renderPreviewOnExecutor(requestId, sourceBitmap, sourceKey, recipe, onComplete)
         }
         currentTask = task
@@ -481,13 +552,50 @@ class RenderCoordinator(private val context: Context) {
     ) {
         val requestId = requestCounter.incrementAndGet()
         currentTask?.cancel(true)
+        val submitNanos = System.nanoTime()
         val task = renderExecutor.submit {
-            if (requestId != requestCounter.get()) return@submit
+            val operationId = "preview-$requestId"
+            val requestedTier = if (recipe.engineType == EngineType.SPECTRAL) {
+                RenderTier.SPECTRAL_PREVIEW
+            } else {
+                RenderTier.FAST
+            }
+            val thermal = if (PerfLog.enabled) DeviceMemoryProbe.snapshot(null).thermalStatus else null
+            val cacheHit = cachedSource(sourceKey) != null ||
+                (sourceFile.extension.lowercase() == "dng" && cachedRaw != null && cachedRawKey == sourceKey)
+            val cacheEvent = if (cacheHit) "source_cache_hit" else "source_cache_miss"
+            val coldWarm = if (hasRenderedOnce) "warm" else "cold"
+            fun ctxFor(resolution: String) = traceContext(
+                operationId, sourceKey, recipe, recipe.engineType, requestedTier,
+                resolution, cacheEvent, coldWarm, thermal
+            )
+            if (PerfLog.enabled) {
+                PerfLog.markStage("queue_wait", ctxFor("unknown"), (System.nanoTime() - submitNanos) / 1_000_000L)
+            }
+            if (requestId != requestCounter.get()) {
+                if (PerfLog.enabled) {
+                    PerfLog.markStage(
+                        "total", ctxFor("unknown"), 0L,
+                        RenderBenchmarkFixture.SampleState.CANCELLED, "superseded"
+                    )
+                }
+                return@submit
+            }
             if (sourceFile.extension.equals("dng", ignoreCase = true)) {
                 // B1-RAW-LINEAR: DNG 走 LibRaw 真 RAW 線性 ingress；不落入 BitmapFactory 8-bit 路徑。
-                val raw = rawForPreview(sourceFile, sourceKey)
+                var raw: RawLinearInput? = null
+                stageTimed("decode", { ctxFor(raw?.let { "${it.width}x${it.height}" } ?: "unknown") }) {
+                    raw = rawForPreview(sourceFile, sourceKey)
+                }
                 if (raw == null) {
                     val admission = lastRawAdmissionReason
+                    if (PerfLog.enabled) {
+                        PerfLog.markStage(
+                            "total", ctxFor("unknown"), 0L,
+                            RenderBenchmarkFixture.SampleState.FAILED,
+                            admission?.let { "raw_admission" } ?: "raw_decode_failed"
+                        )
+                    }
                     mainHandler.post {
                         onComplete(
                             null, recipe.engineType, 0L,
@@ -496,29 +604,38 @@ class RenderCoordinator(private val context: Context) {
                             } else {
                                 "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}"
                             },
-                            if (recipe.engineType == EngineType.SPECTRAL) RenderTier.SPECTRAL_PREVIEW else RenderTier.FAST,
+                            requestedTier,
                             RenderRoute.FAST
                         )
                     }
                     return@submit
                 }
-                renderPreviewOnExecutor(requestId, null, sourceKey, recipe, onComplete, raw)
+                renderPreviewOnExecutor(
+                    requestId, null, sourceKey, recipe, onComplete, raw,
+                    if (cacheHit) "raw_cache_hit" else "raw_cache_miss"
+                )
                 return@submit
             }
             var decoded: Bitmap? = null
-            timedPhase("decode") {
+            stageTimed("decode", { ctxFor(decoded?.let { "${it.width}x${it.height}" } ?: "unknown") }) {
                 decoded = obtainSource(sourceKey) {
                     decodePreview(sourceFile, policy().previewMaxLongEdge)
                 }
             }
             val bitmap = decoded
             if (bitmap == null) {
+                if (PerfLog.enabled) {
+                    PerfLog.markStage(
+                        "total", ctxFor("unknown"), 0L,
+                        RenderBenchmarkFixture.SampleState.FAILED, "decode_failed"
+                    )
+                }
                 mainHandler.post {
                     onComplete(null, EngineType.FAST, 0L, "無法解碼來源檔案: ${sourceFile.name}", RenderTier.FAST, RenderRoute.FAST)
                 }
                 return@submit
             }
-            renderPreviewOnExecutor(requestId, bitmap, sourceKey, recipe, onComplete)
+            renderPreviewOnExecutor(requestId, bitmap, sourceKey, recipe, onComplete, cacheEvent = cacheEvent)
         }
         currentTask = task
     }
@@ -530,9 +647,18 @@ class RenderCoordinator(private val context: Context) {
         sourceKey: String,
         recipe: FilmRecipe,
         onComplete: (resultBitmap: Bitmap?, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier, route: RenderRoute) -> Unit,
-        rawSource: RawLinearInput? = null
+        rawSource: RawLinearInput? = null,
+        cacheEvent: String = "bitmap_direct"
     ) {
         val t0 = System.currentTimeMillis()
+        val operationId = "preview-$requestId"
+        val thermal = if (PerfLog.enabled) DeviceMemoryProbe.snapshot(null).thermalStatus else null
+        val coldWarm = if (hasRenderedOnce) "warm" else "cold"
+        val resolution = when {
+            sourceBitmap != null -> "${sourceBitmap.width}x${sourceBitmap.height}"
+            rawSource != null -> "${rawSource.width}x${rawSource.height}"
+            else -> "unknown"
+        }
         var outBitmap: Bitmap? = null
         var usedEngine = recipe.engineType
         var errorMsg: String? = null
@@ -545,24 +671,38 @@ class RenderCoordinator(private val context: Context) {
         // D1: 若請求 SPECTRAL 但實際退回 FAST，記下具體原因（token 無空白）。
         var fallbackReason: String? = null
 
-        if (requestId != requestCounter.get()) return
+        fun previewCtx() = traceContext(
+            operationId, sourceKey, recipe, usedEngine, usedTier, resolution, cacheEvent, coldWarm, thermal
+        )
+
+        if (requestId != requestCounter.get()) {
+            if (PerfLog.enabled) {
+                PerfLog.markStage(
+                    "total", previewCtx(), System.currentTimeMillis() - t0,
+                    RenderBenchmarkFixture.SampleState.CANCELLED, "superseded"
+                )
+            }
+            return
+        }
 
         if (recipe.engineType == EngineType.SPECTRAL) {
             if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
                 try {
-                    val session = if (rawSource != null) {
-                        getOrCreateSessionLocked(rawSource, sourceKey, recipe)
-                    } else {
-                        getOrCreateSessionLocked(sourceBitmap!!, sourceKey, recipe)
+                    var session: SpectralSession? = null
+                    var nativeInvalidated = false
+                    stageTimed("spectral_setup", { previewCtx() }) {
+                        session = if (rawSource != null) {
+                            getOrCreateSessionLocked(rawSource, sourceKey, recipe)
+                        } else {
+                            getOrCreateSessionLocked(sourceBitmap!!, sourceKey, recipe)
+                        }
+                        session?.let { s ->
+                            // R8-F03 / P1-A：套用配方的同時問 Native「這批參數是否讓負片失效」。
+                            nativeInvalidated = s.applyRecipeWithInvalidation(recipe)
+                        }
                     }
-                    if (session != null) {
-                        // R8-F03 / P1-A：套用配方的同時問 Native「這批參數是否讓負片失效」。
-                        // 為什麼比 Kotlin 端的 filmFingerprint 可信：指紋只回答
-                        // 「數字有沒有變」，引擎回答「底片負片還能不能直接重印」。
-                        // 指紋判斷太低 → reprint 出一張跟上一次顯影的舊負片
-                        // （顏色與配方對不上）；判斷太高 → 只改了印相參數也要
-                        // 重跑整個光譜顯影。現在以 Native 為準，指紋只當備援。
-                        val nativeInvalidated = session.applyRecipeWithInvalidation(recipe)
+                    val s = session
+                    if (s != null) {
                         val filmFp = recipe.filmFingerprint()
                         val canReprint = hasRenderedOnce &&
                             lastFilmFingerprint == filmFp &&
@@ -572,21 +712,23 @@ class RenderCoordinator(private val context: Context) {
                             Log.i(TAG, "Native 回報負片已失效 → 走完整底片顯影")
                         }
 
-                        if (canReprint) {
-                            outBitmap = session.reprint("live")
-                            route = if (outBitmap != null) {
-                                stats.reprintCount++
-                                RenderRoute.PRINT_REPRINT
+                        stageTimed("negative_or_reprint", { previewCtx() }) {
+                            if (canReprint) {
+                                outBitmap = s.reprint("live")
+                                route = if (outBitmap != null) {
+                                    stats.reprintCount++
+                                    RenderRoute.PRINT_REPRINT
+                                } else {
+                                    RenderRoute.FULL_FILM_RENDER
+                                }
+                                if (outBitmap == null) {
+                                    // reprint 失敗（例如負片不足）→ 完整 render
+                                    outBitmap = s.renderLive()
+                                }
                             } else {
-                                RenderRoute.FULL_FILM_RENDER
+                                outBitmap = s.renderLive()
+                                route = RenderRoute.FULL_FILM_RENDER
                             }
-                            if (outBitmap == null) {
-                                // reprint 失敗（例如負片不足）→ 完整 render
-                                outBitmap = session.renderLive()
-                            }
-                        } else {
-                            outBitmap = session.renderLive()
-                            route = RenderRoute.FULL_FILM_RENDER
                         }
 
                         if (outBitmap != null) {
@@ -657,9 +799,17 @@ class RenderCoordinator(private val context: Context) {
                 "bench_native_compute",
                 "${elapsed}ms engine=${usedEngine.name} route=${route.name} fallback=$fb"
             )
+            val ctx = previewCtx()
+            val totalState = if (outBitmap == null) {
+                RenderBenchmarkFixture.SampleState.FAILED
+            } else {
+                RenderBenchmarkFixture.SampleState.MEASURED
+            }
             PerfLog.mark(
                 "bench_total",
-                "${elapsed}ms tier=${usedTier.name} engine=${usedEngine.name} route=${route.name} fallback=$fb"
+                "${elapsed}ms tier=${usedTier.name} engine=${usedEngine.name} route=${route.name} fallback=$fb " +
+                    ctx.tokens(includeEngineTier = false) + " state=${totalState.name}" +
+                    (errorMsg?.let { " note=" + it.replace(Regex("[^A-Za-z0-9_.:-]"), "_") } ?: "")
             )
         }
 
@@ -829,6 +979,7 @@ class RenderCoordinator(private val context: Context) {
         outputFile: File,
         onComplete: (success: Boolean, actualEngine: EngineType, elapsedMs: Long, errorMsg: String?, tier: RenderTier) -> Unit
     ) {
+        val submitNanos = System.nanoTime()
         renderExecutor.execute {
             val t0 = System.currentTimeMillis()
             var success = false
@@ -849,6 +1000,18 @@ class RenderCoordinator(private val context: Context) {
             var rawExportRetained: RawLinearInput? = null
             var rawAdmissionReason: String? = null
 
+            val operationId = "export-$submitNanos"
+            val thermal = if (PerfLog.enabled) DeviceMemoryProbe.snapshot(null).thermalStatus else null
+            val coldWarm = if (hasRenderedOnce) "warm" else "cold"
+            var traceResolution = "unknown"
+            fun exportCtx() = traceContext(
+                operationId, sourceFile.absolutePath, recipe, usedEngine, usedTier,
+                traceResolution, "source_cache_bypass", coldWarm, thermal
+            )
+            if (PerfLog.enabled) {
+                PerfLog.markStage("queue_wait", exportCtx(), (System.nanoTime() - submitNanos) / 1_000_000L)
+            }
+
             if (recipe.engineType == EngineType.SPECTRAL) {
                 if (SpectralEngine.isVulkanAvailable && policy().canUseSpectral) {
                     try {
@@ -856,7 +1019,7 @@ class RenderCoordinator(private val context: Context) {
                         // B1-RAW-LINEAR: DNG 由 LibRaw 線性解碼（ProPhoto linear），不經 BitmapFactory。
                         var decodedExport: Bitmap? = null
                         var rawExport: RawLinearInput? = null
-                        timedPhase("decode") {
+                        stageTimed("decode", { exportCtx() }) {
                             if (sourceFile.extension.equals("dng", ignoreCase = true)) {
                                 val geom = RawAdmissionPolicy.readGeometry(sourceFile)
                                 if (geom == null) {
@@ -898,6 +1061,11 @@ class RenderCoordinator(private val context: Context) {
                         }
                         val raw = rawExport
                         val bitmap = decodedExport
+                        traceResolution = when {
+                            bitmap != null -> "${bitmap.width}x${bitmap.height}"
+                            raw != null -> "${raw.width}x${raw.height}"
+                            else -> "unknown"
+                        }
                         try {
                         if (raw != null || bitmap != null) {
                             // R9.8-C4-02 (V13)：開原生會話前先問記憶體。
@@ -916,32 +1084,34 @@ class RenderCoordinator(private val context: Context) {
                                 engineAvailable = SpectralEngine.isVulkanAvailable,
                                 existingSessionActive = existingSessionActive
                             )
-                            val fullSession = when (exportAdmission) {
-                                is ExportSessionPolicy.Verdict.ProceedFull ->
-                                    if (raw != null) {
-                                        raw.directByteBuffer?.let {
-                                            SpectralEngine.openSessionFromLinear(it, raw.width, raw.height)
+                            val fullSession = stageMeasured("spectral_setup", { exportCtx() }) {
+                                val opened = when (exportAdmission) {
+                                    is ExportSessionPolicy.Verdict.ProceedFull ->
+                                        if (raw != null) {
+                                            raw.directByteBuffer?.let {
+                                                SpectralEngine.openSessionFromLinear(it, raw.width, raw.height)
+                                            }
+                                        } else {
+                                            SpectralEngine.openSession(bitmap!!)
                                         }
-                                    } else {
-                                        SpectralEngine.openSession(bitmap!!)
+                                    is ExportSessionPolicy.Verdict.UseFast -> {
+                                        val note = ExportSessionPolicy.degradationNote(exportAdmission)
+                                        Log.w(
+                                            TAG,
+                                            "匯出記憶體准入拒絕，改走 FAST: $note " +
+                                                "(${sourceWidth}x${sourceHeight})"
+                                        )
+                                        exportAdmissionReason = note
+                                        fallbackReason = "EXPORT_ADMISSION:" + (note?.replace(' ', '_') ?: "UNKNOWN")
+                                        null
                                     }
-                                is ExportSessionPolicy.Verdict.UseFast -> {
-                                    val note = ExportSessionPolicy.degradationNote(exportAdmission)
-                                    Log.w(
-                                        TAG,
-                                        "匯出記憶體准入拒絕，改走 FAST: $note " +
-                                            "(${sourceWidth}x${sourceHeight})"
-                                    )
-                                    exportAdmissionReason = note
-                                    fallbackReason = "EXPORT_ADMISSION:" + (note?.replace(' ', '_') ?: "UNKNOWN")
-                                    null
                                 }
+                                opened?.also { it.applyRecipe(recipe) }
                             }
                             if (fullSession != null) {
                                 fullSession.use { s ->
-                                    s.applyRecipe(recipe)
                                     var exportStats: IntArray? = null
-                                    timedPhase("native_compute") {
+                                    stageTimed("encode", { exportCtx() }) {
                                         exportStats = s.exportJpeg(outputFile, quality = 95, tier = "full")
                                     }
                                     val statsArr = exportStats
@@ -992,6 +1162,7 @@ class RenderCoordinator(private val context: Context) {
                     fallbackReason = "SPECTRAL_EXPORT_FAILED:" +
                         (errorMsg ?: "unknown").replace(' ', '_')
                 }
+                val fastT0 = if (PerfLog.enabled) System.nanoTime() else 0L
                 try {
                     usedEngine = EngineType.FAST
                     usedTier = RenderTier.FAST
@@ -1043,6 +1214,7 @@ class RenderCoordinator(private val context: Context) {
                         strength = 1.0f,
                         iso = stock?.boxIso ?: 400
                     )
+                    traceResolution = "${bitmap.width}x${bitmap.height}"
                     val processed = GlesFilmRenderer.applyFilm(bitmap, preset, 1.0f)
                     val parent = outputFile.parentFile
                     if (parent != null && !parent.exists()) parent.mkdirs()
@@ -1051,9 +1223,21 @@ class RenderCoordinator(private val context: Context) {
                         processed.compress(Bitmap.CompressFormat.JPEG, 95, out)
                     }
                     success = outputFile.exists() && outputFile.length() > 0
+                    if (PerfLog.enabled) {
+                        PerfLog.markStage(
+                            "encode", exportCtx(), (System.nanoTime() - fastT0) / 1_000_000L,
+                            RenderBenchmarkFixture.SampleState.MEASURED, "fast_fallback"
+                        )
+                    }
                 } catch (t: Throwable) {
                     Log.e(TAG, "FAST 輸出亦發生錯誤: ${t.message}", t)
                     errorMsg = (errorMsg?.let { "$it; " } ?: "") + "FAST 輸出錯誤: ${t.message}"
+                    if (PerfLog.enabled) {
+                        PerfLog.markStage(
+                            "encode", exportCtx(), (System.nanoTime() - fastT0) / 1_000_000L,
+                            RenderBenchmarkFixture.SampleState.FAILED, "fast_fallback"
+                        )
+                    }
                 }
             }
             rawExportRetained?.let { RawLinearInput.releaseAll(it) }
@@ -1100,11 +1284,18 @@ class RenderCoordinator(private val context: Context) {
             stats.lastFallbackReason = fallbackReason
             if (PerfLog.enabled) {
                 val fb = fallbackReason?.replace(' ', '_') ?: "NONE"
+                val ctx = exportCtx()
                 PerfLog.mark("bench_encode", "${elapsed}ms total")
+                val totalState = if (success) {
+                    RenderBenchmarkFixture.SampleState.MEASURED
+                } else {
+                    RenderBenchmarkFixture.SampleState.FAILED
+                }
                 PerfLog.mark(
                     "bench_total",
                     "${elapsed}ms tier=${usedTier.name} engine=${usedEngine.name} " +
-                        "route=${exportRoute.name} fallback=$fb success=$success" +
+                        "route=${exportRoute.name} fallback=$fb success=$success " +
+                        ctx.tokens(includeEngineTier = false) + " state=${totalState.name}" +
                         (exportAdmissionReason?.let { " admission=$it" } ?: "") +
                         (if (trimmedBytes > 0L) " trimmed=${trimmedBytes}B" else "")
                 )

@@ -118,7 +118,16 @@ class RenderBenchmarkFixtureTest {
     @Test
     fun phasesAreFixedAndOrdered() {
         val phases = RenderBenchmarkFixture.phases()
-        assertEquals(listOf("decode", "native_compute", "encode", "total"), phases)
+        // P01: phases() now mirrors the 12-stage R6 perf contract (checks/perf-contract.json).
+        assertEquals(
+            listOf(
+                "queue_wait", "capture_to_durable", "preview_first_frame", "decode",
+                "spectral_setup", "negative_or_reprint", "readback", "postprint_tone",
+                "composition", "encode", "media_publish", "total"
+            ),
+            phases
+        )
+        assertEquals(RenderBenchmarkFixture.MEASURE_STAGES, phases)
     }
 
     @Test

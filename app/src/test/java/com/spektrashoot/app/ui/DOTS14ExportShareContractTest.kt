@@ -73,27 +73,32 @@ class DOTS14ExportShareContractTest {
 
     @Test
     fun sharePrefersIdentityMatchingDurableMediaStoreUriBeforePreviewCacheReencode() {
-        // B02: legacy unconditional lastSavedMediaUri fallback must be gone.
+        // B02b: legacy unconditional lastSavedMediaUri fallback must be gone.
         assertFalse(
             "legacy unconditional lastSavedMediaUri share fallback must not exist in route",
             route.contains("viewModel.lastSavedMediaUri")
         )
-        val durableIdx = route.indexOf("ShareSelectionPolicy.selectShareSource(")
-        val savedBranchIdx = route.indexOf("is ShareSource.SavedExport")
-        val previewIdx = route.indexOf("val preview = viewModel.previewBitmap")
-        assertTrue("policy-driven share selection missing", durableIdx >= 0)
-        assertTrue("identity-gated durable branch missing", savedBranchIdx >= 0)
-        assertTrue("preview fallback missing", previewIdx >= 0)
-        assertTrue("durable URI branch must be decided before cache re-encode", durableIdx < previewIdx)
-        assertTrue("durable branch must use ref MIME", route.contains("shareMediaUri(context, uri, decision.ref.mime)"))
-        assertTrue("route must pass current recipe digest into policy", route.contains("currentRecipeDigest = viewModel.currentCanonicalRecipeDigest"))
-        assertTrue("route must pass showOriginal rendition into policy", route.contains("showOriginal = viewModel.showOriginal"))
-        assertTrue("route must gate on durable uri presence", route.contains("hasUri = ref?.uri != null"))
+        // B02b: ShareSnapshot frozen at button press.
+        assertTrue(route.contains("freezeShareSnapshot("))
+        assertTrue(route.contains("ShareSnapshot("))
+        assertTrue(route.contains("ShareSourceType."))
+        // ORIGINAL -> only originalFile + MIME by real file type.
+        assertTrue(route.contains("photo.originalFile"))
+        assertTrue("MIME by file type (not hardcoded JPEG)", route.contains("mimeForFile(") || route.contains("image/x-adobe-dng"))
+        // RENDERED -> SavedExportRef identity-gated, then preview with revalidation, else None toast.
+        assertTrue(route.contains("lastSavedExportRef"))
+        assertTrue(route.contains("shareSnapshotStillValid("))
+        assertTrue(route.contains("沒有可分享的影像"))
+        // None -> toast, no share.
+        assertTrue(route.contains("ShareSourceType.NONE"))
+        // Temp file lifecycle: own temp only, named by opId.
+        assertTrue(route.contains("share_"))
+        // shareMediaUri uses ref.mime, not hardcoded JPEG.
         assertTrue(route.contains("private fun shareMediaUri("))
         assertTrue(route.contains("type = mime"))
         assertTrue(route.contains("putExtra(Intent.EXTRA_STREAM, uri)"))
         assertTrue(route.contains("FLAG_GRANT_READ_URI_PERMISSION"))
-        assertTrue(route.contains("\"分享失敗: \${e.message}\""))
+        assertTrue(route.contains("分享失敗: "))
     }
 
     @Test
@@ -122,7 +127,7 @@ class DOTS14ExportShareContractTest {
         assertTrue(saveCall.contains("onExportSaved()"))
         assertTrue(saveCall.contains("儲存失敗"))
         // Route: durable share failure is reported (no silent success).
-        val durableIdx = route.indexOf("is ShareSource.SavedExport")
+        val durableIdx = route.indexOf("ShareSourceType.SAVED_EXPORT")
         assertTrue(durableIdx >= 0)
         val durableBlock = route.substring(durableIdx, minOf(route.length, durableIdx + 700))
         assertTrue(durableBlock.contains("分享失敗"))

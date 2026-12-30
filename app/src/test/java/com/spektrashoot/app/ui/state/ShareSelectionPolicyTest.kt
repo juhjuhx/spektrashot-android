@@ -118,7 +118,7 @@ class ShareSelectionPolicyTest {
             ShareSelectionPolicy.isCurrentShareRef(ref, "A", "src-A", showOriginal = true, currentRecipeDigest = "d-r1")
         )
         val decision = select(ref = ref, showOriginal = true, digest = "d-r1")
-        assertEquals("rendition 不符必須 fallback（有 preview）", ShareSource.PreviewBitmap, decision)
+        assertEquals("rendition 不符，ORIGINAL view 必須走 OriginalFile（不混 preview）", ShareSource.OriginalFile, decision)
         val fallback = select(
             ref = ref, showOriginal = true, digest = "d-r1",
             hasPreview = false, hasOriginal = true
@@ -234,5 +234,71 @@ class ShareSelectionPolicyTest {
         assertFalse(
             ShareSelectionPolicy.isCurrentShareRef(ref, null, "src-A", showOriginal = false, currentRecipeDigest = "d-r1")
         )
+    }
+
+    // B02b: ORIGINAL (showOriginal=true) — hasPreview 不得混進，只能走原檔或 None。
+    @Test
+    fun originalWithPreviewAndOriginalFile_returnsOriginalFileNotPreview() {
+        // hasUri=false 跳過 SavedExport 分支，測試 when 區塊的 ORIGINAL 行為
+        val ref = originalRef()
+        val decision = select(
+            ref = ref, hasUri = false, showOriginal = true, digest = "any-digest",
+            hasPreview = true, hasOriginal = true
+        )
+        assertEquals("ORIGINAL 有 preview 但也有原檔時必須走 OriginalFile，不能混 preview",
+            ShareSource.OriginalFile, decision)
+    }
+
+    @Test
+    fun originalWithoutOriginalFile_returnsNoneEvenWithPreview() {
+        val ref = originalRef()
+        val decision = select(
+            ref = ref, hasUri = false, showOriginal = true, digest = "any-digest",
+            hasPreview = true, hasOriginal = false
+        )
+        assertEquals("ORIGINAL 無原檔時必須 None，即使有 preview",
+            ShareSource.None, decision)
+    }
+
+    @Test
+    fun originalWithOriginalFileButNoPreview_returnsOriginalFile() {
+        val ref = originalRef()
+        val decision = select(
+            ref = ref, hasUri = false, showOriginal = true, digest = "any-digest",
+            hasPreview = false, hasOriginal = true
+        )
+        assertEquals("ORIGINAL 有原檔但無 preview 時走 OriginalFile",
+            ShareSource.OriginalFile, decision)
+    }
+
+    @Test
+    fun renderedSkipsPreviewWhenSavedExportMatches() {
+        val ref = renderedRef(photoId = "A", sourceKey = "src-A", digest = "d-r1")
+        val decision = select(
+            ref = ref, showOriginal = false, digest = "d-r1",
+            hasPreview = true, hasOriginal = true
+        )
+        assertTrue("RENDERED 身份相符且有 uri 應優先 SavedExport",
+            decision is ShareSource.SavedExport)
+    }
+
+    @Test
+    fun renderedNoSavedExportFallsBackToPreview() {
+        val decision = select(
+            ref = null, showOriginal = false, digest = "d-r1",
+            hasPreview = true, hasOriginal = true
+        )
+        assertEquals("RENDERED 無 saved export 但有 preview 時走 PreviewBitmap",
+            ShareSource.PreviewBitmap, decision)
+    }
+
+    @Test
+    fun renderedNoPreviewNoOriginalReturnsNone() {
+        val decision = select(
+            ref = null, showOriginal = false, digest = "d-r1",
+            hasPreview = false, hasOriginal = false
+        )
+        assertEquals("RENDERED 無任何來源時必須 None，不得 fallthrough",
+            ShareSource.None, decision)
     }
 }

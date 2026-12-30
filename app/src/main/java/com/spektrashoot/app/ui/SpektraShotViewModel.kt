@@ -72,6 +72,8 @@ import com.spektrashoot.app.ui.state.ExportSnapshot
 import com.spektrashoot.app.ui.state.SavedExportRef
 import com.spektrashoot.app.ui.state.Rendition
 import com.spektrashoot.app.ui.state.ShareSelectionPolicy
+import com.spektrashoot.app.ui.state.ShareSnapshot
+import com.spektrashoot.app.ui.state.ShareSourceType
 import com.spektrashoot.app.ui.state.ZoomState
 import com.spektrashoot.app.ui.state.canonicalRecipeDigest
 import java.io.DataInputStream
@@ -390,6 +392,76 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
+    /** B02b: 按鈕瞬間在 main thread 凍結分享快照，後續非同步路徑只讀 snapshot。 */
+    private val shareOpSequence = java.util.concurrent.atomic.AtomicLong(0L)
+
+    fun freezeShareSnapshot(
+        photoId: String,
+        sourceKey: String,
+        showOriginal: Boolean,
+        currentRecipeDigest: String,
+    ): ShareSnapshot {
+        val opId = shareOpSequence.incrementAndGet()
+        val ref = lastSavedExportRef
+        val rendition = if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED
+        val isSavedExport = ref != null
+            && ShareSelectionPolicy.isCurrentShareRef(
+                ref = ref, photoId = photoId, sourceKey = sourceKey,
+                showOriginal = showOriginal, currentRecipeDigest = currentRecipeDigest,
+            )
+            && ref.uri != null
+        val hasPreview = previewBitmap != null
+        val hasOriginalFile = photoOriginalFile(photoId) != null
+        val sourceType = when {
+            isSavedExport -> ShareSourceType.SAVED_EXPORT
+            hasPreview -> ShareSourceType.PREVIEW_BITMAP
+            hasOriginalFile -> ShareSourceType.ORIGINAL_FILE
+            else -> ShareSourceType.NONE
+        }
+        return ShareSnapshot(
+            opId = opId,
+            photoId = photoId,
+            sourceKey = sourceKey,
+            rendition = rendition,
+            recipeDigest = currentRecipeDigest,
+            previewGeneration = previewGeneration,
+            sourceType = sourceType,
+        )
+    }
+
+    /** B02b: async encode 回 main 後，在 chooser 前重驗 snapshot 仍等於當前 state。 */
+    fun shareSnapshotStillValid(snapshot: ShareSnapshot): Boolean {
+        val ref = lastSavedExportRef
+        val currentRendition = if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED
+        val currentIsSavedExport = ref != null
+            && ShareSelectionPolicy.isCurrentShareRef(
+                ref = ref, photoId = resultPhoto?.id, sourceKey = resultPhoto?.sourceKey,
+                showOriginal = showOriginal, currentRecipeDigest = currentCanonicalRecipeDigest,
+            )
+            && ref.uri != null
+        val currentHasPreview = previewBitmap != null
+        val currentHasOriginalFile = photoOriginalFile(resultPhoto?.id ?: "") != null
+        val currentSourceType = when {
+            currentIsSavedExport -> ShareSourceType.SAVED_EXPORT
+            currentHasPreview -> ShareSourceType.PREVIEW_BITMAP
+            currentHasOriginalFile -> ShareSourceType.ORIGINAL_FILE
+            else -> ShareSourceType.NONE
+        }
+        return snapshot.opId == shareOpSequence.get()  // not overridden by a newer share
+            && snapshot.photoId == (resultPhoto?.id ?: "")
+            && snapshot.sourceKey == (resultPhoto?.sourceKey ?: "")
+            && snapshot.rendition == currentRendition
+            && snapshot.recipeDigest == currentCanonicalRecipeDigest
+            && snapshot.previewGeneration == previewGeneration
+            && snapshot.sourceType == currentSourceType
+    }
+
+    private fun photoOriginalFile(photoId: String): File? {
+        val photo = resultPhoto
+        if (photo == null || photo.id != photoId) return null
+        return photo.originalFile
+    }
+
     /** A1: terminal authority 純 reducer 狀態（FilmBodyCaptureTerminalTest 直接測它）。 */
     var terminalState: com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State
         by mutableStateOf(com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State())
@@ -467,6 +539,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /** 尚未套色調的 SPECTRAL 成片（快取），讓亮度 slider 不必重跑 Vulkan。 */
     private var basePreviewBitmap: Bitmap? = null
     @Volatile private var toneGeneration: Int = 0
+    /** B02b: preview generation 增加於每次 previewBitmap 重算，讓 ShareSnapshot 能偵測 preview 被重算（stale）。 */
+    @Volatile private var previewGeneration: Int = 0
     var isProcessing: Boolean by mutableStateOf(false)
     // R9.9-B: export is persistent and owns the shared busy flag while running.
     // A slider-driven preview completion must not clear isProcessing underneath
@@ -770,6 +844,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
         activeEngine = recipe.engineType
         previewBitmap = null
+        previewGeneration++
         basePreviewBitmap = null
         postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
             recipe.postPrintToneJson
@@ -1050,6 +1125,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         basePreviewBitmap = bmp
         toneGeneration++
         previewBitmap = bmp
+        previewGeneration++
         if (bmp != null) applyToneToPreview()
     }
 
@@ -1065,7 +1141,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 base
             }
             if (gen != toneGeneration) return@execute
-            mainHandler.post { if (gen == toneGeneration) previewBitmap = toned }
+            mainHandler.post { if (gen == toneGeneration) { previewBitmap = toned; previewGeneration++ } }
         }
     }
 
@@ -1785,6 +1861,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         lastSavedMediaMimeType = null
         lastSavedExportRef = null
         previewBitmap = null
+        previewGeneration++
         return true
     }
 

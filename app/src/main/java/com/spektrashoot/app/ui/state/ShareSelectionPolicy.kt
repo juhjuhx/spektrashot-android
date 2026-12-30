@@ -57,6 +57,10 @@ object ShareSelectionPolicy {
             return ShareSource.SavedExport(ref)
         }
         return when {
+            showOriginal -> {
+                // ORIGINAL：hasPreview 不得混進，只能走原檔或 None。
+                if (hasOriginal) ShareSource.OriginalFile else ShareSource.None
+            }
             hasPreview -> ShareSource.PreviewBitmap
             hasOriginal -> ShareSource.OriginalFile
             else -> ShareSource.None

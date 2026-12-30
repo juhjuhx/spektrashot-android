@@ -67,7 +67,19 @@ import com.spektrashoot.app.ui.state.EvState
 import com.spektrashoot.app.ui.state.LensState
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
+import com.spektrashoot.app.ui.state.ExportCallbackPolicy
+import com.spektrashoot.app.ui.state.ExportSnapshot
+import com.spektrashoot.app.ui.state.PreviewIdentity
+import com.spektrashoot.app.ui.state.PreviewProvenance
+import com.spektrashoot.app.ui.state.SavedExportRef
+import com.spektrashoot.app.ui.state.Rendition
+import com.spektrashoot.app.ui.state.ShareSelectionPolicy
+import com.spektrashoot.app.ui.state.ShareSnapshot
+import com.spektrashoot.app.ui.state.ShareSource
+import com.spektrashoot.app.ui.state.ShareSourceType
 import com.spektrashoot.app.ui.state.ZoomState
+import com.spektrashoot.app.ui.state.canonicalRecipeDigest
+import com.spektrashoot.app.ui.state.baseRecipeDigest
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
@@ -276,7 +288,27 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     // 底片風格與配方狀態
     var currentStock: FilmStock by mutableStateOf(loadLastStock())
-    var currentRecipe: FilmRecipe by mutableStateOf(FilmRecipe.defaultFor(currentStock))
+    private var currentRecipeState: FilmRecipe by mutableStateOf(FilmRecipe.defaultFor(currentStock))
+    var currentRecipe: FilmRecipe
+        get() = currentRecipeState
+        set(value) {
+            val digestChanged = canonicalRecipeDigest(currentRecipeState) != canonicalRecipeDigest(value)
+            val baseChanged = baseRecipeDigest(currentRecipeState) != baseRecipeDigest(value)
+            currentRecipeState = value
+            if (digestChanged) {
+                // B02 rework: 光學身份變更時，任何先前的匯出 ref 與飛行中匯出
+                // 都不再代表當前畫面；明確失效，完整 gate 亦會判為不符。
+                invalidateSavedExport()
+                detachActiveExport()
+            }
+            if (baseChanged) {
+                // B02b review2 A-B1: 非 tone 配方變更 → 舊 native base 立即失效；
+                // 重新渲染完成前，tone callback 不得以新 digest 發布舊 base。
+                previewProvenance.invalidateBase()
+                previewIdentity = null
+                previewGeneration++
+            }
+        }
     var activeEngine: EngineType by mutableStateOf(
         if (SpectralEngine.isVulkanAvailable) EngineType.SPECTRAL else EngineType.FAST
     )
@@ -325,6 +357,153 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         private set
     var lastSavedMediaMimeType: String? by mutableStateOf(null)
         private set
+
+    /**
+     * R06-R99 / B02 rework：匯出來源的不可變身份。與 `lastSavedMediaUri` 並存：
+     * 分享只經 identity gate（photoId + sourceKey + rendition/showOriginal +
+     * RENDERED canonical recipe digest）；`lastSavedMediaUri` 保留為 DOTS-14
+     * 後端欄位與其他測試引用，不再作為無條件 fallback。失敗不重用舊 URI，
+     * 遲到回呼不得污染 active share 或畫面。
+     */
+    var lastSavedExportRef: SavedExportRef? by mutableStateOf(null)
+        private set
+
+    /** 提交與分享比對共用同一個 canonical recipe digest。 */
+    val currentCanonicalRecipeDigest: String
+        get() = canonicalRecipeDigest(currentRecipeState)
+
+    /** 明確讓上一筆匯出身份與 durable URI 同生同滅。 */
+    private fun invalidateSavedExport() {
+        lastSavedExportRef = null
+        lastSavedMediaUri = null
+        lastSavedMediaMimeType = null
+    }
+
+    /**
+     * B02 rework：照片切換／配方改動時 detach 飛行中的匯出。舊回呼仍可把它
+     * 自己的 MediaStore 產物寫完，但 ExportCallbackPolicy gate 會判為 stale，
+     * 不得 clear busy、logState、onDone 或改寫任何 state。
+     */
+    private fun detachActiveExport() {
+        // 只有真的有匯出在飛行時才清 busy；否則會誤清 preview/import 的 processing。
+        if (activeExportId != 0L) {
+            activeExportId = 0L
+            isProcessing = false
+        }
+    }
+
+    /** 單一身份判定：與 DarkroomRoute 共用 ShareSelectionPolicy，不再只比 photoId。 */
+    val currentShareRef: SavedExportRef?
+        get() = lastSavedExportRef?.takeIf { ref ->
+            ShareSelectionPolicy.isCurrentShareRef(
+                ref = ref,
+                photoId = resultPhoto?.id,
+                sourceKey = resultPhoto?.sourceKey,
+                showOriginal = showOriginal,
+                currentRecipeDigest = currentCanonicalRecipeDigest,
+            )
+        }
+
+    /** B02b review2: tone provenance state machine — single source of shareable preview identity. */
+    private val previewProvenance = PreviewProvenance()
+
+    /** B02b rework: mirrored shareable preview identity for snapshot freeze/revalidation. */
+    @Volatile private var previewIdentity: PreviewIdentity? = null
+
+    /** B02b rework: showOriginal 變更世代，讓 true→false→true 迴轉也能判 stale。 */
+    @Volatile private var renditionGeneration: Int = 0
+
+    /** B02b: 按鈕瞬間在 main thread 凍結分享快照，後續非同步路徑只讀 snapshot。 */
+    private val shareOpSequence = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun shareSourceTypeOf(source: ShareSource): ShareSourceType = when (source) {
+        is ShareSource.SavedExport -> ShareSourceType.SAVED_EXPORT
+        ShareSource.PreviewBitmap -> ShareSourceType.PREVIEW_BITMAP
+        ShareSource.OriginalFile -> ShareSourceType.ORIGINAL_FILE
+        ShareSource.None -> ShareSourceType.NONE
+    }
+
+    fun freezeShareSnapshot(
+        photoId: String,
+        sourceKey: String,
+        showOriginal: Boolean,
+        currentRecipeDigest: String,
+    ): ShareSnapshot {
+        val opId = shareOpSequence.incrementAndGet()
+        val ref = lastSavedExportRef
+        val resolved = ShareSelectionPolicy.resolveShareSource(
+            ref = ref,
+            hasUri = ref?.uri != null,
+            photoId = photoId,
+            sourceKey = sourceKey,
+            showOriginal = showOriginal,
+            currentRecipeDigest = currentRecipeDigest,
+            preview = previewIdentity,
+            hasOriginalFile = photoOriginalFile(photoId) != null,
+        )
+        return ShareSnapshot(
+            opId = opId,
+            photoId = photoId,
+            sourceKey = sourceKey,
+            rendition = if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED,
+            recipeDigest = currentRecipeDigest,
+            previewGeneration = previewGeneration,
+            sourceType = shareSourceTypeOf(resolved),
+            savedExport = (resolved as? ShareSource.SavedExport)?.ref,
+            renditionGeneration = renditionGeneration,
+        )
+    }
+
+    /** B02b: async encode 回 main 後，在 chooser 前重驗 snapshot 仍等於當前 state。 */
+    fun shareSnapshotStillValid(snapshot: ShareSnapshot): Boolean {
+        val ref = lastSavedExportRef
+        val resolved = ShareSelectionPolicy.resolveShareSource(
+            ref = ref,
+            hasUri = ref?.uri != null,
+            photoId = resultPhoto?.id,
+            sourceKey = resultPhoto?.sourceKey,
+            showOriginal = showOriginal,
+            currentRecipeDigest = currentCanonicalRecipeDigest,
+            preview = previewIdentity,
+            hasOriginalFile = photoOriginalFile(resultPhoto?.id ?: "") != null,
+        )
+        val currentSourceType = shareSourceTypeOf(resolved)
+        val currentSavedExport = (resolved as? ShareSource.SavedExport)?.ref
+        val savedExportMatches = if (snapshot.sourceType == ShareSourceType.SAVED_EXPORT) {
+            val frozen = snapshot.savedExport
+            frozen != null && currentSavedExport != null &&
+                frozen.exportId == currentSavedExport.exportId &&
+                frozen.uri == currentSavedExport.uri &&
+                frozen.mime == currentSavedExport.mime
+        } else {
+            snapshot.savedExport == null
+        }
+        return snapshot.opId == shareOpSequence.get()  // not overridden by a newer share
+            && snapshot.photoId == (resultPhoto?.id ?: "")
+            && snapshot.sourceKey == (resultPhoto?.sourceKey ?: "")
+            && snapshot.rendition == (if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED)
+            && snapshot.recipeDigest == currentCanonicalRecipeDigest
+            && snapshot.previewGeneration == previewGeneration
+            && snapshot.renditionGeneration == renditionGeneration
+            && snapshot.sourceType == currentSourceType
+            && savedExportMatches
+    }
+
+    /** B02b review2: 清除 preview 與其 provenance（換照片／換配方／重拍時呼叫）。 */
+    private fun clearPreview() {
+        previewBitmap = null
+        previewIdentity = null
+        basePreviewBitmap = null
+        previewProvenance.clear()
+        previewGeneration++
+        toneGeneration++
+    }
+
+    private fun photoOriginalFile(photoId: String): File? {
+        val photo = resultPhoto
+        if (photo == null || photo.id != photoId) return null
+        return photo.originalFile
+    }
 
     /** A1: terminal authority 純 reducer 狀態（FilmBodyCaptureTerminalTest 直接測它）。 */
     var terminalState: com.spektrashoot.app.ui.filmbody.CaptureTerminalReducer.State
@@ -403,6 +582,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     /** 尚未套色調的 SPECTRAL 成片（快取），讓亮度 slider 不必重跑 Vulkan。 */
     private var basePreviewBitmap: Bitmap? = null
     @Volatile private var toneGeneration: Int = 0
+    /** B02b: preview generation 增加於每次 previewBitmap 重算，讓 ShareSnapshot 能偵測 preview 被重算（stale）。 */
+    @Volatile private var previewGeneration: Int = 0
     var isProcessing: Boolean by mutableStateOf(false)
     // R9.9-B: export is persistent and owns the shared busy flag while running.
     // A slider-driven preview completion must not clear isProcessing underneath
@@ -444,12 +625,33 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         isProcessing = false
     }
 
+    /** B02 rework: 回呼薄接線 — snapshot 仍 active 且等於當前 상태才可寫入/onDone。 */
+    private fun isExportSnapshotStillActive(snapshot: ExportSnapshot): Boolean =
+        ExportCallbackPolicy.isStillActive(
+            snapshot = snapshot,
+            activeExportId = activeExportId,
+            currentPhotoId = resultPhoto?.id,
+            currentSourceKey = resultPhoto?.sourceKey,
+            showOriginal = showOriginal,
+            currentRecipeDigest = currentCanonicalRecipeDigest,
+        )
+
     private val captureIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
     // RG-R99-01: 單調匯出序號，讓每個非同步匯出請求有穩定的 outputId。
     private val exportIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
     var errorMessage: String? by mutableStateOf(null)
     var vulkanWarningDialog: String? by mutableStateOf(null)
-    var showOriginal: Boolean by mutableStateOf(false)
+    private var showOriginalState: Boolean by mutableStateOf(false)
+    var showOriginal: Boolean
+        get() = showOriginalState
+        set(value) {
+            if (showOriginalState != value) {
+                showOriginalState = value
+                renditionGeneration++
+                invalidateSavedExport()
+                detachActiveExport()
+            }
+        }
     var recentPhotoFile: File? by mutableStateOf(loadLastCapturedPhoto())
     var showSettingsDialog: Boolean by mutableStateOf(false)
 
@@ -692,8 +894,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             saveLastStock(stock.id)
         }
         activeEngine = recipe.engineType
-        previewBitmap = null
-        basePreviewBitmap = null
+        clearPreview()
         postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
             recipe.postPrintToneJson
         )
@@ -741,6 +942,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // -----------------------------------------------------------------------
 
     fun selectFilmStock(stock: FilmStock) {
+        invalidateSavedExport()
+        detachActiveExport()
         currentStock = stock
         saveLastStock(stock.id)
 
@@ -771,6 +974,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectPreset(preset: FilmPreset) {
+        invalidateSavedExport()
+        detachActiveExport()
         val stock = FilmStockCatalogue.byId(preset.id)
         if (stock != null) {
             selectFilmStock(stock)
@@ -940,6 +1145,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateRecipe(recipe: FilmRecipe) {
+        invalidateSavedExport()
+        detachActiveExport()
         currentRecipe = recipe
         if (resultPhoto != null) {
             scheduleReprocess()
@@ -955,32 +1162,84 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 以 toneGeneration 合併過時請求：快速拖動時只保留最後一次的結果。
      */
     fun updatePostPrintTone(tone: com.spektrashoot.app.finish.PostPrintTone) {
+        invalidateSavedExport()
+        detachActiveExport()
+        // B02b review2: tone 編輯立即撤銷舊 shareable；計算完成前不得分享 base 或舊 tone。
+        previewProvenance.revokeShareable()
+        previewIdentity = null
         postPrintTone = tone
         currentRecipe = currentRecipe.copy(postPrintToneJson = tone.toJsonString())
         applyToneToPreview()
     }
 
-    /** Native 預覽到達時更新「未調色」基準，並立即顯示、隨後非同步套色調。 */
-    private fun setNativePreview(bmp: Bitmap?) {
+    /** Native 預覽到達時更新「未調色」基準，記錄 base provenance 後非同步套色調。 */
+    private fun setNativePreview(
+        bmp: Bitmap?,
+        photoId: String? = resultPhoto?.id,
+        sourceKey: String? = resultPhoto?.sourceKey,
+        baseDigest: String? = baseRecipeDigest(currentRecipeState),
+    ) {
         basePreviewBitmap = bmp
         toneGeneration++
-        previewBitmap = bmp
-        if (bmp != null) applyToneToPreview()
+        if (bmp != null) {
+            previewProvenance.onBase(photoId, sourceKey, baseDigest, toneGeneration)
+            previewIdentity = previewProvenance.shareable
+            previewBitmap = bmp
+            previewGeneration++
+            applyToneToPreview()
+        } else {
+            previewProvenance.onBase(null, null, null, toneGeneration)
+            previewIdentity = null
+            previewBitmap = null
+            previewGeneration++
+        }
     }
 
     private fun applyToneToPreview() {
         val gen = ++toneGeneration
-        val base = basePreviewBitmap ?: return
+        val base = basePreviewBitmap
+        val targetFullDigest = currentCanonicalRecipeDigest
+        val targetBaseDigest = baseRecipeDigest(currentRecipeState)
         val tone = postPrintTone
+        previewProvenance.onToneRequested(gen, targetFullDigest, targetBaseDigest, tone)
+        // B02b review2: 計算期間 shareable 必須為 null，freeze 不得落到 base。
+        previewIdentity = previewProvenance.shareable
+        if (base == null) {
+            previewProvenance.onToneFailure(gen)
+            previewGeneration++
+            return
+        }
+        val baseIdentity = previewProvenance.base
+        if (baseIdentity == null || baseIdentity.baseRecipeDigest != targetBaseDigest) {
+            // B02b review2 A-B1: 沒有與當前配方相符的 native base provenance
+            // （例如非 tone 配方已變更、reprocess 尚未完成）→ 不得把舊 base 套 tone 後發布。
+            previewProvenance.onToneFailure(gen)
+            previewGeneration++
+            return
+        }
         ioExecutor.execute {
             val toned = try {
                 com.spektrashoot.app.finish.PostPrintToneRenderer.apply(base, tone)
             } catch (e: Throwable) {
                 Log.w("SpektraShotVM", "Post-Print Tone 套用失敗: ${e.message}")
-                base
+                null
             }
             if (gen != toneGeneration) return@execute
-            mainHandler.post { if (gen == toneGeneration) previewBitmap = toned }
+            mainHandler.post {
+                if (gen != toneGeneration) return@post
+                val stillTarget = currentCanonicalRecipeDigest == targetFullDigest
+                if (toned != null && stillTarget &&
+                    previewProvenance.onToneSuccess(gen, baseIdentity, targetFullDigest)
+                ) {
+                    previewBitmap = toned
+                    previewIdentity = previewProvenance.shareable
+                    previewGeneration++
+                } else {
+                    previewProvenance.onToneFailure(gen)
+                    previewIdentity = null
+                    previewGeneration++
+                }
+            }
         }
     }
 
@@ -1129,9 +1388,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             if (!darkroomPreviewTracker.accept(captureToken, sourceKey)) return@renderPreviewFromFile
             clearPreviewBusy()
             if (previewBmp != null) {
-                setNativePreview(previewBmp)
+                setNativePreview(
+                    previewBmp,
+                    photoId = photoId,
+                    sourceKey = sourceKey,
+                    baseDigest = baseRecipeDigest(recipe),
+                )
             } else {
                 errorMessage = "原片已存，預覽失敗"
+                clearPreview()
             }
             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
@@ -1340,7 +1605,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
                     if (!darkroomPreviewTracker.accept(importToken, sourceKey)) return@renderPreviewFromFile
                     clearPreviewBusy()
-                    if (previewBmp != null) setNativePreview(previewBmp)
+                    // B02b/B3: 換照片時先清除舊 preview 身分，避免 A 的 preview 被當成 B。
+                    clearPreview()
+                    if (previewBmp != null) {
+                        setNativePreview(
+                            previewBmp,
+                            photoId = photoId,
+                            sourceKey = sourceKey,
+                            baseDigest = baseRecipeDigest(recipe),
+                        )
+                    }
                     if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
                     lastRenderTier = tier
@@ -1404,11 +1678,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun reprocessCurrentPhoto() {
         val photo = resultPhoto ?: return
         val originalFile = photo.originalFile ?: return
-        isProcessing = true
+        invalidateSavedExport()
+        detachActiveExport()
 
         val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
         val recipe = currentRecipe.copy(engineType = targetEngine)
         currentRecipe = recipe
+        isProcessing = true
 
         // R9.9-B：每次重新渲染都拿一枚新 token；只有它仍是最新、且來源相符時
         // 非同步回呼才能寫 UI / resultPhoto。slider 連動或切換照片會讓舊 token 過期。
@@ -1419,7 +1695,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 return@renderPreviewFromFile
             }
             clearPreviewBusy()
-            if (bmp != null) setNativePreview(bmp)
+            if (bmp != null) {
+                setNativePreview(
+                    bmp,
+                    photoId = photo.id,
+                    sourceKey = photo.sourceKey,
+                    baseDigest = baseRecipeDigest(recipe),
+                )
+            }
             lastRenderTier = tier
             lastRenderEngine = usedEngine
             lastRenderElapsedMs = elapsedMs
@@ -1582,6 +1865,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 光譜顯影（非破壞式續編）。回傳是否成功，讓呼叫端決定是否切換導航。
      */
     fun openFrameInDarkroom(photo: PhotoEntity): Boolean {
+        // B02 rework: 換照片（包含嘗試失敗）都必須失效飛行中匯出與舊分享身份，
+        // 避免 A 的晚回呼覆蓋 B 的畫面或讓舊 ref 被當成 B 分享。
+        invalidateSavedExport()
+        detachActiveExport()
         val ref = FrameDarkroomPolicy.FrameRef(
             photoId = photo.photoId,
             rollId = photo.rollId,
@@ -1611,14 +1898,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
                     recipe.postPrintToneJson
                 )
-                setNativePreview(decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r))))
-                // R9.9-B：切換到不同照片時，讓任何仍在飛行中的舊照片預覽回呼過期。
-                darkroomPreviewTracker.switchSource(
-                    PhotoResult.sourceKeyFor(photo.photoId, r.originalFile)
+                val frameSourceKey = PhotoResult.sourceKeyFor(photo.photoId, r.originalFile)
+                setNativePreview(
+                    decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r))),
+                    photoId = photo.photoId,
+                    sourceKey = frameSourceKey,
+                    baseDigest = baseRecipeDigest(recipe),
                 )
+                // R9.9-B：切換到不同照片時，讓任何仍在飛行中的舊照片預覽回呼過期。
+                darkroomPreviewTracker.switchSource(frameSourceKey)
                 resultPhoto = PhotoResult(
                     id = photo.photoId,
-                    sourceKey = PhotoResult.sourceKeyFor(photo.photoId, r.originalFile),
+                    sourceKey = frameSourceKey,
                     originalFile = r.originalFile,
                     processedFile = r.processedFile,
                     filmPresetId = recipe.filmProfileId,
@@ -1680,6 +1971,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             return false
         }
         clearFrameEdit()
+        detachActiveExport()
         renderCoordinator.cancel()
         // RG-R99-02 follow-up: a cancelled / token-rejected preview callback
         // returns early without clearing isProcessing, so reset it here to
@@ -1691,7 +1983,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         resultRoute = null
         lastSavedMediaUri = null
         lastSavedMediaMimeType = null
-        previewBitmap = null
+        lastSavedExportRef = null
+        clearPreview()
         return true
     }
 
@@ -1751,12 +2044,23 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // DOTS-14: 新匯出開始即清空上一筆已儲存 URI，失敗時不殘留舊分享目標。
         lastSavedMediaUri = null
         lastSavedMediaMimeType = null
+        lastSavedExportRef = null
+
+        val showOriginalAtSubmit = showOriginal
+        val recipeDigestAtSubmit = currentCanonicalRecipeDigest
+        val snapshot = ExportCallbackPolicy.snapshotFor(
+            exportId = exportId,
+            photoId = photo.id,
+            sourceKey = photo.sourceKey,
+            showOriginal = showOriginalAtSubmit,
+            currentRecipeDigest = recipeDigestAtSubmit,
+        )
 
         isProcessing = true
 
         val frozenFrameNo = darkroomFrameRef?.takeIf { it.photoId == photo.id }?.frameNumber
             ?: currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
-        if (showOriginal) {
+        if (showOriginalAtSubmit) {
             // Issue #35 / RollOriginalExportPolicy: derive the real extension + MIME
             // from the frozen source instead of hardcoding .jpg/image/jpeg. DNG
             // originals must not be mislabeled as JPEG in the gallery, and private
@@ -1774,14 +2078,32 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 uniqueSuffix = photo.id,
             )
             saveFileToMediaStore(context, original, displayName, mimeType = mime) { success, savedUri ->
-                lastSavedMediaUri = if (success) savedUri else null
-                lastSavedMediaMimeType = if (success) mime else null
+                // B02 rework: 只有本 snapshot 仍 active 且等於當前狀態，才可寫入
+                // 身份、logState 與 onDone；遲到回呼不污染 active share/畫面。
+                val stillActive = isExportSnapshotStillActive(snapshot)
                 clearExportBusy(exportId)
-                cameraManager.logState(
-                    if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
-                    message = if (success) "原始照片已儲存至相簿" else "原始照片儲存失敗"
-                )
-                onDone(success)
+                if (stillActive) {
+                    lastSavedMediaUri = if (success) savedUri else null
+                    lastSavedMediaMimeType = if (success) mime else null
+                    if (success) {
+                        lastSavedExportRef = SavedExportRef(
+                            exportId = exportId,
+                            photoId = photo.id,
+                            sourceKey = photo.sourceKey,
+                            frozenRecipeDigest = "",
+                            rendition = Rendition.ORIGINAL,
+                            uri = savedUri,
+                            mime = mime,
+                        )
+                    } else {
+                        lastSavedExportRef = null
+                    }
+                    cameraManager.logState(
+                        if (success) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
+                        message = if (success) "原始照片已儲存至相簿" else "原始照片儲存失敗"
+                    )
+                    onDone(success)
+                }
             }
             return
         }
@@ -1820,35 +2142,57 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     context = context,
                     sourceFile = request.outputFile,
                     displayName = request.displayName,
-                    transform = { composeFileInPlace(request.outputFile, request.recipe, request.frameNo) }
+                    transform = { composeFileInPlace(request.outputFile, request.recipe, request.frameNo) },
+                    isActive = { isExportSnapshotStillActive(snapshot) },
                 ) { saved, savedUri ->
-                    lastSavedMediaUri = if (saved) savedUri else null
-                    lastSavedMediaMimeType = if (saved) "image/jpeg" else null
+                    // B02 rework: 只有本 snapshot 仍 active 且等於當前狀態，才可寫入
+                    // 身份/UI state/logState/persist/onDone；遲到回呼只保留自己的 MediaStore 檔。
+                    val stillActive = isExportSnapshotStillActive(snapshot)
                     clearExportBusy(exportId)
-                    lastRenderTier = tier
-                    lastRenderEngine = usedEngine
-                    lastRenderElapsedMs = elapsedMs
-                    lastRenderErrorMsg = err
-                    OperationTrace.mark("export", "save", if (saved) "success" else "failure", usedEngine.name)
-                    // R9.1 / P0-03：只把「提交時凍結」的卷格成片存回原卷。
-                    val frameRef = request.frameRef
-                    if (saved && frameRef != null) {
-                        persistFrameSaveBack(request.outputFile, frameRef)
+                    if (stillActive) {
+                        lastSavedMediaUri = if (saved) savedUri else null
+                        lastSavedMediaMimeType = if (saved) "image/jpeg" else null
+                        if (saved) {
+                            lastSavedExportRef = SavedExportRef(
+                                exportId = exportId,
+                                photoId = request.photoId,
+                                sourceKey = request.sourceKey,
+                                frozenRecipeDigest = recipeDigestAtSubmit,
+                                rendition = Rendition.RENDERED,
+                                uri = savedUri,
+                                mime = "image/jpeg",
+                            )
+                        } else {
+                            lastSavedExportRef = null
+                        }
+                        lastRenderTier = tier
+                        lastRenderEngine = usedEngine
+                        lastRenderElapsedMs = elapsedMs
+                        lastRenderErrorMsg = err
+                        OperationTrace.mark("export", "save", if (saved) "success" else "failure", usedEngine.name)
+                        // R9.1 / P0-03：只把「提交時凍結」的卷格成片存回原卷。
+                        val frameRef = request.frameRef
+                        if (saved && frameRef != null) {
+                            persistFrameSaveBack(request.outputFile, frameRef)
+                        }
+                        cameraManager.logState(
+                            if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
+                            message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}" else "相簿寫入失敗"
+                        )
+                        onDone(saved)
                     }
-                    cameraManager.logState(
-                        if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
-                        message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}" else "相簿寫入失敗"
-                    )
-                    onDone(saved)
                 }
             } else {
                 PerfLog.mark(
                     "export_render_done",
                     "${elapsedMs}ms engine=${usedEngine.name} tier=${tier.name} success=false"
                 )
+                val stillActive = isExportSnapshotStillActive(snapshot)
                 clearExportBusy(exportId)
-                errorMessage = "成片導出失敗: ${err ?: "未知原因"}"
-                onDone(false)
+                if (stillActive) {
+                    errorMessage = "成片導出失敗: ${err ?: "未知原因"}"
+                    onDone(false)
+                }
             }
         }
     }
@@ -1876,6 +2220,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         displayName: String,
         transform: (() -> Unit)? = null,
         mimeType: String = "image/jpeg",
+        isActive: () -> Boolean = { true },
         onDone: (Boolean, Uri?) -> Unit
     ) {
         ioExecutor.execute {
@@ -1886,7 +2231,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             } catch (e: Throwable) {
                 transformFailed = true
                 Log.e("SpektraShotVM", "transform 失敗（保留原成片）: ${e.message}", e)
-                mainHandler.post { errorMessage = "輸出編組失敗，已儲存原始成片" }
+                mainHandler.post { if (isActive()) errorMessage = "輸出編組失敗，已儲存原始成片" }
             }
             if (transformFailed) {
                 mainHandler.post { onDone(false, null) }

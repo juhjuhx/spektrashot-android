@@ -1,0 +1,860 @@
+{
+  "schema": "spektrashot.r6-camera-references/v1",
+  "task": "D00",
+  "title": "R6 camera references: Dazz/FIMO/AGC public + pinned open-source comparison",
+  "generated": "2026-12-30",
+  "baseline_main": "1f64c1fb4a58934359982eb1874119d94b5ea0bb",
+  "base_version_code": 55,
+  "owners": [
+    "产品研发 (developer-z2sztq)"
+  ],
+  "status": "PUBLIC_INFO_AND_PINNED_OSS_COMPLETE; DAZZ_SAMPLE_CLEANROOM_PENDING_ISSUE_90; R5_NOT_BLOCKED",
+  "scope": "Read-only research; docs only. R6 items are not part of the R5 queue.",
+  "rights_policy": {
+    "proprietary": "No proprietary code, assets, keys, weights, filters, LUTs, noise textures, fonts or frames may be extracted, decrypted, copied or stored in this repository. Public store listings and static research reports are used as product-level claims only.",
+    "open_source": "Pinned commit references are pattern references. GPL-3.0 projects are not copied into the app; permissive projects require NOTICE/license text if any code is ported. Photo-All-Android is CC BY-NC 4.0 (reference only).",
+    "samples": "Owner-supplied APKs are private inputs; never committed, never redistributed; clean-room results are summarized without proprietary data.",
+    "dazz_cleanroom": "Delegated to research assistant in issue #90; this document only records public listing facts and marks the sample PENDING."
+  },
+  "evidence": [
+    {
+      "id": "REF-DAZZ-IOS-APPSTORE",
+      "subject": "Dazz Cam (iOS App Store listing)",
+      "kind": "public_listing",
+      "version": "2.18.2 (currentVersionReleaseDate 2026-12-11; minimumOsVersion 16.0)",
+      "source": "https://apps.apple.com/us/app/dazz-cam-vintage-camera/id1422471180 (iTunes lookup API, us storefront, retrieved 2026-12-30)",
+      "pinned": "App Store id 1422471180; bundleId dazz.camera.vintagecamera",
+      "license": "Proprietary (App Store distribution; free with in-app purchases / Dazz Pro subscription)",
+      "confidence": "OBSERVED",
+      "observation": [
+        "trackName: Dazz Cam - Vintage Camera; artistName/sellerName: DAZZ PTE. LTD.; released 2018-08-17; averageUserRating 4.74891 from 121313 ratings.",
+        "Public description lists film formats: 135, 120, toy, slide, half-frame, instant, 3D, disposable; digital compact / CCD; video 8mm, 16mm, VHS, DCR, movie, slide projector.",
+        "Public features: save negative & reprocess on selected cameras, double exposure, timer, flash, import, color temperature/tint, focal lengths, exposure compensation, ISO & shutter speed, stabilization, grid, fisheye/starburst/color flash/prism/ND lenses.",
+        "Public marketing claims are product claims, not evidence of internal architecture."
+      ],
+      "adopt": [
+        "Product-level capability checklist only: negative save/reprocess, double exposure, per-lens accessories, per-pack preview assets, Pro gating."
+      ],
+      "avoid": [
+        "No claim about internal pipeline, algorithms or data layout from a store listing.",
+        "No trademark, film name, icon, frame or LUT reuse."
+      ],
+      "test": [
+        "Black-box protocol BB-1 below (matched scene/exposure/WB/lens; preview vs export; output format/colour/size/latency; roll & interaction) — NOT_RUN / DEVICE_PENDING."
+      ],
+      "dependency": [
+        "F01",
+        "P01",
+        "P02",
+        "L02"
+      ]
+    },
+    {
+      "id": "REF-DAZZ-ANDROID-PLAY",
+      "subject": "Dazz Cam (Google Play listing)",
+      "kind": "public_listing",
+      "version": "UNKNOWN (version string not present in fetched listing HTML); listing updated 2026-12-25",
+      "source": "https://play.google.com/store/apps/details?id=com.dazz.cam.vintage.camera (HTML retrieved 2026-12-30)",
+      "pinned": "package com.dazz.cam.vintage.camera; developer_url https://dazzcam.ltd; link label DAZZ CAM PTE. LTD.; About the developer DAZZ PTE. LTD.",
+      "license": "Proprietary (Google Play distribution; free with Dazz Pro subscription)",
+      "confidence": "OBSERVED for the listing; INFERRED for same-publisher equivalence with iOS (matching legal name only; no independent legal-entity verification)",
+      "observation": [
+        "Title: Dazz Cam - Vintage Camera; developer website dazzcam.ltd; updated Dec 25, 2026.",
+        "Description matches the iOS public feature set (formats incl. 3D, disposable, slide; negative save/reprocess on supported cameras, double exposure, import, fisheye and other lenses; Dazz Pro subscription).",
+        "Version code/name is not exposed in the fetched HTML -> UNKNOWN."
+      ],
+      "adopt": [
+        "Benchmark parity checklist only."
+      ],
+      "avoid": [
+        "Do not assume first-party equivalence with the iOS app without verification.",
+        "No package acquisition or execution in this task."
+      ],
+      "test": [
+        "Same black-box protocol BB-1 — NOT_RUN / DEVICE_PENDING."
+      ],
+      "dependency": [
+        "F01"
+      ]
+    },
+    {
+      "id": "REF-DAZZ-SAMPLE-OMO-ROLL",
+      "subject": "Owner-supplied sample 'OMO Roll (Dazzil Cam).apk' (NOT verified as DAZZ PTE. LTD. official app)",
+      "kind": "owner_supplied_sample",
+      "version": "UNKNOWN (analysis delegated, pending)",
+      "source": "Owner-supplied chat blob sha256 61e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d (51.0 MB)",
+      "pinned": "sha256 61e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "license": "Owner-supplied lawful input for clean-room observation only; not redistributable",
+      "confidence": "UNKNOWN",
+      "observation": [
+        "File name associates it with 'OMO Roll (Dazzil Cam)'; public third-party descriptions call OMO Roll an Android film/CCD camera app. It is NOT established to be an official DAZZ PTE. LTD. app.",
+        "Clean-room analysis (D0-D6: package/version/signature/SHA-256, imaging architecture, preview vs final assets, observable latency/memory, interaction) is assigned to the research assistant in issue #90 (task D00-DAZZ) and owner says not to rush it; wait for that report.",
+        "No proprietary extraction/decryption, no asset copying, no numeric target taken from it without re-measurement."
+      ],
+      "adopt": [
+        "Pending report; findings to be folded into D00/F01/P01/P02/L02 as a comparison item only."
+      ],
+      "avoid": [
+        "Do not duplicate the clean-room analysis here.",
+        "No APK/asset/frame in the public repo; no private screenshots."
+      ],
+      "test": [
+        "Review issue #90 report when delivered; any numeric target must be re-measured on our devices."
+      ],
+      "dependency": [
+        "F01",
+        "P01",
+        "P02",
+        "L02"
+      ]
+    },
+    {
+      "id": "REF-FIMO-3143",
+      "subject": "FIMO 3.14.3 (closed source; OrangeFilter SDK 4.5 effect bundles)",
+      "kind": "static_report",
+      "version": "3.14.3 (versionCode 32165, com.fimo.camera)",
+      "source": "PR #88 report docs/research/GCAM_AGC8_FIMO_RESEARCH_2026-12-30.md @ 6a9fba24a8d7c3045df0a72b9ebd9b03934386aa (static author report, not own binary execution)",
+      "pinned": "PR #88 head 6a9fba24a8d7c3045df0a72b9ebd9b03934386aa",
+      "license": "Proprietary",
+      "confidence": "OBSERVED (via PR #88 static report)",
+      "observation": [
+        "Flutter app on Camera2 via otaliastudios CameraView + OrangeFilter 4.5.",
+        "Film packs are self-contained bundles: per-film metadata data (name/price/number/material/ISO/color/colorTpt/picture/vendor/place/year/desc/animatic/cover/scene), preview/topPoster.webp, of/uiinfo.conf declaring an effect chain (2:3 / 3:2), and encrypted <Film>.zip containing LUT PNG, film-grain noise PNGs, aberration.oflua, Vignette.oflua, TimeStamp/Frame overlays; 8 film packs.",
+        "Preview/realtime assets are kept separate from final-render bundles; scene tags exist for filtering/recommendation."
+      ],
+      "adopt": [
+        "Per-film pack = metadata + effect + preview asset, versioned and hashed (R6 L02 FilmPackManifest).",
+        "Declared effect chain order: LUT -> grain -> aberration -> vignette -> frame/timestamp (look-contract pipeline).",
+        "Scene tags as metadata for filtering/browse (no recommendation service needed in R6).",
+        "Preview/final asset separation (FAST pointwise preview assets vs final spatial render)."
+      ],
+      "avoid": [
+        "No decryption or reuse of .oflua, LUT PNG, noise PNG, fonts, frames.",
+        "No film brand names, logos or frames copied as built-in assets."
+      ],
+      "test": [
+        "FilmPackManifest schema tests and preview/final parity tests (R6 L02/L01) — pending implementation.",
+        "Look pipeline order asserted by contract test."
+      ],
+      "dependency": [
+        "L02"
+      ]
+    },
+    {
+      "id": "REF-AGC-84",
+      "subject": "AGC 8.4 community GCam config pack (AGC.8.zip) + 老火鸡.zip",
+      "kind": "static_report",
+      "version": "AGC 8.4 pack (no APK included); 老火鸡.zip is an empty directory skeleton (2,938 B, 8 entries)",
+      "source": "PR #88 report; owner-supplied AGC.8.zip sha256 0205d233897c484d841be066ed40e9e991d735277ef674179d89ddb8e95efe83 (2,454,764 B)",
+      "pinned": "sha256 0205d233897c484d841be066ed40e9e991d735277ef674179d89ddb8e95efe83",
+      "license": "UNKNOWN (community-distributed; no verified license)",
+      "confidence": "OBSERVED (via PR #88 static report)",
+      "observation": [
+        "1 .agc XML with 70 styles; 259 libpatcher parameters of which 147 vary across styles; Patch_0 live libpatcher memory patches.",
+        "6 noise model .c files in DNG NoiseProfile S/O form per plane (R, Gr, Gb, B).",
+        "513 logs showing 15-frame RAW10 4000x3000 captures with Merge Method 3."
+      ],
+      "adopt": [
+        "Conceptual topology only: declarative style/preset layer over semantic parameter set.",
+        "Per-device / per-lens tuning groups (R6 N01 CaptureTuning).",
+        "DNG noise profile S/O form as the CaptureTuning/RawNoiseProfile schema shape."
+      ],
+      "avoid": [
+        "No runtime memory patch in SpektraShot.",
+        "No copied numerical values, noise profiles, log contents or raw .agc files.",
+        "Do not commit device/UID/serials from logs."
+      ],
+      "test": [
+        "N01 CaptureTuning/RawNoiseProfile tests; assert no numeric constants from AGC in source."
+      ],
+      "dependency": [
+        "N01",
+        "U02",
+        "L02"
+      ]
+    },
+    {
+      "id": "REF-OSS-PHOTONCAMERA",
+      "subject": "bjzhou/PhotonCamera",
+      "kind": "open_source_pinned",
+      "version": "5418dc993711ef82ac7b811d89a003f469767607",
+      "source": "https://github.com/bjzhou/PhotonCamera/tree/5418dc993711ef82ac7b811d89a003f469767607",
+      "pinned": "bjzhou/PhotonCamera@5418dc993711ef82ac7b811d89a003f469767607",
+      "license": "Apache-2.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "CubeLutParser / LutConverter / BakedLutExporter / FilmSimulationLutGenerator (LUT math and export).",
+        "RawTuningConfiguration JSONC (common -> lenses override groups).",
+        "RawLumaDenoiseCurve, RawZslFrameCache (ZSL ring), RawColorGainmap, MotionPhotoWriter.",
+        "tools/photon_denoise standalone CLI."
+      ],
+      "adopt": [
+        "LUT parser/export ideas for R6 L01.",
+        "Tuning config common->lens override shape for N01.",
+        "ZSL ring buffer + color gainmap structure reference for U02/E01."
+      ],
+      "avoid": [
+        "No vendoring; Apache-2.0 only if a port is kept with NOTICE.",
+        "No Camera2 memory-patch tricks; no gcam config import."
+      ],
+      "test": [
+        "L01 parser tests; N01 CaptureTuning tests; U02 burst fixture tests."
+      ],
+      "dependency": [
+        "L01",
+        "L02",
+        "N01",
+        "U02",
+        "P02",
+        "E01"
+      ]
+    },
+    {
+      "id": "REF-OSS-ARGENTROOM",
+      "subject": "zy839971925-zyy/Argentroom",
+      "kind": "open_source_pinned",
+      "version": "babaff86c01d09ed5894cabff2d4fbe031e262c4",
+      "source": "https://github.com/zy839971925-zyy/Argentroom/tree/babaff86c01d09ed5894cabff2d4fbe031e262c4",
+      "pinned": "zy839971925-zyy/Argentroom@babaff86c01d09ed5894cabff2d4fbe031e262c4",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "125 film presets; Fast vs Exact render modes; export formats: JPEG (UHDR), PNG8, 16-bit PNG/TIFF, 32F TIFF, scene-linear 32F TIFF.",
+        "MediaStore pending + SHA-256 durable export flow; docs/FILM_LAB_VALIDATION.md validation notes."
+      ],
+      "adopt": [
+        "Format ladder and 'no fake 16-bit' rule confirmation for E01.",
+        "Durable export pending->publish flow reference for B02b/B01a."
+      ],
+      "avoid": [
+        "GPL-3.0 reference only: do not copy code into the app.",
+        "No preset film names/icons."
+      ],
+      "test": [
+        "E01 ExportFormatPolicy tests; export durable flow tests."
+      ],
+      "dependency": [
+        "E01",
+        "L02"
+      ]
+    },
+    {
+      "id": "REF-OSS-FILCAMERA",
+      "subject": "c52e/filcamera",
+      "kind": "open_source_pinned",
+      "version": "9a9f5aa4373e675591dd39e4f5a25a1a235d0bd8",
+      "source": "https://github.com/c52e/filcamera/tree/9a9f5aa4373e675591dd39e4f5a25a1a235d0bd8",
+      "pinned": "c52e/filcamera@9a9f5aa4373e675591dd39e4f5a25a1a235d0bd8",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "PreviewLutStore.kt / lut3d_cache: separates preview LUT cache from final LUT.",
+        "CalibratedWhiteBalance."
+      ],
+      "adopt": [
+        "Preview LUT cache keying and FAST preview store shape for L02.",
+        "Separate preview vs final LUT intent."
+      ],
+      "avoid": [
+        "GPL-3.0 reference only; no code copy."
+      ],
+      "test": [
+        "L02 preview cache tests."
+      ],
+      "dependency": [
+        "L02"
+      ]
+    },
+    {
+      "id": "REF-OSS-RAWR",
+      "subject": "adityawarmanfw/rawr",
+      "kind": "open_source_pinned",
+      "version": "80e394877848eceaee111441b5cbe62d1748743d",
+      "source": "https://github.com/adityawarmanfw/rawr/tree/80e394877848eceaee111441b5cbe62d1748743d",
+      "pinned": "adityawarmanfw/rawr@80e394877848eceaee111441b5cbe62d1748743d",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "BurstLimits.h, FrozenBurst: bounded, frozen burst capture model.",
+        "DenoiseProfile.h (noise profile S/O), WhiteBalanceMath, DngGainMapOpcode, GainMapFitStage."
+      ],
+      "adopt": [
+        "Frozen-burst limit model for U02 LinearBurstPolicy.",
+        "Noise profile and gain-map typing for N01/E01."
+      ],
+      "avoid": [
+        "GPL-3.0 reference only; no code copy."
+      ],
+      "test": [
+        "U02 burst policy tests; N01 noise profile tests."
+      ],
+      "dependency": [
+        "U02",
+        "N01",
+        "E01"
+      ]
+    },
+    {
+      "id": "REF-OSS-KIRO",
+      "subject": "w3274344689-create/Kiro",
+      "kind": "open_source_pinned",
+      "version": "3917c09362dde2586039a163f46fb2a884622937",
+      "source": "https://github.com/w3274344689-create/Kiro/tree/3917c09362dde2586039a163f46fb2a884622937",
+      "pinned": "w3274344689-create/Kiro@3917c09362dde2586039a163f46fb2a884622937",
+      "license": "MIT",
+      "confidence": "OBSERVED",
+      "observation": [
+        "app/src/main/cpp/engine/tests/gpu_vulkan_lut_di.cpp: GPU vs CPU LUT difference-image test harness.",
+        "desktop_preview_host, raw_metadata_link."
+      ],
+      "adopt": [
+        "GPU-vs-CPU LUT parity harness design for L01/L02.",
+        "Desktop preview host pattern for fast iteration."
+      ],
+      "avoid": [
+        "No vendoring; MIT notice only if code reused."
+      ],
+      "test": [
+        "L01 CPU/GPU trilinear parity test; L02 preview parity."
+      ],
+      "dependency": [
+        "L01",
+        "P02"
+      ]
+    },
+    {
+      "id": "REF-OSS-EMULSION",
+      "subject": "mowerol/emulsion",
+      "kind": "open_source_pinned",
+      "version": "b823880c4501451fe642780ef77aa8afba600d4d",
+      "source": "https://github.com/mowerol/emulsion/tree/b823880c4501451fe642780ef77aa8afba600d4d",
+      "pinned": "mowerol/emulsion@b823880c4501451fe642780ef77aa8afba600d4d",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "docs/SPECTRAL_FILM.md: two lattices A (light -> exposure) and B (density -> print/scan).",
+        "Spatial structure for film grain/halation in density domain."
+      ],
+      "adopt": [
+        "Physical film model split: negative exposure lattice and print/scan lattice for F01/U02.",
+        "Grain in density domain (not in display RGB)."
+      ],
+      "avoid": [
+        "GPL-3.0 reference only; no numeric tables copied."
+      ],
+      "test": [
+        "F01 fixture tests (synthetic scene-linear -> density -> print)."
+      ],
+      "dependency": [
+        "F01",
+        "N01"
+      ]
+    },
+    {
+      "id": "REF-OSS-SPEKTRAFILM",
+      "subject": "andreavolpato/spektrafilm (formerly agx-emulsion)",
+      "kind": "open_source_pinned",
+      "version": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "source": "https://github.com/andreavolpato/spektrafilm (formerly agx-emulsion)/tree/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "pinned": "andreavolpato/spektrafilm (formerly agx-emulsion)@3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "Physical film model reference: halation, stochastic grain, pre-flashing, couplers."
+      ],
+      "adopt": [
+        "Parameter semantics for F01 (halation highlight dependence, grain physical scale)."
+      ],
+      "avoid": [
+        "GPL-3.0 reference only; do not copy code or LUT constants."
+      ],
+      "test": [
+        "F01 R6_FILM_REALISM fixture tests with condition-specific error metrics."
+      ],
+      "dependency": [
+        "F01"
+      ]
+    },
+    {
+      "id": "REF-OSS-LUMEN-CAMERA",
+      "subject": "jeshiomurmu/lumen-camera",
+      "kind": "open_source_pinned",
+      "version": "aedb85a23f3fddb51490cf6878afde2a25a28d05",
+      "source": "https://github.com/jeshiomurmu/lumen-camera/tree/aedb85a23f3fddb51490cf6878afde2a25a28d05",
+      "pinned": "jeshiomurmu/lumen-camera@aedb85a23f3fddb51490cf6878afde2a25a28d05",
+      "license": "Apache-2.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "HDR+ style burst merge reimplementation."
+      ],
+      "adopt": [
+        "Burst alignment/merge concepts for U02 (alignment tolerance, static vs moving rejection)."
+      ],
+      "avoid": [
+        "No HDR+ claim; no code copy without NOTICE."
+      ],
+      "test": [
+        "U02 LinearBurstPolicy synthetic burst tests."
+      ],
+      "dependency": [
+        "U02"
+      ]
+    },
+    {
+      "id": "REF-OSS-NEGS",
+      "subject": "noahhaasis/negs",
+      "kind": "open_source_pinned",
+      "version": "1eeef5410c3150cf0e1877e42bbb5588f04a8adc",
+      "source": "https://github.com/noahhaasis/negs/tree/1eeef5410c3150cf0e1877e42bbb5588f04a8adc",
+      "pinned": "noahhaasis/negs@1eeef5410c3150cf0e1877e42bbb5588f04a8adc",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "GPU renderer validated against a 64-bit reference implementation."
+      ],
+      "adopt": [
+        "Reference-vs-GPU validation approach for P02 single-pass optimisation."
+      ],
+      "avoid": [
+        "GPL-3.0 reference only."
+      ],
+      "test": [
+        "P02 parity tests against the reference path."
+      ],
+      "dependency": [
+        "P02"
+      ]
+    },
+    {
+      "id": "REF-OSS-PHOTO-ALL",
+      "subject": "YZH2006517/Photo-All-Android",
+      "kind": "open_source_pinned",
+      "version": "25d227fe2c769c94f1a9cee5f33af42f217c39e4",
+      "source": "https://github.com/YZH2006517/Photo-All-Android/tree/25d227fe2c769c94f1a9cee5f33af42f217c39e4",
+      "pinned": "YZH2006517/Photo-All-Android@25d227fe2c769c94f1a9cee5f33af42f217c39e4",
+      "license": "CC BY-NC 4.0 (own code and content; GitHub API reports NOASSERTION) - reference only",
+      "confidence": "OBSERVED",
+      "observation": [
+        "400+ LUT import, LUT editor, preset QR, 16-bit editing, film database."
+      ],
+      "adopt": [
+        "UX checklist only (import validation messages, LUT manager flow)."
+      ],
+      "avoid": [
+        "Non-commercial license: no code/asset reuse."
+      ],
+      "test": [
+        "None (documentation reference only)."
+      ],
+      "dependency": [
+        "L01",
+        "L02"
+      ]
+    },
+    {
+      "id": "REF-OSS-LIBULTRAHDR",
+      "subject": "google/libultrahdr",
+      "kind": "open_source_pinned",
+      "version": "e9d95e2d6b3cb13dedf4e1a635420b1a94f461ff",
+      "source": "https://github.com/google/libultrahdr/tree/e9d95e2d6b3cb13dedf4e1a635420b1a94f461ff",
+      "pinned": "google/libultrahdr@e9d95e2d6b3cb13dedf4e1a635420b1a94f461ff",
+      "license": "MIT plus Apache-2.0 (LICENSE file + third-party notices)",
+      "confidence": "OBSERVED",
+      "observation": [
+        "Gain map encode/decode; Ultra HDR container."
+      ],
+      "adopt": [
+        "Optional E01 gain-map container path only if real float precision exists."
+      ],
+      "avoid": [
+        "No fake HDR gain map generated from 8-bit JPEG; notice obligations if used."
+      ],
+      "test": [
+        "E01 format tests (no fake 16-bit/HDR)."
+      ],
+      "dependency": [
+        "E01"
+      ]
+    },
+    {
+      "id": "REF-OSS-VKDT",
+      "subject": "hanatos/vkdt",
+      "kind": "open_source_pinned",
+      "version": "8d0900f047059b681efcdbfeff9cc9b8b5b087ed",
+      "source": "https://github.com/hanatos/vkdt/tree/8d0900f047059b681efcdbfeff9cc9b8b5b087ed",
+      "pinned": "hanatos/vkdt@8d0900f047059b681efcdbfeff9cc9b8b5b087ed",
+      "license": "BSD-2-Clause",
+      "confidence": "OBSERVED",
+      "observation": [
+        "Node-GPU image pipeline architecture and performance practices."
+      ],
+      "adopt": [
+        "Performance architecture reference for P01/P02 (stage timing, caching)."
+      ],
+      "avoid": [
+        "No vendoring."
+      ],
+      "test": [
+        "None directly; P01 trace fields review."
+      ],
+      "dependency": [
+        "P01",
+        "P02"
+      ]
+    },
+    {
+      "id": "REF-OSS-SPEKTRALAB",
+      "subject": "JamesQiu2005/SpektraLab",
+      "kind": "open_source_pinned",
+      "version": "ad097a7cbb6e3a1762cfd8d36b4c6124b8e4b3d3",
+      "source": "https://github.com/JamesQiu2005/SpektraLab/tree/ad097a7cbb6e3a1762cfd8d36b4c6124b8e4b3d3",
+      "pinned": "JamesQiu2005/SpektraLab@ad097a7cbb6e3a1762cfd8d36b4c6124b8e4b3d3",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "Current integrated engine (GPL-3.0) notice review: attribution/license obligations."
+      ],
+      "adopt": [
+        "Confirm notices and source availability for the integrated engine."
+      ],
+      "avoid": [
+        "License compliance only; no code movement in D00."
+      ],
+      "test": [
+        "Z01/Z06 license check."
+      ],
+      "dependency": [
+        "F01"
+      ]
+    },
+    {
+      "id": "REF-OSS-SPEKTRAFILM-ANDROID",
+      "subject": "thetechgeekko/Spektrafilm-android",
+      "kind": "open_source_pinned",
+      "version": "e70771cf99e61481feb471d5c4ac827a488c73f6",
+      "source": "https://github.com/thetechgeekko/Spektrafilm-android/tree/e70771cf99e61481feb471d5c4ac827a488c73f6",
+      "pinned": "thetechgeekko/Spektrafilm-android@e70771cf99e61481feb471d5c4ac827a488c73f6",
+      "license": "GPL-3.0",
+      "confidence": "OBSERVED",
+      "observation": [
+        "Upstream Android lineage reference for the film engine."
+      ],
+      "adopt": [
+        "Lineage/attribution reference for F01."
+      ],
+      "avoid": [
+        "No code copy in D00."
+      ],
+      "test": [
+        "Z01/Z06 license check."
+      ],
+      "dependency": [
+        "F01"
+      ]
+    },
+    {
+      "id": "REF-SPEC-CAMERA2-NOISEPROFILE",
+      "subject": "Android Camera2 SENSOR_NOISE_PROFILE / DNG NoiseProfile",
+      "kind": "platform_spec",
+      "version": "Android API (CameraCharacteristics.SENSOR_NOISE_PROFILE; DNG 1.4 NoiseProfile)",
+      "source": "Android developer documentation; DNG specification",
+      "pinned": "Android API docs (retrieved 2026-12-30)",
+      "license": "public documentation",
+      "confidence": "OBSERVED",
+      "observation": [
+        "Camera2 reports per-plane (R, Gr, Gb, B) S/O noise model coefficients in RAW images."
+      ],
+      "adopt": [
+        "RawNoiseProfile schema in R6 N01, default single-frame noise reduction OFF."
+      ],
+      "avoid": [
+        "No fabricated S/O constants for devices that do not report them - mark UNKNOWN."
+      ],
+      "test": [
+        "N01 tests; device values DEVICE_PENDING (X200 Pro / MIAD01)."
+      ],
+      "dependency": [
+        "N01"
+      ]
+    },
+    {
+      "id": "REF-SPEC-CAMERAX-VIEWPORT",
+      "subject": "CameraX ViewPort / ImageCapture crop behaviour",
+      "kind": "platform_spec",
+      "version": "CameraX 1.6.2 (resolved in A01 oracle)",
+      "source": "CameraX documentation + resolved AAR bytecode (A01 oracle)",
+      "pinned": "CameraX 1.6.2 AARs (camera-core sha256 ebd66f..., camera-camera2 5a5501...)",
+      "license": "public documentation",
+      "confidence": "OBSERVED",
+      "observation": [
+        "ViewPort warns that ImageCapture on-disk output may be cropped to match viewport aspect; preview transform is separate."
+      ],
+      "adopt": [
+        "A02: keep capture full-sensor, CropSpec as single crop authority, do not blindly set a ViewPort across all use cases."
+      ],
+      "avoid": [
+        "Do not crop original DNG/JPEG; GPU preview-only geometry."
+      ],
+      "test": [
+        "A02 CropSpecAuthorityTest / GpuPreviewPolicyTest; real-device 4-orientation capture DEVICE_PENDING."
+      ],
+      "dependency": [
+        "A02"
+      ]
+    },
+    {
+      "id": "REF-SPEC-ULTRAHDR",
+      "subject": "Android Ultra HDR (gain map) display",
+      "kind": "platform_spec",
+      "version": "Android 14+ (API 34)",
+      "source": "Android developer documentation",
+      "pinned": "Android API docs (retrieved 2026-12-30)",
+      "license": "public documentation",
+      "confidence": "OBSERVED",
+      "observation": [
+        "Ultra HDR uses a backward-compatible primary JPEG plus gain map; requires Android 14+ display support."
+      ],
+      "adopt": [
+        "E01 may adopt gain-map container only when a true float/high-bit intermediate exists."
+      ],
+      "avoid": [
+        "No fake gain map from 8-bit JPEG; no HDR+ claim."
+      ],
+      "test": [
+        "E01 ExportFormatPolicy tests."
+      ],
+      "dependency": [
+        "E01"
+      ]
+    },
+    {
+      "id": "SELF-STATE-1F64C1F",
+      "subject": "SpektraShot current state at main 1f64c1fb4a58934359982eb1874119d94b5ea0bb (vc55)",
+      "kind": "internal_state",
+      "version": "vc55",
+      "source": "PR #88 report section 5 + repository inspection",
+      "pinned": "1f64c1fb4a58934359982eb1874119d94b5ea0bb",
+      "license": "project code",
+      "confidence": "OBSERVED",
+      "observation": [
+        "No .cube LUT import (R6 L01).",
+        "Export is JPEG only; no 16-bit format (R6 E01).",
+        "Film recipe has no vignette/CA/creative display LUT layer (R6 L02).",
+        "No RAW noise profile or multi-frame burst policy (R6 N01/U02).",
+        "No user preset import / film pack manifest (R6 L02).",
+        "Partial film stock metadata; no machine-readable upstream coverage matrix (R5 U01)."
+      ],
+      "adopt": [
+        "Use as the baseline gap list for R6 adoption matrix mapping."
+      ],
+      "avoid": [
+        "Do not treat R6 as part of R5 queue scope."
+      ],
+      "test": [
+        "Each R6 task has its own tests; this row has none."
+      ],
+      "dependency": [
+        "U01",
+        "P01",
+        "F01"
+      ]
+    }
+  ],
+  "adoption_matrix": [
+    {
+      "idea": "Self-contained film pack (metadata + effect chain + preview assets), declared order LUT->grain->aberration->vignette->frame",
+      "evidence": [
+        "REF-FIMO-3143"
+      ],
+      "lands_in": [
+        "L02",
+        "L01"
+      ],
+      "priority": "P1"
+    },
+    {
+      "idea": "Preview/final asset separation; FAST pointwise preview cache keyed like final LUT",
+      "evidence": [
+        "REF-OSS-FILCAMERA",
+        "REF-FIMO-3143"
+      ],
+      "lands_in": [
+        "L02"
+      ],
+      "priority": "P1"
+    },
+    {
+      "idea": "Cube LUT parser: 3D only, 17/33/65, strict validation, red-fastest, trilinear CPU+GPU, DISPLAY_SRGB_V1, strength 0-1, SHA-256 store",
+      "evidence": [
+        "REF-OSS-PHOTONCAMERA",
+        "REF-OSS-KIRO"
+      ],
+      "lands_in": [
+        "L01",
+        "L02"
+      ],
+      "priority": "P1"
+    },
+    {
+      "idea": "Format ladder with no fake 16-bit: JPEG q95 default, PNG8, PNG16/TIFF16 only from true float intermediate",
+      "evidence": [
+        "REF-OSS-ARGENTROOM",
+        "REF-OSS-LIBULTRAHDR"
+      ],
+      "lands_in": [
+        "E01"
+      ],
+      "priority": "P1"
+    },
+    {
+      "idea": "Gain-map container (Ultra HDR) only with verified high-bit intermediate",
+      "evidence": [
+        "REF-OSS-LIBULTRAHDR"
+      ],
+      "lands_in": [
+        "E01"
+      ],
+      "priority": "P2"
+    },
+    {
+      "idea": "Burst policy: frozen, bounded frames; alignment tolerance; reject saturation/motion/low overlap; mean static reference moving",
+      "evidence": [
+        "REF-OSS-RAWR",
+        "REF-OSS-LUMEN-CAMERA"
+      ],
+      "lands_in": [
+        "U02"
+      ],
+      "priority": "P2"
+    },
+    {
+      "idea": "Per-device/per-lens CaptureTuning with noise profile S/O (UNKNOWN when not reported), NR off default",
+      "evidence": [
+        "REF-AGC-84",
+        "REF-OSS-RAWR",
+        "REF-SPEC-CAMERA2-NOISEPROFILE"
+      ],
+      "lands_in": [
+        "N01"
+      ],
+      "priority": "P2"
+    },
+    {
+      "idea": "Physical film model split: exposure lattice -> density lattice -> print/scan; grain & halation in density domain",
+      "evidence": [
+        "REF-OSS-EMULSION",
+        "REF-OSS-SPEKTRAFILM"
+      ],
+      "lands_in": [
+        "F01",
+        "N01"
+      ],
+      "priority": "P1"
+    },
+    {
+      "idea": "Performance trace: stage timings tied to operationId/source digest/recipe; peak memory; 5 warmup + 20 samples; no target claim before measurement",
+      "evidence": [
+        "REF-OSS-VKDT"
+      ],
+      "lands_in": [
+        "P01",
+        "P02"
+      ],
+      "priority": "P1"
+    },
+    {
+      "idea": "Single-pass render optimisation validated against a reference path",
+      "evidence": [
+        "REF-OSS-NEGS"
+      ],
+      "lands_in": [
+        "P02"
+      ],
+      "priority": "P2"
+    },
+    {
+      "idea": "Product parity checklist only (format breadth, double exposure, negative save/reprocess, per-lens accessories)",
+      "evidence": [
+        "REF-DAZZ-IOS-APPSTORE",
+        "REF-DAZZ-ANDROID-PLAY"
+      ],
+      "lands_in": [
+        "F01",
+        "P01",
+        "L02"
+      ],
+      "priority": "P3"
+    },
+    {
+      "idea": "Dazz-family sample clean-room findings (pending issue #90)",
+      "evidence": [
+        "REF-DAZZ-SAMPLE-OMO-ROLL"
+      ],
+      "lands_in": [
+        "F01",
+        "P01",
+        "P02",
+        "L02"
+      ],
+      "priority": "P3",
+      "status": "PENDING_REPORT"
+    },
+    {
+      "idea": "A02: capture full sensor, CropSpec single crop authority, no blind ViewPort on ImageCapture, GPU preview-only",
+      "evidence": [
+        "REF-SPEC-CAMERAX-VIEWPORT"
+      ],
+      "lands_in": [
+        "A02"
+      ],
+      "priority": "P1"
+    }
+  ],
+  "experiments": {
+    "protocol_id": "BB-1",
+    "status": "NOT_RUN",
+    "device_needed": [
+      "Vivo X200 Pro",
+      "Motorola MIAD01"
+    ],
+    "why": "No physical device is attached to this session; device-only observations stay DEVICE_PENDING.",
+    "steps": [
+      "Owner-controlled black-box protocol only; no decompilation of proprietary apps in this task.",
+      "Scene set: colour chart, grey card, skin close-up, backlight, low light, flash; plus one identical owner-owned image for import comparison.",
+      "Match exposure, white balance and lens (focal length) between apps; record device/OS/app version.",
+      "For each scene: capture in-app preview, exported file, output format/MIME/size/colour space, and interaction steps (roll, re-process, double exposure).",
+      "Record latency (preview first frame, export) with screen recording, and memory only via public tools.",
+      "Store only owner-owned outputs; never commit private photos or third-party assets to the repository."
+    ],
+    "metrics": [
+      "preview vs export visual relation",
+      "output format/MIME/size",
+      "colour-space tag",
+      "latency",
+      "interaction steps"
+    ],
+    "sample_owner_black_box": {
+      "status": "SKIPPED_BY_OWNER_DIRECTION",
+      "note": "Owner (2026-12-30) says the clean-room study of the supplied Dazz-family package is being done by the research assistant (issue #90); wait for its report instead of duplicating analysis."
+    }
+  },
+  "pending_inputs": [
+    {
+      "id": "PENDING-DAZZ-SAMPLE",
+      "owner": "科研助理 (issue #90)",
+      "task": "D00-DAZZ",
+      "reachable_after": "issue #90 report",
+      "to_fold_into": [
+        "D00",
+        "F01",
+        "P01",
+        "P02",
+        "L02"
+      ]
+    }
+  ],
+  "counts": {
+    "evidence_total": 23,
+    "open_source_pinned": 14
+  }
+}

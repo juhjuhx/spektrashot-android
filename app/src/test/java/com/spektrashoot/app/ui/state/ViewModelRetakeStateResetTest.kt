@@ -64,10 +64,21 @@ class ViewModelRetakeStateResetTest {
 
     @Test
     fun onRetakeKeepsExistingStateCleanup() {
+        // B02b review2: onRetake() 現在把 preview 清理委派給 clearPreview()。
+        // 契約分兩層驗證：onRetake 必須呼叫 clearPreview()（且保留其他清理），
+        // clearPreview() 本身必須真的清掉 preview 與 provenance 並推進世代。
         val body = functionBody("fun onRetake()")
         assertTrue("clearFrameEdit() must remain", body.contains("clearFrameEdit()"))
         assertTrue("renderCoordinator.cancel() must remain", body.contains("renderCoordinator.cancel()"))
         assertTrue("resultPhoto must still be cleared", body.contains("resultPhoto = null"))
-        assertTrue("previewBitmap must still be cleared", body.contains("previewBitmap = null"))
+        assertTrue("onRetake() must delegate preview cleanup to clearPreview()", body.contains("clearPreview()"))
+
+        val clearBody = functionBody("private fun clearPreview()")
+        assertTrue("previewBitmap must be cleared by clearPreview()", clearBody.contains("previewBitmap = null"))
+        assertTrue("previewIdentity must be cleared by clearPreview()", clearBody.contains("previewIdentity = null"))
+        assertTrue("basePreviewBitmap must be cleared by clearPreview()", clearBody.contains("basePreviewBitmap = null"))
+        assertTrue("preview provenance must be cleared by clearPreview()", clearBody.contains("previewProvenance.clear()"))
+        assertTrue("previewGeneration must advance in clearPreview()", clearBody.contains("previewGeneration++"))
+        assertTrue("toneGeneration must advance in clearPreview()", clearBody.contains("toneGeneration++"))
     }
 }

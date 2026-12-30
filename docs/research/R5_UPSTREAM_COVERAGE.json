@@ -1,0 +1,2864 @@
+{
+  "schema": "spektrashot.r5-upstream-coverage/v1",
+  "task": "U01",
+  "title": "R5 upstream parameter coverage matrix + typed per-lens profile schema (doc/fixture only)",
+  "generated": "2026-12-30",
+  "baseline_main": "0c54a65c359c876a5aad035f26b29b292380c4ec",
+  "base_version_code": 59,
+  "owner": "产品研发 (developer-z2sztq)",
+  "status": "DOCS_AND_JVM_TESTS_DONE; NO_ENGINE_CHANGE; LMC_PROFILE_SCHEMA_DOC_ONLY; DEVICE_PENDING",
+  "scope": "Docs + JVM tests only (queue U01 write_allowlist: 3 files). No core engine, build, CI, version, or runtime code changed.",
+  "method": "Static parse of params.cpp kFields[] + params.hpp defaults; grep of app/src/main Kotlin/Java/XML for native key literals and UI controls; Git-tracked filenames as pin receipts.",
+  "sources": [
+    {
+      "id": "UP-SPEKTRALAB-CORE",
+      "project": "SpektraLab",
+      "repo": "https://github.com/JamesQiu2005/SpektraLab",
+      "commit": "445e314e28b9b455d2457471fadaffd28c07270b",
+      "license": "GPL-3.0-or-later",
+      "evidence": "THIRD_PARTY_NOTICES.md:19-29",
+      "used_for": "native params.cpp/params.hpp schema in app/src/main/cpp/spektralab/core"
+    },
+    {
+      "id": "UP-SPEKTRALAB-ANDROID",
+      "project": "SpektraLab-Android",
+      "repo": "https://github.com/SAINTTaiYi/SpektraLab-Android",
+      "commit": "43ac34145996574ff5365fe0793a46ff556953b4",
+      "license": "GPL-3.0-or-later",
+      "evidence": "THIRD_PARTY_NOTICES.md:31-43",
+      "used_for": "Android port / JNI bridge / params transport"
+    },
+    {
+      "id": "UP-SPEKTRAFILM-PROFILES",
+      "project": "spektrafilm",
+      "repo": "https://github.com/andreavolpato/spektrafilm",
+      "commit": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "license": "CC BY-SA 4.0",
+      "evidence": "THIRD_PARTY_NOTICES.md:45-52",
+      "used_for": "17 attributed spectral film/paper profiles in assets/resources/profiles"
+    },
+    {
+      "id": "UP-DARKTABLE-SPEKTRAFILM",
+      "project": "darktable-spektrafilm",
+      "repo": "https://github.com/darktable-org/darktable-spektrafilm",
+      "commit": "b15cfe18fb35ec15084f78c986b0ebc730338e6e",
+      "license": "GPL-3.0-or-later",
+      "evidence": "THIRD_PARTY_NOTICES.md:54-60",
+      "used_for": "reference for darkroom enlargement/filtration"
+    },
+    {
+      "id": "UP-PHOTONCAMERA",
+      "project": "PhotonCamera",
+      "repo": "https://github.com/bjzhou/PhotonCamera",
+      "commit": "aa9d8a26e7b2fbaee9841e5e54e8d3c698f28ad7",
+      "license": "Apache-2.0",
+      "evidence": "THIRD_PARTY_NOTICES.md:62-68",
+      "used_for": "reference pattern only"
+    },
+    {
+      "id": "APP-PIN",
+      "project": "SpektraShot app",
+      "repo": "https://github.com/juhjuhx/spektrashot-android",
+      "commit": "0c54a65c359c876a5aad035f26b29b292380c4ec",
+      "license": "Apache-2.0 (app scaffolding); APK conveyed GPL-3.0-or-later",
+      "evidence": "version.properties VERSION_CODE=59; THIRD_PARTY_NOTICES.md:95-108",
+      "used_for": "the exact source snapshot measured in this document"
+    }
+  ],
+  "denominators": {
+    "pin": {
+      "repo_main": "0c54a65c359c876a5aad035f26b29b292380c4ec",
+      "version_code": 59,
+      "worktree": "r4-u01 (local worktree; path omitted)"
+    },
+    "native_schema_rows": 99,
+    "native_schema_by_type": {
+      "float": 47,
+      "bool": 24,
+      "str": 21,
+      "int": 7
+    },
+    "native_schema_by_layer": {
+      "shoot": 68,
+      "print": 31
+    },
+    "native_schema_live_keys": 8,
+    "app_mapped_native_keys": 26,
+    "native_only_keys": 73,
+    "native_only_breakdown": {
+      "not_sent_app_side_equivalent_inferred": 34,
+      "not_sent_undocumented": 39
+    },
+    "recipe_dto_fields": 38,
+    "recipe_json_keys": 39,
+    "recipe_json_keys_including_schema_version": 39,
+    "recipe_ui_exposed_fields": 24,
+    "recipe_ui_hidden_fields": 14,
+    "film_stocks_in_app_catalogue": 12,
+    "papers_in_app_catalogue": 10,
+    "bundled_profile_assets": 34,
+    "spektrafilm_attributed_profiles_in_notices": 17
+  },
+  "prior_observation_reconciliation": {
+    "prior_observations": {
+      "native_schema_rows": 99,
+      "recipe_keys": 26,
+      "licensed_films": 25,
+      "excluded_films": 2,
+      "papers": 8,
+      "counts_175_121": "mentioned but no same-pin derivation available"
+    },
+    "at_this_pin": {
+      "native_schema_rows": 99,
+      "recipe_dto_fields": 38,
+      "recipe_json_keys": 39,
+      "app_mapped_native_keys": 26,
+      "film_stocks_in_app_catalogue": 12,
+      "papers_in_app_catalogue": 10,
+      "bundled_profile_assets": 34,
+      "spektrafilm_attributed_profiles_in_notices": 17
+    },
+    "notes": [
+      "native schema rows = 99 reproduces (kFields[] rows in params.cpp, same count).",
+      "Prior '26 recipe keys' is not the count of persisted FilmRecipe JSON keys at this pin (39 incl. schemaVersion; 38 DTO fields). 26 is exactly the number of native keys sent by FilmRecipe.toSpektraLabParamsJson, so the prior label likely referred to mapped native keys.",
+      "Prior '25 licensed film + 2 excluded' and '8 paper' do not reproduce: the app catalogue at this pin has 12 film stocks (6 colour negative, 3 BW, 3 reversal) and 10 papers; 34 profile JSONs are bundled (including profiles not in the catalogue).",
+      "175/121 counts have no reproducible derivation from this pin; they are recorded as UNVERIFIED_NOT_REPRODUCED and excluded from this matrix's denominators."
+    ]
+  },
+  "native_schema": {
+    "source": "app/src/main/cpp/spektralab/core/params.cpp kFields[] (line 40), defaults from params.hpp",
+    "schema_version": 1,
+    "validation": {
+      "unknown_key": "rejected: error 'unknown parameter' (params.cpp:421)",
+      "types": {
+        "float": "JSON number",
+        "int": "JSON number",
+        "bool": "JSON bool",
+        "str": "JSON string"
+      },
+      "ranges": "inclusive [lo, hi] when has_range (params.cpp:459-466)",
+      "enumerated_strings": {
+        "camera_filter": [
+          "",
+          "w8",
+          "w11",
+          "w12",
+          "w15",
+          "w21",
+          "w25",
+          "w47",
+          "w58"
+        ],
+        "auto_exposure_method": [
+          "center_weighted",
+          "average",
+          "median",
+          "balanced",
+          "center",
+          "protect_highlights",
+          "protect_shadows"
+        ],
+        "contrast_mask_scheme": [
+          "gaussian"
+        ],
+        "scene_latitude_norm": [
+          "power",
+          "y",
+          "max"
+        ]
+      },
+      "live_keys": [
+        "striped",
+        "strip_rows",
+        "strip_budget_bytes",
+        "print_exposure",
+        "m_filter_shift",
+        "y_filter_shift",
+        "preflash_exposure",
+        "filter_shift_scale"
+      ]
+    },
+    "rows": [
+      {
+        "name": "film_stock",
+        "path": "film.info.stock",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "kodak_portra_400",
+        "default_source": "params.hpp::Params::film_stock",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "filmProfileId",
+        "transform": "direct",
+        "evidence": "FilmRecipe.kt:75"
+      },
+      {
+        "name": "print_stock",
+        "path": "print.info.stock",
+        "type": "str",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": "kodak_portra_endura",
+        "default_source": "params.hpp::Params::print_stock",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "paperProfileId",
+        "transform": "if paperProfileId is 'scan_direct' or empty -> stock.defaultPrintMedium ?: 'kodak_portra_endura'",
+        "evidence": "FilmRecipe.kt:76-82"
+      },
+      {
+        "name": "exposure_compensation_ev",
+        "path": "camera.exposure_compensation_ev",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          -8.0,
+          8.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::CameraParams::exposure_compensation_ev",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "filmExposureEV",
+        "transform": "coerceIn(-8f, 8f)",
+        "evidence": "FilmRecipe.kt:84"
+      },
+      {
+        "name": "auto_exposure",
+        "path": "camera.auto_exposure",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": true,
+        "default_source": "params.hpp::CameraParams::auto_exposure",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_constant",
+        "mapped_from": null,
+        "transform": "false (always; camera exposure is applied before ingress)",
+        "evidence": "FilmRecipe.kt:85"
+      },
+      {
+        "name": "auto_exposure_method",
+        "path": "camera.auto_exposure_method",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "center_weighted",
+        "default_source": "params.hpp::CameraParams::auto_exposure_method",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "Relevant only when auto_exposure=true; app always sends auto_exposure=false so the native default ('center_weighted') is inert."
+      },
+      {
+        "name": "film_format_mm",
+        "path": "camera.film_format_mm",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          4.0,
+          200.0
+        ],
+        "default": 35.0,
+        "default_source": "params.hpp::CameraParams::film_format_mm",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "filmFormatMm",
+        "transform": "direct",
+        "evidence": "FilmRecipe.kt:91"
+      },
+      {
+        "name": "lens_blur_um",
+        "path": "camera.lens_blur_um",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          200.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::CameraParams::lens_blur_um",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "Native optical lens blur; app has no corresponding control or parameter."
+      },
+      {
+        "name": "halation_active",
+        "path": "film_render.halation.active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": true,
+        "default_source": "params.hpp::HalationParams::active",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "halationActive",
+        "transform": "direct",
+        "evidence": "FilmRecipe.kt:93"
+      },
+      {
+        "name": "halation_amount",
+        "path": "film_render.halation.halation_amount",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          4.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::HalationParams::halation_amount",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "halationStrength",
+        "transform": "coerceIn(0f, 4f)",
+        "evidence": "FilmRecipe.kt:94"
+      },
+      {
+        "name": "halation_boost_ev",
+        "path": "film_render.halation.boost_ev",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          8.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::HalationParams::boost_ev",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "halationBoostEv",
+        "transform": "coerceIn(0f, 8f)",
+        "evidence": "FilmRecipe.kt:95"
+      },
+      {
+        "name": "grain_active",
+        "path": "film_render.grain.active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": true,
+        "default_source": "params.hpp::GrainParams::active",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "grainActive",
+        "transform": "direct",
+        "evidence": "FilmRecipe.kt:99"
+      },
+      {
+        "name": "grain_sublayers_active",
+        "path": "film_render.grain.sublayers_active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": true,
+        "default_source": "params.hpp::GrainParams::sublayers_active",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_constant",
+        "mapped_from": null,
+        "transform": "true (always)",
+        "evidence": "FilmRecipe.kt:101"
+      },
+      {
+        "name": "dir_couplers_active",
+        "path": "film_render.dir_couplers.active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": true,
+        "default_source": "params.hpp::DirCouplersParams::active",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "dirCouplersActive",
+        "transform": "direct (app default false overrides native default true)",
+        "evidence": "FilmRecipe.kt:103"
+      },
+      {
+        "name": "dir_couplers_amount",
+        "path": "film_render.dir_couplers.amount",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          4.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::DirCouplersParams::amount",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "dirCouplersAmount",
+        "transform": "coerceIn(0f, 4f)",
+        "evidence": "FilmRecipe.kt:104"
+      },
+      {
+        "name": "density_curve_gamma",
+        "path": "film_render.density_curve_gamma",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.2,
+          4.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::FilmRenderParams::density_curve_gamma",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "densityCurveGamma + pushPullStops",
+        "transform": "(densityCurveGamma + pushPullStops * 0.3f).coerceIn(0.2f, 4f)",
+        "evidence": "FilmRecipe.kt:88-89"
+      },
+      {
+        "name": "input_color_space",
+        "path": "io.input_color_space",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "ProPhoto RGB",
+        "default_source": "params.hpp::IOParams::input_color_space",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_source_encoding",
+        "mapped_from": "SourceEncoding.colorSpace",
+        "transform": "ingress contract of the session (not a recipe field)",
+        "evidence": "FilmRecipe.kt:117"
+      },
+      {
+        "name": "input_cctf_decoding",
+        "path": "io.input_cctf_decoding",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::IOParams::input_cctf_decoding",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_source_encoding",
+        "mapped_from": "SourceEncoding.cctfDecoding",
+        "transform": "ingress contract of the session (not a recipe field)",
+        "evidence": "FilmRecipe.kt:118"
+      },
+      {
+        "name": "geometry_crop_x",
+        "path": "io.geometry.crop_x",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          1.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::GeometryParams::crop_x",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "geometry_crop_y",
+        "path": "io.geometry.crop_y",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          1.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::GeometryParams::crop_y",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "geometry_crop_w",
+        "path": "io.geometry.crop_w",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0001,
+          1.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::GeometryParams::crop_w",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "geometry_crop_h",
+        "path": "io.geometry.crop_h",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0001,
+          1.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::GeometryParams::crop_h",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "geometry_rotation_deg",
+        "path": "io.geometry.rotation_deg",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          -45.0,
+          45.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::GeometryParams::rotation_deg",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "geometry_quarter_turns",
+        "path": "io.geometry.quarter_turns",
+        "type": "int",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          3.0
+        ],
+        "default": 0,
+        "default_source": "params.hpp::GeometryParams::quarter_turns",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "geometry_flip_h",
+        "path": "io.geometry.flip_h",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::GeometryParams::flip_h",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "geometry_flip_v",
+        "path": "io.geometry.flip_v",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::GeometryParams::flip_v",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native io.geometry.* keys; app-side crop/rotate/flip is performed in Kotlin (finish/CropSpec.kt, finish/OutputComposition.kt) at export. The native default identity geometry remains (crop_x=0, crop_y=0, crop_w=1, crop_h=1, rotation=0, quarter_turns=0, no flips)."
+      },
+      {
+        "name": "print_exposure",
+        "path": "enlarger.print_exposure",
+        "type": "float",
+        "layer": "print",
+        "live": true,
+        "range": [
+          0.05,
+          20.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::EnlargerParams::print_exposure",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "printExposure",
+        "transform": "coerceIn(0.05f, 20f)",
+        "evidence": "FilmRecipe.kt:109"
+      },
+      {
+        "name": "m_filter_shift",
+        "path": "enlarger.m_filter_shift",
+        "type": "float",
+        "layer": "print",
+        "live": true,
+        "range": [
+          -1.0,
+          1.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::EnlargerParams::m_filter_shift",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "mFilterShift",
+        "transform": "coerceIn(-1f, 1f)",
+        "evidence": "FilmRecipe.kt:110"
+      },
+      {
+        "name": "y_filter_shift",
+        "path": "enlarger.y_filter_shift",
+        "type": "float",
+        "layer": "print",
+        "live": true,
+        "range": [
+          -1.0,
+          1.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::EnlargerParams::y_filter_shift",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "yFilterShift",
+        "transform": "coerceIn(-1f, 1f)",
+        "evidence": "FilmRecipe.kt:111"
+      },
+      {
+        "name": "c_filter_neutral",
+        "path": "enlarger.c_filter_neutral",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          200.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::EnlargerParams::c_filter_neutral",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "m_filter_neutral",
+        "path": "enlarger.m_filter_neutral",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          200.0
+        ],
+        "default": 65.0,
+        "default_source": "params.hpp::EnlargerParams::m_filter_neutral",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "y_filter_neutral",
+        "path": "enlarger.y_filter_neutral",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          200.0
+        ],
+        "default": 55.0,
+        "default_source": "params.hpp::EnlargerParams::y_filter_neutral",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "preflash_exposure",
+        "path": "enlarger.preflash_exposure",
+        "type": "float",
+        "layer": "print",
+        "live": true,
+        "range": [
+          0.0,
+          1.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::EnlargerParams::preflash_exposure",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "preflashExposure",
+        "transform": "coerceIn(0f, 1f)",
+        "evidence": "FilmRecipe.kt:113"
+      },
+      {
+        "name": "enlarger_illuminant",
+        "path": "enlarger.illuminant",
+        "type": "str",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": "TH-KG3",
+        "default_source": "params.hpp::EnlargerParams::illuminant",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "Native enlarger illuminant preset ('TH-KG3' default); app does not expose or send it."
+      },
+      {
+        "name": "glare_active",
+        "path": "print_render.glare.active",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": true,
+        "default_source": "params.hpp::GlareParams::active",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "glareActive",
+        "transform": "direct",
+        "evidence": "FilmRecipe.kt:106"
+      },
+      {
+        "name": "scanner_white_correction",
+        "path": "scanner.white_correction",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::ScannerParams::white_correction",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scanner_black_correction",
+        "path": "scanner.black_correction",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::ScannerParams::black_correction",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scanner_lens_blur",
+        "path": "scanner.lens_blur",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          20.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::ScannerParams::lens_blur",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "output_color_space",
+        "path": "io.output_color_space",
+        "type": "str",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": "ProPhoto RGB",
+        "default_source": "params.hpp::IOParams::output_color_space",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "outputColorSpace",
+        "transform": "direct",
+        "evidence": "FilmRecipe.kt:119"
+      },
+      {
+        "name": "output_cctf_encoding",
+        "path": "io.output_cctf_encoding",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": true,
+        "default_source": "params.hpp::IOParams::output_cctf_encoding",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_constant",
+        "mapped_from": null,
+        "transform": "true (always)",
+        "evidence": "FilmRecipe.kt:120"
+      },
+      {
+        "name": "scan_film",
+        "path": "io.scan_film",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::IOParams::scan_film",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_derived",
+        "mapped_from": "filmProfileId + paperProfileId",
+        "transform": "true iff stock.category == COLOR_REVERSAL || paperProfileId == 'scan_direct'",
+        "evidence": "FilmRecipe.kt:122-127"
+      },
+      {
+        "name": "extended_dynamic_range",
+        "path": "print_render.edr_enabled",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::PrintRenderParams::edr_enabled",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "striped",
+        "path": "settings.striped",
+        "type": "bool",
+        "layer": "print",
+        "live": true,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::SettingsParams::striped",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "strip_rows",
+        "path": "settings.strip_rows",
+        "type": "int",
+        "layer": "print",
+        "live": true,
+        "range": [
+          0.0,
+          16384.0
+        ],
+        "default": 0,
+        "default_source": "params.hpp::SettingsParams::strip_rows",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "strip_budget_bytes",
+        "path": "settings.strip_budget_bytes",
+        "type": "int",
+        "layer": "print",
+        "live": true,
+        "range": [
+          0.0,
+          8000000000.0
+        ],
+        "default": 0,
+        "default_source": "params.hpp::SettingsParams::strip_budget_bytes",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "contrast_mask_active",
+        "path": "print_render.contrast_mask.active",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::ContrastMaskParams::active",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "contrast_mask_highlights",
+        "path": "print_render.contrast_mask.highlights",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          3.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::ContrastMaskParams::highlights",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "contrast_mask_shadows",
+        "path": "print_render.contrast_mask.shadows",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          3.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::ContrastMaskParams::shadows",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "contrast_mask_core",
+        "path": "print_render.contrast_mask.core",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          3.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::ContrastMaskParams::core",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "contrast_mask_scale",
+        "path": "print_render.contrast_mask.scale",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.002,
+          0.12
+        ],
+        "default": 0.03,
+        "default_source": "params.hpp::ContrastMaskParams::scale",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "contrast_mask_scheme",
+        "path": "print_render.contrast_mask.scheme",
+        "type": "str",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": "gaussian",
+        "default_source": "params.hpp::ContrastMaskParams::scheme",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_active",
+        "path": "camera.scene_latitude.active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::SceneLatitudeParams::active",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_norm",
+        "path": "camera.scene_latitude.norm",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "power",
+        "default_source": "params.hpp::SceneLatitudeParams::norm",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_highlight_knee",
+        "path": "camera.scene_latitude.highlight_knee",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          -24.0,
+          24.0
+        ],
+        "default": 2.0,
+        "default_source": "params.hpp::SceneLatitudeParams::highlight_knee",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_highlight_room",
+        "path": "camera.scene_latitude.highlight_room",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          24.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::SceneLatitudeParams::highlight_room",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_shadow_knee",
+        "path": "camera.scene_latitude.shadow_knee",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          -24.0,
+          24.0
+        ],
+        "default": -2.0,
+        "default_source": "params.hpp::SceneLatitudeParams::shadow_knee",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_shadow_room",
+        "path": "camera.scene_latitude.shadow_room",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          24.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::SceneLatitudeParams::shadow_room",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_rolloff",
+        "path": "camera.scene_latitude.rolloff",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          1.0,
+          4.0
+        ],
+        "default": 2.0,
+        "default_source": "params.hpp::SceneLatitudeParams::rolloff",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_max_lift",
+        "path": "camera.scene_latitude.max_lift",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.25,
+          12.0
+        ],
+        "default": 4.0,
+        "default_source": "params.hpp::SceneLatitudeParams::max_lift",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "halation_scatter_amount",
+        "path": "film_render.halation.scatter_amount",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          1.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::HalationParams::scatter_amount",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "halationScatter",
+        "transform": "coerceIn(0f, 1f)",
+        "evidence": "FilmRecipe.kt:97"
+      },
+      {
+        "name": "grain_amount",
+        "path": "film_render.grain.amount",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          2.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::GrainParams::amount",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "grainStrength",
+        "transform": "coerceIn(0f, 2f)",
+        "evidence": "FilmRecipe.kt:100"
+      },
+      {
+        "name": "glare_amount",
+        "path": "print_render.glare.amount",
+        "type": "float",
+        "layer": "print",
+        "live": false,
+        "range": [
+          0.0,
+          30.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::GlareParams::amount",
+        "classification": "app_mapped",
+        "mapped_kind": "app_mapped_recipe",
+        "mapped_from": "glareStrength",
+        "transform": "(glareStrength * 2f).coerceIn(0f, 30f)",
+        "evidence": "FilmRecipe.kt:107"
+      },
+      {
+        "name": "digital_intermediate",
+        "path": "io.digital_intermediate",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::IOParams::digital_intermediate",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "digital_intermediate_blue_compensation",
+        "path": "io.digital_intermediate_blue_compensation",
+        "type": "bool",
+        "layer": "print",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::IOParams::digital_intermediate_blue_compensation",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "overscan_active",
+        "path": "film_render.overscan.active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::OverscanParams::active",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_format",
+        "path": "film_render.overscan.format",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "135",
+        "default_source": "params.hpp::OverscanParams::format",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_mode",
+        "path": "film_render.overscan.mode",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "strip",
+        "default_source": "params.hpp::OverscanParams::mode",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_camera_seed",
+        "path": "film_render.overscan.camera_seed",
+        "type": "int",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          2147483647.0
+        ],
+        "default": 1,
+        "default_source": "params.hpp::OverscanParams::camera_seed",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_frame_seed",
+        "path": "film_render.overscan.frame_seed",
+        "type": "int",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          2147483647.0
+        ],
+        "default": 1,
+        "default_source": "params.hpp::OverscanParams::frame_seed",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_fog",
+        "path": "film_render.overscan.fog",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          4.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::OverscanParams::fog",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_leaks",
+        "path": "film_render.overscan.leaks",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          4.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::OverscanParams::leaks",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_edge_text",
+        "path": "film_render.overscan.edge_text",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "",
+        "default_source": "params.hpp::OverscanParams::edge_text",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_f_number",
+        "path": "film_render.overscan.f_number",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          64.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::OverscanParams::f_number",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_gate",
+        "path": "film_render.overscan.gate",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "auto",
+        "default_source": "params.hpp::OverscanParams::gate",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_holes",
+        "path": "film_render.overscan.holes",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "white",
+        "default_source": "params.hpp::OverscanParams::holes",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "date_imprint_active",
+        "path": "film_render.date_imprint.active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::DateImprintParams::active",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_text",
+        "path": "film_render.date_imprint.text",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "",
+        "default_source": "params.hpp::DateImprintParams::text",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_placement",
+        "path": "film_render.date_imprint.placement",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "frame",
+        "default_source": "params.hpp::DateImprintParams::placement",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_ev",
+        "path": "film_render.date_imprint.exposure_ev",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          -2.0,
+          8.0
+        ],
+        "default": 3.5,
+        "default_source": "params.hpp::DateImprintParams::exposure_ev",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_style",
+        "path": "film_render.date_imprint.style",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "lcd",
+        "default_source": "params.hpp::DateImprintParams::style",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_size",
+        "path": "film_render.date_imprint.size",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.4,
+          3.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::DateImprintParams::size",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_corner",
+        "path": "film_render.date_imprint.corner",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "br",
+        "default_source": "params.hpp::DateImprintParams::corner",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_inset_x",
+        "path": "film_render.date_imprint.inset_x",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          30.0
+        ],
+        "default": 3.0,
+        "default_source": "params.hpp::DateImprintParams::inset_x",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_inset_y",
+        "path": "film_render.date_imprint.inset_y",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          30.0
+        ],
+        "default": 2.4,
+        "default_source": "params.hpp::DateImprintParams::inset_y",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "antihalation_removed",
+        "path": "film_render.halation.antihalation_removed",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::HalationParams::antihalation_removed",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "overscan_frame_number",
+        "path": "film_render.overscan.frame_number",
+        "type": "int",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          99.0
+        ],
+        "default": 0,
+        "default_source": "params.hpp::OverscanParams::frame_number",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_carrier",
+        "path": "film_render.overscan.carrier",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "none",
+        "default_source": "params.hpp::OverscanParams::carrier",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "overscan_pair",
+        "path": "film_render.overscan.pair",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::OverscanParams::pair",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native overscan_* keys; app-side film edge/border/frame overlays are composed in Kotlin (OutputComposition.kt:95-99 via recipe.filmEdge/borderStyle/frameNumberOverlay). Native default overscan_active=false remains."
+      },
+      {
+        "name": "date_imprint_text_b",
+        "path": "film_render.date_imprint.text_b",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "",
+        "default_source": "params.hpp::DateImprintParams::text_b",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "date_imprint_data_text",
+        "path": "film_render.date_imprint.data_text",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "",
+        "default_source": "params.hpp::DateImprintParams::data_text",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "No app code sends native date_imprint_* keys; app-side date imprint is composed in Kotlin (OutputComposition.kt:95-99 via recipe.dateImprint/dateFormat) after native render. Native default date_imprint_active=false remains."
+      },
+      {
+        "name": "scene_latitude_split",
+        "path": "camera.scene_latitude.split",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          1.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::SceneLatitudeParams::split",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_b_active",
+        "path": "camera.scene_latitude.b_active",
+        "type": "bool",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": false,
+        "default_source": "params.hpp::SceneLatitudeParams::b_active",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_b_highlight_knee",
+        "path": "camera.scene_latitude.b_highlight_knee",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          -24.0,
+          24.0
+        ],
+        "default": 2.0,
+        "default_source": "params.hpp::SceneLatitudeParams::b_highlight_knee",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_b_highlight_room",
+        "path": "camera.scene_latitude.b_highlight_room",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          24.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::SceneLatitudeParams::b_highlight_room",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_b_shadow_knee",
+        "path": "camera.scene_latitude.b_shadow_knee",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          -24.0,
+          24.0
+        ],
+        "default": -2.0,
+        "default_source": "params.hpp::SceneLatitudeParams::b_shadow_knee",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "scene_latitude_b_shadow_room",
+        "path": "camera.scene_latitude.b_shadow_room",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          24.0
+        ],
+        "default": 0.0,
+        "default_source": "params.hpp::SceneLatitudeParams::b_shadow_room",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "filter_shift_scale",
+        "path": "enlarger.filter_shift_scale",
+        "type": "float",
+        "layer": "print",
+        "live": true,
+        "range": [
+          1.0,
+          60.0
+        ],
+        "default": 1.0,
+        "default_source": "params.hpp::EnlargerParams::filter_shift_scale",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "camera_filter",
+        "path": "camera.filter",
+        "type": "str",
+        "layer": "shoot",
+        "live": false,
+        "range": null,
+        "default": "",
+        "default_source": "params.hpp::CameraParams::filter",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "halation_headroom_ev",
+        "path": "film_render.halation.headroom_ev",
+        "type": "float",
+        "layer": "shoot",
+        "live": false,
+        "range": [
+          0.0,
+          8.0
+        ],
+        "default": 4.0,
+        "default_source": "params.hpp::HalationParams::headroom_ev",
+        "classification": "not_sent_undocumented",
+        "decision_status": "UNDOCUMENTED",
+        "note": "No app code references this native key; native schema default applies because FilmRecipe.toSpektraLabParamsJson does not send it."
+      },
+      {
+        "name": "preview_long_edge",
+        "path": "io.preview_long_edge",
+        "type": "int",
+        "layer": "print",
+        "live": false,
+        "range": [
+          800.0,
+          8192.0
+        ],
+        "default": 1600,
+        "default_source": "params.hpp::IOParams::preview_long_edge",
+        "classification": "not_sent_app_side_equivalent_inferred",
+        "decision_status": "INFERRED_FROM_CODE_NOT_DOCUMENTED",
+        "note": "App preview pipeline does not send preview_long_edge; native default 1600 remains. Not documented as an intentional decision in app code; inferred equivalent (app scales previews itself)."
+      }
+    ]
+  },
+  "app_mapped_native_keys": [
+    {
+      "native_key": "film_stock",
+      "mapped_kind": "recipe",
+      "from": "filmProfileId",
+      "transform": "direct",
+      "evidence": "FilmRecipe.kt:75"
+    },
+    {
+      "native_key": "print_stock",
+      "mapped_kind": "recipe",
+      "from": "paperProfileId",
+      "transform": "if paperProfileId is 'scan_direct' or empty -> stock.defaultPrintMedium ?: 'kodak_portra_endura'",
+      "evidence": "FilmRecipe.kt:76-82"
+    },
+    {
+      "native_key": "exposure_compensation_ev",
+      "mapped_kind": "recipe",
+      "from": "filmExposureEV",
+      "transform": "coerceIn(-8f, 8f)",
+      "evidence": "FilmRecipe.kt:84"
+    },
+    {
+      "native_key": "auto_exposure",
+      "mapped_kind": "constant",
+      "from": null,
+      "transform": "false (always; camera exposure is applied before ingress)",
+      "evidence": "FilmRecipe.kt:85"
+    },
+    {
+      "native_key": "density_curve_gamma",
+      "mapped_kind": "recipe",
+      "from": "densityCurveGamma + pushPullStops",
+      "transform": "(densityCurveGamma + pushPullStops * 0.3f).coerceIn(0.2f, 4f)",
+      "evidence": "FilmRecipe.kt:88-89"
+    },
+    {
+      "native_key": "film_format_mm",
+      "mapped_kind": "recipe",
+      "from": "filmFormatMm",
+      "transform": "direct",
+      "evidence": "FilmRecipe.kt:91"
+    },
+    {
+      "native_key": "halation_active",
+      "mapped_kind": "recipe",
+      "from": "halationActive",
+      "transform": "direct",
+      "evidence": "FilmRecipe.kt:93"
+    },
+    {
+      "native_key": "halation_amount",
+      "mapped_kind": "recipe",
+      "from": "halationStrength",
+      "transform": "coerceIn(0f, 4f)",
+      "evidence": "FilmRecipe.kt:94"
+    },
+    {
+      "native_key": "halation_boost_ev",
+      "mapped_kind": "recipe",
+      "from": "halationBoostEv",
+      "transform": "coerceIn(0f, 8f)",
+      "evidence": "FilmRecipe.kt:95"
+    },
+    {
+      "native_key": "halation_scatter_amount",
+      "mapped_kind": "recipe",
+      "from": "halationScatter",
+      "transform": "coerceIn(0f, 1f)",
+      "evidence": "FilmRecipe.kt:97"
+    },
+    {
+      "native_key": "grain_active",
+      "mapped_kind": "recipe",
+      "from": "grainActive",
+      "transform": "direct",
+      "evidence": "FilmRecipe.kt:99"
+    },
+    {
+      "native_key": "grain_amount",
+      "mapped_kind": "recipe",
+      "from": "grainStrength",
+      "transform": "coerceIn(0f, 2f)",
+      "evidence": "FilmRecipe.kt:100"
+    },
+    {
+      "native_key": "grain_sublayers_active",
+      "mapped_kind": "constant",
+      "from": null,
+      "transform": "true (always)",
+      "evidence": "FilmRecipe.kt:101"
+    },
+    {
+      "native_key": "dir_couplers_active",
+      "mapped_kind": "recipe",
+      "from": "dirCouplersActive",
+      "transform": "direct (app default false overrides native default true)",
+      "evidence": "FilmRecipe.kt:103"
+    },
+    {
+      "native_key": "dir_couplers_amount",
+      "mapped_kind": "recipe",
+      "from": "dirCouplersAmount",
+      "transform": "coerceIn(0f, 4f)",
+      "evidence": "FilmRecipe.kt:104"
+    },
+    {
+      "native_key": "glare_active",
+      "mapped_kind": "recipe",
+      "from": "glareActive",
+      "transform": "direct",
+      "evidence": "FilmRecipe.kt:106"
+    },
+    {
+      "native_key": "glare_amount",
+      "mapped_kind": "recipe",
+      "from": "glareStrength",
+      "transform": "(glareStrength * 2f).coerceIn(0f, 30f)",
+      "evidence": "FilmRecipe.kt:107"
+    },
+    {
+      "native_key": "print_exposure",
+      "mapped_kind": "recipe",
+      "from": "printExposure",
+      "transform": "coerceIn(0.05f, 20f)",
+      "evidence": "FilmRecipe.kt:109"
+    },
+    {
+      "native_key": "m_filter_shift",
+      "mapped_kind": "recipe",
+      "from": "mFilterShift",
+      "transform": "coerceIn(-1f, 1f)",
+      "evidence": "FilmRecipe.kt:110"
+    },
+    {
+      "native_key": "y_filter_shift",
+      "mapped_kind": "recipe",
+      "from": "yFilterShift",
+      "transform": "coerceIn(-1f, 1f)",
+      "evidence": "FilmRecipe.kt:111"
+    },
+    {
+      "native_key": "preflash_exposure",
+      "mapped_kind": "recipe",
+      "from": "preflashExposure",
+      "transform": "coerceIn(0f, 1f)",
+      "evidence": "FilmRecipe.kt:113"
+    },
+    {
+      "native_key": "input_color_space",
+      "mapped_kind": "source_encoding",
+      "from": "SourceEncoding.colorSpace",
+      "transform": "ingress contract of the session (not a recipe field)",
+      "evidence": "FilmRecipe.kt:117"
+    },
+    {
+      "native_key": "input_cctf_decoding",
+      "mapped_kind": "source_encoding",
+      "from": "SourceEncoding.cctfDecoding",
+      "transform": "ingress contract of the session (not a recipe field)",
+      "evidence": "FilmRecipe.kt:118"
+    },
+    {
+      "native_key": "output_color_space",
+      "mapped_kind": "recipe",
+      "from": "outputColorSpace",
+      "transform": "direct",
+      "evidence": "FilmRecipe.kt:119"
+    },
+    {
+      "native_key": "output_cctf_encoding",
+      "mapped_kind": "constant",
+      "from": null,
+      "transform": "true (always)",
+      "evidence": "FilmRecipe.kt:120"
+    },
+    {
+      "native_key": "scan_film",
+      "mapped_kind": "derived",
+      "from": "filmProfileId + paperProfileId",
+      "transform": "true iff stock.category == COLOR_REVERSAL || paperProfileId == 'scan_direct'",
+      "evidence": "FilmRecipe.kt:122-127"
+    }
+  ],
+  "recipe_json_keys": [
+    {
+      "key": "schemaVersion",
+      "order": 1,
+      "put_order": 1,
+      "field": null,
+      "type": "int",
+      "default": "6 (SCHEMA_VERSION)",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "version",
+      "notes": "Written first by toJsonString (FilmRecipe.kt:137); read leniently by fromJsonString (old v1 rows have no schemaVersion). Bump on new fields (FilmRecipe.kt:15-16)."
+    },
+    {
+      "key": "recipeId",
+      "order": 2,
+      "put_order": 2,
+      "field": "recipeId",
+      "type": "string",
+      "default": "\"recipe_<currentTimeMillis>\"",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "metadata",
+      "notes": "Identifier assigned when a recipe is saved (VM:884-885)."
+    },
+    {
+      "key": "recipeName",
+      "order": 3,
+      "put_order": 3,
+      "field": "recipeName",
+      "type": "string",
+      "default": "\"Untitled\"",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:244-262 save dialog via viewModel.saveCurrentRecipe (VM:884-885, 911)",
+      "native_targets": [],
+      "effect": "metadata",
+      "notes": "Legacy alias: fromJsonString also accepts old key 'name' (FilmRecipe.kt:249)."
+    },
+    {
+      "key": "engineType",
+      "order": 4,
+      "put_order": 4,
+      "field": "engineType",
+      "type": "string enum FAST|SPECTRAL",
+      "default": "SPECTRAL",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "engine_dispatch",
+      "notes": "Selects FAST colour-matrix path vs native SPECTRAL path; not a native param key."
+    },
+    {
+      "key": "engineVersion",
+      "order": 5,
+      "put_order": 5,
+      "field": "engineVersion",
+      "type": "string",
+      "default": "\"1.0.0\"",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "metadata",
+      "notes": "No UI control."
+    },
+    {
+      "key": "filmProfileId",
+      "order": 6,
+      "put_order": 6,
+      "field": "filmProfileId",
+      "type": "string",
+      "default": "\"kodak_portra_400\"",
+      "ui_exposed": true,
+      "ui_surface": "indirect: film grid -> viewModel.selectFilmStock (DarkroomScreen.kt:885, MainActivity.kt:834, VM:944-951); saved list shows it (DarkroomScreen.kt:304)",
+      "native_targets": [
+        "film_stock",
+        "scan_film"
+      ],
+      "effect": "engine",
+      "notes": "Native film_stock; also selects scan_film for COLOR_REVERSAL."
+    },
+    {
+      "key": "paperProfileId",
+      "order": 7,
+      "put_order": 7,
+      "field": "paperProfileId",
+      "type": "string",
+      "default": "\"kodak_portra_endura\"",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:448-449 (paper list), MainActivity.kt:908-910",
+      "native_targets": [
+        "print_stock",
+        "scan_film"
+      ],
+      "effect": "engine",
+      "notes": "Native print_stock; 'scan_direct' (or empty) falls back to stock.defaultPrintMedium."
+    },
+    {
+      "key": "filmFormat",
+      "order": 8,
+      "put_order": 8,
+      "field": "filmFormat",
+      "type": "string",
+      "default": "\"35mm\"",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:392-395 (sets filmFormat + filmFormatMm together)",
+      "native_targets": [],
+      "effect": "format",
+      "notes": "Format label only; numeric value sent via filmFormatMm."
+    },
+    {
+      "key": "filmFormatMm",
+      "order": 9,
+      "put_order": 9,
+      "field": "filmFormatMm",
+      "type": "number",
+      "default": "35.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:392-395",
+      "native_targets": [
+        "film_format_mm"
+      ],
+      "effect": "engine",
+      "notes": "half 17.5 / 35mm 35 / 645 56 / 6x6 56 / 6x7 70 (FilmRecipe.kt:325-331)."
+    },
+    {
+      "key": "filmExposureEV",
+      "order": 10,
+      "put_order": 10,
+      "field": "filmExposureEV",
+      "type": "number",
+      "default": "0.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:364-367, MainActivity.kt:870-874",
+      "native_targets": [
+        "exposure_compensation_ev"
+      ],
+      "effect": "engine",
+      "notes": "Clamped to [-8, 8] before send."
+    },
+    {
+      "key": "pushPullStops",
+      "order": 11,
+      "put_order": 11,
+      "field": "pushPullStops",
+      "type": "number",
+      "default": "0.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:371-374, MainActivity.kt:880-884",
+      "native_targets": [
+        "density_curve_gamma"
+      ],
+      "effect": "engine",
+      "notes": "No own native key; folded into density_curve_gamma = densityCurveGamma + pushPullStops*0.3."
+    },
+    {
+      "key": "densityCurveGamma",
+      "order": 12,
+      "put_order": 12,
+      "field": "densityCurveGamma",
+      "type": "number",
+      "default": "1.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:378-381",
+      "native_targets": [
+        "density_curve_gamma"
+      ],
+      "effect": "engine",
+      "notes": "Combined with pushPullStops then clamped [0.2, 4]."
+    },
+    {
+      "key": "printExposure",
+      "order": 13,
+      "put_order": 13,
+      "field": "printExposure",
+      "type": "number",
+      "default": "1.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:464-467, MainActivity.kt:919-923",
+      "native_targets": [
+        "print_exposure"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [0.05, 20]."
+    },
+    {
+      "key": "mFilterShift",
+      "order": 14,
+      "put_order": 14,
+      "field": "mFilterShift",
+      "type": "number",
+      "default": "0.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:473-476",
+      "native_targets": [
+        "m_filter_shift"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [-1, 1]."
+    },
+    {
+      "key": "yFilterShift",
+      "order": 15,
+      "put_order": 15,
+      "field": "yFilterShift",
+      "type": "number",
+      "default": "0.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:480-483",
+      "native_targets": [
+        "y_filter_shift"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [-1, 1]."
+    },
+    {
+      "key": "preflashExposure",
+      "order": 16,
+      "put_order": 16,
+      "field": "preflashExposure",
+      "type": "number",
+      "default": "0.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:487-490",
+      "native_targets": [
+        "preflash_exposure"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [0, 1]."
+    },
+    {
+      "key": "grainActive",
+      "order": 17,
+      "put_order": 17,
+      "field": "grainActive",
+      "type": "boolean",
+      "default": "true",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:517-518, MainActivity.kt:936-938",
+      "native_targets": [
+        "grain_active"
+      ],
+      "effect": "engine",
+      "notes": ""
+    },
+    {
+      "key": "grainStrength",
+      "order": 18,
+      "put_order": 18,
+      "field": "grainStrength",
+      "type": "number",
+      "default": "0.8",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:523-526, MainActivity.kt:946-950",
+      "native_targets": [
+        "grain_amount"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [0, 2] when sent."
+    },
+    {
+      "key": "grainScale",
+      "order": 19,
+      "put_order": 19,
+      "field": "grainScale",
+      "type": "number",
+      "default": "1.0",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "engine_unused",
+      "notes": "Persisted and in imagingFingerprint(); no UI control and no native mapping at this pin."
+    },
+    {
+      "key": "halationActive",
+      "order": 20,
+      "put_order": 20,
+      "field": "halationActive",
+      "type": "boolean",
+      "default": "true",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:532-533, MainActivity.kt:962-964",
+      "native_targets": [
+        "halation_active"
+      ],
+      "effect": "engine",
+      "notes": ""
+    },
+    {
+      "key": "halationStrength",
+      "order": 21,
+      "put_order": 21,
+      "field": "halationStrength",
+      "type": "number",
+      "default": "1.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:538-541",
+      "native_targets": [
+        "halation_amount"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [0, 4]."
+    },
+    {
+      "key": "halationBoostEv",
+      "order": 22,
+      "put_order": 22,
+      "field": "halationBoostEv",
+      "type": "number",
+      "default": "1.5",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:545-548",
+      "native_targets": [
+        "halation_boost_ev"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [0, 8]."
+    },
+    {
+      "key": "halationScatter",
+      "order": 23,
+      "put_order": 23,
+      "field": "halationScatter",
+      "type": "number",
+      "default": "0.5",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:552-555",
+      "native_targets": [
+        "halation_scatter_amount"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [0, 1]."
+    },
+    {
+      "key": "glareActive",
+      "order": 24,
+      "put_order": 24,
+      "field": "glareActive",
+      "type": "boolean",
+      "default": "true",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:494-495",
+      "native_targets": [
+        "glare_active"
+      ],
+      "effect": "engine",
+      "notes": ""
+    },
+    {
+      "key": "glareStrength",
+      "order": 25,
+      "put_order": 25,
+      "field": "glareStrength",
+      "type": "number",
+      "default": "1.0",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:500-503",
+      "native_targets": [
+        "glare_amount"
+      ],
+      "effect": "engine",
+      "notes": "Sent as glareStrength*2 clamped [0, 30]."
+    },
+    {
+      "key": "dirCouplersActive",
+      "order": 26,
+      "put_order": 26,
+      "field": "dirCouplersActive",
+      "type": "boolean",
+      "default": "false",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:411-412",
+      "native_targets": [
+        "dir_couplers_active"
+      ],
+      "effect": "engine",
+      "notes": "App default false differs from native default true; app always sends its value."
+    },
+    {
+      "key": "dirCouplersAmount",
+      "order": 27,
+      "put_order": 27,
+      "field": "dirCouplersAmount",
+      "type": "number",
+      "default": "0.5",
+      "ui_exposed": true,
+      "ui_surface": "DarkroomScreen.kt:417-420",
+      "native_targets": [
+        "dir_couplers_amount"
+      ],
+      "effect": "engine",
+      "notes": "Clamped [0, 4]."
+    },
+    {
+      "key": "renderQuality",
+      "order": 28,
+      "put_order": 28,
+      "field": "renderQuality",
+      "type": "string",
+      "default": "\"full\"",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "metadata",
+      "notes": "No UI control; not sent to native."
+    },
+    {
+      "key": "outputColorSpace",
+      "order": 29,
+      "put_order": 29,
+      "field": "outputColorSpace",
+      "type": "string",
+      "default": "\"sRGB\"",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [
+        "output_color_space"
+      ],
+      "effect": "engine",
+      "notes": "Native default is 'ProPhoto RGB'; app sends 'sRGB' default."
+    },
+    {
+      "key": "filmEdge",
+      "order": 30,
+      "put_order": 30,
+      "field": "filmEdge",
+      "type": "boolean",
+      "default": "false",
+      "ui_exposed": false,
+      "ui_surface": "none in composables; consumed in finish/OutputComposition.kt:95-99, library/BatchDevelopmentCoordinator.kt:428-429, VM:1753-1754",
+      "native_targets": [],
+      "effect": "composition",
+      "notes": "R8.3 output composition, applied after native render in Kotlin; no UI control found."
+    },
+    {
+      "key": "dateImprint",
+      "order": 31,
+      "put_order": 31,
+      "field": "dateImprint",
+      "type": "boolean",
+      "default": "false",
+      "ui_exposed": false,
+      "ui_surface": "none in composables; OutputComposition.kt:95-99",
+      "native_targets": [],
+      "effect": "composition",
+      "notes": "R8.3 output composition."
+    },
+    {
+      "key": "dateFormat",
+      "order": 32,
+      "put_order": 32,
+      "field": "dateFormat",
+      "type": "string",
+      "default": "\"yyyy-MM-dd\"",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "composition",
+      "notes": "R8.3 output composition."
+    },
+    {
+      "key": "borderStyle",
+      "order": 33,
+      "put_order": 33,
+      "field": "borderStyle",
+      "type": "string",
+      "default": "\"none\"",
+      "ui_exposed": false,
+      "ui_surface": "none in composables; OutputComposition.kt:95",
+      "native_targets": [],
+      "effect": "composition",
+      "notes": "Values: none / white / black / film-grain."
+    },
+    {
+      "key": "borderWidthPx",
+      "order": 34,
+      "put_order": 34,
+      "field": "borderWidthPx",
+      "type": "int",
+      "default": "0",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "composition",
+      "notes": "No UI control."
+    },
+    {
+      "key": "frameNumberOverlay",
+      "order": 35,
+      "put_order": 35,
+      "field": "frameNumberOverlay",
+      "type": "boolean",
+      "default": "false",
+      "ui_exposed": false,
+      "ui_surface": "none in composables; OutputComposition.kt:95-99",
+      "native_targets": [],
+      "effect": "composition",
+      "notes": ""
+    },
+    {
+      "key": "iso",
+      "order": 36,
+      "put_order": 36,
+      "field": "iso",
+      "type": "int",
+      "default": "400",
+      "ui_exposed": false,
+      "ui_surface": "no recipe UI; camera ISO controls bind camera state, not recipe.iso (FilmRollScreen.kt:206/361 display roll.iso)",
+      "native_targets": [],
+      "effect": "metadata",
+      "notes": "R8.4 exposure metadata."
+    },
+    {
+      "key": "shutterSpeed",
+      "order": 37,
+      "put_order": 37,
+      "field": "shutterSpeed",
+      "type": "string",
+      "default": "\"1/125\"",
+      "ui_exposed": false,
+      "ui_surface": null,
+      "native_targets": [],
+      "effect": "metadata",
+      "notes": "R8.4 exposure metadata."
+    },
+    {
+      "key": "outputAspectRatio",
+      "order": 38,
+      "put_order": 38,
+      "field": "outputAspectRatio",
+      "type": "string",
+      "default": "\"stock\"",
+      "ui_exposed": true,
+      "ui_surface": "indirect: AspectRatioPicker in FilmBodyCameraScreen.kt:722 -> VM:1142; also read at FilmBodyCameraScreen.kt:341",
+      "native_targets": [],
+      "effect": "composition",
+      "notes": "R9.1 crop/aspect (app-side), no native key."
+    },
+    {
+      "key": "postPrintToneJson",
+      "order": 39,
+      "put_order": 39,
+      "field": "postPrintToneJson",
+      "type": "string (opaque JSON)",
+      "default": "\"\"",
+      "ui_exposed": true,
+      "ui_surface": "indirect: DarkroomScreen.kt:576 post-print tone panel -> VM:1171 updatePostPrintTone",
+      "native_targets": [],
+      "effect": "display_tone",
+      "notes": "R9.2 display-domain tone; excluded from native render and from base recipe digest (SavedExportRef/PreviewProvenance)."
+    }
+  ],
+  "recipe_json_keys_serialization_note": "order/put_order = declaration order of obj.put(...) calls in FilmRecipe.toJsonString (source order). org.json JSONObject serializes keys in HashMap order, so the persisted text key order is not stable; the round-trip contract is the 39-key set, verified by R5UpstreamCoverageTest.",
+  "recipe_ui_exposed_summary": {
+    "exposed": [
+      "recipeName",
+      "filmProfileId",
+      "paperProfileId",
+      "filmFormat",
+      "filmFormatMm",
+      "filmExposureEV",
+      "pushPullStops",
+      "densityCurveGamma",
+      "printExposure",
+      "mFilterShift",
+      "yFilterShift",
+      "preflashExposure",
+      "grainActive",
+      "grainStrength",
+      "halationActive",
+      "halationStrength",
+      "halationBoostEv",
+      "halationScatter",
+      "glareActive",
+      "glareStrength",
+      "dirCouplersActive",
+      "dirCouplersAmount",
+      "outputAspectRatio",
+      "postPrintToneJson"
+    ],
+    "not_exposed": [
+      "recipeId",
+      "engineType",
+      "engineVersion",
+      "grainScale",
+      "renderQuality",
+      "outputColorSpace",
+      "filmEdge",
+      "dateImprint",
+      "dateFormat",
+      "borderStyle",
+      "borderWidthPx",
+      "frameNumberOverlay",
+      "iso",
+      "shutterSpeed"
+    ],
+    "exposed_count": 24,
+    "not_exposed_count": 14
+  },
+  "catalogue": {
+    "film_stocks_in_app_catalogue": {
+      "count": 12,
+      "ids": [
+        "kodak_portra_400",
+        "kodak_gold_200",
+        "kodak_ektar_100",
+        "fujifilm_c200",
+        "fujifilm_pro_400h",
+        "kodak_portra_160",
+        "ilford_hp5_plus_400",
+        "kodak_tri_x_400",
+        "kodak_tmax_100",
+        "kodak_ektachrome_100",
+        "fujifilm_velvia_100",
+        "fujifilm_provia_100f"
+      ],
+      "by_category": {
+        "COLOR_NEGATIVE": 6,
+        "BW_NEGATIVE": 3,
+        "COLOR_REVERSAL": 3
+      },
+      "licence_field": {
+        "default": "CC BY-SA 4.0 (spektrafilm)",
+        "explicit_overrides": 0
+      }
+    },
+    "papers_in_app_catalogue": {
+      "count": 10,
+      "ids": [
+        "kodak_portra_endura",
+        "kodak_endura_premier",
+        "kodak_supra_endura",
+        "kodak_ultra_endura",
+        "kodak_ektacolor_edge",
+        "fujifilm_crystal_archive_typeii",
+        "ilford_multigrade_iv_rc",
+        "kodak_2383",
+        "kodak_2393",
+        "scan_direct"
+      ]
+    },
+    "bundled_profile_assets": {
+      "count": 34,
+      "dir": "app/src/main/assets/resources/profiles",
+      "ids": [
+        "cinestill_800t",
+        "fujifilm_c200",
+        "fujifilm_crystal_archive_typeii",
+        "fujifilm_neopan_acros_100_ii",
+        "fujifilm_pro_400h",
+        "fujifilm_provia_100f",
+        "fujifilm_velvia_100",
+        "fujifilm_xtra_400",
+        "ilford_hp5_plus_400",
+        "ilford_multigrade_iv_rc",
+        "kodak_2383",
+        "kodak_2393",
+        "kodak_ektachrome_100",
+        "kodak_ektacolor_edge",
+        "kodak_ektar_100",
+        "kodak_endura_premier",
+        "kodak_gold_200",
+        "kodak_kodachrome_64",
+        "kodak_portra_160",
+        "kodak_portra_400",
+        "kodak_portra_800",
+        "kodak_portra_800_push1",
+        "kodak_portra_800_push2",
+        "kodak_portra_endura",
+        "kodak_supra_endura",
+        "kodak_tmax_100",
+        "kodak_tri_x_400",
+        "kodak_ultra_endura",
+        "kodak_ultramax_400",
+        "kodak_verita_200d",
+        "kodak_vision3_200t",
+        "kodak_vision3_250d",
+        "kodak_vision3_500t",
+        "kodak_vision3_50d"
+      ],
+      "not_in_catalogue_ids": [
+        "cinestill_800t",
+        "fujifilm_neopan_acros_100_ii",
+        "fujifilm_xtra_400",
+        "kodak_kodachrome_64",
+        "kodak_portra_800",
+        "kodak_portra_800_push1",
+        "kodak_portra_800_push2",
+        "kodak_ultramax_400",
+        "kodak_verita_200d",
+        "kodak_vision3_200t",
+        "kodak_vision3_250d",
+        "kodak_vision3_500t",
+        "kodak_vision3_50d"
+      ]
+    },
+    "spektrafilm_attribution_profiles_count": 17,
+    "note": "THIRD_PARTY_NOTICES.md §3 lists 17 profile ids based on Andrea Volpato's spectral measurements (CC BY-SA 4.0). The app bundles 34 profile JSONs; the app catalogue exposes 12 film stocks and 10 papers."
+  },
+  "lmc_profile_schema": {
+    "schema": "spektrashot.lmc-profile/v0-draft",
+    "status": "DOCUMENT_ONLY_NOT_IMPLEMENTED",
+    "task": "U01",
+    "purpose": "Typed per-lens/per-sensor-mode colour and noise calibration profile. Replaces nothing in this slice; no code reads it yet.",
+    "scope_rules": [
+      "One profile is keyed by device model + cameraId + physicalCameraId + sensor mode (resolution/CFA/exposure regime). Never a universal or device-agnostic colour matrix.",
+      "Every field is tri-state: KNOWN (measured value + receipt), UNKNOWN (explicit null + reason), or NOT_APPLICABLE. No silent defaults for calibration values.",
+      "White balance and CCM flags record whether the camera pipeline (Camera2/CameraX/RAW metadata) already applied WB/CCM. If already_applied is true, the app/engine must not apply the same step twice (no double CCM).",
+      "Calibration requires original RAW/DNG frames of a colour chart under a recorded illuminant (and the chart's reference values); without that evidence the profile is UNKNOWN and must not be used.",
+      "A profile is a new asset: adding one requires a FilmRecipe schema bump + backward-compatible reader + licence check (see schema_change_policy).",
+      "No proprietary assets, no commercial film emulation files; profile licence must be recorded (SPDX id or explicit 'proprietary-not-distributed')."
+    ],
+    "top_level_fields": {
+      "schema": "string, exactly 'spektrashot.lmc-profile/v0-draft'",
+      "profileId": "string, stable id (e.g. 'x200pro__cam0__physical0__mode_full')",
+      "device": {
+        "manufacturer": "string",
+        "model": "string",
+        "soc": "string|UNKNOWN",
+        "androidApiLevel": "int"
+      },
+      "camera": {
+        "cameraId": "string (Camera2 camera id, e.g. '0')",
+        "physicalCameraId": "string|UNKNOWN (Camera2 physical id for logical multi-camera)",
+        "lensFacing": "FRONT|BACK|EXTERNAL|UNKNOWN",
+        "focalLengthMm": "number|UNKNOWN",
+        "apertureF": "number|UNKNOWN",
+        "sensorMode": {
+          "pixelArrayWidth": "int|UNKNOWN",
+          "pixelArrayHeight": "int|UNKNOWN",
+          "cfa": "RGGB|BGGR|GRBG|GBRG|MONO|UNKNOWN",
+          "pixelPitchUm": "number|UNKNOWN",
+          "blackLevel": "int|UNKNOWN",
+          "whiteLevel": "int|UNKNOWN"
+        }
+      },
+      "calibration": {
+        "version": "string (semver or date tag)",
+        "status": "UNKNOWN|MEASURED|VERIFIED",
+        "measuredAt": "ISO-8601 date|UNKNOWN",
+        "operator": "string|UNKNOWN",
+        "illuminant": {
+          "type": "D55|D65|A|TL84|OTHER|UNKNOWN",
+          "cctK": "number|UNKNOWN",
+          "receipt": "string|UNKNOWN"
+        },
+        "chart": {
+          "name": "string|UNKNOWN",
+          "serial": "string|UNKNOWN",
+          "referenceSource": "string|UNKNOWN"
+        },
+        "sourceFrames": [
+          {
+            "file": "relative path or opaque id",
+            "sha256": "hex",
+            "exposureEv": "number",
+            "iso": "int"
+          }
+        ],
+        "receipts": "array of strings (measured evidence ids; empty => UNKNOWN)"
+      },
+      "raw_provenance": {
+        "source": "RAW_DNG|RAW_SENSOR|JPEG|UNKNOWN",
+        "linearization": {
+          "appliedBy": "LibRaw|Camera2|CameraX|NONE|UNKNOWN",
+          "cctfDecoding": "boolean|UNKNOWN",
+          "colorSpace": "ProPhoto RGB|sRGB|UNKNOWN"
+        },
+        "colorFilterArrangement": "string|UNKNOWN"
+      },
+      "white_balance": {
+        "already_applied": "boolean|UNKNOWN (true => do not re-apply)",
+        "source": "CAMERA_METADATA|CALIBRATION|NONE|UNKNOWN",
+        "gains": {
+          "r": "number|UNKNOWN",
+          "g": "number|UNKNOWN",
+          "b": "number|UNKNOWN"
+        },
+        "asShotCctK": "number|UNKNOWN"
+      },
+      "color_matrix": {
+        "already_applied": "boolean|UNKNOWN (true => do not apply again; no double CCM)",
+        "source": "CAMERA_METADATA|CALIBRATION|IDENTITY|UNKNOWN",
+        "spaceFrom": "string|UNKNOWN",
+        "spaceTo": "string|UNKNOWN",
+        "matrix3x3": "array[9] of numbers | null (null => not calibrated; do NOT substitute a universal matrix)",
+        "appliedAt": "INGRESS_ONLY|NONE|UNKNOWN"
+      },
+      "noise": {
+        "enabled_default": "false (must be explicitly enabled only after calibration)",
+        "needs_calibration": "true",
+        "iso": "int|UNKNOWN",
+        "estimatedNoiseStrength": "number in [0,1]|UNKNOWN",
+        "lumaStrength": "number in [0,1]|UNKNOWN",
+        "chromaStrength": "number in [0,1]|UNKNOWN",
+        "sensorNoiseModel": {
+          "S": "number >= 0|UNKNOWN",
+          "O": "number >= 0|UNKNOWN"
+        }
+      },
+      "licence": {
+        "spdx": "string|UNKNOWN",
+        "source": "string|UNKNOWN",
+        "notes": "string"
+      },
+      "confidence": "VERIFIED|MEASURED|UNKNOWN"
+    },
+    "example_fixture": {
+      "schema": "spektrashot.lmc-profile/v0-draft",
+      "profileId": "example__cam0__physical0__mode_full",
+      "status_note": "SYNTHETIC FIXTURE ONLY — placeholders marked UNKNOWN; never applied by any code at this pin.",
+      "device": {
+        "manufacturer": "UNKNOWN",
+        "model": "UNKNOWN",
+        "soc": "UNKNOWN",
+        "androidApiLevel": 0
+      },
+      "camera": {
+        "cameraId": "0",
+        "physicalCameraId": "UNKNOWN",
+        "lensFacing": "BACK",
+        "focalLengthMm": "UNKNOWN",
+        "apertureF": "UNKNOWN",
+        "sensorMode": {
+          "pixelArrayWidth": 0,
+          "pixelArrayHeight": 0,
+          "cfa": "UNKNOWN",
+          "pixelPitchUm": "UNKNOWN",
+          "blackLevel": "UNKNOWN",
+          "whiteLevel": "UNKNOWN"
+        }
+      },
+      "calibration": {
+        "version": "0.0.0-fixture",
+        "status": "UNKNOWN",
+        "measuredAt": "UNKNOWN",
+        "operator": "UNKNOWN",
+        "illuminant": {
+          "type": "UNKNOWN",
+          "cctK": "UNKNOWN",
+          "receipt": "UNKNOWN"
+        },
+        "chart": {
+          "name": "UNKNOWN",
+          "serial": "UNKNOWN",
+          "referenceSource": "UNKNOWN"
+        },
+        "sourceFrames": [],
+        "receipts": []
+      },
+      "raw_provenance": {
+        "source": "UNKNOWN",
+        "linearization": {
+          "appliedBy": "UNKNOWN",
+          "cctfDecoding": "UNKNOWN",
+          "colorSpace": "UNKNOWN"
+        },
+        "colorFilterArrangement": "UNKNOWN"
+      },
+      "white_balance": {
+        "already_applied": "UNKNOWN",
+        "source": "UNKNOWN",
+        "gains": {
+          "r": "UNKNOWN",
+          "g": "UNKNOWN",
+          "b": "UNKNOWN"
+        },
+        "asShotCctK": "UNKNOWN"
+      },
+      "color_matrix": {
+        "already_applied": "UNKNOWN",
+        "source": "UNKNOWN",
+        "spaceFrom": "UNKNOWN",
+        "spaceTo": "UNKNOWN",
+        "matrix3x3": null,
+        "appliedAt": "UNKNOWN"
+      },
+      "noise": {
+        "enabled_default": false,
+        "needs_calibration": true,
+        "iso": "UNKNOWN",
+        "estimatedNoiseStrength": "UNKNOWN",
+        "lumaStrength": "UNKNOWN",
+        "chromaStrength": "UNKNOWN",
+        "sensorNoiseModel": {
+          "S": "UNKNOWN",
+          "O": "UNKNOWN"
+        }
+      },
+      "licence": {
+        "spdx": "UNKNOWN",
+        "source": "UNKNOWN",
+        "notes": "fixture"
+      },
+      "confidence": "UNKNOWN"
+    }
+  },
+  "noise_policy": {
+    "default": "OFF",
+    "status": "SPEC_ONLY_NOT_IMPLEMENTED_AT_THIS_PIN",
+    "rules": [
+      "Sensor noise handling is OFF by default; no existing default path is changed in U01.",
+      "When later enabled (separate slice + owner approval), it is opt-in per lens profile + ISO, only after calibration evidence exists.",
+      "estimated_noise_strength is bounded to [0,1] plus separate bounded luma and chroma strengths; must be tested on fixtures comparing detail/noise before device use.",
+      "Sensor noise is separate from film grain: physical film grain stays in the native negative development domain (grain_active/grain_amount in SPECTRAL engine). Sensor noise must not be baked into the negative development stage or double-count grain.",
+      "Device verification is DEVICE_PENDING (X200 Pro / MIAD01 not attached)."
+    ]
+  },
+  "schema_change_policy": {
+    "new_profile_requirements": [
+      "Bump FilmRecipe.SCHEMA_VERSION (currently 6 at FilmRecipe.kt:238) when persisted fields change; reader keeps old rows working via opt defaults (FilmRecipe.kt:240-289).",
+      "Migration must be backward compatible (unknown/new missing keys fall back to safe defaults; old 'name' alias for recipeName remains).",
+      "Licence check for any added profile/asset: record SPDX id + provenance in THIRD_PARTY_NOTICES.md and SBOM; reject NC/proprietary unless approved in writing by the owner."
+    ],
+    "not_in_this_slice": [
+      "No core engine changes",
+      "No new native keys sent",
+      "No implementation of LMC profile or noise handling"
+    ]
+  },
+  "evidence": [
+    {
+      "id": "EV-NATIVE-SCHEMA",
+      "claim": "Native schema has 99 kFields rows; types float/bool/str/int; 8 live keys; unknown keys rejected; ranges/enums validated.",
+      "file": "app/src/main/cpp/spektralab/core/params.cpp",
+      "lines": "40-213 (kFields), 358-472 (enums + validate_delta)",
+      "verified": true
+    },
+    {
+      "id": "EV-NATIVE-DEFAULTS",
+      "claim": "Defaults resolved from params.hpp default-constructed Params; parsed from params.hpp defaults at this pin (helper script + raw parse rows were local scratch, not committed).",
+      "file": "app/src/main/cpp/spektralab/core/params.hpp",
+      "lines": "571 lines; struct defaults",
+      "verified": true
+    },
+    {
+      "id": "EV-APP-MAPPING",
+      "claim": "FilmRecipe.toSpektraLabParamsJson sends exactly 26 native keys; no other Kotlin/Java/XML file in app/src/main references any native key as a string literal.",
+      "file": "app/src/main/java/com/spektrashoot/app/model/FilmRecipe.kt",
+      "lines": "72-130",
+      "verified": true
+    },
+    {
+      "id": "EV-RECIPE-JSON",
+      "claim": "toJsonString writes schemaVersion + 38 fields = 39 keys via obj.put(...) in declaration order (put_order); org.json JSONObject serializes keys in HashMap order, so persisted text key order is NOT stable — the contract is the 39-key set; fromJsonString accepts legacy 'name' alias and defaults missing keys.",
+      "file": "app/src/main/java/com/spektrashoot/app/model/FilmRecipe.kt",
+      "lines": "135-177, 238-289",
+      "verified": true
+    },
+    {
+      "id": "EV-UI-EXPOSURE",
+      "claim": "24 of 38 recipe fields have a UI control (direct or indirect); 14 have none. Details in recipe_json_keys[].ui_surface.",
+      "file": "app/src/main/java/com/spektrashoot/app/ui/**",
+      "lines": "DarkroomScreen.kt, MainActivity.kt, FilmBodyCameraScreen.kt, SpektraShotViewModel.kt (see ui_surface)",
+      "verified": true
+    },
+    {
+      "id": "EV-CATALOGUE",
+      "claim": "App catalogue: 12 film stocks, 10 papers; 34 bundled profile JSONs; FilmStock.licence default 'CC BY-SA 4.0 (spektrafilm)' with no explicit overrides.",
+      "file": "app/src/main/java/com/spektrashoot/app/model/FilmStockCatalogue.kt",
+      "lines": "1-276; assets/resources/profiles/",
+      "verified": true
+    },
+    {
+      "id": "EV-LICENCE",
+      "claim": "Upstream commit pins + licenses recorded in THIRD_PARTY_NOTICES.md; APK conveyed under GPL-3.0-or-later.",
+      "file": "THIRD_PARTY_NOTICES.md",
+      "lines": "19-120",
+      "verified": true
+    }
+  ],
+  "limitations": [
+    "No engine or app behaviour was changed in U01; docs + JVM tests only.",
+    "No upstream repository was contacted during this slice; upstream provenance is taken from the repo's THIRD_PARTY_NOTICES.md (pinned commits) and the vendored source in app/src/main/cpp/spektralab.",
+    "Native schema defaults were resolved by static parsing of params.hpp (no native binary was executed). JVM tests parse the coverage JSON and exercise FilmRecipe JSON round-trip; they cannot call native code.",
+    "LMC per-lens profile schema and noise policy are documentation drafts + synthetic fixture only; nothing reads them yet. Calibration values remain UNKNOWN until real chart frames + illuminant receipts exist.",
+    "DEVICE_PENDING: no X200 Pro / MIAD01 device attached; no calibration captured; no device noise verification.",
+    "Prior observation numbers (25 films/2 excluded/8 papers, 175/121) could not be reproduced at this pin and are recorded as unverified."
+  ],
+  "counts": {
+    "native_schema_rows": 99,
+    "app_mapped_native_keys": 26,
+    "native_only_keys": 73,
+    "recipe_json_keys": 39,
+    "recipe_dto_fields": 38,
+    "recipe_ui_exposed": 24,
+    "recipe_ui_hidden": 14,
+    "recipe_ui_hidden_note": "counts the 38 DTO fields only; schemaVersion is not a DTO field and is excluded from the hidden count",
+    "film_stocks": 12,
+    "papers": 10,
+    "bundled_profiles": 34,
+    "lmc_schema_fields_documented": "see lmc_profile_schema",
+    "prior_175_121_reproducible": false
+  }
+}

@@ -1,10 +1,15 @@
 package com.spektrashoot.app
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.finish.CropSpec
 import com.spektrashoot.app.finish.OutputComposition
+import com.spektrashoot.app.model.FilmRecipe
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -296,6 +301,184 @@ class CropPixelAcceptanceInstrumentedTest {
             assertTrue("STOCK must not allocate a copy", out === source)
             assertEquals(320, out.width)
             assertEquals(240, out.height)
+        } finally {
+            source.recycle()
+        }
+    }
+
+    // ------------------------------------------------------- A02 preview/ViewPort pixel mapping
+
+    /**
+     * A02 — CameraX Preview ViewPort 取得的 rect 必須真的框住 CropSpec 的 pixels。
+     * 對每個 aspect（含 half-frame 與 6x7）與直橫幅，用 viewPortRect 實際裁 Bitmap，
+     * 再用座標編碼驗證四角與中心都來自 normalizedCropRect 指定的位置。
+     *
+     * DEVICE_PENDING：X200 Pro / MIAD01 尚未接上，無法驗證 PreviewView 實際合成結果；
+     * 此處驗證的是 ViewPort rect → pixel 的對應契約。
+     */
+    @Test
+    fun previewViewPortRectMatchesAuthoritativeCropPixels() {
+        val configs = listOf(
+            Triple("stock", AspectRatioPolicy.Option.STOCK, 0f to 0f),
+            Triple("3:2", AspectRatioPolicy.Option.THREE_TWO, 0f to 0f),
+            Triple("4:3", AspectRatioPolicy.Option.FOUR_THREE, 0f to 0f),
+            Triple("1:1", AspectRatioPolicy.Option.SQUARE, 0f to 0f),
+            Triple("16:9", AspectRatioPolicy.Option.SIXTEEN_NINE, 0f to 0f),
+            Triple("half", AspectRatioPolicy.Option.STOCK, 1f to 1.414f),
+            Triple("6x7", AspectRatioPolicy.Option.STOCK, 6f to 7f)
+        )
+        for ((label, option, film) in configs) {
+            for ((srcW, srcH) in listOf(400 to 300, 300 to 400)) {
+                val source = coordinateCodedBitmap(srcW, srcH)
+                try {
+                    val spec = CropSpec.calculate(
+                        srcW, srcH, option,
+                        filmFormatAspectW = film.first,
+                        filmFormatAspectH = film.second
+                    )
+                    val viewPort = spec.viewPortRect(srcW, srcH)
+                    assertEquals(
+                        "$label ${srcW}x$srcH ViewPort rect must equal CropSpec.cropRect",
+                        spec.cropRect, viewPort
+                    )
+                    assertEquals(
+                        "$label ${srcW}x$srcH ViewPort rect must equal normalizedCropRect",
+                        spec.viewPortNormalizedRect(), spec.normalizedCropRect
+                    )
+                    if (viewPort.width <= 0 || viewPort.height <= 0) continue
+                    val out = Bitmap.createBitmap(source, viewPort.left, viewPort.top, viewPort.width, viewPort.height)
+                    try {
+                        assertPixelsComeFrom(source, out, viewPort, "ViewPort $label ${srcW}x$srcH")
+                    } finally {
+                        out.recycle()
+                    }
+                } finally {
+                    source.recycle()
+                }
+            }
+        }
+    }
+
+    /**
+     * A02 — 預覽顯示投影（0/90/180/270 × mirror）的像素驗收。
+     * 用 Android Canvas 實際旋轉/鏡像裁切後的 Bitmap，再以 CropSpec.textureMatrix
+     * 反推每個探針應對應的來源像素座標，兩者必須一致（±1px 取樣容差）。
+     * 這驗證 GPU texture matrix 與平台旋轉慣例不會方向相反。
+     */
+    @Test
+    fun previewDisplayProjectionMatchesRotatedAndMirroredViewPortPixels() {
+        val srcW = 160
+        val srcH = 120
+        val source = coordinateCodedBitmap(srcW, srcH)
+        val spec = CropSpec.calculate(srcW, srcH, AspectRatioPolicy.Option.SQUARE)
+        val cropRect = spec.viewPortRect(srcW, srcH)
+        val cropped = Bitmap.createBitmap(source, cropRect.left, cropRect.top, cropRect.width, cropRect.height)
+        try {
+            for (rot in listOf(0, 90, 180, 270)) {
+                for (mirror in listOf(false, true)) {
+                    val rotated = rot == 90 || rot == 270
+                    val outW = if (rotated) cropped.height else cropped.width
+                    val outH = if (rotated) cropped.width else cropped.height
+                    val actual = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(actual)
+                    val matrix = Matrix()
+                    when (rot) {
+                        90 -> {
+                            matrix.setRotate(90f)
+                            matrix.postTranslate(cropped.height.toFloat(), 0f)
+                        }
+                        180 -> {
+                            matrix.setRotate(180f)
+                            matrix.postTranslate(cropped.width.toFloat(), cropped.height.toFloat())
+                        }
+                        270 -> {
+                            matrix.setRotate(270f)
+                            matrix.postTranslate(0f, cropped.width.toFloat())
+                        }
+                    }
+                    if (mirror) matrix.postScale(-1f, 1f, outW / 2f, outH / 2f)
+                    canvas.drawBitmap(cropped, matrix, Paint().apply {
+                        isFilterBitmap = false
+                        isAntiAlias = false
+                    })
+                    val tex = spec.textureMatrix(rot, mirror)
+                    val probeFractions = listOf(0.25f to 0.25f, 0.5f to 0.5f, 0.75f to 0.75f)
+                    try {
+                        for ((fx, fy) in probeFractions) {
+                            val ox = (fx * outW).toInt().coerceIn(0, outW - 1)
+                            val oy = (fy * outH).toInt().coerceIn(0, outH - 1)
+                            val dx = (ox + 0.5f) / outW
+                            val dy = (oy + 0.5f) / outH
+                            val u = tex[0] * dx + tex[4] * dy + tex[12]
+                            val v = tex[1] * dx + tex[5] * dy + tex[13]
+                            val expectedSrcX = u * srcW
+                            val expectedSrcY = v * srcH
+                            val actualPixel = actual.getPixel(ox, oy)
+                            val actualSrcX = decodeX(actualPixel) + 0.5f
+                            val actualSrcY = decodeY(actualPixel) + 0.5f
+                            assertTrue(
+                                "rot=$rot mirror=$mirror ($ox,$oy): expected source X=$expectedSrcX within crop ${cropRect.left}..${cropRect.right}, got $actualSrcX",
+                                actualSrcX >= cropRect.left && actualSrcX <= cropRect.right
+                            )
+                            assertTrue(
+                                "rot=$rot mirror=$mirror ($ox,$oy): expected source Y=$expectedSrcY within crop ${cropRect.top}..${cropRect.bottom}, got $actualSrcY",
+                                actualSrcY >= cropRect.top && actualSrcY <= cropRect.bottom
+                            )
+                            assertTrue(
+                                "rot=$rot mirror=$mirror ($ox,$oy): display X mismatch expected=$expectedSrcX actual=$actualSrcX",
+                                abs(expectedSrcX - actualSrcX) <= 1.5f
+                            )
+                            assertTrue(
+                                "rot=$rot mirror=$mirror ($ox,$oy): display Y mismatch expected=$expectedSrcY actual=$actualSrcY",
+                                abs(expectedSrcY - actualSrcY) <= 1.5f
+                            )
+                        }
+                    } finally {
+                        actual.recycle()
+                    }
+                }
+            }
+        } finally {
+            cropped.recycle()
+            source.recycle()
+        }
+    }
+
+    /**
+     * A02 — 同一 recipe 的 preview 尺寸與 export 全尺寸必須導出同一 ROI；
+     * 且 export 端的 cropRect 在座標編碼 Bitmap 上真的裁到同一個 pixel 區。
+     */
+    @Test
+    fun previewAndExportShareTheSameCropForRecipe() {
+        val recipe = FilmRecipe(
+            filmFormatMm = 35f,
+            outputAspectRatio = AspectRatioPolicy.Option.THREE_TWO.id
+        )
+        val previewSpec = OutputComposition.cropSpecFor(recipe, 160, 120)
+        val exportSpec = OutputComposition.cropSpecFor(recipe, 400, 300)
+        assertTrue(
+            "preview and export must agree on normalized ROI",
+            OutputComposition.previewExportCropConsistent(previewSpec, exportSpec)
+        )
+        assertEquals(
+            "export ViewPort rect equals CropSpec.cropRect",
+            exportSpec.cropRect,
+            exportSpec.viewPortRect(400, 300)
+        )
+        val source = coordinateCodedBitmap(400, 300)
+        try {
+            val out = Bitmap.createBitmap(
+                source,
+                exportSpec.cropRect.left,
+                exportSpec.cropRect.top,
+                exportSpec.cropRect.width,
+                exportSpec.cropRect.height
+            )
+            try {
+                assertPixelsComeFrom(source, out, exportSpec.cropRect, "export 35mm 3:2 400x300")
+            } finally {
+                out.recycle()
+            }
         } finally {
             source.recycle()
         }

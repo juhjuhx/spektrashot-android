@@ -1081,6 +1081,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // 尚未收到分析影格前用 0x0（輸出端仍以實際來源尺寸計算）。
         val frameW = cameraManager.previewFrameWidth
         val frameH = cameraManager.previewFrameHeight
+        val previewMirrored = cameraManager.currentLensFacing ==
+            android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
         val cropSpec = if (frameW > 0 && frameH > 0) {
             com.spektrashoot.app.finish.OutputComposition.cropSpecFor(currentRecipe, frameW, frameH)
         } else {
@@ -1088,7 +1090,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 0, 0,
                 com.spektrashoot.app.finish.AspectRatioPolicy.fromId(currentRecipe.outputAspectRatio)
             )
-        }
+        }.copy(isMirrored = previewMirrored)
+        // A02: preview ViewPort + GPU matrix consume the same CropSpec as export.
+        val filmFormatPreset = com.spektrashoot.app.finish.OutputComposition.presetForRecipe(currentRecipe)
+        val filmAspectW = if (filmFormatPreset == com.spektrashoot.app.finish.OutputComposition.FilmFormatPreset.STOCK) 0f else filmFormatPreset.aspectW
+        val filmAspectH = if (filmFormatPreset == com.spektrashoot.app.finish.OutputComposition.FilmFormatPreset.STOCK) 0f else filmFormatPreset.aspectH
+        cameraManager.syncPreviewCrop(cropSpec, filmAspectW, filmAspectH)
         cameraUiState = CameraSnapshotPolicy.refresh(
             previous = cameraUiState,
             zoom = cameraManager.currentZoomState(),

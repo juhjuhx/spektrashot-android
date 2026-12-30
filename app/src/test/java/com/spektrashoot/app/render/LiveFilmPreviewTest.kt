@@ -1,5 +1,7 @@
 package com.spektrashoot.app.render
 
+import com.spektrashoot.app.finish.AspectRatioPolicy
+import com.spektrashoot.app.finish.CropSpec
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPresets
 import org.junit.Assert.assertEquals
@@ -150,6 +152,81 @@ class LiveFilmPreviewTest {
         gate.offer("only")
         assertEquals("only", gate.clear())
         assertEquals(null, gate.poll())
+    }
+
+    // ------------------------------------------------------------------
+    // A02 geometric key behaviour
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `cropToken changes on rotation mirror and crop geometry`() {
+        val base = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SQUARE)
+        val token0 = LiveFilmPreview.cropToken(base, 0)
+        assertTrue("rotation in token", token0.contains("rot=0"))
+        assertTrue("mirror flag in token", token0.contains("mirror=0"))
+        assertTrue("source dims in token", token0.contains("src=4000x3000"))
+        assertTrue("crop geometry in token", token0.contains("crop=500,0,3000,3000"))
+
+        assertTrue("rotation changes token", token0 != LiveFilmPreview.cropToken(base, 90))
+        assertTrue("mirror changes token", token0 != LiveFilmPreview.cropToken(base.copy(isMirrored = true), 0))
+        assertTrue(
+            "crop aspect change changes token",
+            token0 != LiveFilmPreview.cropToken(CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SIXTEEN_NINE), 0)
+        )
+        assertTrue(
+            "full-frame vs cropped differs",
+            token0 != LiveFilmPreview.cropToken(CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.STOCK), 0)
+        )
+        assertTrue(
+            "film format crop changes token",
+            token0 != LiveFilmPreview.cropToken(
+                CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.STOCK, filmFormatAspectW = 1f, filmFormatAspectH = 1.414f), 0
+            )
+        )
+        assertTrue(
+            "source dimension change changes token",
+            token0 != LiveFilmPreview.cropToken(CropSpec.calculate(4032, 3024, AspectRatioPolicy.Option.SQUARE), 0)
+        )
+        assertEquals(
+            "rotation is normalized modulo 360",
+            LiveFilmPreview.cropToken(base, -90),
+            LiveFilmPreview.cropToken(base, 270)
+        )
+        assertEquals(
+            "rotation 360 equals 0",
+            LiveFilmPreview.cropToken(base, 360),
+            LiveFilmPreview.cropToken(base, 0)
+        )
+
+        val empty0 = LiveFilmPreview.cropToken(null, 0)
+        val empty90 = LiveFilmPreview.cropToken(null, 90)
+        assertTrue("empty spec still tokenizes rotation", empty0 != empty90)
+        assertTrue("empty token marks no crop", empty0.contains("crop=none"))
+
+        val key = PreviewFrameKey(1L, 2L, 90, LiveFilmPreview.cropToken(base, 90))
+        assertTrue(key == key.copy())
+        assertTrue(
+            "mirror invalidates in-flight frame key",
+            key != key.copy(cropToken = LiveFilmPreview.cropToken(base.copy(isMirrored = true), 90))
+        )
+        assertTrue(
+            "crop change invalidates in-flight frame key",
+            key != key.copy(
+                cropToken = LiveFilmPreview.cropToken(
+                    CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.THREE_TWO), 90
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `screen removes double mask once preview ViewPort applies the CropSpec crop`() {
+        val screen = source("app/src/main/java/com/spektrashoot/app/ui/filmbody/FilmBodyCameraScreen.kt")
+        assertTrue("finder ratio derived from CropSpec cropRect", screen.contains("ui.cropSpec.cropRect.width"))
+        assertTrue("overlay gets full rect when ViewPort already cropped", screen.contains("overlayCropSpec"))
+        assertTrue("ViewPort state read from CameraManager", screen.contains("previewViewPortCropActive"))
+        assertTrue("CPU overlay center-crops to the same ROI", screen.contains("ContentScale.Crop"))
+        assertTrue("display rotation forwarded to CameraManager", screen.contains("onPreviewDisplayRotationChanged"))
     }
 
     // ------------------------------------------------------------------

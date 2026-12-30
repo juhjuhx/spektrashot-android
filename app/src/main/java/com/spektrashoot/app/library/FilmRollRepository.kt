@@ -295,31 +295,83 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
 
     suspend fun getUnassignedPhotos(): List<PhotoEntity> = dao.getUnassignedPhotos()
 
+    /** R5/B01：以 photoId 回讀（commit race / NonCancellable readback 用）。 */
+    suspend fun getPhotoById(photoId: String): PhotoEntity? = dao.getPhoto(photoId)
+
     suspend fun insertSingle(photo: PhotoEntity) {
         require(photo.rollId == null && photo.frameNumber == 0)
         dao.insertPhoto(photo)
     }
 
+    /**
+     * R5/B01 — 單張歸卷：引用原合法 companion（同 captureId），ownership 必須可驗。
+     *
+     * 原 RAW 與伴生 JPEG 都必須在持久區、非空、長度>0；伴生檔若不是「原檔名
+     * 衍生的 <orig-stem>_comp.*」同名族，或其路徑與原檔相同、或不在持久根內，
+     * 就拒絕引用（不猜測、不看 stamp、不讀全域 companion）。
+     */
     suspend fun copySingle(photo: PhotoEntity, targetId: String) = withContext(Dispatchers.IO) {
         require(photo.rollId == null)
         val original = File(requireNotNull(photo.originalAssetUri))
-        check(original.isFile && original.length() > 0)
+        check(original.isFile && original.length() > 0 && !CaptureAssetPolicy.isUnderCache(original, context.cacheDir))
+        val companionPath = photo.companionJpegAssetUri
+        val companion: File? = if (companionPath.isNullOrBlank()) {
+            null
+        } else {
+            val candidate = File(companionPath)
+            val persistentRoots = listOfNotNull(
+                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                context.filesDir,
+                context.filesDir?.let { File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR) },
+                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR) },
+                context.filesDir?.let { File(it, PendingCapturePolicy.PENDING_SUBDIR) },
+                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { File(it, PendingCapturePolicy.PENDING_SUBDIR) }
+            )
+            check(candidate.isFile && candidate.length() > 0) { "COMPANION_MISSING" }
+            check(CaptureAssetPolicy.isUnderPersistentRoot(candidate, persistentRoots)) { "COMPANION_NOT_DURABLE" }
+            check(!CaptureAssetPolicy.isUnderCache(candidate, context.cacheDir)) { "COMPANION_IN_CACHE" }
+            check(candidate.absolutePath != original.absolutePath) { "COMPANION_IS_ORIGINAL" }
+            // ownership：必須是同一個 captureId 的衍生名 <orig-stem>_comp.<ext>
+            val stem = original.nameWithoutExtension
+            val expectedPrefix = "${stem}_comp."
+            check(candidate.name == expectedPrefix + candidate.extension &&
+                candidate.parentFile?.absolutePath == original.parentFile?.absolutePath) {
+                "COMPANION_OWNERSHIP_UNVERIFIED"
+            }
+            // 若 Room row 曾記錄 sha256，可再驗長度一致（舊列 sha256 可為 null）。
+            photo.sha256?.takeIf { it.isNotBlank() }?.let { recorded ->
+                check(DurableAssetStore.sha256Hex(original).equals(recorded, ignoreCase = true)) { "ORIGINAL_SHA_MISMATCH" }
+            }
+            candidate
+        }
         check(addPhotoToRoll(targetId, java.util.UUID.randomUUID().toString(),
             originalAssetUri = original.path, processedAssetUri = null, recipeSnapshot = null,
             captureTimestamp = photo.captureTimestamp, renderStatus = "raw_only",
             frozenRecipeJson = requireNotNull(photo.recipeSnapshotJson), fileSize = original.length(),
-            mimeType = photo.mimeType, cameraId = photo.cameraId) is FrameCommitResult.Committed)
+            sha256 = photo.sha256 ?: DurableAssetStore.sha256Hex(original),
+            mimeType = photo.mimeType, cameraId = photo.cameraId,
+            companionJpegAssetUri = companion?.absolutePath) is FrameCommitResult.Committed)
     }
 
+    /**
+     * R5/B01 — 備份：每格帶第三 optional file（companion JPEG），來源同 photoId；
+     * 同卷每格連續（frameNumber 1..N 無缺號）。
+     */
     suspend fun backup(id: String, destination: android.net.Uri) = withContext(Dispatchers.IO) {
         val strip = database.withTransaction {
             val roll = requireNotNull(dao.getRoll(id))
-            val frames = dao.getPhotosByRoll(id).sortedBy { it.frameNumber }.map { photo ->
+            val sorted = dao.getPhotosByRoll(id).sortedBy { it.frameNumber }
+            check(sorted.size == roll.exposedCount && roll.status != FilmRollStatus.DEVELOPING)
+            // 同卷每格連續：1..N，無缺號、無重號。
+            sorted.forEachIndexed { i, p -> check(p.frameNumber == i + 1) { "NON_CONTIGUOUS_FRAME" } }
+            val frames = sorted.map { photo ->
+                val original = File(requireNotNull(photo.originalAssetUri))
+                val companion = photo.companionJpegAssetUri?.let { File(it) }
                 RollTransfer.Frame(photo.frameNumber, photo.photoId, photo.captureTimestamp,
-                    requireNotNull(photo.recipeSnapshotJson), File(requireNotNull(photo.originalAssetUri)),
-                    photo.processedAssetUri?.let { File(it) }, photo.renderStatus)
+                    requireNotNull(photo.recipeSnapshotJson), original,
+                    photo.processedAssetUri?.let { File(it) }, photo.renderStatus,
+                    companion)
             }
-            check(frames.size == roll.exposedCount && roll.status != FilmRollStatus.DEVELOPING)
             RollTransfer.Strip(roll.rollName, roll.filmStock, roll.iso, roll.filmFormat, roll.capacity, frames,
                 roll.status, roll.developmentRecipeId.orEmpty())
         }
@@ -328,23 +380,39 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         }
     }
 
+    /**
+     * R5/B01 — 還原：驗全 stream（RollTransfer 驗 trailer SHA-256、EOF、size 與
+     * 剩餘空間），損壞不入庫、僅清本次 staging；之後以 NonCancellable readback
+     * 確認是否已 commit（commit race 成功/unknown 不刪檔），再回傳新卷 id。
+     */
     suspend fun restore(source: android.net.Uri): String = withContext(Dispatchers.IO) {
         val id = java.util.UUID.randomUUID().toString()
         val dir = File(context.filesDir, "restored/$id")
         check(dir.mkdirs())
         val strip = try {
             requireNotNull(context.contentResolver.openInputStream(source)).buffered().use { RollTransfer.read(it, dir) }
-                .also { data -> data.frames.forEach { FilmRecipe.fromJsonString(it.recipe) } }
-        } catch (e: Exception) {
-            dir.deleteRecursively() // This attempt's staging area; no Room transaction has started.
+                .also { data ->
+                    data.frames.forEach { FilmRecipe.fromJsonString(it.recipe) }
+                    // 回讀 hash + bytes：還原出的每個原檔/成片/伴生檔必須與備份長度一致、非空。
+                    data.frames.forEach { f ->
+                        check(f.original.isFile && f.original.length() > 0)
+                        f.print?.let { check(it.isFile && it.length() > 0) }
+                        f.companion?.let { check(it.isFile && it.length() > 0) }
+                    }
+                }
+        } catch (e: Throwable) {
+            // 只清本次自己的 empty staging；Room 尚未開始。
+            runCatching { dir.deleteRecursively() }
             throw e
         }
         try {
             restoreRows(id, strip)
-        } catch (e: Exception) {
-            // Cancellation can race a successful commit. Keep files if Room is unavailable.
+        } catch (e: Throwable) {
+            // Cancellation can race a successful commit. Keep files if Room is unavailable/unknown.
             withContext(kotlinx.coroutines.NonCancellable) {
-                if (runCatching { dao.getRoll(id) == null }.getOrDefault(false)) dir.deleteRecursively()
+                val committed = runCatching { dao.getRoll(id) != null }.getOrNull()
+                if (committed == false) dir.deleteRecursively()
+                // true（commit race 成功）或 null（unknown）都不刪檔。
             }
             throw e
         }
@@ -352,6 +420,8 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     }
 
     private suspend fun restoreRows(id: String, strip: RollTransfer.Strip) {
+        // 同卷每格連續：還原前確認備份格號 1..N。
+        strip.frames.forEachIndexed { i, f -> check(f.number == i + 1) { "NON_CONTIGUOUS_FRAME" } }
         database.withTransaction {
             check(dao.getRoll(id) == null)
             createRoll(id, "${strip.name} · 還原", strip.stock, strip.iso, strip.format, null, capacity = strip.capacity)
@@ -361,7 +431,8 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
                     recipeSnapshot = null, frozenRecipeJson = f.recipe, captureTimestamp = f.timestamp,
                     renderStatus = f.status,
                     mimeType = if (f.original.extension == "dng") "image/dng" else "image/jpeg",
-                    fileSize = f.original.length())
+                    fileSize = f.original.length(),
+                    companionJpegAssetUri = f.companion?.path)
                 check(result is FrameCommitResult.Committed && result.frameNumber == f.number)
             }
             val restored = requireNotNull(dao.getRoll(id))

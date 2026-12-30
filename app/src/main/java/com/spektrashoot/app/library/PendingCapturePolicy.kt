@@ -47,7 +47,11 @@ object PendingCapturePolicy {
         data class DurableWithMetadata(
             val originalFile: File,
             val metadataFile: File,
-            override val status: String = "RECOVERABLE_PENDING"
+            override val status: String = "RECOVERABLE_PENDING",
+            /** R5/B01: durable native JPEG companion of the same capture, or null. */
+            val companionFile: File? = null,
+            /** R5/B01: explicit partial reason when companion was expected but missing. */
+            val partialReason: String? = null
         ) : PendingSaveResult() {
             override val isSuccess: Boolean = true
         }
@@ -55,7 +59,9 @@ object PendingCapturePolicy {
         data class DurableUnindexed(
             val originalFile: File,
             val failureReason: String,
-            override val status: String = "DURABLE_UNINDEXED"
+            override val status: String = "DURABLE_UNINDEXED",
+            val companionFile: File? = null,
+            val partialReason: String? = null
         ) : PendingSaveResult() {
             override val isSuccess: Boolean = false
         }
@@ -69,6 +75,41 @@ object PendingCapturePolicy {
     }
 
     fun metadataName(original: File): String = original.name + METADATA_EXT
+
+    /**
+     * R5/B01 — 第一道閘門前的 precommit journal 檔名。
+     *
+     * 以已持久原圖的唯一檔名為前綴，因此每次嘗試（no-clobber 配置）都是獨立
+     * 紀錄；結尾仍是 [METADATA_EXT]，[OrphanAssetPolicy] 不會把它誤判成原圖。
+     * DB 成功後只清本嘗試自己發布的這份 journal，不刪任何原檔。
+     */
+    fun precommitJournalName(original: File): String =
+        original.name + ".precommit" + METADATA_EXT
+
+    /**
+     * R5/B01 — 只刪除「確實屬於本次 capture」的 journal：
+     * 讀出 JSON 並比對 photoId 與 originalPath，任一不符就不刪（絕不刪別人的檔）。
+     */
+    fun deleteOwnJournal(journal: File?, expectedPhotoId: String, expectedOriginalPath: String): Boolean {
+        if (journal == null || !journal.isFile) return false
+        val text = try {
+            journal.readText(Charsets.UTF_8)
+        } catch (_: Throwable) {
+            return false
+        }
+        val json = try {
+            org.json.JSONObject(text)
+        } catch (_: Throwable) {
+            return false
+        }
+        if (json.optString("photoId") != expectedPhotoId) return false
+        if (json.optString("originalPath") != expectedOriginalPath) return false
+        return try {
+            journal.delete()
+        } catch (_: Throwable) {
+            false
+        }
+    }
 
     /**
      * C1-C：以完整暫存檔寫入 + 完整驗證 + 原子 no-clobber 發布寫入 metadata。
@@ -732,11 +773,25 @@ internal fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
         cameraId: String?,
         lensId: String?,
         capturedAtMs: Long,
-        reason: String
+        reason: String,
+        // R5/B01 additive optional pair fields (v1 metadata without them stays valid).
+        originalRole: String = "orig",
+        originalSha256: String? = null,
+        companionId: String? = null,
+        companionPath: String? = null,
+        companionRole: String = "comp",
+        companionSizeBytes: Long? = null,
+        companionSha256: String? = null,
+        partialReason: String? = null,
+        captureState: String? = null
     ): String {
         val sb = StringBuilder("{")
         sb.append("\"kind\":\"PENDING_CAPTURE\",")
         sb.append("\"originalPath\":").append(escapeJson(originalPath)).append(',')
+        sb.append("\"originalRole\":").append(escapeJson(originalRole)).append(',')
+        if (originalSha256 != null) {
+            sb.append("\"originalSha256\":").append(escapeJson(originalSha256)).append(',')
+        }
         sb.append("\"fileName\":").append(escapeJson(File(originalPath).name)).append(',')
         sb.append("\"sizeBytes\":").append(sizeBytes).append(',')
         sb.append("\"photoId\":").append(escapeJson(photoId)).append(',')
@@ -745,6 +800,23 @@ internal fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
         sb.append("\"recipeSignature\":").append(escapeJson(recipeSignature)).append(',')
         sb.append("\"cameraId\":").append(escapeJson(cameraId)).append(',')
         sb.append("\"lensId\":").append(escapeJson(lensId)).append(',')
+        if (companionPath != null) {
+            sb.append("\"companionId\":").append(escapeJson(companionId ?: photoId)).append(',')
+            sb.append("\"companionPath\":").append(escapeJson(companionPath)).append(',')
+            sb.append("\"companionRole\":").append(escapeJson(companionRole)).append(',')
+            if (companionSizeBytes != null) {
+                sb.append("\"companionSizeBytes\":").append(companionSizeBytes).append(',')
+            }
+            if (companionSha256 != null) {
+                sb.append("\"companionSha256\":").append(escapeJson(companionSha256)).append(',')
+            }
+        }
+        if (partialReason != null) {
+            sb.append("\"partialReason\":").append(escapeJson(partialReason)).append(',')
+        }
+        if (captureState != null) {
+            sb.append("\"captureState\":").append(escapeJson(captureState)).append(',')
+        }
         sb.append("\"capturedAtMs\":").append(capturedAtMs).append(',')
         sb.append("\"reason\":").append(escapeJson(reason)).append(',')
         sb.append("\"action\":\"MARK_ONLY_NO_DELETE\",")

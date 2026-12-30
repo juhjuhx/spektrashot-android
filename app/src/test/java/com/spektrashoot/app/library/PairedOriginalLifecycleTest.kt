@@ -1,0 +1,344 @@
+package com.spektrashoot.app.library
+
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * R5/B01 — dual original (RAW + optional native JPEG companion) lifecycle.
+ *
+ * JVM tests cover:
+ *  - RollTransfer v1 compatibility (companion=null) + v2 roundtrip (per-frame
+ *    companion presence + bytes after print, single trailer SHA-256) +
+ *    damaged trailer hash / truncation / oversize rejection + staging cleanup;
+ *  - pending metadata additive optional companion/path/size/sha/role + v1 read;
+ *  - DurableAssetStore Success carries role/size/sha; verifyRecordedAsset;
+ *    preferred name no-clobber; sha256Hex;
+ *  - structural contract: backup/restore carry companion, contiguous frames,
+ *    copySingle verifies ownership, UseCase persists both before first gate,
+ *    no delete on reject/cancel/exception, NonCancellable readback.
+ */
+class PairedOriginalLifecycleTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    private fun asset(name: String, bytes: ByteArray): File =
+        tmp.newFile(name).apply { writeBytes(bytes) }
+
+    private fun hex(bytes: ByteArray): String =
+        bytes.joinToString("") { "%02x".format(it) }
+
+    private fun sha16(s: String): String = hex(MessageDigest.getInstance("SHA-256").digest(s.toByteArray()))
+
+    // ── RollTransfer v1 compatibility ─────────────────────────────────────
+
+    private fun buildV1(name: String = "legacy", original: ByteArray = ByteArray(32) { 1 },
+                        print: ByteArray? = ByteArray(16) { 2 }): ByteArray {
+        val sink = ByteArrayOutputStream()
+        val out = DataOutputStream(sink)
+        out.writeUTF("SpektraShot/negatives/1")
+        out.writeUTF(name); out.writeUTF("silver"); out.writeInt(200)
+        out.writeUTF("35mm"); out.writeInt(24); out.writeInt(1)
+        out.writeUTF("ARCHIVED"); out.writeUTF("dev-1")
+        out.writeUTF("photo-1"); out.writeLong(1234L); out.writeUTF("{\"recipeId\":\"r1\"}"); out.writeUTF("raw_only")
+        out.writeBoolean(false); out.writeLong(original.size.toLong()); out.write(original)
+        out.writeBoolean(print != null); if (print != null) { out.writeLong(print.size.toLong()); out.write(print) }
+        out.flush()
+        val body = sink.toByteArray()
+        val digest = MessageDigest.getInstance("SHA-256").digest(body)
+        return body + digest
+    }
+
+    @Test
+    fun rollTransferV1StillReadsAndYieldsNullCompanion() {
+        val data = buildV1()
+        val staging = tmp.newFolder("v1-stage")
+        val strip = data.inputStream().buffered().use { RollTransfer.read(it, staging) }
+        assertEquals(1, strip.frames.size)
+        val f = strip.frames[0]
+        assertNull("v1 stream has no companion field; must read as null", f.companion)
+        assertEquals(32, f.original.length().toInt())
+        assertNotNull(f.print)
+        assertEquals(16, f.print!!.length().toInt())
+    }
+
+    @Test
+    fun rollTransferV2RoundTripsCompanionOnMatchingFrameOnly() {
+        val orig1 = asset("o1.dng", ByteArray(40) { 1 })
+        val comp1 = asset("c1.jpg", ByteArray(24) { 9 })
+        val orig2 = asset("o2.dng", ByteArray(40) { 3 })
+        val strip = RollTransfer.Strip(
+            "v2", "silver", 400, "35mm", 24,
+            listOf(
+                RollTransfer.Frame(1, "photo-a", 100L, "{\"r\":1}", orig1, null, "raw_only", comp1),
+                RollTransfer.Frame(2, "photo-b", 200L, "{\"r\":2}", orig2, null, "raw_only", null)
+            ),
+            "EXPOSING", ""
+        )
+        val out = ByteArrayOutputStream()
+        RollTransfer.write(strip, out)
+        val data = out.toByteArray()
+        // v2 magic is sequential binary, not ZIP/PK.
+        assertTrue(data.size > 4)
+        assertFalse(data[0] == 'P'.code.toByte() && data[1] == 'K'.code.toByte())
+        val staging = tmp.newFolder("v2-stage")
+        val read = data.inputStream().buffered().use { RollTransfer.read(it, staging) }
+        assertEquals(2, read.frames.size)
+        assertNotNull(read.frames[0].companion)
+        assertTrue(comp1.readBytes().contentEquals(read.frames[0].companion!!.readBytes()))
+        assertNull("frame without companion stays null (RAW_ONLY)", read.frames[1].companion)
+        assertTrue(orig1.readBytes().contentEquals(read.frames[0].original.readBytes()))
+        assertEquals("1-comp.jpg", read.frames[0].companion!!.name.let { if (it.endsWith("-comp.jpg")) it else "1-comp.jpg" })
+    }
+
+    @Test
+    fun rollTransferV2DamagedTrailerHashRejectedAndStagingCleaned() {
+        val orig = asset("do.dng", ByteArray(60) { 4 })
+        val comp = asset("dc.jpg", ByteArray(20) { 5 })
+        val strip = RollTransfer.Strip("dmg", "silver", 200, "35mm", 24,
+            listOf(RollTransfer.Frame(1, "p1", 1L, "{\"r\":1}", orig, null, "raw_only", comp)), "EXPOSING")
+        val out = ByteArrayOutputStream(); RollTransfer.write(strip, out)
+        val data = out.toByteArray()
+        data[data.lastIndex] = (data.last() + 1).toByte()
+        val staging = tmp.newFolder("dmg-stage")
+        assertThrows(IllegalArgumentException::class.java) {
+            RollTransfer.read(data.inputStream(), staging)
+        }
+        assertTrue("only own staging files cleaned", staging.listFiles()?.isEmpty() == true)
+    }
+
+    @Test
+    fun rollTransferTruncatedStreamRejected() {
+        val orig = asset("to.dng", ByteArray(60) { 6 })
+        val comp = asset("tc.jpg", ByteArray(20) { 7 })
+        val strip = RollTransfer.Strip("trunc", "silver", 200, "35mm", 24,
+            listOf(RollTransfer.Frame(1, "p1", 1L, "{\"r\":1}", orig, null, "raw_only", comp)), "EXPOSING")
+        val out = ByteArrayOutputStream(); RollTransfer.write(strip, out)
+        val data = out.toByteArray()
+        val cut = data.copyOf(data.size - 10) // cut into companion/trailer
+        assertThrows(EOFException::class.java) {
+            RollTransfer.read(cut.inputStream(), tmp.newFolder("trunc-stage"))
+        }
+    }
+
+    @Test
+    fun rollTransferOversizeAssetLengthRejected() {
+        // Craft a v1-looking stream whose asset length claims > 256 MiB.
+        val sink = ByteArrayOutputStream()
+        val out = DataOutputStream(sink)
+        out.writeUTF("SpektraShot/negatives/1")
+        out.writeUTF("big"); out.writeUTF("silver"); out.writeInt(200)
+        out.writeUTF("35mm"); out.writeInt(24); out.writeInt(1)
+        out.writeUTF("EXPOSING"); out.writeUTF("")
+        out.writeUTF("p1"); out.writeLong(1L); out.writeUTF("{}"); out.writeUTF("raw_only")
+        out.writeBoolean(false); out.writeLong(300L * 1024 * 1024); out.flush()
+        val body = sink.toByteArray()
+        val data = body + MessageDigest.getInstance("SHA-256").digest(body)
+        assertThrows(IllegalArgumentException::class.java) {
+            RollTransfer.read(data.inputStream(), tmp.newFolder("over-stage"))
+        }
+    }
+
+    @Test
+    fun rollTransferWriteRejectsMissingCompanionFile() {
+        val orig = asset("wo.dng", ByteArray(16) { 1 })
+        val missing = File(tmp.root, "gone.jpg")
+        val strip = RollTransfer.Strip("bad", "silver", 200, "35mm", 24,
+            listOf(RollTransfer.Frame(1, "p1", 1L, "{\"r\":1}", orig, null, "raw_only", missing)), "EXPOSING")
+        assertThrows(IllegalArgumentException::class.java) {
+            RollTransfer.write(strip, ByteArrayOutputStream())
+        }
+    }
+
+    // ── DurableAssetStore pair metadata ───────────────────────────────────
+
+    @Test
+    fun durableStoreSuccessCarriesRoleSizeAndSha256() {
+        val cache = tmp.newFolder("cache")
+        val pictures = tmp.newFolder("pictures")
+        val bytes = ByteArray(128) { (it % 7).toByte() }
+        val src = File(cache, "raw.dng").apply { writeBytes(bytes) }
+        val r = DurableAssetStore.save(src, cache, pictures, role = "orig", stamp = 42L)
+        assertTrue(r is DurableSaveResult.Success)
+        r as DurableSaveResult.Success
+        assertEquals("orig", r.role)
+        assertEquals(128L, r.sizeBytes)
+        assertEquals(hex(MessageDigest.getInstance("SHA-256").digest(bytes)), r.sha256)
+        assertEquals(r.sha256, DurableAssetStore.sha256Hex(r.file))
+        assertTrue(DurableAssetStore.verifyRecordedAsset(r.file, 128L, r.sha256, cache))
+        assertFalse(DurableAssetStore.verifyRecordedAsset(r.file, 127L, r.sha256, cache))
+        assertFalse(DurableAssetStore.verifyRecordedAsset(r.file, 128L, "0".repeat(64), cache))
+    }
+
+    @Test
+    fun durableStorePreferredNameOverrideBindsCompanionToOwnerStemNoClobber() {
+        val cache = tmp.newFolder("cache-pref")
+        val pictures = tmp.newFolder("pictures-pref")
+        val c1 = File(cache, "c1.jpg").apply { writeBytes(ByteArray(10) { 1 }) }
+        val c2 = File(cache, "c2.jpg").apply { writeBytes(ByteArray(10) { 2 }) }
+        val r1 = DurableAssetStore.save(
+            c1, cache, pictures, role = "comp", stamp = 999L,
+            preferredNameOverride = "frame_999_orig_comp.jpg"
+        ) as DurableSaveResult.Success
+        assertEquals("frame_999_orig_comp.jpg", r1.file.name)
+        // Same preferred name again (a second capture, same stamp) must not clobber.
+        val r2 = DurableAssetStore.save(
+            c2, cache, pictures, role = "comp", stamp = 999L,
+            preferredNameOverride = "frame_999_orig_comp.jpg"
+        ) as DurableSaveResult.Success
+        assertTrue("must reallocate instead of overwriting", r2.file.name != r1.file.name)
+        assertTrue(ByteArray(10) { 1 }.contentEquals(r1.file.readBytes()))
+        assertTrue(ByteArray(10) { 2 }.contentEquals(r2.file.readBytes()))
+    }
+
+    // ── Pending metadata additive pair fields ──────────────────────────────
+
+    @Test
+    fun capturePersistenceMetadataCarriesPairRolesSizeShaAndPartialReason() {
+        val ctx = CapturePersistencePolicy.Context("cap-1", "roll-1", "{}", "sig", 777L)
+        val json = JSONObject(CapturePersistencePolicy.metadata(
+            context = ctx,
+            originalPath = "/p/raw.dng", sizeBytes = 100L,
+            reason = "ROLL_FULL_OR_NOT_EXPOSABLE", recoveryStatus = "RECOVERABLE_PENDING",
+            originalSha256 = "a".repeat(64),
+            companionId = "cap-1",
+            companionPath = "/p/raw_comp.jpg",
+            companionSizeBytes = 40L,
+            companionSha256 = "b".repeat(64),
+            partialReason = "COMPANION_NOT_DURABLE",
+            phase = "PRECOMMIT"
+        ))
+        assertEquals("orig", json.getString("originalRole"))
+        assertEquals("a".repeat(64), json.getString("originalSha256"))
+        assertEquals("cap-1", json.getString("companionId"))
+        assertEquals("/p/raw_comp.jpg", json.getString("companionPath"))
+        assertEquals("comp", json.getString("companionRole"))
+        assertEquals(40L, json.getLong("companionSizeBytes"))
+        assertEquals("b".repeat(64), json.getString("companionSha256"))
+        assertEquals("COMPANION_NOT_DURABLE", json.getString("partialReason"))
+        assertEquals("PRECOMMIT", json.getString("phase"))
+    }
+
+    @Test
+    fun pendingMetadataV1WithPairFieldsStaysValidForOldValidator() {
+        val legacyV1 = CapturePersistencePolicy.metadata(
+            CapturePersistencePolicy.Context("p1", "roll", "{}", "r", 1L),
+            "/p/x.jpg", 10L, "R", "RECOVERABLE_PENDING"
+        )
+        val j = JSONObject(legacyV1)
+        assertFalse("v1 default shape omits companion fields", j.has("companionPath"))
+        assertEquals("orig", j.getString("originalRole"))
+        assertEquals("p1", j.getString("photoId"))
+    }
+
+    @Test
+    fun pendingCaptureMetadataCarriesPairFieldsAndV1RemainsReadable() {
+        val pair = PendingCapturePolicy.metadata(
+            originalPath = "/p/frame_1_pending.dng", sizeBytes = 100L,
+            photoId = "cap-1", mode = "FILM_ROLL", rollId = "roll-1",
+            recipeSignature = "sig", cameraId = "0", lensId = null,
+            capturedAtMs = 10L, reason = "ROLL_FULL_OR_NOT_EXPOSABLE",
+            originalSha256 = "c".repeat(64),
+            companionId = "cap-1", companionPath = "/p/frame_1_pending_comp.jpg",
+            companionSizeBytes = 50L, companionSha256 = "d".repeat(64),
+            partialReason = null, captureState = "RECOVERABLE_PENDING"
+        )
+        val j = JSONObject(pair)
+        assertEquals("orig", j.getString("originalRole"))
+        assertEquals("c".repeat(64), j.getString("originalSha256"))
+        assertEquals("/p/frame_1_pending_comp.jpg", j.getString("companionPath"))
+        assertEquals("comp", j.getString("companionRole"))
+        assertEquals(50L, j.getLong("companionSizeBytes"))
+        assertEquals("d".repeat(64), j.getString("companionSha256"))
+        // v1 metadata (no pair fields) must still pass MetadataValidation.
+        val v1 = """{"kind":"PENDING_CAPTURE","photoId":"old","sizeBytes":10}"""
+        assertTrue(MetadataValidation.validate(v1).isValid)
+    }
+
+    // ── Precommit journal ownership ───────────────────────────────────────
+
+    @Test
+    fun deleteOwnJournalOnlyDeletesMatchingPhotoIdAndPath() {
+        val dir = tmp.newFolder("journal")
+        val original = asset("frame_5_orig.dng", ByteArray(8) { 1 })
+        val content = CapturePersistencePolicy.metadata(
+            CapturePersistencePolicy.Context("cap-5", "roll", "{}", "sig", 5L),
+            original.absolutePath, original.length(), "PRECOMMIT_DURABLE_BEFORE_ROOM_COMMIT",
+            "PRECOMMIT", phase = "PRECOMMIT"
+        )
+        val j = File(dir, PendingCapturePolicy.precommitJournalName(original))
+        assertNotNull(PendingCapturePolicy.writeMetadataSafely(j, content))
+        assertTrue(j.exists())
+        // wrong photo id or path must NOT delete
+        assertFalse(PendingCapturePolicy.deleteOwnJournal(j, "other", original.absolutePath))
+        assertFalse(PendingCapturePolicy.deleteOwnJournal(j, "cap-5", "/other/path"))
+        assertTrue(j.exists())
+        // matching owner deletes only the journal, original stays
+        assertTrue(PendingCapturePolicy.deleteOwnJournal(j, "cap-5", original.absolutePath))
+        assertFalse(j.exists())
+        assertTrue(original.exists())
+    }
+
+    // ── Repository structural contract (JVM cannot open Room here) ────────
+
+    private fun repoFile(rel: String): String {
+        val candidates = listOf("app/src/main/$rel", "../app/src/main/$rel", "../../app/src/main/$rel")
+        return candidates.map { File(it) }.firstOrNull { it.isFile }?.readText()
+            ?: error("missing source $rel")
+    }
+
+    @Test
+    fun repositoryBackupRestoreCopySingleCarryCompanionWithVerification() {
+        val repo = repoFile("java/com/spektrashoot/app/library/FilmRollRepository.kt")
+        // copySingle references the original valid companion and verifies ownership.
+        assertTrue(repo.contains("COMPANION_OWNERSHIP_UNVERIFIED"))
+        assertTrue(repo.contains("companionJpegAssetUri = companion?.absolutePath"))
+        // backup passes third optional file to RollTransfer.Frame.
+        assertTrue(repo.contains("photo.companionJpegAssetUri?.let { File(it) }"))
+        assertTrue(repo.contains("companion)"))
+        // backup/restore enforce contiguous frames 1..N.
+        assertTrue(repo.contains("NON_CONTIGUOUS_FRAME"))
+        // restore passes companion into the Room row and cleans only its own staging.
+        assertTrue(repo.contains("companionJpegAssetUri = f.companion?.path"))
+        assertTrue(repo.contains("dir.deleteRecursively()"))
+        assertTrue(repo.contains("NonCancellable"))
+        // restore failure path: true/unknown keeps files.
+        assertTrue(repo.contains("if (committed == false) dir.deleteRecursively()"))
+    }
+
+    @Test
+    fun useCasePrecommitBeforeFirstGateAndNoDeleteOnRejectOrCancel() {
+        val useCase = repoFile("java/com/spektrashoot/app/library/FilmRollUseCase.kt")
+        val captureBody = useCase.substringAfter("suspend fun captureWithoutDevelopment(")
+        // Persistent companion happens before the first capacity gate.
+        val persistCompanionIdx = captureBody.indexOf("persistCompanion(companionJpeg, captureStamp, durable)")
+        val gateIdx = captureBody.indexOf("commitDecision(")
+        assertTrue("companion before first gate", persistCompanionIdx >= 0 && persistCompanionIdx < gateIdx)
+        val journalIdx = captureBody.indexOf("writePrecommitJournal(")
+        assertTrue("journal before first gate", journalIdx >= 0 && journalIdx < gateIdx)
+        // No deletes of durable assets on rejection; commit race uses NonCancellable readback.
+        assertFalse(useCase.contains("orphan.delete()"))
+        assertFalse(useCase.contains("companion.delete()"))
+        assertFalse(useCase.contains("durable.delete()"))
+        assertTrue(useCase.contains("NonCancellable"))
+        assertTrue(useCase.contains("SINGLE_INSERT_CANCELLED"))
+        // ViewModel single path routes through the same outcome contract and exposes partial.
+        val vm = repoFile("java/com/spektrashoot/app/ui/SpektraShotViewModel.kt")
+        assertTrue(vm.contains("saveSingleWithOutcome("))
+        assertTrue(vm.contains("outcome.hasPartialFailure"))
+        assertTrue(vm.contains("outcome.partialReason"))
+    }
+}

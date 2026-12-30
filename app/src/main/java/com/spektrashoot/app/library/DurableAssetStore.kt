@@ -18,8 +18,20 @@ import java.nio.file.Files
  * [Failure] 一定帶原因與可重試來源，呼叫端必須中止 commit 並顯示錯誤。
  */
 sealed class DurableSaveResult {
-    /** 已驗證：檔案存在、非空、長度與來源一致、且不在 cacheDir 之下。 */
-    data class Success(val file: File) : DurableSaveResult()
+    /**
+     * 已驗證：檔案存在、非空、長度與來源一致、且不在 cacheDir 之下。
+     *
+     * R5/B01：成功結果同時帶出 role / 位元組長度 / SHA-256，讓呼叫端可把
+     * 「同一個 captureId = 原 RAW + 可選原生 JPEG」的兩個持久檔以 path +
+     * byte size + SHA-256 + role 記錄進 pending metadata，而不是靠 stamp
+     * 猜測配對。三個新欄位都有預設值，相容既有 `Success(file)` 呼叫。
+     */
+    data class Success(
+        val file: File,
+        val role: String = "",
+        val sizeBytes: Long = 0L,
+        val sha256: String = ""
+    ) : DurableSaveResult()
 
     /** 明確失敗。recoverableSource 保留供重試／RecentPhoto 參考，絕不刪除。 */
     data class Failure(
@@ -27,6 +39,18 @@ sealed class DurableSaveResult {
         val recoverableSource: File? = null
     ) : DurableSaveResult()
 }
+
+/**
+ * R5/B01 — 一個持久原檔的完整身分：所屬 capture/photo id、role（orig/comp）、
+ * 持久路徑、位元組長度、SHA-256。pending metadata 與備份/還原都以它為準。
+ */
+data class DurableAssetRef(
+    val id: String,
+    val role: String,
+    val path: String,
+    val sizeBytes: Long,
+    val sha256: String
+)
 
 /**
  * R9.1 / P0-02 — 統一的原圖持久化入口。
@@ -78,7 +102,13 @@ object DurableAssetStore {
          * null（預設）時行為完全不變 → 既有 originals 路徑與所有測試不受影響。
          * 非 null 時改用該目錄，仍套用同一套「不覆寫 / 驗證 / 原子發布」政策。
          */
-        targetDirOverride: File? = null
+        targetDirOverride: File? = null,
+        /**
+         * R5/B01：由呼叫端提供確定性的首選檔名（例如 companion JPEG 綁定
+         * 同 captureId 的原檔名 `<orig-stem>_comp.jpg`）。null 時沿用既有
+         * `persistentName(source, stamp, role)`。no-clobber 配置照常生效。
+         */
+        preferredNameOverride: String? = null
     ): DurableSaveResult {
         if (source == null) return DurableSaveResult.Failure(REASON_SOURCE_NULL)
         if (!source.exists() || !source.isFile || source.length() <= 0L) {
@@ -90,7 +120,14 @@ object DurableAssetStore {
         val allowedRoots = listOfNotNull(externalPicturesRoot, appFilesRoot)
             .distinctBy { it.absolutePath }
         if (CaptureAssetPolicy.isUnderPersistentRoot(source, allowedRoots)) {
-            return DurableSaveResult.Success(source)
+            // B01：已持久來源仍要帶出真實 bytes / SHA-256，不能用 0 / 空字串冒充。
+            val size = source.length()
+            val digest = try {
+                sha256(source).toHex()
+            } catch (_: Throwable) {
+                ""
+            }
+            return DurableSaveResult.Success(source, role, size, digest)
         }
 
         // R9 INT-01：外部 Pictures 不可用（或寫入失敗）時，退回 app 內部 filesDir。
@@ -108,7 +145,8 @@ object DurableAssetStore {
         }
 
         val expectedLength = source.length()
-        val preferredName = CaptureAssetPolicy.persistentName(source, stamp, role)
+        val preferredName = preferredNameOverride
+            ?: CaptureAssetPolicy.persistentName(source, stamp, role)
         var lastFailure: String = REASON_COPY_FAILED
 
         // P0-01：整段「選名 → 複製 → 驗證 → 原子發布」在同一把鎖內完成，
@@ -167,7 +205,11 @@ object DurableAssetStore {
                             target.length() > 0L &&
                             target.length() == expectedLength &&
                             !CaptureAssetPolicy.isUnderCache(target, cacheRoot)
-                        if (verified) return DurableSaveResult.Success(target)
+                        if (verified) {
+                            return DurableSaveResult.Success(
+                                target, role, expectedLength, copiedDigest.toHex()
+                            )
+                        }
 
                         deletePartial(target)
                         throw IllegalStateException("post-publish verification failed")
@@ -224,6 +266,53 @@ object DurableAssetStore {
             }
         }
         return digest.digest()
+    }
+
+    /** R5/B01：公開的檔案 SHA-256（小寫 hex），供 pending / backup / restore 回讀驗證。 */
+    fun sha256Hex(file: File): String = sha256(file).toHex()
+
+    private fun ByteArray.toHex(): String {
+        val sb = StringBuilder(size * 2)
+        for (b in this) {
+            val v = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    /**
+     * R5/B01：確認檔案存在、非空、長度與 SHA-256 皆符合預期紀錄。
+     * 用於 backup/restore 與 copySingle「引用原合法 companion 且 ownership 可驗」。
+     */
+    fun verifyRecordedAsset(
+        file: File?,
+        expectedSize: Long,
+        expectedSha256: String,
+        cacheRoot: File
+    ): Boolean {
+        if (file == null || !file.exists() || !file.isFile) return false
+        if (file.length() <= 0L || file.length() != expectedSize) return false
+        if (CaptureAssetPolicy.isUnderCache(file, cacheRoot)) return false
+        if (expectedSha256.isBlank()) return false
+        return try {
+            MessageDigest.isEqual(
+                sha256(file),
+                hexToBytes(expectedSha256)
+            )
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun hexToBytes(hex: String): ByteArray {
+        require(hex.length == 64 && hex.all { it in "0123456789abcdefABCDEF" }) { "invalid sha256 hex" }
+        val out = ByteArray(32)
+        for (i in 0 until 32) {
+            out[i] = ((Character.digit(hex[i * 2], 16) shl 4) or
+                Character.digit(hex[i * 2 + 1], 16)).toByte()
+        }
+        return out
     }
 
     /** 失敗時清掉可能被誤認成已提交資產的半成品；來源檔永遠不刪。 */

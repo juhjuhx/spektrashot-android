@@ -341,4 +341,153 @@ class PairedOriginalLifecycleTest {
         assertTrue(vm.contains("outcome.hasPartialFailure"))
         assertTrue(vm.contains("outcome.partialReason"))
     }
+
+    // ── B01a — companion ownership policy (real files, JVM) ────────────────
+
+    private fun pairFile(dir: File, name: String, bytes: ByteArray): File =
+        File(dir, name).apply { parentFile?.mkdirs(); writeBytes(bytes) }
+
+    private fun verdict(original: File, companion: File, roots: List<File>, cache: File,
+                        recordedCompanionPath: String? = companion.absolutePath,
+                        recordedSha: String? = null) =
+        CompanionPairPolicy.verify(
+            original = original,
+            companion = companion,
+            recordedCompanionPath = recordedCompanionPath,
+            persistentRoots = roots,
+            cacheRoot = cache,
+            recordedOriginalSha256 = recordedSha
+        )
+
+    @Test
+    fun companionPolicyAcceptsLegacyV5PairAndNewPairNames() {
+        val root = tmp.newFolder("pair-roots")
+        val cache = tmp.newFolder("pair-cache")
+        val roots = listOf(root)
+
+        // Legacy v5: frame_123_orig.dng + frame_123_comp.jpg
+        val legacyOrig = pairFile(root, "frame_123_orig.dng", ByteArray(48) { 1 })
+        val legacyComp = pairFile(root, "frame_123_comp.jpg", ByteArray(24) { 2 })
+        assertTrue(CompanionPairPolicy.isOwnedCompanionName(legacyOrig, legacyComp))
+        assertTrue("legacy v5 pair must be accepted",
+            verdict(legacyOrig, legacyComp, roots, cache).accepted)
+        assertTrue("legacy files must be preserved", legacyOrig.isFile && legacyComp.isFile)
+
+        // New naming on a legacy `_orig` stem: frame_123_orig_comp.jpg
+        val newOnLegacyComp = pairFile(root, "frame_123_orig_comp.jpg", ByteArray(24) { 3 })
+        assertTrue("<orig-stem>_comp name must still be accepted",
+            verdict(legacyOrig, newOnLegacyComp, roots, cache).accepted)
+
+        // New naming on plain stem: frame_456.dng + frame_456_comp.jpg
+        val newOrig = pairFile(root, "frame_456.dng", ByteArray(48) { 4 })
+        val newComp = pairFile(root, "frame_456_comp.jpg", ByteArray(24) { 5 })
+        assertTrue("new pair name must be accepted",
+            verdict(newOrig, newComp, roots, cache).accepted)
+    }
+
+    @Test
+    fun companionPolicyRejectsSameStampDifferentBaseOrCaptureId() {
+        val root = tmp.newFolder("stamp-roots")
+        val cache = tmp.newFolder("stamp-cache")
+        val roots = listOf(root)
+        val orig = pairFile(root, "frame_123_orig.dng", ByteArray(48) { 1 })
+
+        val differentBase = pairFile(root, "frame_124_comp.jpg", ByteArray(24) { 2 })
+        assertEquals("COMPANION_OWNERSHIP_UNVERIFIED",
+            verdict(orig, differentBase, roots, cache).reason)
+
+        val differentCaptureId = pairFile(root, "frame_123_2_comp.jpg", ByteArray(24) { 3 })
+        assertEquals("COMPANION_OWNERSHIP_UNVERIFIED",
+            verdict(orig, differentCaptureId, roots, cache).reason)
+
+        val suffix = pairFile(root, "frame_123_comp_alt.jpg", ByteArray(24) { 4 })
+        assertEquals("COMPANION_OWNERSHIP_UNVERIFIED",
+            verdict(orig, suffix, roots, cache).reason)
+    }
+
+    @Test
+    fun companionPolicyRejectsDifferentParentWithinSamePersistentRoot() {
+        val root = tmp.newFolder("parent-roots")
+        val sub = File(root, "sub").apply { mkdirs() }
+        val cache = tmp.newFolder("parent-cache")
+        val roots = listOf(root)
+
+        val orig = pairFile(root, "frame_123_orig.dng", ByteArray(48) { 1 })
+        val compInSub = pairFile(sub, "frame_123_comp.jpg", ByteArray(24) { 2 })
+        assertEquals("COMPANION_OWNERSHIP_UNVERIFIED",
+            verdict(orig, compInSub, roots, cache).reason)
+
+        val origInSub = pairFile(sub, "frame_222_orig.dng", ByteArray(48) { 3 })
+        val compInRoot = pairFile(root, "frame_222_comp.jpg", ByteArray(24) { 4 })
+        assertEquals("COMPANION_OWNERSHIP_UNVERIFIED",
+            verdict(origInSub, compInRoot, roots, cache).reason)
+    }
+
+    @Test
+    fun companionPolicyAcceptsRecordedPairAcrossDifferentPersistentRootsAndRejectsUnrecorded() {
+        val rootA = tmp.newFolder("rootA")
+        val rootB = tmp.newFolder("rootB")
+        val cache = tmp.newFolder("root-cache")
+        val roots = listOf(rootA, rootB)
+
+        val orig = pairFile(rootA, "frame_123_orig.dng", ByteArray(48) { 1 })
+        val comp = pairFile(rootB, "frame_123_comp.jpg", ByteArray(24) { 2 })
+
+        assertTrue("recorded companion in another persistent root must not be falsely rejected",
+            verdict(orig, comp, roots, cache, recordedCompanionPath = comp.absolutePath).accepted)
+        assertEquals("COMPANION_NOT_RECORDED",
+            verdict(orig, comp, roots, cache, recordedCompanionPath = null).reason)
+        assertEquals("COMPANION_NOT_RECORDED",
+            verdict(orig, comp, roots, cache, recordedCompanionPath = "/elsewhere/frame_123_comp.jpg").reason)
+
+        val outside = tmp.newFolder("outside-root")
+        val nonDurable = pairFile(outside, "frame_123_comp.jpg", ByteArray(24) { 3 })
+        assertEquals("COMPANION_NOT_DURABLE",
+            verdict(orig, nonDurable, roots, cache, recordedCompanionPath = nonDurable.absolutePath).reason)
+    }
+
+    @Test
+    fun companionPolicyValidatesExistenceSizeDistinctCacheRootAndRecordedDigest() {
+        val root = tmp.newFolder("check-roots")
+        val cache = tmp.newFolder("check-cache")
+        val roots = listOf(root)
+        val orig = pairFile(root, "frame_123_orig.dng", ByteArray(48) { 1 })
+        val comp = pairFile(root, "frame_123_comp.jpg", ByteArray(24) { 2 })
+
+        val missingOrig = pairFile(root, "frame_777_orig.dng", ByteArray(48) { 7 })
+        assertEquals("COMPANION_MISSING",
+            verdict(missingOrig, File(root, "frame_777_comp.jpg"), roots, cache).reason)
+
+        val zeroComp = pairFile(root, "frame_999_comp.jpg", ByteArray(0))
+        val orig999 = pairFile(root, "frame_999_orig.dng", ByteArray(48) { 6 })
+        assertEquals("COMPANION_MISSING",
+            verdict(orig999, zeroComp, roots, cache).reason)
+
+        // companion pointing at the original itself
+        assertEquals("COMPANION_IS_ORIGINAL",
+            verdict(orig, orig, roots, cache, recordedCompanionPath = orig.absolutePath).reason)
+
+        // cache companion rejects
+        val cachedComp = pairFile(cache, "frame_123_comp.jpg", ByteArray(24) { 3 })
+        assertEquals("COMPANION_IN_CACHE",
+            verdict(orig, cachedComp, roots, cache, recordedCompanionPath = cachedComp.absolutePath).reason)
+
+        // cache original rejects even without companion
+        val cachedOrig = pairFile(cache, "frame_321_orig.dng", ByteArray(48) { 4 })
+        assertEquals("ORIGINAL_IN_CACHE",
+            CompanionPairPolicy.verifyOriginalOnly(cachedOrig, roots, cache).reason)
+        assertEquals("ORIGINAL_NOT_DURABLE",
+            CompanionPairPolicy.verifyOriginalOnly(orig, emptyList(), cache).reason)
+
+        // recorded digest is verified only when present
+        val goodSha = DurableAssetStore.sha256Hex(orig)
+        val badSha = "0".repeat(64)
+        assertTrue(verdict(orig, comp, roots, cache, recordedSha = goodSha).accepted)
+        assertEquals("ORIGINAL_SHA_MISMATCH",
+            verdict(orig, comp, roots, cache, recordedSha = badSha).reason)
+        // legacy null digest accepted; real digest is computed from bytes (not fabricated)
+        assertTrue(verdict(orig, comp, roots, cache, recordedSha = null).accepted)
+        assertEquals(hex(MessageDigest.getInstance("SHA-256").digest(orig.readBytes())), goodSha)
+        assertEquals(goodSha, DurableAssetStore.sha256Hex(orig))
+    }
 }

@@ -829,6 +829,149 @@ internal fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
         return sb.toString()
     }
 
+    // ── B01a — pending / precommit recovery verification (pure, JVM-testable) ──
+
+    const val KIND_RECOVERABLE_PENDING = "RECOVERABLE_PENDING"
+
+    data class VerifiedAsset(
+        val id: String,
+        val role: String,
+        val path: String,
+        val sizeBytes: Long,
+        /** null = legacy metadata 未記錄 digest；不假造。 */
+        val sha256: String?
+    )
+
+    data class VerifiedPair(
+        val photoId: String,
+        val original: VerifiedAsset,
+        val companion: VerifiedAsset?,
+        val partialReason: String?,
+        val recoveryStatus: String?,
+        val phase: String?
+    )
+
+    sealed class RecoveryVerification {
+        data class Valid(val pair: VerifiedPair) : RecoveryVerification()
+        data class Invalid(val reason: String) : RecoveryVerification()
+    }
+
+    private fun invalid(reason: String) = RecoveryVerification.Invalid(reason)
+
+    /**
+     * B01a — 驗證 pending（kind=PENDING_CAPTURE）與 precommit（kind=RECOVERABLE_PENDING）
+     * 恢復記錄：photoId、role（orig/comp）、路徑、長度、有記錄的 SHA-256。
+     *
+     * 規則：
+     *  - photoId 必須存在且非空白；若提供 [expectedPhotoId] 必須相符；
+     *  - originalRole 必須是 orig（舊 v1 缺欄位時預設 orig）；
+     *  - companionPath 存在時：companionId 必須等於 photoId（同一 captureId）、
+     *    companionRole 必須是 comp、路徑不得與 original 相同；
+     *  - 檔案檢查（[checkFilesOnDisk]=true）：存在、非空、長度與記錄一致；
+     *    有記錄的 SHA-256 才比對，missing/null digest 保留 null，不假造；
+     *  - 提供 [persistentRoots]/[cacheRoot] 時，路徑必須在持久根內且不在 cache；
+     *  - companion 缺失但 partialReason 有值 = 合法的部分恢復狀態（原檔仍可恢復）。
+     */
+    fun verifyRecoveryMetadata(
+        metadataText: String?,
+        expectedPhotoId: String? = null,
+        persistentRoots: List<File> = emptyList(),
+        cacheRoot: File? = null,
+        checkFilesOnDisk: Boolean = true
+    ): RecoveryVerification {
+        if (metadataText.isNullOrBlank()) return invalid("EMPTY")
+        val json = try {
+            org.json.JSONObject(metadataText)
+        } catch (_: Throwable) {
+            return invalid("NOT_JSON")
+        }
+
+        val kind = json.optString("kind", "")
+        if (kind != "PENDING_CAPTURE" && kind != KIND_RECOVERABLE_PENDING) return invalid("KIND_INVALID")
+
+        val photoId = json.opt("photoId")
+        if (photoId !is String || photoId.isBlank()) return invalid("PHOTO_ID_MISSING")
+        if (expectedPhotoId != null && photoId != expectedPhotoId) return invalid("PHOTO_ID_MISMATCH")
+
+        val originalPath = json.opt("originalPath")
+        if (originalPath !is String || originalPath.isBlank()) return invalid("ORIGINAL_PATH_MISSING")
+        val originalRole = json.opt("originalRole")
+        if (originalRole != null && originalRole != org.json.JSONObject.NULL && originalRole != "orig") {
+            return invalid("ORIGINAL_ROLE_INVALID")
+        }
+        val sizeValue = json.opt("sizeBytes")
+        if (sizeValue !is Number) return invalid("ORIGINAL_SIZE_INVALID")
+        val originalSize = sizeValue.toLong()
+        if (originalSize <= 0L || originalSize > MetadataValidation.MAX_SIZE_BYTES) {
+            return invalid("ORIGINAL_SIZE_INVALID")
+        }
+        val originalSha = (json.opt("originalSha256") as? String)?.takeIf { it.isNotBlank() }
+
+        val originalFile = File(originalPath)
+        if (cacheRoot != null && CaptureAssetPolicy.isUnderCache(originalFile, cacheRoot)) {
+            return invalid("ORIGINAL_IN_CACHE")
+        }
+        if (persistentRoots.isNotEmpty() && !CaptureAssetPolicy.isUnderPersistentRoot(originalFile, persistentRoots)) {
+            return invalid("ORIGINAL_NOT_DURABLE")
+        }
+        if (checkFilesOnDisk) {
+            if (!originalFile.isFile || originalFile.length() <= 0L) return invalid("ORIGINAL_MISSING")
+            if (originalFile.length() != originalSize) return invalid("ORIGINAL_SIZE_MISMATCH")
+            if (originalSha != null &&
+                !DurableAssetStore.sha256Hex(originalFile).equals(originalSha, ignoreCase = true)) {
+                return invalid("ORIGINAL_SHA_MISMATCH")
+            }
+        }
+        val original = VerifiedAsset(photoId, "orig", originalPath, originalSize, originalSha)
+
+        val companionPathValue = json.opt("companionPath")
+        var companion: VerifiedAsset? = null
+        if (companionPathValue != null && companionPathValue != org.json.JSONObject.NULL) {
+            if (companionPathValue !is String || companionPathValue.isBlank()) return invalid("COMPANION_PATH_INVALID")
+            val companionId = json.opt("companionId")
+            if (companionId !is String || companionId != photoId) return invalid("COMPANION_ID_MISMATCH")
+            val companionRole = json.opt("companionRole")
+            if (companionRole !is String || companionRole != "comp") return invalid("COMPANION_ROLE_INVALID")
+            if (companionPathValue == originalPath) return invalid("COMPANION_IS_ORIGINAL")
+            val compSizeValue = json.opt("companionSizeBytes")
+            val compSize = when (compSizeValue) {
+                null, org.json.JSONObject.NULL -> null
+                is Number -> compSizeValue.toLong()
+                else -> return invalid("COMPANION_SIZE_INVALID")
+            }
+            if (compSize != null && (compSize <= 0L || compSize > MetadataValidation.MAX_SIZE_BYTES)) {
+                return invalid("COMPANION_SIZE_INVALID")
+            }
+            val compSha = (json.opt("companionSha256") as? String)?.takeIf { it.isNotBlank() }
+            val companionFile = File(companionPathValue)
+            if (cacheRoot != null && CaptureAssetPolicy.isUnderCache(companionFile, cacheRoot)) {
+                return invalid("COMPANION_IN_CACHE")
+            }
+            if (persistentRoots.isNotEmpty() &&
+                !CaptureAssetPolicy.isUnderPersistentRoot(companionFile, persistentRoots)) {
+                return invalid("COMPANION_NOT_DURABLE")
+            }
+            if (checkFilesOnDisk) {
+                if (!companionFile.isFile || companionFile.length() <= 0L) return invalid("COMPANION_MISSING")
+                if (compSize != null && companionFile.length() != compSize) {
+                    return invalid("COMPANION_SIZE_MISMATCH")
+                }
+                if (compSha != null &&
+                    !DurableAssetStore.sha256Hex(companionFile).equals(compSha, ignoreCase = true)) {
+                    return invalid("COMPANION_SHA_MISMATCH")
+                }
+            }
+            val verifiedSize = compSize ?: companionFile.length()
+            companion = VerifiedAsset(companionId, "comp", companionPathValue, verifiedSize, compSha)
+        }
+        val partialReason = (json.opt("partialReason") as? String)?.takeIf { it.isNotBlank() }
+        val recoveryStatus = json.opt("recoveryStatus") as? String
+        val phase = json.opt("phase") as? String
+        return RecoveryVerification.Valid(
+            VerifiedPair(photoId, original, companion, partialReason, recoveryStatus, phase)
+        )
+    }
+
     private fun js(s: String): String = escapeJson(s)
 
     /**

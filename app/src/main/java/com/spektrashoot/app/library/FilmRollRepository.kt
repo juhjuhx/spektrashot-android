@@ -313,44 +313,54 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     suspend fun copySingle(photo: PhotoEntity, targetId: String) = withContext(Dispatchers.IO) {
         require(photo.rollId == null)
         val original = File(requireNotNull(photo.originalAssetUri))
-        check(original.isFile && original.length() > 0 && !CaptureAssetPolicy.isUnderCache(original, context.cacheDir))
+        val originalSha = photo.sha256?.takeIf { it.isNotBlank() }
+        val persistentRoots = durablePersistentRoots()
         val companionPath = photo.companionJpegAssetUri
         val companion: File? = if (companionPath.isNullOrBlank()) {
+            val verdict = CompanionPairPolicy.verifyOriginalOnly(
+                original = original,
+                persistentRoots = persistentRoots,
+                cacheRoot = context.cacheDir,
+                recordedOriginalSha256 = originalSha
+            )
+            check(verdict.accepted) { verdict.reason ?: "ORIGINAL_NOT_DURABLE" }
             null
         } else {
             val candidate = File(companionPath)
-            val persistentRoots = listOfNotNull(
-                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-                context.filesDir,
-                context.filesDir?.let { File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR) },
-                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR) },
-                context.filesDir?.let { File(it, PendingCapturePolicy.PENDING_SUBDIR) },
-                context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { File(it, PendingCapturePolicy.PENDING_SUBDIR) }
+            val verdict = CompanionPairPolicy.verify(
+                original = original,
+                companion = candidate,
+                recordedCompanionPath = companionPath,
+                persistentRoots = persistentRoots,
+                cacheRoot = context.cacheDir,
+                recordedOriginalSha256 = originalSha
             )
-            check(candidate.isFile && candidate.length() > 0) { "COMPANION_MISSING" }
-            check(CaptureAssetPolicy.isUnderPersistentRoot(candidate, persistentRoots)) { "COMPANION_NOT_DURABLE" }
-            check(!CaptureAssetPolicy.isUnderCache(candidate, context.cacheDir)) { "COMPANION_IN_CACHE" }
-            check(candidate.absolutePath != original.absolutePath) { "COMPANION_IS_ORIGINAL" }
-            // ownership：必須是同一個 captureId 的衍生名 <orig-stem>_comp.<ext>
-            val stem = original.nameWithoutExtension
-            val expectedPrefix = "${stem}_comp."
-            check(candidate.name == expectedPrefix + candidate.extension &&
-                candidate.parentFile?.absolutePath == original.parentFile?.absolutePath) {
-                "COMPANION_OWNERSHIP_UNVERIFIED"
-            }
-            // 若 Room row 曾記錄 sha256，可再驗長度一致（舊列 sha256 可為 null）。
-            photo.sha256?.takeIf { it.isNotBlank() }?.let { recorded ->
-                check(DurableAssetStore.sha256Hex(original).equals(recorded, ignoreCase = true)) { "ORIGINAL_SHA_MISMATCH" }
-            }
+            check(verdict.accepted) { verdict.reason ?: "COMPANION_OWNERSHIP_UNVERIFIED" }
             candidate
         }
+        // 有記錄的 digest 才驗；legacy 未知（null/空白）不假造 hash，新列仍計算真實 SHA-256。
+        val shaForNewRow = originalSha ?: DurableAssetStore.sha256Hex(original)
         check(addPhotoToRoll(targetId, java.util.UUID.randomUUID().toString(),
             originalAssetUri = original.path, processedAssetUri = null, recipeSnapshot = null,
             captureTimestamp = photo.captureTimestamp, renderStatus = "raw_only",
             frozenRecipeJson = requireNotNull(photo.recipeSnapshotJson), fileSize = original.length(),
-            sha256 = photo.sha256 ?: DurableAssetStore.sha256Hex(original),
+            sha256 = shaForNewRow,
             mimeType = photo.mimeType, cameraId = photo.cameraId,
             companionJpegAssetUri = companion?.absolutePath) is FrameCommitResult.Committed)
+    }
+
+    /**
+     * B01a — canonical durable roots（外部 Pictures 與 app filesDir 的 originals /
+     * pending_captures 子目錄）。不含根目錄本身，避免任意檔案被視為持久資產。
+     */
+    private fun durablePersistentRoots(): List<File> {
+        val pictures = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        return listOfNotNull(
+            pictures?.let { File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR) },
+            pictures?.let { File(it, PendingCapturePolicy.PENDING_SUBDIR) },
+            File(context.filesDir, CaptureAssetPolicy.ORIGINALS_SUBDIR),
+            File(context.filesDir, PendingCapturePolicy.PENDING_SUBDIR)
+        ).map { it.absoluteFile }.distinctBy { it.absolutePath }
     }
 
     /**
@@ -1019,6 +1029,93 @@ internal fun escapeJsonString(value: String): String {
  *
  * 這是唯一產生 sidecar 的地方；任何呼叫端都不得自行拼接 JSON 字串。
  */
+/**
+ * B01a — legacy v5 雙檔名相容與 companion ownership 驗證（純 Kotlin，可 JVM 測）。
+ *
+ * 兩套合法命名：
+ *  - 新名：`<orig-stem>_comp.<ext>`（B01 產生，例如 `frame_123_orig_comp.jpg`）；
+ *  - 舊 v5：`frame_<stamp>_orig.<ext>` + `frame_<stamp>_comp.<ext>`（base 去掉 `_orig`）。
+ * 兩者都只在同一 base 名族時接受，不猜 stamp、不讀全域 companion。
+ *
+ * 路徑規則：原檔與 companion 都必須存在、非空、distinct、位於 canonical 持久根內、
+ * 不在 cache；companion 必須是 recorded `companionJpegAssetUri`。
+ *  - 同一 parent → 接受；
+ *  - 不同 canonical 持久根（且 recorded、同一 base 名族）→ 接受，不誤拒原本合法的紀錄；
+ *  - 同一持久根內不同目錄（不同 parent）→ 拒絕 COMPANION_OWNERSHIP_UNVERIFIED。
+ */
+internal object CompanionPairPolicy {
+
+    data class Verdict(val accepted: Boolean, val reason: String? = null)
+
+    private val OK = Verdict(true)
+
+    /** 允許的 companion 檔名前綴（不含副檔名）。 */
+    fun allowedCompanionPrefixes(original: File): List<String> {
+        val stem = original.nameWithoutExtension
+        val prefixes = mutableListOf("${stem}_comp.")
+        if (stem.endsWith("_orig", ignoreCase = true)) {
+            val base = stem.substring(0, stem.length - "_orig".length)
+            if (base.isNotEmpty()) prefixes.add("${base}_comp.")
+        }
+        return prefixes
+    }
+
+    fun isOwnedCompanionName(original: File, companion: File): Boolean {
+        val ext = companion.extension
+        if (ext.isEmpty()) return false
+        return allowedCompanionPrefixes(original).any { prefix -> companion.name == prefix + ext }
+    }
+
+    fun rootOf(file: File, persistentRoots: List<File>): File? =
+        persistentRoots.firstOrNull { CaptureAssetPolicy.isUnderPersistentRoot(file, listOf(it)) }
+
+    fun verifyOriginalOnly(
+        original: File,
+        persistentRoots: List<File>,
+        cacheRoot: File,
+        recordedOriginalSha256: String? = null
+    ): Verdict {
+        if (!original.isFile || original.length() <= 0L) return Verdict(false, "ORIGINAL_MISSING")
+        if (CaptureAssetPolicy.isUnderCache(original, cacheRoot)) return Verdict(false, "ORIGINAL_IN_CACHE")
+        if (rootOf(original, persistentRoots) == null) return Verdict(false, "ORIGINAL_NOT_DURABLE")
+        val recorded = recordedOriginalSha256?.takeIf { it.isNotBlank() }
+        if (recorded != null && !DurableAssetStore.sha256Hex(original).equals(recorded, ignoreCase = true)) {
+            return Verdict(false, "ORIGINAL_SHA_MISMATCH")
+        }
+        return OK
+    }
+
+    fun verify(
+        original: File,
+        companion: File,
+        recordedCompanionPath: String?,
+        persistentRoots: List<File>,
+        cacheRoot: File,
+        recordedOriginalSha256: String? = null
+    ): Verdict {
+        val origVerdict = verifyOriginalOnly(original, persistentRoots, cacheRoot, recordedOriginalSha256)
+        if (!origVerdict.accepted) return origVerdict
+        if (!companion.isFile || companion.length() <= 0L) return Verdict(false, "COMPANION_MISSING")
+        if (companion.absolutePath == original.absolutePath) return Verdict(false, "COMPANION_IS_ORIGINAL")
+        if (CaptureAssetPolicy.isUnderCache(companion, cacheRoot)) return Verdict(false, "COMPANION_IN_CACHE")
+        val originalRoot = rootOf(original, persistentRoots) ?: return Verdict(false, "ORIGINAL_NOT_DURABLE")
+        val companionRoot = rootOf(companion, persistentRoots) ?: return Verdict(false, "COMPANION_NOT_DURABLE")
+        if (recordedCompanionPath.isNullOrBlank() || recordedCompanionPath != companion.absolutePath) {
+            return Verdict(false, "COMPANION_NOT_RECORDED")
+        }
+        if (!isOwnedCompanionName(original, companion)) {
+            return Verdict(false, "COMPANION_OWNERSHIP_UNVERIFIED")
+        }
+        val sameParent = companion.parentFile?.absolutePath == original.parentFile?.absolutePath
+        if (!sameParent) {
+            if (originalRoot.canonicalPath == companionRoot.canonicalPath) {
+                return Verdict(false, "COMPANION_OWNERSHIP_UNVERIFIED")
+            }
+        }
+        return OK
+    }
+}
+
 internal fun buildExportSidecarJson(
     rollId: String,
     frameNumber: Int,

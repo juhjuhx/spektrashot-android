@@ -159,4 +159,246 @@ class PendingCapturePolicyTest {
         val json = org.json.JSONObject("{\"v\":" + escaped + "}")
         assertEquals("say \"hi\" and \\ done", json.getString("v"))
     }
+
+    // ── B01a — pending / precommit recovery verification ───────────────────
+
+    private fun durablePair(
+        dir: File,
+        origName: String = "frame_123_orig.dng",
+        compName: String = "frame_123_comp.jpg"
+    ): Pair<File, File> {
+        val orig = File(dir, origName).apply { writeBytes(ByteArray(64) { (it % 9 + 1).toByte() }) }
+        val comp = File(dir, compName).apply { writeBytes(ByteArray(40) { (it % 5 + 1).toByte() }) }
+        return orig to comp
+    }
+
+    private fun pendingPairJson(orig: File, comp: File, photoId: String = "cap-1"): String =
+        metadata(
+            originalPath = orig.absolutePath,
+            sizeBytes = orig.length(),
+            photoId = photoId,
+            mode = "FILM_ROLL",
+            rollId = "roll-1",
+            recipeSignature = "sig",
+            cameraId = "0",
+            lensId = null,
+            capturedAtMs = 100L,
+            reason = "ROLL_FULL_OR_NOT_EXPOSABLE",
+            originalSha256 = DurableAssetStore.sha256Hex(orig),
+            companionId = photoId,
+            companionPath = comp.absolutePath,
+            companionSizeBytes = comp.length(),
+            companionSha256 = DurableAssetStore.sha256Hex(comp),
+            captureState = "RECOVERABLE_PENDING"
+        )
+
+    private fun invalidReason(check: PendingCapturePolicy.RecoveryVerification): String {
+        assertTrue("expected Invalid, was $check", check is PendingCapturePolicy.RecoveryVerification.Invalid)
+        return (check as PendingCapturePolicy.RecoveryVerification.Invalid).reason
+    }
+
+    @Test
+    fun `verifyRecoveryMetadata accepts pending pair metadata and verifies role path size hash`() {
+        val root = tempDir("verify_pending")
+        val cache = tempDir("verify_cache")
+        val (orig, comp) = durablePair(root)
+        val content = pendingPairJson(orig, comp)
+
+        val check = PendingCapturePolicy.verifyRecoveryMetadata(
+            metadataText = content,
+            expectedPhotoId = "cap-1",
+            persistentRoots = listOf(root),
+            cacheRoot = cache
+        )
+
+        assertTrue("expected Valid, was $check", check is PendingCapturePolicy.RecoveryVerification.Valid)
+        val pair = (check as PendingCapturePolicy.RecoveryVerification.Valid).pair
+        assertEquals("cap-1", pair.photoId)
+        assertEquals("cap-1", pair.original.id)
+        assertEquals("orig", pair.original.role)
+        assertEquals(orig.absolutePath, pair.original.path)
+        assertEquals(orig.length(), pair.original.sizeBytes)
+        assertEquals(DurableAssetStore.sha256Hex(orig), pair.original.sha256)
+        assertNotNull(pair.companion)
+        assertEquals("comp", pair.companion!!.role)
+        assertEquals("cap-1", pair.companion!!.id)
+        assertEquals(comp.absolutePath, pair.companion!!.path)
+        assertEquals(comp.length(), pair.companion!!.sizeBytes)
+        assertEquals(DurableAssetStore.sha256Hex(comp), pair.companion!!.sha256)
+    }
+
+    @Test
+    fun `verifyRecoveryMetadata accepts precommit metadata from CapturePersistencePolicy`() {
+        val root = tempDir("verify_precommit")
+        val (orig, comp) = durablePair(root)
+        val precommit = CapturePersistencePolicy.metadata(
+            context = CapturePersistencePolicy.Context("cap-9", "roll-9", "{\"r\":1}", "sig", 9L),
+            originalPath = orig.absolutePath,
+            sizeBytes = orig.length(),
+            reason = "PRECOMMIT_DURABLE_BEFORE_ROOM_COMMIT",
+            recoveryStatus = "PRECOMMIT",
+            originalSha256 = DurableAssetStore.sha256Hex(orig),
+            companionId = "cap-9",
+            companionPath = comp.absolutePath,
+            companionSizeBytes = comp.length(),
+            companionSha256 = DurableAssetStore.sha256Hex(comp),
+            phase = "PRECOMMIT"
+        )
+
+        val check = PendingCapturePolicy.verifyRecoveryMetadata(
+            metadataText = precommit,
+            expectedPhotoId = "cap-9",
+            persistentRoots = listOf(root)
+        )
+        assertTrue("expected Valid, was $check", check is PendingCapturePolicy.RecoveryVerification.Valid)
+        val pair = (check as PendingCapturePolicy.RecoveryVerification.Valid).pair
+        assertEquals("PRECOMMIT", pair.phase)
+        assertEquals("cap-9", pair.companion!!.id)
+        assertEquals("comp", pair.companion!!.role)
+    }
+
+    @Test
+    fun `verifyRecoveryMetadata rejects wrong photoId companionId role path size and hash`() {
+        val root = tempDir("verify_reject")
+        val (orig, comp) = durablePair(root)
+        val valid = pendingPairJson(orig, comp)
+        val validJson = org.json.JSONObject(valid)
+
+        assertEquals("PHOTO_ID_MISMATCH", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(valid, expectedPhotoId = "other")
+        ))
+        assertEquals("COMPANION_ID_MISMATCH", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("companionId", "different-capture").toString()
+            )
+        ))
+        assertEquals("ORIGINAL_ROLE_INVALID", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("originalRole", "comp").toString()
+            )
+        ))
+        assertEquals("COMPANION_ROLE_INVALID", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("companionRole", "orig").toString()
+            )
+        ))
+        assertEquals("ORIGINAL_SIZE_MISMATCH", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("sizeBytes", orig.length() + 1).toString()
+            )
+        ))
+        assertEquals("ORIGINAL_SHA_MISMATCH", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("originalSha256", "0".repeat(64)).toString()
+            )
+        ))
+        assertEquals("COMPANION_SIZE_MISMATCH", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("companionSizeBytes", comp.length() + 1).toString()
+            )
+        ))
+        assertEquals("COMPANION_SHA_MISMATCH", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("companionSha256", "1".repeat(64)).toString()
+            )
+        ))
+        assertEquals("COMPANION_IS_ORIGINAL", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(
+                org.json.JSONObject(validJson.toString()).put("companionPath", orig.absolutePath).toString()
+            )
+        ))
+        val missingPathJson = org.json.JSONObject(validJson.toString())
+            .apply { remove("originalPath") }
+            .toString()
+        assertEquals("ORIGINAL_PATH_MISSING", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(missingPathJson)
+        ))
+    }
+
+    @Test
+    fun `verifyRecoveryMetadata rejects missing companion file and non-durable or cache paths`() {
+        val root = tempDir("verify_missing")
+        val cache = tempDir("verify_missing_cache")
+        val (orig, comp) = durablePair(root)
+        val valid = pendingPairJson(orig, comp)
+
+        assertTrue(comp.delete())
+        assertEquals("COMPANION_MISSING", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(valid, persistentRoots = listOf(root), cacheRoot = cache)
+        ))
+
+        val (orig2, comp2) = durablePair(root, "frame_2_orig.dng", "frame_2_comp.jpg")
+        val valid2 = pendingPairJson(orig2, comp2, photoId = "cap-2")
+        assertEquals("ORIGINAL_NOT_DURABLE", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(valid2, persistentRoots = listOf(cache), cacheRoot = cache)
+        ))
+        assertEquals("ORIGINAL_IN_CACHE", invalidReason(
+            PendingCapturePolicy.verifyRecoveryMetadata(valid2, cacheRoot = root)
+        ))
+    }
+
+    @Test
+    fun `verifyRecoveryMetadata legacy metadata without digests stays valid and never fabricates hash`() {
+        val root = tempDir("verify_legacy")
+        val (orig, comp) = durablePair(root)
+        val legacy = metadata(
+            originalPath = orig.absolutePath,
+            sizeBytes = orig.length(),
+            photoId = "legacy-1",
+            mode = "SINGLE_SHOT",
+            rollId = null,
+            recipeSignature = "",
+            cameraId = null,
+            lensId = null,
+            capturedAtMs = 1L,
+            reason = "LEGACY",
+            // companion path/size recorded but companionSha256 intentionally absent (legacy)
+            companionId = "legacy-1",
+            companionPath = comp.absolutePath,
+            companionSizeBytes = comp.length(),
+            companionSha256 = null
+        )
+
+        val check = PendingCapturePolicy.verifyRecoveryMetadata(
+            metadataText = legacy,
+            persistentRoots = listOf(root)
+        )
+        assertTrue("expected Valid, was $check", check is PendingCapturePolicy.RecoveryVerification.Valid)
+        val pair = (check as PendingCapturePolicy.RecoveryVerification.Valid).pair
+        assertNull("legacy originalSha256 must stay null, not fabricated", pair.original.sha256)
+        assertNull("legacy companionSha256 must stay null, not fabricated", pair.companion!!.sha256)
+        assertEquals(comp.length(), pair.companion!!.sizeBytes)
+    }
+
+    @Test
+    fun `verifyRecoveryMetadata accepts partial recovery state with missing companion and partialReason`() {
+        val root = tempDir("verify_partial")
+        val orig = File(root, "frame_44_orig.dng").apply { writeBytes(ByteArray(32) { 7 }) }
+        val outcome = CapturePersistencePolicy.onProcessDeath(
+            CapturePersistencePolicy.Context("cap-44", "roll-44", "{}", "sig", 44L),
+            durableOriginalAlready = true
+        )
+        assertTrue(outcome.needsPendingRecord)
+        val partial = CapturePersistencePolicy.metadata(
+            context = CapturePersistencePolicy.Context("cap-44", "roll-44", "{}", "sig", 44L),
+            originalPath = orig.absolutePath,
+            sizeBytes = orig.length(),
+            reason = outcome.reason ?: "PROCESS_DEATH_BEFORE_ROOM_COMMIT",
+            recoveryStatus = outcome.recoveryStatus,
+            originalSha256 = DurableAssetStore.sha256Hex(orig),
+            partialReason = "COMPANION_NOT_DURABLE",
+            phase = "PRECOMMIT"
+        )
+
+        val check = PendingCapturePolicy.verifyRecoveryMetadata(
+            metadataText = partial,
+            expectedPhotoId = "cap-44",
+            persistentRoots = listOf(root)
+        )
+        assertTrue("expected Valid, was $check", check is PendingCapturePolicy.RecoveryVerification.Valid)
+        val pair = (check as PendingCapturePolicy.RecoveryVerification.Valid).pair
+        assertNull(pair.companion)
+        assertEquals("COMPANION_NOT_DURABLE", pair.partialReason)
+        assertTrue("original file must remain on disk", orig.isFile && orig.length() == 32L)
+    }
 }

@@ -69,10 +69,12 @@ import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ExportCallbackPolicy
 import com.spektrashoot.app.ui.state.ExportSnapshot
+import com.spektrashoot.app.ui.state.PreviewIdentity
 import com.spektrashoot.app.ui.state.SavedExportRef
 import com.spektrashoot.app.ui.state.Rendition
 import com.spektrashoot.app.ui.state.ShareSelectionPolicy
 import com.spektrashoot.app.ui.state.ShareSnapshot
+import com.spektrashoot.app.ui.state.ShareSource
 import com.spektrashoot.app.ui.state.ShareSourceType
 import com.spektrashoot.app.ui.state.ZoomState
 import com.spektrashoot.app.ui.state.canonicalRecipeDigest
@@ -392,8 +394,21 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             )
         }
 
+    /** B02b rework: preview identity — bound to photoId/sourceKey/recipe digest at assignment. */
+    @Volatile private var previewIdentity: PreviewIdentity? = null
+
+    /** B02b rework: showOriginal 變更世代，讓 true→false→true 迴轉也能判 stale。 */
+    @Volatile private var renditionGeneration: Int = 0
+
     /** B02b: 按鈕瞬間在 main thread 凍結分享快照，後續非同步路徑只讀 snapshot。 */
     private val shareOpSequence = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun shareSourceTypeOf(source: ShareSource): ShareSourceType = when (source) {
+        is ShareSource.SavedExport -> ShareSourceType.SAVED_EXPORT
+        ShareSource.PreviewBitmap -> ShareSourceType.PREVIEW_BITMAP
+        ShareSource.OriginalFile -> ShareSourceType.ORIGINAL_FILE
+        ShareSource.None -> ShareSourceType.NONE
+    }
 
     fun freezeShareSnapshot(
         photoId: String,
@@ -403,57 +418,80 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     ): ShareSnapshot {
         val opId = shareOpSequence.incrementAndGet()
         val ref = lastSavedExportRef
-        val rendition = if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED
-        val isSavedExport = ref != null
-            && ShareSelectionPolicy.isCurrentShareRef(
-                ref = ref, photoId = photoId, sourceKey = sourceKey,
-                showOriginal = showOriginal, currentRecipeDigest = currentRecipeDigest,
-            )
-            && ref.uri != null
-        val hasPreview = previewBitmap != null
-        val hasOriginalFile = photoOriginalFile(photoId) != null
-        val sourceType = when {
-            isSavedExport -> ShareSourceType.SAVED_EXPORT
-            hasPreview -> ShareSourceType.PREVIEW_BITMAP
-            hasOriginalFile -> ShareSourceType.ORIGINAL_FILE
-            else -> ShareSourceType.NONE
-        }
+        val resolved = ShareSelectionPolicy.resolveShareSource(
+            ref = ref,
+            hasUri = ref?.uri != null,
+            photoId = photoId,
+            sourceKey = sourceKey,
+            showOriginal = showOriginal,
+            currentRecipeDigest = currentRecipeDigest,
+            preview = previewIdentity,
+            hasOriginalFile = photoOriginalFile(photoId) != null,
+        )
         return ShareSnapshot(
             opId = opId,
             photoId = photoId,
             sourceKey = sourceKey,
-            rendition = rendition,
+            rendition = if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED,
             recipeDigest = currentRecipeDigest,
             previewGeneration = previewGeneration,
-            sourceType = sourceType,
+            sourceType = shareSourceTypeOf(resolved),
+            savedExport = (resolved as? ShareSource.SavedExport)?.ref,
+            renditionGeneration = renditionGeneration,
         )
     }
 
     /** B02b: async encode 回 main 後，在 chooser 前重驗 snapshot 仍等於當前 state。 */
     fun shareSnapshotStillValid(snapshot: ShareSnapshot): Boolean {
         val ref = lastSavedExportRef
-        val currentRendition = if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED
-        val currentIsSavedExport = ref != null
-            && ShareSelectionPolicy.isCurrentShareRef(
-                ref = ref, photoId = resultPhoto?.id, sourceKey = resultPhoto?.sourceKey,
-                showOriginal = showOriginal, currentRecipeDigest = currentCanonicalRecipeDigest,
-            )
-            && ref.uri != null
-        val currentHasPreview = previewBitmap != null
-        val currentHasOriginalFile = photoOriginalFile(resultPhoto?.id ?: "") != null
-        val currentSourceType = when {
-            currentIsSavedExport -> ShareSourceType.SAVED_EXPORT
-            currentHasPreview -> ShareSourceType.PREVIEW_BITMAP
-            currentHasOriginalFile -> ShareSourceType.ORIGINAL_FILE
-            else -> ShareSourceType.NONE
+        val resolved = ShareSelectionPolicy.resolveShareSource(
+            ref = ref,
+            hasUri = ref?.uri != null,
+            photoId = resultPhoto?.id,
+            sourceKey = resultPhoto?.sourceKey,
+            showOriginal = showOriginal,
+            currentRecipeDigest = currentCanonicalRecipeDigest,
+            preview = previewIdentity,
+            hasOriginalFile = photoOriginalFile(resultPhoto?.id ?: "") != null,
+        )
+        val currentSourceType = shareSourceTypeOf(resolved)
+        val currentSavedExport = (resolved as? ShareSource.SavedExport)?.ref
+        val savedExportMatches = if (snapshot.sourceType == ShareSourceType.SAVED_EXPORT) {
+            val frozen = snapshot.savedExport
+            frozen != null && currentSavedExport != null &&
+                frozen.exportId == currentSavedExport.exportId &&
+                frozen.uri == currentSavedExport.uri &&
+                frozen.mime == currentSavedExport.mime
+        } else {
+            snapshot.savedExport == null
         }
         return snapshot.opId == shareOpSequence.get()  // not overridden by a newer share
             && snapshot.photoId == (resultPhoto?.id ?: "")
             && snapshot.sourceKey == (resultPhoto?.sourceKey ?: "")
-            && snapshot.rendition == currentRendition
+            && snapshot.rendition == (if (showOriginal) Rendition.ORIGINAL else Rendition.RENDERED)
             && snapshot.recipeDigest == currentCanonicalRecipeDigest
             && snapshot.previewGeneration == previewGeneration
+            && snapshot.renditionGeneration == renditionGeneration
             && snapshot.sourceType == currentSourceType
+            && savedExportMatches
+    }
+
+    /** B02b rework: 綁定 preview 到當前照片與配方身份；任一欄位 null 代表沒有可分享 preview。 */
+    private fun bindPreview(photoId: String?, sourceKey: String?, recipeDigest: String?) {
+        previewIdentity = if (photoId != null && sourceKey != null && recipeDigest != null) {
+            PreviewIdentity(photoId = photoId, sourceKey = sourceKey, recipeDigest = recipeDigest)
+        } else {
+            null
+        }
+    }
+
+    /** B02b rework: 清除 preview 與其身份（換照片／換配方／重拍時呼叫）。 */
+    private fun clearPreview() {
+        previewBitmap = null
+        previewIdentity = null
+        basePreviewBitmap = null
+        previewGeneration++
+        toneGeneration++
     }
 
     private fun photoOriginalFile(photoId: String): File? {
@@ -604,6 +642,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         set(value) {
             if (showOriginalState != value) {
                 showOriginalState = value
+                renditionGeneration++
                 invalidateSavedExport()
                 detachActiveExport()
             }
@@ -843,9 +882,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             saveLastStock(stock.id)
         }
         activeEngine = recipe.engineType
-        previewBitmap = null
-        previewGeneration++
-        basePreviewBitmap = null
+        clearPreview()
         postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
             recipe.postPrintToneJson
         )
@@ -1121,17 +1158,29 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /** Native 預覽到達時更新「未調色」基準，並立即顯示、隨後非同步套色調。 */
-    private fun setNativePreview(bmp: Bitmap?) {
+    private fun setNativePreview(
+        bmp: Bitmap?,
+        photoId: String? = resultPhoto?.id,
+        sourceKey: String? = resultPhoto?.sourceKey,
+        recipeDigest: String? = currentCanonicalRecipeDigest,
+    ) {
         basePreviewBitmap = bmp
         toneGeneration++
         previewBitmap = bmp
         previewGeneration++
-        if (bmp != null) applyToneToPreview()
+        if (bmp != null) {
+            bindPreview(photoId, sourceKey, recipeDigest)
+            applyToneToPreview()
+        } else {
+            bindPreview(null, null, null)
+        }
     }
 
     private fun applyToneToPreview() {
         val gen = ++toneGeneration
         val base = basePreviewBitmap ?: return
+        // B3: toned preview 仍是這張 base 的產物；身分沿用 base，不重讀可能已變更的 live digest。
+        val baseIdentity = previewIdentity
         val tone = postPrintTone
         ioExecutor.execute {
             val toned = try {
@@ -1141,7 +1190,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 base
             }
             if (gen != toneGeneration) return@execute
-            mainHandler.post { if (gen == toneGeneration) { previewBitmap = toned; previewGeneration++ } }
+            mainHandler.post {
+                if (gen == toneGeneration) {
+                    previewBitmap = toned
+                    previewIdentity = baseIdentity
+                    previewGeneration++
+                }
+            }
         }
     }
 
@@ -1290,9 +1345,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             if (!darkroomPreviewTracker.accept(captureToken, sourceKey)) return@renderPreviewFromFile
             clearPreviewBusy()
             if (previewBmp != null) {
-                setNativePreview(previewBmp)
+                setNativePreview(
+                    previewBmp,
+                    photoId = photoId,
+                    sourceKey = sourceKey,
+                    recipeDigest = canonicalRecipeDigest(recipe),
+                )
             } else {
                 errorMessage = "原片已存，預覽失敗"
+                clearPreview()
             }
             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
@@ -1501,7 +1562,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
                     if (!darkroomPreviewTracker.accept(importToken, sourceKey)) return@renderPreviewFromFile
                     clearPreviewBusy()
-                    if (previewBmp != null) setNativePreview(previewBmp)
+                    // B02b/B3: 換照片時先清除舊 preview 身分，避免 A 的 preview 被當成 B。
+                    clearPreview()
+                    if (previewBmp != null) {
+                        setNativePreview(
+                            previewBmp,
+                            photoId = photoId,
+                            sourceKey = sourceKey,
+                            recipeDigest = canonicalRecipeDigest(recipe),
+                        )
+                    }
                     if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
                     lastRenderTier = tier
@@ -1582,7 +1652,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 return@renderPreviewFromFile
             }
             clearPreviewBusy()
-            if (bmp != null) setNativePreview(bmp)
+            if (bmp != null) {
+                setNativePreview(
+                    bmp,
+                    photoId = photo.id,
+                    sourceKey = photo.sourceKey,
+                    recipeDigest = canonicalRecipeDigest(recipe),
+                )
+            }
             lastRenderTier = tier
             lastRenderEngine = usedEngine
             lastRenderElapsedMs = elapsedMs
@@ -1778,14 +1855,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
                     recipe.postPrintToneJson
                 )
-                setNativePreview(decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r))))
-                // R9.9-B：切換到不同照片時，讓任何仍在飛行中的舊照片預覽回呼過期。
-                darkroomPreviewTracker.switchSource(
-                    PhotoResult.sourceKeyFor(photo.photoId, r.originalFile)
+                val frameSourceKey = PhotoResult.sourceKeyFor(photo.photoId, r.originalFile)
+                setNativePreview(
+                    decodePreviewForDarkroom(File(FrameDarkroomPolicy.displayPath(r))),
+                    photoId = photo.photoId,
+                    sourceKey = frameSourceKey,
+                    recipeDigest = canonicalRecipeDigest(recipe),
                 )
+                // R9.9-B：切換到不同照片時，讓任何仍在飛行中的舊照片預覽回呼過期。
+                darkroomPreviewTracker.switchSource(frameSourceKey)
                 resultPhoto = PhotoResult(
                     id = photo.photoId,
-                    sourceKey = PhotoResult.sourceKeyFor(photo.photoId, r.originalFile),
+                    sourceKey = frameSourceKey,
                     originalFile = r.originalFile,
                     processedFile = r.processedFile,
                     filmPresetId = recipe.filmProfileId,
@@ -1860,8 +1941,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         lastSavedMediaUri = null
         lastSavedMediaMimeType = null
         lastSavedExportRef = null
-        previewBitmap = null
-        previewGeneration++
+        clearPreview()
         return true
     }
 

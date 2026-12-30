@@ -61,7 +61,11 @@ fun DarkroomRoute(
  * async encode with snapshot revalidation before chooser.
  */
 private fun shareCurrentPhoto(context: android.content.Context, viewModel: SpektraShotViewModel) {
-    val photo = viewModel.resultPhoto ?: return
+    val photo = viewModel.resultPhoto
+    if (photo == null) {
+        Toast.makeText(context, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
+        return
+    }
     val snapshot = viewModel.freezeShareSnapshot(
         photoId = photo.id,
         sourceKey = photo.sourceKey,
@@ -70,8 +74,21 @@ private fun shareCurrentPhoto(context: android.content.Context, viewModel: Spekt
     )
     when (snapshot.sourceType) {
         ShareSourceType.SAVED_EXPORT -> {
-            val ref = viewModel.lastSavedExportRef ?: return
-            val uri = ref.uri ?: return
+            // B02b rework: 使用 snapshot 凍結的 ref，不重讀 live ref。
+            val ref = snapshot.savedExport
+            if (ref == null) {
+                Toast.makeText(context, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
+                return
+            }
+            if (!viewModel.shareSnapshotStillValid(snapshot)) {
+                Toast.makeText(context, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val uri = ref.uri
+            if (uri == null) {
+                Toast.makeText(context, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
+                return
+            }
             try {
                 shareMediaUri(context, uri, ref.mime)
             } catch (e: Exception) {
@@ -82,7 +99,15 @@ private fun shareCurrentPhoto(context: android.content.Context, viewModel: Spekt
             encodePreviewAndShare(context, viewModel, snapshot)
         }
         ShareSourceType.ORIGINAL_FILE -> {
-            val originalFile = photo.originalFile ?: return
+            if (!viewModel.shareSnapshotStillValid(snapshot)) {
+                Toast.makeText(context, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val originalFile = photo.originalFile
+            if (originalFile == null) {
+                Toast.makeText(context, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
+                return
+            }
             shareExistingFile(context, originalFile)
         }
         ShareSourceType.NONE -> {
@@ -111,31 +136,42 @@ private fun encodePreviewAndShare(
     val dir = File(context.cacheDir, "share").apply { mkdirs() }
     val f = File(dir, "share_${snapshot.opId}.jpg")
     val frozen = preview.copy(Bitmap.Config.ARGB_8888, true)
-    viewModel.ioExecutor.execute {
-        val ok = try {
-            java.io.FileOutputStream(f).use { out ->
-                frozen.compress(Bitmap.CompressFormat.JPEG, 95, out)
+    if (frozen == null) {
+        Toast.makeText(context, "分享失敗", Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        viewModel.ioExecutor.execute {
+            val ok = try {
+                java.io.FileOutputStream(f).use { out ->
+                    frozen.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                }
+            } catch (_: Throwable) {
+                false
+            } finally {
+                frozen.recycle()
             }
-        } catch (_: Throwable) {
-            false
-        } finally {
-            frozen.recycle()
+            Handler(Looper.getMainLooper()).post {
+                if (!viewModel.shareSnapshotStillValid(snapshot)) {
+                    // Stale: A→B 換圖、r1→r2 改配方、showOriginal 切換、preview 被重算。
+                    // 只刪本 snapshot 的 temp，不分享、不顯示舊 chooser。
+                    f.delete()
+                    return@post
+                }
+                if (!ok) {
+                    // encode 失敗：只清自己的 partial temp，不 fallthrough。
+                    f.delete()
+                    Toast.makeText(context, "分享失敗", Toast.LENGTH_SHORT).show()
+                    return@post
+                }
+                shareFile(context, f, "image/jpeg", snapshot, viewModel, f)
+            }
         }
-        Handler(Looper.getMainLooper()).post {
-            if (!viewModel.shareSnapshotStillValid(snapshot)) {
-                // Stale: A→B 換圖、r1→r2 改配方、showOriginal 切換、preview 被重算。
-                // 只刪本 snapshot 的 temp，不分享、不顯示舊 chooser。
-                f.delete()
-                return@post
-            }
-            if (!ok) {
-                // encode 失敗：只清自己的 partial temp，不 fallthrough。
-                f.delete()
-                Toast.makeText(context, "分享失敗", Toast.LENGTH_SHORT).show()
-                return@post
-            }
-            shareFile(context, f, "image/jpeg", snapshot, viewModel, f)
-        }
+    } catch (e: Throwable) {
+        // Executor rejection (shutdown): release bitmap + clean own temp, no leak.
+        frozen.recycle()
+        f.delete()
+        Toast.makeText(context, "分享失敗: ${e.message}", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -200,13 +236,15 @@ private fun shareExistingFile(context: android.content.Context, file: File?) {
 }
 
 /** MIME by real file extension (NOT hardcoded JPEG). */
-private fun mimeForFile(file: File): String {
+internal fun mimeForFile(file: File): String {
     val name = file.name.lowercase()
     return when {
         name.endsWith(".dng") -> "image/x-adobe-dng"
         name.endsWith(".jpg") || name.endsWith(".jpeg") -> "image/jpeg"
         name.endsWith(".png") -> "image/png"
         name.endsWith(".tif") || name.endsWith(".tiff") -> "image/tiff"
+        name.endsWith(".webp") -> "image/webp"
+        name.endsWith(".heic") || name.endsWith(".heif") -> "image/heic"
         else -> "application/octet-stream"
     }
 }

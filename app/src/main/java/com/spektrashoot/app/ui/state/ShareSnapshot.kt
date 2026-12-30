@@ -8,6 +8,11 @@ package com.spektrashoot.app.ui.state
  * snapshot 不再相符（A→B 換圖、r1→r2 改配方、showOriginal 切換、
  * preview 被重算），則視為 stale，取消並清理本 snapshot 產生的 temp，
  * 不啟動 chooser、不分享舊 A。
+ *
+ * B02b rework：SAVED_EXPORT 會把當下 resolve 出的 [SavedExportRef] 凍結在
+ * [savedExport]，讓 dispatch 不再重讀 live state，snapshot 自足；rendition
+ * 世代（[renditionGeneration]）讓 showOriginal 的 true→false→true 迴轉也能
+ * 被偵測為 stale。
  */
 data class ShareSnapshot(
     /** 單一分享操作的單調序號，用於 temp 檔歸屬與 stale 判定。 */
@@ -24,6 +29,10 @@ data class ShareSnapshot(
     val previewGeneration: Int,
     /** 按鈕瞬間選定的來源種類。 */
     val sourceType: ShareSourceType,
+    /** SAVED_EXPORT 時凍結的 ref（只有 SAVED_EXPORT 時非 null）；其餘為 null。 */
+    val savedExport: SavedExportRef? = null,
+    /** showOriginal 變更世代（true→false→true 迴轉也能判定 stale）。 */
+    val renditionGeneration: Int = 0,
 )
 
 /** 按鈕瞬間選定的分享來源種類。 */

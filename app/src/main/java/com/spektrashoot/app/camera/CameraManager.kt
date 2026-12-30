@@ -30,7 +30,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.finish.CropSpec
-import com.spektrashoot.app.finish.PreviewCropAction
+import com.spektrashoot.app.finish.AppliedPreviewCrop
 import com.spektrashoot.app.finish.PreviewCropPolicy
 import com.spektrashoot.app.finish.PreviewRebindPlan
 import com.spektrashoot.app.library.CaptureAssetPolicy
@@ -257,10 +257,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuPreviewEffect?.setFilm(preset, strength)
     }
 
-    // ── A02: single crop authority ────────────────────────────────────────
+    // ── A02-R: single crop authority ──────────────────────────────────────
     // CropSpec.normalizedCropRect is the only crop geometry source. Preview
-    // ViewPort (per-Preview, never group-level and never ImageCapture),
-    // GPU SurfaceProcessor matrix and export all derive from it.
+    // stays full-frame (no CameraX ViewPort crop, no RestrictedApi); the GPU
+    // SurfaceProcessor matrix, the CPU ROI draw and the in-app mask all derive
+    // from it, and export consumes the same CropSpec.
 
     @Volatile private var previewCropFilmAspectW: Float = 0f
     @Volatile private var previewCropFilmAspectH: Float = 0f
@@ -277,32 +278,27 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     @Volatile var lastPreviewImageRotation: Int = 0
         private set
     /**
-     * A02 — True when the currently attached Preview had the CropSpec ViewPort
-     * crop rect baked into its SurfaceEdge before bind. While true the GPU
-     * preview must never apply its own crop (no double-crop).
+     * A02-R — A geometry change is waiting to be committed. 0×0 / unbound /
+     * deferred-pending specs never clear this latch; only a real commit does.
      */
-    @Volatile var previewCropBaked: Boolean = false
+    @Volatile var previewCropDirty: Boolean = false
         private set
-    /** UI-facing name for [previewCropBaked]. */
-    val previewViewPortCropActive: Boolean get() = previewCropBaked
-    /** Next bind builds a crop-free Preview (persistent resolution mismatch fallback). */
-    @Volatile private var previewFallbackCropFree: Boolean = false
-    /** A film-format / rotation change still needs a Preview rebind. */
+    /** A02-R — geometry last pushed to the renderer for the current [bindEpoch]. */
+    @Volatile var appliedPreviewCrop: AppliedPreviewCrop? = null
+        private set
+    /** A rotation change still needs a Preview rebind (deferred while a capture is in flight). */
     @Volatile private var previewCropRebindPending: Boolean = false
-    @Volatile private var previewSizeOverrideForRebind: Size? = null
-    @Volatile private var previewSizeMismatchRetryUsed: Boolean = false
+    /** A02-R — aspect ratio requested while a capture was pending; applied once slots drain. */
+    @Volatile var pendingAspectRatioId: String? = null
+        private set
 
     /**
-     * ViewModel hands the exact export CropSpec here so preview ViewPort and
+     * ViewModel hands the exact export CropSpec here so preview renderer and
      * render/export share one normalized ROI. Also records the film-format
-     * aspect so a rebind (applyAspectRatio / lens switch) recomputes the same
-     * geometry from the new Preview stream resolution.
-     *
-     * CameraX 1.6.2 bakes the per-Preview ViewPort crop rect into
-     * `SurfaceEdge.mCropRect` inside `Preview.createPipeline()` during
-     * `bindToLifecycle`; calling `setViewPortCropRect` afterwards only pushes
-     * TransformationInfo and does NOT change the stream crop. A film-format
-     * geometry change therefore rebinds so the pre-bind crop is recomputed.
+     * aspect so a later rebind (applyAspectRatio / lens switch) keeps the same
+     * geometry. 0×0 / unbound specs mark the latch but never consume it: the
+     * first real frame (or matching bind epoch) commits the latest geometry
+     * exactly once.
      */
     fun syncPreviewCrop(
         spec: CropSpec,
@@ -319,14 +315,15 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         if (displayDegrees != lastPreviewDisplayRotation) {
             onPreviewDisplayRotationChanged(displayDegrees)
         }
-        if (spec.sourceWidth <= 0 || spec.sourceHeight <= 0) return
-        lastPreviewCropSpec = spec
-        // Always refresh the GPU with the newest CropSpec: a rebind deferred by
-        // an in-flight capture must not leave the GPU on the old film aspect.
-        updatePreviewCropEffect(spec)
-        if (filmChanged) {
-            requestPreviewCropRebind()
+        if (PreviewCropPolicy.isUsablePreviewCrop(spec)) {
+            if (lastPreviewCropSpec != spec) previewCropDirty = true
+            lastPreviewCropSpec = spec
+        } else {
+            // 0×0 before the first frame: keep the latch dirty, never clear it.
+            previewCropDirty = true
         }
+        if (filmChanged) previewCropDirty = true
+        commitPreviewCropIfPossible()
         maybeRunDeferredPreviewCropRebind()
     }
 
@@ -335,28 +332,24 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val normalized = ((rotationDegrees % 360) + 360) % 360
         if (normalized == lastPreviewDisplayRotation) return
         lastPreviewDisplayRotation = normalized
+        previewCropDirty = true
         // Preview targetRotation / TransformationInfo are fixed at bind;
         // rebind so 0/90/180/270 all get the updated targetRotation. While a
         // capture is in flight the rebind is deferred, never dropped.
         requestPreviewCropRebind()
-        if (previewCropRebindPending) {
-            reapplyPreviewCropFromState()
-        }
         maybeRunDeferredPreviewCropRebind()
     }
 
     /**
-     * Requests a Preview rebind for a film-format / rotation geometry change.
-     * Runs immediately when possible; otherwise marks [previewCropRebindPending]
-     * so the deferred gate runs it once in-flight captures drain.
+     * Requests a Preview rebind for a display-rotation change. Runs immediately
+     * when possible; otherwise marks [previewCropRebindPending] so the deferred
+     * gate runs it once in-flight captures drain.
      */
     private fun requestPreviewCropRebind() {
         val canBind = boundOwner != null && camera != null
         when (PreviewCropPolicy.planRebind(true, pendingCaptures, canBind)) {
             PreviewRebindPlan.REBIND_NOW -> {
                 previewCropRebindPending = false
-                previewSizeOverrideForRebind = null
-                previewSizeMismatchRetryUsed = false
                 val owner = lastLifecycleOwner ?: boundOwner
                 if (owner != null) bindPreviewAndCapture(owner)
             }
@@ -384,17 +377,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         else -> 0
     }
 
-    private fun computePreviewCropSpec(sourceWidth: Int, sourceHeight: Int): CropSpec =
-        CropSpec.calculate(
-            sourceWidth = sourceWidth,
-            sourceHeight = sourceHeight,
-            targetOption = AspectRatioPolicy.fromId(outputAspectRatioId),
-            sensorRotation = lastPreviewImageRotation,
-            isMirrored = currentLensFacing == CameraSelector.LENS_FACING_FRONT,
-            filmFormatAspectW = previewCropFilmAspectW,
-            filmFormatAspectH = previewCropFilmAspectH
-        )
-
     /**
      * Picks a deterministic Preview stream size BEFORE bind. CameraX Preview
      * defaults to HIGHEST_AVAILABLE_STRATEGY, so the stream resolution is not
@@ -418,44 +400,35 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         return pool.maxByOrNull { it.width.toLong() * it.height.toLong() }
     }
 
-    private fun reapplyPreviewCropFromState() {
-        val res = preview?.resolutionInfo?.resolution
-        val spec = lastPreviewCropSpec?.takeIf { it.sourceWidth > 0 && it.sourceHeight > 0 }
-            ?: res?.let { computePreviewCropSpec(it.width, it.height) }
-            ?: return
-        lastPreviewCropSpec = spec
-        updatePreviewCropEffect(spec)
-    }
-
-    private fun updatePreviewCropEffect(spec: CropSpec) {
+    /**
+     * A02-R — the single place preview geometry reaches the renderer. Runs only
+     * when the spec is usable, a camera is bound, no geometry rebind is queued
+     * and no aspect-ratio change is still waiting for in-flight captures.
+     */
+    private fun commitPreviewCropIfPossible() {
+        val spec = lastPreviewCropSpec
+        val canCommit = PreviewCropPolicy.shouldCommitPreviewCrop(
+            spec = spec,
+            hasBoundCamera = camera != null && boundOwner != null,
+            rebindPending = previewCropRebindPending,
+            pendingAspectRatioId = pendingAspectRatioId
+        )
+        if (!canCommit || spec == null) return
+        if (!previewCropDirty && appliedPreviewCrop?.bindEpoch == bindEpoch) return
+        val mirrored = currentLensFacing == CameraSelector.LENS_FACING_FRONT
+        val rotation = lastPreviewImageRotation
         gpuPreviewEffect?.setPreviewCropSpec(
             cropSpec = spec,
-            rotationDegrees = lastPreviewImageRotation,
-            isMirrored = currentLensFacing == CameraSelector.LENS_FACING_FRONT,
-            cropAppliedByViewPort = previewCropBaked
+            rotationDegrees = rotation,
+            isMirrored = mirrored
         )
-    }
-
-    /**
-     * Must run BEFORE bindToLifecycle so Preview.createPipeline() captures the
-     * crop rect in its final SurfaceEdge. Only Preview receives it: ImageCapture
-     * and ImageAnalysis stay full-sensor so JPEG/DNG bytes are never cropped.
-     *
-     * CameraX 1.6.2 marks Preview.setViewPortCropRect @RestrictTo(LIBRARY_GROUP),
-     * and the public UseCaseGroup ViewPort is group-wide (it would crop
-     * ImageCapture too). Targeted suppression — same pattern as the Camera2
-     * interop calls in this file — keeps the single-authority preview crop.
-     */
-    @android.annotation.SuppressLint("RestrictedApi")
-    private fun applyPreviewCropGeometry(spec: CropSpec, streamSize: Size) {
-        val p = preview ?: return
-        val viewPort = spec.viewPortRect(streamSize.width, streamSize.height)
-        val rect = Rect(viewPort.left, viewPort.top, viewPort.right, viewPort.bottom)
-        // Always set on the fresh Preview instance: the rect is consumed when
-        // Preview.createPipeline() runs during bindToLifecycle.
-        p.setViewPortCropRect(rect)
-        previewCropBaked = true
-        updatePreviewCropEffect(spec)
+        appliedPreviewCrop = AppliedPreviewCrop(
+            spec = spec,
+            rotationDegrees = rotation,
+            isMirrored = mirrored,
+            bindEpoch = bindEpoch
+        )
+        previewCropDirty = false
     }
 
     /**
@@ -530,12 +503,31 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     /** R9.1：設定輸出比例並重新綁定（原生 4:3 / 16:9 需要重建 ImageCapture）。 */
     fun applyAspectRatio(id: String) {
         val option = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(id)
-        if (pendingCaptures != 0 || option.id == outputAspectRatioId) return
+        if (option.id == outputAspectRatioId && pendingAspectRatioId == null) return
+        if (pendingCaptures != 0) {
+            // A02-R: never drop the request while a capture is in flight; keep
+            // the latest selection and apply it once the slots drain.
+            pendingAspectRatioId = option.id
+            return
+        }
+        pendingAspectRatioId = null
+        if (option.id == outputAspectRatioId) return
         outputAspectRatioId = option.id
-        previewSizeOverrideForRebind = null
-        previewSizeMismatchRetryUsed = false
         previewCropRebindPending = false
-        previewFallbackCropFree = false
+        previewCropDirty = true
+        val owner = lastLifecycleOwner
+        if (owner != null) bindPreviewAndCapture(owner)
+    }
+
+    /** A02-R: applies the aspect ratio that was requested while captures were pending. */
+    private fun tryApplyPendingAspectRatio() {
+        val pending = pendingAspectRatioId ?: return
+        if (pendingCaptures != 0) return
+        pendingAspectRatioId = null
+        if (!PreviewCropPolicy.hasPendingAspectRatio(outputAspectRatioId, pending)) return
+        outputAspectRatioId = pending
+        previewCropRebindPending = false
+        previewCropDirty = true
         val owner = lastLifecycleOwner
         if (owner != null) bindPreviewAndCapture(owner)
     }
@@ -668,10 +660,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         manualCaptureRequest = ManualCaptureRequest.NONE
         manualCapabilities = null
         currentFlashMode = ImageCapture.FLASH_MODE_OFF
-        previewSizeOverrideForRebind = null
-        previewSizeMismatchRetryUsed = false
         previewCropRebindPending = false
-        previewFallbackCropFree = false
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -778,8 +767,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     }
                 }
             }
-            // A02: run a deferred film-format / rotation rebind once the last
-            // in-flight capture has released its slot.
+            // A02-R: apply a latched aspect ratio / deferred rotation rebind
+            // once the last in-flight capture has released its slot.
+            mainHandler.post { tryApplyPendingAspectRatio() }
             mainHandler.post { maybeRunDeferredPreviewCropRebind() }
         }
     }
@@ -1033,9 +1023,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 resolutionInfoRotationDegrees = null,
                 sensorRelativeRotationDegrees = sensorRelativeRotation
             )
-            // A02: pick a deterministic Preview stream size before bind so the
-            // CropSpec per-Preview ViewPort rect is known before
-            // Preview.createPipeline() freezes its SurfaceEdge crop.
+            // A02-R: pick a deterministic, bounded (≤1920) Preview stream size.
             val supportedPreviewSizes = runCatching {
                 Camera2CameraInfo.from(provider.getCameraInfo(cameraSelector))
                     .getCameraCharacteristic(
@@ -1045,12 +1033,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     ?.toList()
                     .orEmpty()
             }.getOrDefault(emptyList())
-            val previewTargetSize = previewSizeOverrideForRebind
-                ?: choosePreviewSize(supportedPreviewSizes, nativeAspect)
-            previewSizeOverrideForRebind = null
-            val preBindCropSpec = previewTargetSize?.let {
-                computePreviewCropSpec(it.width, it.height)
-            }
+            val previewTargetSize = choosePreviewSize(supportedPreviewSizes, nativeAspect)
             val previewBuilder = Preview.Builder()
                 .setTargetRotation(displayRotation)
             if (previewTargetSize != null) {
@@ -1162,17 +1145,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             preview = previewBuilder.build().also {
                 it.setSurfaceProvider(previewView.surfaceProvider)
             }
-            val cropFreeThisBind = previewFallbackCropFree
-            previewCropBaked = false
-            if (preBindCropSpec != null) lastPreviewCropSpec = preBindCropSpec
-            if (previewTargetSize != null && preBindCropSpec != null && !cropFreeThisBind) {
-                // Must precede bindToLifecycle: SurfaceEdge.mCropRect is final.
-                applyPreviewCropGeometry(preBindCropSpec, previewTargetSize)
-            } else if (lastPreviewCropSpec != null) {
-                // Crop-free Preview (no supported size, or mismatch fallback):
-                // the GPU applies the CropSpec crop with the CameraX image rotation.
-                updatePreviewCropEffect(lastPreviewCropSpec!!)
-            }
+            // A02-R: Preview stays full-frame — no CameraX ViewPort crop and no
+            // RestrictedApi. FilmPreviewEffect applies the CropSpec ROI in its
+            // transform matrix (single preview crop authority).
 
             // C1-LIVE-PREVIEW：在同一個 bindToLifecycle 掛低解析度 ImageAnalysis。
             // KEEP_ONLY_LATEST + 每幀 finally close()，不無界堆積；失敗只降級為
@@ -1321,77 +1296,22 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 if (gpuEffect != null) addEffect(gpuEffect)
             }.build()
             camera = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
-            // A02: verify the deterministic Preview size actually bound. If
-            // CameraX overrode the filter, retry once with the bound size so
-            // the pre-bind ViewPort crop rect matches the real stream.
+            // A02-R: the bound stream's own public rotation (resolutionInfo)
+            // is authoritative for image rotation; the requested preview size
+            // is a bounded-cost preference — a different bound size is harmless
+            // because the normalized ROI is resolution-independent.
             lastPreviewDisplayRotation = surfaceRotationToDegrees(displayRotation)
             val resolutionInfo = preview?.resolutionInfo
-            val boundPreviewResolution = resolutionInfo?.resolution
             lastPreviewImageRotation = PreviewCropPolicy.resolveImageRotation(
                 resolutionInfoRotationDegrees = resolutionInfo?.rotationDegrees,
                 sensorRelativeRotationDegrees = sensorRelativeRotation
             )
-            // Recompute the CropSpec with the authoritative post-bind rotation.
-            if (preBindCropSpec != null &&
-                lastPreviewCropSpec?.sensorRotation != lastPreviewImageRotation
-            ) {
-                computePreviewCropSpec(
-                    preBindCropSpec.sourceWidth,
-                    preBindCropSpec.sourceHeight
-                )?.let { lastPreviewCropSpec = it }
-            }
-            when (PreviewCropPolicy.decideAfterBind(
-                bakedCrop = previewCropBaked,
-                requestedWidth = previewTargetSize?.width ?: 0,
-                requestedHeight = previewTargetSize?.height ?: 0,
-                boundWidth = boundPreviewResolution?.width,
-                boundHeight = boundPreviewResolution?.height,
-                retryUsed = previewSizeMismatchRetryUsed
-            )) {
-                PreviewCropAction.RETRY_WITH_BOUND_SIZE -> {
-                    Log.w(
-                        TAG,
-                        "A02 preview resolution mismatch: requested=$previewTargetSize " +
-                            "bound=$boundPreviewResolution"
-                    )
-                    // The attached Preview is still baked: keep previewCropBaked = true
-                    // so the GPU never crops it while we retry with the bound size.
-                    previewSizeMismatchRetryUsed = true
-                    previewSizeOverrideForRebind = boundPreviewResolution
-                    previewCropRebindPending = true
-                    mainHandler.post {
-                        if (epoch == bindEpoch) maybeRunDeferredPreviewCropRebind()
-                    }
-                }
-                PreviewCropAction.FALLBACK_CROP_FREE -> {
-                    Log.w(
-                        TAG,
-                        "A02 preview resolution mismatch persists: requested=$previewTargetSize " +
-                            "bound=$boundPreviewResolution → crop-free Preview + GPU crop"
-                    )
-                    // The attached Preview stays baked (GPU must not crop it). The
-                    // NEXT bind builds a crop-free Preview where previewCropBaked is
-                    // false and the GPU owns the crop with the image rotation.
-                    previewFallbackCropFree = true
-                    previewSizeOverrideForRebind = null
-                    previewSizeMismatchRetryUsed = true
-                    previewCropRebindPending = true
-                    mainHandler.post {
-                        if (epoch == bindEpoch) maybeRunDeferredPreviewCropRebind()
-                    }
-                }
-                PreviewCropAction.KEEP -> {
-                    if (previewCropBaked && boundPreviewResolution != null &&
-                        boundPreviewResolution == previewTargetSize
-                    ) {
-                        previewSizeMismatchRetryUsed = false
-                    }
-                    lastPreviewCropSpec?.let { updatePreviewCropEffect(it) }
-                }
-            }
+            previewCropDirty = true
+            appliedPreviewCrop = null
             // R06-R99-01: remember which owner instance holds the binding so a
             // re-entrant startCamera() can skip the destructive rebind.
             boundOwner = lifecycleOwner
+            commitPreviewCropIfPossible()
 
             val actualId = readBoundCameraId(camera)
             activeLens = actualId?.let { catalog?.byCameraId(it) }
@@ -1460,9 +1380,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 streaming = streamState == PreviewView.StreamState.STREAMING
                 if (!streaming) onStateChanged?.invoke(currentState)
                 if (streaming) {
-                    // Preview surface resolution can become available only when
-                    // streaming starts; re-apply the CropSpec viewport crop.
-                    reapplyPreviewCropFromState()
+                    // A02-R: a deferred / unbound geometry commits once streaming.
+                    commitPreviewCropIfPossible()
                     logState(CameraState.PREVIEW_STREAMING, message = "即時預覽影格流暢傳輸中")
                     if (!frameReceivedEmitted) {
                         frameReceivedEmitted = true
@@ -1475,9 +1394,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // try again rather than skip.
             boundOwner = null
             streaming = false
-            previewCropBaked = false
+            previewCropDirty = true
+            appliedPreviewCrop = null
             previewCropRebindPending = false
-            previewFallbackCropFree = false
             stopLivePreview()
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
@@ -2665,14 +2584,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuPreviewEffect = effect
         if (effect != null) {
             effect.setFilm(preset, gpuPreviewStrength)
-            lastPreviewCropSpec?.let { spec ->
-                effect.setPreviewCropSpec(
-                    cropSpec = spec,
-                    rotationDegrees = lastPreviewImageRotation,
-                    isMirrored = currentLensFacing == CameraSelector.LENS_FACING_FRONT,
-                    cropAppliedByViewPort = previewCropBaked
-                )
-            }
+            // Geometry is pushed by commitPreviewCropIfPossible() after bind so
+            // appliedPreviewCrop always matches the authoritative post-bind
+            // image rotation and bindEpoch.
         } else {
             gpuPreviewFailed = true
             gpuPreviewStatus = GpuPreviewStatus.FAILED

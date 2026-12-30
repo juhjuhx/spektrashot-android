@@ -2,7 +2,6 @@ package com.spektrashoot.app.render
 
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.finish.CropSpec
-import com.spektrashoot.app.finish.PreviewCropAction
 import com.spektrashoot.app.finish.PreviewCropPolicy
 import com.spektrashoot.app.finish.PreviewRebindPlan
 import com.spektrashoot.app.model.FilmPreset
@@ -201,10 +200,11 @@ class GpuPreviewPolicyTest {
     }
 
     @Test
-    fun cameraManagerAppliesCropOnlyToPreviewViewPortNeverImageCapture() {
+    fun cameraManagerNeverUsesPreviewViewPortOrRestrictedApiCrop() {
         val cm = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
-        assertTrue("Preview ViewPort crop wired", cm.contains("setViewPortCropRect(rect)"))
-        assertTrue("ViewPort rect derived from CropSpec", cm.contains("spec.viewPortRect(streamSize.width, streamSize.height)"))
+        assertFalse("RestrictedApi setViewPortCropRect must be removed", cm.contains("setViewPortCropRect"))
+        assertFalse("No RestrictedApi suppression", cm.contains("SuppressLint(\"RestrictedApi\")"))
+        assertFalse("Baked ViewPort state must be gone", cm.contains("previewCropBaked"))
         assertTrue("ViewModel syncs preview crop", cm.contains("fun syncPreviewCrop("))
         assertTrue("GPU receives same CropSpec", cm.contains("setPreviewCropSpec("))
         assertTrue(
@@ -214,7 +214,67 @@ class GpuPreviewPolicyTest {
         assertFalse("ImageCapture must not receive a crop rect", cm.contains("imageCapture?.setViewPortCropRect"))
     }
 
-    // ---- A02 review fixes: image rotation, double-crop, deferred rebind ----
+    // ---- A02-R: dirty latch, pending aspect latch, preview never ViewPort-cropped ----
+
+    @Test
+    fun syncPreviewCropLatchesDirtyUntilGeometryIsBoundAndApplied() {
+        assertFalse(PreviewCropPolicy.isUsablePreviewCrop(null))
+        assertFalse(
+            PreviewCropPolicy.isUsablePreviewCrop(
+                CropSpec.calculate(0, 0, AspectRatioPolicy.Option.THREE_TWO)
+            )
+        )
+        val spec = CropSpec.calculate(640, 480, AspectRatioPolicy.Option.THREE_TWO)
+        assertTrue(PreviewCropPolicy.isUsablePreviewCrop(spec))
+        assertTrue(
+            "usable spec commits once camera is bound",
+            PreviewCropPolicy.shouldCommitPreviewCrop(spec, true, false, null)
+        )
+        assertFalse(
+            "0x0/unbound must not consume the dirty latch",
+            PreviewCropPolicy.shouldCommitPreviewCrop(spec, false, false, null)
+        )
+        assertFalse(
+            "deferred rotation rebind blocks commit",
+            PreviewCropPolicy.shouldCommitPreviewCrop(spec, true, true, null)
+        )
+        assertFalse(
+            "pending aspect ratio blocks commit",
+            PreviewCropPolicy.shouldCommitPreviewCrop(spec, true, false, "3:2")
+        )
+        assertFalse(
+            "0x0 spec never commits",
+            PreviewCropPolicy.shouldCommitPreviewCrop(
+                CropSpec.calculate(0, 0, AspectRatioPolicy.Option.THREE_TWO), true, false, null
+            )
+        )
+
+        val cm = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
+        assertTrue("dirty latch present", cm.contains("previewCropDirty = true"))
+        assertTrue("applied crop records bind epoch", cm.contains("appliedPreviewCrop = AppliedPreviewCrop("))
+        assertTrue("commit gate present", cm.contains("fun commitPreviewCropIfPossible("))
+        assertTrue("commit policy consulted", cm.contains("PreviewCropPolicy.shouldCommitPreviewCrop("))
+        assertFalse(
+            "0x0 early-return before latching dirty must be gone",
+            Regex("if \\(spec\\.sourceWidth <= 0 \\|\\| spec\\.sourceHeight <= 0\\) return").containsMatchIn(cm)
+        )
+    }
+
+    @Test
+    fun applyAspectRatioDefersWhileCapturesPendingInsteadOfDropping() {
+        assertFalse(PreviewCropPolicy.hasPendingAspectRatio("3:2", null))
+        assertTrue(PreviewCropPolicy.hasPendingAspectRatio("4:3", "3:2"))
+        assertFalse(PreviewCropPolicy.hasPendingAspectRatio("3:2", "3:2"))
+
+        val cm = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
+        assertTrue("pending aspect latch exists", cm.contains("pendingAspectRatioId = option.id"))
+        assertTrue("pending aspect applied when capture slots drain", cm.contains("tryApplyPendingAspectRatio()"))
+        assertTrue("pending aspect policy consulted", cm.contains("PreviewCropPolicy.hasPendingAspectRatio("))
+        assertFalse(
+            "applyAspectRatio must not silently drop while capture pending",
+            cm.contains("if (pendingCaptures != 0 || option.id == outputAspectRatioId) return")
+        )
+    }
 
     @Test
     fun imageRotationIsSensorRelativeNotDisplaySurfaceRotation() {
@@ -247,35 +307,20 @@ class GpuPreviewPolicyTest {
     }
 
     @Test
-    fun decideAfterBindNeverAllowsDoubleCropOnMismatch() {
-        // Baked preview with matching resolution → keep.
-        assertEquals(
-            PreviewCropAction.KEEP,
-            PreviewCropPolicy.decideAfterBind(true, 640, 480, 640, 480, false)
+    fun commitPolicyNeverAppliesZeroOrUnboundGeometry() {
+        // A02-R: GPU always owns the crop (no ViewPort/ViewPort-baked path);
+        // the applied geometry must come from a usable spec on a bound camera.
+        val spec = CropSpec.calculate(640, 480, AspectRatioPolicy.Option.THREE_TWO)
+        assertTrue(PreviewCropPolicy.shouldCommitPreviewCrop(spec, true, false, null))
+        assertFalse(PreviewCropPolicy.shouldCommitPreviewCrop(spec, false, false, null))
+        assertFalse(PreviewCropPolicy.shouldCommitPreviewCrop(spec, true, true, null))
+        assertFalse(PreviewCropPolicy.shouldCommitPreviewCrop(spec, true, false, "4:3"))
+        assertFalse(
+            PreviewCropPolicy.shouldCommitPreviewCrop(
+                CropSpec.calculate(0, 0, AspectRatioPolicy.Option.THREE_TWO), true, false, null
+            )
         )
-        // Unknown bound resolution stays on the safe baked assumption.
-        assertEquals(
-            PreviewCropAction.KEEP,
-            PreviewCropPolicy.decideAfterBind(true, 640, 480, null, null, false)
-        )
-        // First mismatch retries with the bound size.
-        assertEquals(
-            PreviewCropAction.RETRY_WITH_BOUND_SIZE,
-            PreviewCropPolicy.decideAfterBind(true, 640, 480, 800, 600, false)
-        )
-        // Persistent mismatch falls back to a crop-free Preview (GPU owns crop).
-        assertEquals(
-            PreviewCropAction.FALLBACK_CROP_FREE,
-            PreviewCropPolicy.decideAfterBind(true, 640, 480, 800, 600, true)
-        )
-        // A crop-free Preview never triggers ViewPort mismatch retries.
-        assertEquals(
-            PreviewCropAction.KEEP,
-            PreviewCropPolicy.decideAfterBind(false, 640, 480, 800, 600, false)
-        )
-        // GPU applies the crop only when no ViewPort crop was baked.
-        assertFalse(PreviewCropPolicy.gpuShouldApplyCrop(bakedCrop = true))
-        assertTrue(PreviewCropPolicy.gpuShouldApplyCrop(bakedCrop = false))
+        assertFalse(PreviewCropPolicy.shouldCommitPreviewCrop(null, true, false, null))
     }
 
     @Test
@@ -300,14 +345,41 @@ class GpuPreviewPolicyTest {
         )
         assertTrue("Bound rotation comes from public resolutionInfo", cm.contains("resolutionInfo?.rotationDegrees"))
         assertTrue("Pre-bind rotation comes from public CameraInfo", cm.contains("getSensorRotationDegrees(displayRotation)"))
-        assertTrue("GPU effect gets image rotation", cm.contains("rotationDegrees = lastPreviewImageRotation"))
-        assertTrue("CropSpec stores image rotation", cm.contains("sensorRotation = lastPreviewImageRotation"))
-        assertTrue("GPU crop follows baked ViewPort state", cm.contains("cropAppliedByViewPort = previewCropBaked"))
+        assertTrue("GPU effect gets image rotation", cm.contains("val rotation = lastPreviewImageRotation"))
+        assertTrue("GPU effect receives that rotation", cm.contains("rotationDegrees = rotation"))
+        assertTrue("GPU crop comes from applied geometry, not ViewPort", cm.contains("appliedPreviewCrop = AppliedPreviewCrop("))
+        assertTrue("Unbound/0x0 never consumed the dirty latch", cm.contains("previewCropDirty"))
+        assertFalse("ViewPort-baked state must be gone", cm.contains("cropAppliedByViewPort"))
         assertFalse(
             "Display rotation must never be passed to GPU crop matrix",
             cm.contains("rotationDegrees = lastPreviewDisplayRotation")
         )
         assertTrue("Deferred rebind gate present", cm.contains("maybeRunDeferredPreviewCropRebind"))
+    }
+
+    @Test
+    fun previewStreamStaysBoundedAndResolutionMismatchNeverRebindsViewPort() {
+        val cm = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
+        assertTrue("Preview long edge capped at 1920", cm.contains("<= 1920"))
+        assertTrue("No matching capped size falls back to landscape pool", cm.contains("val pool = capped.ifEmpty { landscape }"))
+        assertFalse("Baked-crop retry action must be gone", cm.contains("RETRY_WITH_BOUND_SIZE"))
+        assertFalse("Baked-crop fallback action must be gone", cm.contains("FALLBACK_CROP_FREE"))
+        assertTrue("Commit is stamped with the current bind epoch", cm.contains("bindEpoch = bindEpoch"))
+        assertTrue("A new bind invalidates the applied geometry", cm.contains("appliedPreviewCrop = null"))
+        assertTrue("Aspect ratio change rebinds once, then commits", cm.contains("tryApplyPendingAspectRatio()"))
+    }
+
+    @Test
+    fun screenDrawsCpuRoiAndLayoutCropsRawPreviewWithoutContentScaleCrop() {
+        val screen = readRepoFile("java/com/spektrashoot/app/ui/filmbody/FilmBodyCameraScreen.kt")
+        assertTrue("CPU srcRect uses unmirrored display ROI", screen.contains("unmirroredDisplayRoi"))
+        assertTrue("CPU draws bounded source rect", screen.contains("srcOffset = IntOffset(sx, sy)"))
+        assertTrue("Front mirror flips horizontally", screen.contains("scale(scaleX = -1f, scaleY = 1f"))
+        assertTrue("Raw preview is layout-cropped to the ROI", screen.contains("Modifier.layout {"))
+        assertTrue("GPU path fills ROI box via FILL_CENTER", screen.contains("FILL_CENTER"))
+        assertFalse("ViewPort-baked UI toggle must be gone", screen.contains("previewViewPortCropActive"))
+        assertTrue("CPU live preview draws via Canvas drawImage", screen.contains("drawImage("))
+        assertTrue("Unconfirmed geometry shows waiting state", screen.contains("取景幾何確認中"))
     }
 
     private fun readRepoFile(rel: String): String {

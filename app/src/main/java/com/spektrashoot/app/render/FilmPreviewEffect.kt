@@ -26,6 +26,7 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 /**
  * DOTS-02 GPU PREVIEW：CameraX PREVIEW-only 的 GPU 底片效果（vc41）。
@@ -46,17 +47,15 @@ class FilmPreviewEffect private constructor(
     }
 
     /**
-     * A02 — 把同一份 CropSpec 交給 GPU processor（旋轉 / 前鏡 mirror / 裁切）。
-     * cropAppliedByViewPort=true 時 Preview ViewPort 已套用 cropRect，GPU 不得
-     * 再裁一次（no double-crop），只消費 CropSpec 導出的 orientation matrix。
+     * A02-R — 把同一份 CropSpec 交給 GPU processor（旋轉 / 前鏡 mirror / 裁切）。
+     * Preview 永遠不經 CameraX ViewPort 裁切，GPU matrix 是預覽裁切的唯一套用點。
      */
     fun setPreviewCropSpec(
         cropSpec: CropSpec,
         rotationDegrees: Int,
-        isMirrored: Boolean,
-        cropAppliedByViewPort: Boolean
+        isMirrored: Boolean
     ) {
-        processor.setPreviewCropSpec(cropSpec, rotationDegrees, isMirrored, cropAppliedByViewPort)
+        processor.setPreviewCropSpec(cropSpec, rotationDegrees, isMirrored)
     }
 
     override fun close() {
@@ -146,18 +145,16 @@ internal class FilmPreviewSurfaceProcessor(
     private data class PreviewCropState(
         val cropSpec: CropSpec?,
         val rotationDegrees: Int,
-        val mirrored: Boolean,
-        val cropAppliedByViewPort: Boolean
+        val mirrored: Boolean
     )
 
     // A02 — one immutable snapshot per frame: all crop inputs are read together
-    // so geometry (image rotation, mirror, ViewPort-baked flag) can never mix
-    // between concurrent setPreviewCropSpec calls.
+    // so geometry (image rotation, mirror) can never mix between concurrent
+    // setPreviewCropSpec calls.
     @Volatile private var previewCropState = PreviewCropState(
         cropSpec = null,
         rotationDegrees = 0,
-        mirrored = false,
-        cropAppliedByViewPort = true
+        mirrored = false
     )
 
     fun setFilm(preset: FilmPreset?, strength: Float) {
@@ -168,14 +165,12 @@ internal class FilmPreviewSurfaceProcessor(
     fun setPreviewCropSpec(
         cropSpec: CropSpec,
         rotationDegrees: Int,
-        isMirrored: Boolean,
-        cropAppliedByViewPort: Boolean
+        isMirrored: Boolean
     ) {
         previewCropState = PreviewCropState(
             cropSpec = cropSpec,
             rotationDegrees = rotationDegrees,
-            mirrored = isMirrored,
-            cropAppliedByViewPort = cropAppliedByViewPort
+            mirrored = isMirrored
         )
     }
 
@@ -255,16 +250,35 @@ internal class FilmPreviewSurfaceProcessor(
             surfaceTexture.getTransformMatrix(texMatrix)
             output.updateTransformMatrix(updatedMatrix, texMatrix)
 
-            // A02 — 消費 CropSpec pure helper 導出的 matrix。
-            // Preview ViewPort 已套用 cropRect 時 includeCrop=false → identity，
-            // 不會 double-crop；Preview 未套 ViewPort 的管線則補上裁切/方向。
+            // A02-R — 消費 CropSpec pure helper 導出的 matrix。
+            // Preview 永遠是全幅，裁切/方向一律由 GPU matrix 套用（唯一套用點）。
             val cropState = previewCropState
             val activeCropSpec = cropState.cropSpec
+            val outW = outputSize.width.coerceAtLeast(1)
+            val outH = outputSize.height.coerceAtLeast(1)
+            var vpW = outW
+            var vpH = outH
             val finalMatrix = if (activeCropSpec != null) {
+                // A02-R：輸出 surface 維持全幅（r_s），ROI（r_c）以等比 letterbox
+                // 畫在置中的 viewport 內；PreviewView FILL_CENTER 於 ROI 比例取景框
+                // 會精準裁掉黑邊（不再靠 ViewPort 或拉伸）。
+                val rect = activeCropSpec.displayNormalizedRect(
+                    cropState.rotationDegrees,
+                    cropState.mirrored
+                )
+                val w = rect.width.coerceIn(0.0001f, 1f)
+                val h = rect.height.coerceIn(0.0001f, 1f)
+                if (w >= h) {
+                    vpW = outW
+                    vpH = (outH * h / w).roundToInt().coerceIn(1, outH)
+                } else {
+                    vpH = outH
+                    vpW = (outW * w / h).roundToInt().coerceIn(1, outW)
+                }
                 val helper = activeCropSpec.glCropQuadMatrix(
                     cropState.rotationDegrees,
                     cropState.mirrored,
-                    includeCrop = !cropState.cropAppliedByViewPort
+                    includeCrop = true
                 )
                 multiplyColumnMajor(updatedMatrix, helper, composedMatrix)
                 composedMatrix
@@ -272,7 +286,7 @@ internal class FilmPreviewSurfaceProcessor(
                 updatedMatrix
             }
 
-            GLES20.glViewport(0, 0, outputSize.width.coerceAtLeast(1), outputSize.height.coerceAtLeast(1))
+            GLES20.glViewport((outW - vpW) / 2, (outH - vpH) / 2, vpW, vpH)
             GLES20.glDisable(GLES20.GL_BLEND)
             GLES20.glClearColor(0f, 0f, 0f, 1f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)

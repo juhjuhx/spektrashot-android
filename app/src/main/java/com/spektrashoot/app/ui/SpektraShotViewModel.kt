@@ -293,12 +293,20 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         get() = currentRecipeState
         set(value) {
             val digestChanged = canonicalRecipeDigest(currentRecipeState) != canonicalRecipeDigest(value)
+            val baseChanged = baseRecipeDigest(currentRecipeState) != baseRecipeDigest(value)
             currentRecipeState = value
             if (digestChanged) {
                 // B02 rework: 光學身份變更時，任何先前的匯出 ref 與飛行中匯出
                 // 都不再代表當前畫面；明確失效，完整 gate 亦會判為不符。
                 invalidateSavedExport()
                 detachActiveExport()
+            }
+            if (baseChanged) {
+                // B02b review2 A-B1: 非 tone 配方變更 → 舊 native base 立即失效；
+                // 重新渲染完成前，tone callback 不得以新 digest 發布舊 base。
+                previewProvenance.invalidateBase()
+                previewIdentity = null
+                previewGeneration++
             }
         }
     var activeEngine: EngineType by mutableStateOf(
@@ -1183,18 +1191,25 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     private fun applyToneToPreview() {
         val gen = ++toneGeneration
         val base = basePreviewBitmap
+        val targetFullDigest = currentCanonicalRecipeDigest
+        val targetBaseDigest = baseRecipeDigest(currentRecipeState)
+        val tone = postPrintTone
+        previewProvenance.onToneRequested(gen, targetFullDigest, targetBaseDigest, tone)
+        // B02b review2: 計算期間 shareable 必須為 null，freeze 不得落到 base。
+        previewIdentity = previewProvenance.shareable
         if (base == null) {
             previewProvenance.onToneFailure(gen)
-            previewIdentity = null
             previewGeneration++
             return
         }
         val baseIdentity = previewProvenance.base
-        val targetFullDigest = currentCanonicalRecipeDigest
-        val tone = postPrintTone
-        previewProvenance.onToneRequested(gen, targetFullDigest, tone)
-        // B02b review2: 計算期間 shareable 必須為 null，freeze 不得落到 base。
-        previewIdentity = previewProvenance.shareable
+        if (baseIdentity == null || baseIdentity.baseRecipeDigest != targetBaseDigest) {
+            // B02b review2 A-B1: 沒有與當前配方相符的 native base provenance
+            // （例如非 tone 配方已變更、reprocess 尚未完成）→ 不得把舊 base 套 tone 後發布。
+            previewProvenance.onToneFailure(gen)
+            previewGeneration++
+            return
+        }
         ioExecutor.execute {
             val toned = try {
                 com.spektrashoot.app.finish.PostPrintToneRenderer.apply(base, tone)

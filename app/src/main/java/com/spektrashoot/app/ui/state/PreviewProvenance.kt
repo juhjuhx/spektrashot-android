@@ -15,10 +15,18 @@ data class BasePreviewIdentity(
     val baseRecipeDigest: String,
 )
 
-/** 一次 tone 計算的請求身份：世代、完成後應對應的 full digest、以及 tone 本身。 */
+/**
+ * 一次 tone 計算的請求身份：世代、完成後應對應的 full digest、
+ * 當時對应的 base digest，以及 tone 本身。
+ *
+ * [targetBaseDigest] 用於拒絕「舊 native base 套上新 tone 後以新配方 digest 發布」：
+ * 非 tone 配方變更（reprocess 尚未完成）時 base provenance 仍是舊的，
+ * 此時即使 full digest 相符也不得發布。
+ */
 data class ToneRequest(
     val generation: Int,
     val targetFullDigest: String,
+    val targetBaseDigest: String,
     val tone: PostPrintTone,
 )
 
@@ -94,12 +102,14 @@ class PreviewProvenance {
     fun onToneRequested(
         generation: Int,
         targetFullDigest: String,
+        targetBaseDigest: String,
         tone: PostPrintTone,
     ) {
         currentGeneration = generation
         pendingTone = ToneRequest(
             generation = generation,
             targetFullDigest = targetFullDigest,
+            targetBaseDigest = targetBaseDigest,
             tone = tone,
         )
         shareable = null
@@ -123,6 +133,8 @@ class PreviewProvenance {
         if (generation != currentGeneration) return false
         if (request == null || request.generation != generation) return false
         if (currentBase == null || baseIdentity != currentBase) return false
+        // A-B1: 舊 base（非 tone 配方已變更）不得套上 tone 後以新 full digest 發布。
+        if (currentBase.baseRecipeDigest != request.targetBaseDigest) return false
         if (fullDigest != request.targetFullDigest) return false
         shareable = PreviewIdentity(
             photoId = currentBase.photoId,
@@ -150,6 +162,18 @@ class PreviewProvenance {
     @Synchronized
     fun revokeShareable() {
         shareable = null
+    }
+
+    /**
+     * B02b review2 A-B1：非 tone 配方變更時，舊 native 基底立即失去 provenance。
+     * 在重新渲染的新基底（[onBase]）到達前，任何 tone 請求或晚到 callback 都不得發布。
+     */
+    @Synchronized
+    fun invalidateBase() {
+        base = null
+        shareable = null
+        pendingTone = null
+        currentGeneration = -1
     }
 
     /** 換圖 / retake / clearPreview：基底、可分享身份、待處理 tone 全部清除。 */

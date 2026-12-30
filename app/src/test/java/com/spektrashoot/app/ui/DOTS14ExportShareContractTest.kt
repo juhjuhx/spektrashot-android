@@ -257,8 +257,24 @@ class DOTS14ExportShareContractTest {
         assertTrue("setNativePreview mirrors state-machine shareable (null until tone succeeds)", setNative.contains("previewIdentity = previewProvenance.shareable"))
         assertTrue("setNativePreview starts tone application", setNative.contains("applyToneToPreview()"))
 
+        val recipeSetterStart = viewModel.indexOf("var currentRecipe: FilmRecipe")
+        assertTrue("currentRecipe setter missing", recipeSetterStart >= 0)
+        val recipeSetter = viewModel.substring(recipeSetterStart, minOf(viewModel.length, recipeSetterStart + 1200))
+        assertTrue(
+            "non-tone recipe change must compare base digest",
+            recipeSetter.contains("baseRecipeDigest(currentRecipeState) != baseRecipeDigest(value)"),
+        )
+        assertTrue(
+            "non-tone recipe change must invalidate preview base immediately",
+            recipeSetter.contains("previewProvenance.invalidateBase()"),
+        )
+
         val tone = bodyOf("private fun applyToneToPreview()")
         assertTrue("tone request recorded in state machine", tone.contains("previewProvenance.onToneRequested("))
+        assertTrue(
+            "tone request passes target base digest",
+            tone.contains("previewProvenance.onToneRequested(gen, targetFullDigest, targetBaseDigest, tone)"),
+        )
         assertTrue("tone request captures current full digest", tone.contains("currentCanonicalRecipeDigest"))
         assertTrue("tone success gated by state machine", tone.contains("previewProvenance.onToneSuccess("))
         assertTrue("tone failure clears state", tone.contains("previewProvenance.onToneFailure("))

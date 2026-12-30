@@ -97,12 +97,12 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
-        provenance.onToneRequested(2, fullR1, tone(0.1f))
+        provenance.onToneRequested(2, fullR1, baseDigest, tone(0.1f))
         assertTrue(provenance.onToneSuccess(2, provenance.base, fullR1))
         assertNotNull(provenance.shareable)
 
         // 新 tone 請求一發出就必須同步撤銷舊 shareable；計算期間 freeze 只能是 None。
-        provenance.onToneRequested(3, fullR2, tone(0.2f))
+        provenance.onToneRequested(3, fullR2, baseDigest, tone(0.2f))
         assertNull("tone 請求開始時必須立即撤銷舊 shareable", provenance.shareable)
         assertEquals(
             "tone 計算期間不得分享舊 tone 或 base",
@@ -120,7 +120,7 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
-        provenance.onToneRequested(2, fullDigest, tone(0.35f))
+        provenance.onToneRequested(2, fullDigest, baseDigest, tone(0.35f))
 
         assertTrue("同 base / 同請求 / 同 generation 必須發布", provenance.onToneSuccess(2, provenance.base, fullDigest))
         assertEquals(
@@ -144,7 +144,7 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
-        provenance.onToneRequested(2, fullDigest, tone(0.3f))
+        provenance.onToneRequested(2, fullDigest, baseDigest, tone(0.3f))
 
         assertFalse(
             "不同照片/base identity 的成功結果必須丟棄",
@@ -177,8 +177,8 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
-        provenance.onToneRequested(2, fullR1, tone(0.1f))
-        provenance.onToneRequested(3, fullR2, tone(0.2f))
+        provenance.onToneRequested(2, fullR1, baseDigest, tone(0.1f))
+        provenance.onToneRequested(3, fullR2, baseDigest, tone(0.2f))
 
         assertFalse("舊 generation 的 callback 不得發布", provenance.onToneSuccess(2, provenance.base, fullR1))
         assertNull(provenance.shareable)
@@ -202,7 +202,7 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
-        provenance.onToneRequested(2, fullDigest, tone(0.4f))
+        provenance.onToneRequested(2, fullDigest, baseDigest, tone(0.4f))
 
         assertTrue(provenance.onToneFailure(2))
         assertNull("tone 失敗不得把結果標成完成", provenance.shareable)
@@ -220,7 +220,7 @@ class PreviewProvenanceTest {
 
         // 舊世代的失敗也不能清掉較新世代已發布的結果。
         val fullNext = canonicalRecipeDigest(recipe.copy(postPrintToneJson = tone(0.5f).toJsonString()))
-        provenance.onToneRequested(3, fullNext, tone(0.5f))
+        provenance.onToneRequested(3, fullNext, baseDigest, tone(0.5f))
         assertTrue(provenance.onToneSuccess(3, provenance.base, fullNext))
         assertFalse("舊世代的失敗 callback 必須忽略", provenance.onToneFailure(2))
         assertEquals(PreviewIdentity("A", "src-A", fullNext), provenance.shareable)
@@ -238,9 +238,9 @@ class PreviewProvenanceTest {
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
         // r1 → r2 → r1 快速反轉：中間 gen 2 / gen 3 的結果都晚到，只有 gen 4 是最後請求。
-        provenance.onToneRequested(2, fullR1, tone1)
-        provenance.onToneRequested(3, fullR2, tone2)
-        provenance.onToneRequested(4, fullR1, tone1)
+        provenance.onToneRequested(2, fullR1, baseDigest, tone1)
+        provenance.onToneRequested(3, fullR2, baseDigest, tone2)
+        provenance.onToneRequested(4, fullR1, baseDigest, tone1)
 
         assertNull(provenance.shareable)
         assertFalse(provenance.onToneSuccess(2, provenance.base, fullR1))
@@ -269,11 +269,11 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseA, generation = 1)
-        provenance.onToneRequested(2, fullA, tone(0.2f))
+        provenance.onToneRequested(2, fullA, baseA, tone(0.2f))
         provenance.onBase("B", "src-B", baseB, generation = 3)
         assertNull("換圖後立即撤銷舊 shareable", provenance.shareable)
         assertNull(provenance.pendingTone)
-        provenance.onToneRequested(4, fullB, tone(0.2f))
+        provenance.onToneRequested(4, fullB, baseB, tone(0.2f))
 
         assertFalse(
             "A 的舊 tone callback 不得在 B 的世代發布",
@@ -301,7 +301,7 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
-        provenance.onToneRequested(2, fullDigest, tone(0.25f))
+        provenance.onToneRequested(2, fullDigest, baseDigest, tone(0.25f))
         assertTrue(provenance.onToneSuccess(2, provenance.base, fullDigest))
         val staleBase = provenance.base
         assertNotNull(provenance.shareable)
@@ -317,7 +317,7 @@ class PreviewProvenanceTest {
         assertNull(provenance.shareable)
 
         // clear 後若沒有新的 base，即使有 tone request 也不可發布。
-        provenance.onToneRequested(3, fullDigest, tone(0.25f))
+        provenance.onToneRequested(3, fullDigest, baseDigest, tone(0.25f))
         assertFalse(provenance.onToneSuccess(3, null, fullDigest))
         assertNull(provenance.shareable)
     }
@@ -331,15 +331,79 @@ class PreviewProvenanceTest {
         val provenance = PreviewProvenance()
 
         provenance.onBase("A", "src-A", baseDigest, generation = 1)
-        provenance.onToneRequested(2, fullR1, tone(0.1f))
+        provenance.onToneRequested(2, fullR1, baseDigest, tone(0.1f))
         assertTrue(provenance.onToneSuccess(2, provenance.base, fullR1))
 
         provenance.revokeShareable()
         assertNull("tone 編輯當下必須同步撤銷 shareable", provenance.shareable)
         assertEquals("撤銷 shareable 不得丟掉 base provenance", baseDigest, provenance.base?.baseRecipeDigest)
 
-        provenance.onToneRequested(3, fullR2, tone(0.3f))
+        provenance.onToneRequested(3, fullR2, baseDigest, tone(0.3f))
         assertTrue(provenance.onToneSuccess(3, provenance.base, fullR2))
         assertEquals(PreviewIdentity("A", "src-A", fullR2), provenance.shareable)
+    }
+
+    @Test
+    fun staleNativeBaseCannotPublishUnderNewRecipeFullDigest() {
+        // A-B1: 非 tone 配方變更（reprocess 尚未完成）→ tone 編輯先到時，
+        // 舊 base 即使套上 tone 且 full digest 相符，也不得發布成 shareable。
+        val r1 = FilmRecipe(filmProfileId = "kodak_portra_400", grainStrength = 0.8f)
+        val r2 = r1.copy(grainStrength = 0.4f)
+        val oldBaseDigest = baseRecipeDigest(r1)
+        val newBaseDigest = baseRecipeDigest(r2)
+        val newFullDigest = canonicalRecipeDigest(r2.copy(postPrintToneJson = tone(0.2f).toJsonString()))
+        val provenance = PreviewProvenance()
+
+        provenance.onBase("A", "src-A", oldBaseDigest, generation = 1)
+        provenance.onToneRequested(2, newFullDigest, newBaseDigest, tone(0.2f))
+
+        assertFalse(
+            "舊 base digest 不得以新配方的 full digest 發布",
+            provenance.onToneSuccess(2, provenance.base, newFullDigest),
+        )
+        assertNull(provenance.shareable)
+        assertEquals(
+            ShareSource.None,
+            resolveRendered(preview = provenance.shareable, digest = newFullDigest),
+        )
+    }
+
+    @Test
+    fun invalidateBaseDropsStaleBaseAndRejectsInFlightCallbacks() {
+        val r1 = FilmRecipe(filmProfileId = "kodak_portra_400", grainStrength = 0.8f)
+        val r2 = r1.copy(grainStrength = 0.4f)
+        val oldBaseDigest = baseRecipeDigest(r1)
+        val newBaseDigest = baseRecipeDigest(r2)
+        val oldFull = canonicalRecipeDigest(r1.copy(postPrintToneJson = tone(0.1f).toJsonString()))
+        val newFull = canonicalRecipeDigest(r2.copy(postPrintToneJson = tone(0.2f).toJsonString()))
+        val provenance = PreviewProvenance()
+
+        provenance.onBase("A", "src-A", oldBaseDigest, generation = 1)
+        provenance.onToneRequested(2, oldFull, oldBaseDigest, tone(0.1f))
+
+        // 非 tone 配方變更：立即丟掉舊 base / shareable / pending。
+        provenance.invalidateBase()
+        assertNull(provenance.base)
+        assertNull(provenance.shareable)
+        assertNull(provenance.pendingTone)
+
+        assertFalse(
+            "invalidateBase 後舊世代 callback 不得發布",
+            provenance.onToneSuccess(2, BasePreviewIdentity("A", "src-A", oldBaseDigest), oldFull),
+        )
+        assertNull(provenance.shareable)
+
+        // 新 base 到達前，即使發出 tone 請求也不可能發布。
+        provenance.onToneRequested(3, newFull, newBaseDigest, tone(0.2f))
+        assertFalse(
+            provenance.onToneSuccess(3, BasePreviewIdentity("A", "src-A", oldBaseDigest), newFull),
+        )
+        assertNull(provenance.shareable)
+
+        // 新 base 到達後，流程恢復正常。
+        provenance.onBase("A", "src-A", newBaseDigest, generation = 4)
+        provenance.onToneRequested(5, newFull, newBaseDigest, tone(0.2f))
+        assertTrue(provenance.onToneSuccess(5, provenance.base, newFull))
+        assertEquals(PreviewIdentity("A", "src-A", newFull), provenance.shareable)
     }
 }

@@ -220,12 +220,18 @@ class LiveFilmPreviewTest {
     }
 
     @Test
-    fun `screen removes double mask once preview ViewPort applies the CropSpec crop`() {
+    fun `screen crops preview to CropSpec ROI without ViewPort or ContentScale Crop`() {
         val screen = source("app/src/main/java/com/spektrashoot/app/ui/filmbody/FilmBodyCameraScreen.kt")
         assertTrue("finder ratio derived from CropSpec cropRect", screen.contains("ui.cropSpec.cropRect.width"))
-        assertTrue("overlay gets full rect when ViewPort already cropped", screen.contains("overlayCropSpec"))
-        assertTrue("ViewPort state read from CameraManager", screen.contains("previewViewPortCropActive"))
-        assertTrue("CPU overlay center-crops to the same ROI", screen.contains("ContentScale.Crop"))
+        assertTrue("overlay gets full rect because finder box is the ROI", screen.contains("overlayCropSpec"))
+        assertTrue("display ROI shared by GPU/raw/CPU", screen.contains("displayNormalizedRect"))
+        assertFalse("ViewPort state no longer exists", screen.contains("previewViewPortCropActive"))
+        assertFalse(
+            "CPU frame no longer uses ViewPort ContentScale.Crop branch",
+            screen.contains("contentScale = if (cameraManager.previewViewPortCropActive)")
+        )
+        assertTrue("CPU frame draws the exact ROI srcRect", screen.contains("drawImage("))
+        assertTrue("waiting state when geometry not confirmed", screen.contains("取景幾何確認中"))
         assertTrue("display rotation forwarded to CameraManager", screen.contains("onPreviewDisplayRotationChanged"))
     }
 
@@ -287,9 +293,12 @@ class LiveFilmPreviewTest {
         assertTrue("viewport ratio from cropSpec source dims", screen.contains("ui.cropSpec.sourceWidth"))
         assertTrue("overlay gets the portrait-corrected shared CropSpec", screen.contains("portrait = portrait"))
         assertTrue("live preview image shown", screen.contains("即時底片預覽"))
-        assertTrue("no silent FILL_CENTER second crop",
-            !screen.contains("PreviewView.ScaleType.FILL_CENTER"))
         assertTrue("honest live label", screen.contains("LiveFilmPreview"))
+        assertTrue(
+            "GPU path only: FILL_CENTER trims letterbox bars when gpuPreviewActive",
+            screen.contains("PreviewView.ScaleType.FILL_CENTER") && screen.contains("gpuPreviewActive")
+        )
+        assertTrue("raw preview stays FIT_CENTER", screen.contains("PreviewView.ScaleType.FIT_CENTER"))
         assertTrue("FAST label only when effect applied", screen.contains("viewModel.livePreviewEffectApplied"))
     }
 

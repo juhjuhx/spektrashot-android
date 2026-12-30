@@ -25,8 +25,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -34,8 +36,12 @@ import androidx.compose.material3.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.camera.CameraControlPolicy
@@ -352,10 +358,10 @@ fun FilmBodyCameraScreen(
         // ImageAnalysis 影格）；尚未收到影格前沿用既有比例。
         val srcW = ui.cropSpec.sourceWidth
         val srcH = ui.cropSpec.sourceHeight
-        // A02: CameraX Preview ViewPort 已把預覽裁成 CropSpec.cropRect（WYSIWYG），
-        // 取景框比例要跟裁切後畫面一致，否則 FIT_CENTER 會多出黑邊。
+        // A02-R：取景框比例＝CropSpec 的 ROI 顯示比例（唯一裁切權威）。
         val cropW = ui.cropSpec.cropRect.width
         val cropH = ui.cropSpec.cropRect.height
+        val geometryReady = srcW > 0 && srcH > 0 && cropW > 0 && cropH > 0
         val frameRatio = if (cropW > 0 && cropH > 0) {
             val r = cropW.toFloat() / cropH.toFloat()
             if (portrait) 1f / r else r
@@ -365,16 +371,23 @@ fun FilmBodyCameraScreen(
         } else {
             finderRatio(AspectRatioPolicy.ratio(aspect), portrait)
         }
-        // ViewPort 已裁切時，overlay 不可再套同一裁切（避免雙重遮罩）；
-        // 改傳 full-rect CropSpec，只保留格線/對焦點等裝飾。
-        val overlayCropSpec = if (cameraManager.previewViewPortCropActive) {
-            ui.cropSpec.copy(
-                cropRect = AspectRatioPolicy.CropRect(0, 0, srcW.coerceAtLeast(1), srcH.coerceAtLeast(1)),
-                normalizedCropRect = com.spektrashoot.app.finish.CropSpec.NormalizedRect(0f, 0f, 1f, 1f)
-            )
-        } else {
-            ui.cropSpec
-        }
+        // A02-R：ROI 顯示座標（Display-oriented）。GPU / 原生預覽 / CPU 影格
+        // 三者共用同一份 ROI；幾何未確認時不假裝 WYSIWYG。
+        val displayRoi = ui.cropSpec.displayNormalizedRect(
+            cameraManager.lastPreviewImageRotation,
+            ui.cropSpec.isMirrored
+        )
+        // CPU 即時影格 bitmap 已旋轉但未鏡像：srcRect 取未鏡像顯示座標的 ROI，
+        // 前鏡再於 Canvas 水平翻轉，與 GPU 的 unmirror 取樣逐像素一致。
+        val unmirroredDisplayRoi = ui.cropSpec.displayNormalizedRect(
+            cameraManager.lastPreviewImageRotation,
+            false
+        )
+        // 取景框本身就是 ROI：overlay 只畫裝飾，不再畫第二層遮罩。
+        val overlayCropSpec = ui.cropSpec.copy(
+            cropRect = AspectRatioPolicy.CropRect(0, 0, srcW.coerceAtLeast(1), srcH.coerceAtLeast(1)),
+            normalizedCropRect = com.spektrashoot.app.finish.CropSpec.NormalizedRect(0f, 0f, 1f, 1f)
+        )
         val bodyHeight = if (landscape) boxH * 0.92f else boxH * 0.52f
         val bodyWidth = if (landscape) boxW * 0.46f else boxW
 
@@ -417,13 +430,38 @@ fun FilmBodyCameraScreen(
                     ) {
                         AndroidView(
                             factory = { cameraManager.previewView },
-                            modifier = Modifier.fillMaxSize(),
+                            // A02-R：GPU 生效時 PreviewView 以 FILL_CENTER 貼滿 ROI 比例框，
+                            // 由 FilmPreviewEffect 的 letterbox viewport 精準裁切；
+                            // 無 GPU（原生預覽）時以 layout-crop 放大子視圖再負偏移，
+                            // 讓 ROI 剛好落在取景框內（不靠 ContentScale.Crop 粗裁）。
+                            modifier = Modifier.fillMaxSize().then(
+                                if (geometryReady && !gpuPreviewActive) {
+                                    Modifier.layout { measurable, constraints ->
+                                        val w = constraints.maxWidth.coerceAtLeast(1)
+                                        val h = constraints.maxHeight.coerceAtLeast(1)
+                                        val roi = displayRoi
+                                        val cw = (w / roi.width.coerceAtLeast(0.0001f))
+                                            .roundToInt().coerceAtLeast(1)
+                                        val ch = (h / roi.height.coerceAtLeast(0.0001f))
+                                            .roundToInt().coerceAtLeast(1)
+                                        val placeable = measurable.measure(Constraints.fixed(cw, ch))
+                                        layout(w, h) {
+                                            placeable.place(
+                                                (-roi.left * cw).roundToInt(),
+                                                (-roi.top * ch).roundToInt()
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            ),
                             update = { preview ->
-                                // C1：viewport 比例 = 來源影格比例（共用 CropSpec 的
-                                // sourceWidth/Height），所以永遠 FIT_CENTER（不畸變、
-                                // 不再用 FILL_CENTER 偷偷裁第二刀）；裁切由 overlay 遮罩
-                                // 與輸出端同一份 CropSpec 負責。
-                                preview.scaleType = androidx.camera.view.PreviewView.ScaleType.FIT_CENTER
+                                preview.scaleType = if (gpuPreviewActive) {
+                                    androidx.camera.view.PreviewView.ScaleType.FILL_CENTER
+                                } else {
+                                    androidx.camera.view.PreviewView.ScaleType.FIT_CENTER
+                                }
                             }
                         )
                         // C1：同一 CameraX session 的即時底片效果（矩陣預覽）。
@@ -432,18 +470,63 @@ fun FilmBodyCameraScreen(
                         // 不再疊 CPU 影格（避免雙覆蓋層）。
                         val live = if (showLivePreview && !gpuPreviewActive) viewModel.livePreviewBitmap else null
                         if (live != null && !live.isRecycled) {
-                            // CPU 即時影格仍是全幀分析影格；取景框已是 CropSpec 的
-                            // 中央裁切比例，Center-crop 呈現與 ViewPort 相同的 ROI。
-                            Image(
-                                bitmap = live.asImageBitmap(),
-                                contentDescription = "即時底片預覽",
-                                contentScale = if (cameraManager.previewViewPortCropActive) {
-                                    ContentScale.Crop
-                                } else {
-                                    ContentScale.Fit
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                            // A02-R：CPU 即時影格已 rotate 到顯示方向（未鏡像）；
+                            // 以 CropSpec 的實際 ROI 作 srcRect 畫滿取景框，前鏡再水平翻轉。
+                            if (geometryReady) {
+                                val image = live.asImageBitmap()
+                                val roi = unmirroredDisplayRoi
+                                Canvas(Modifier.fillMaxSize()) {
+                                    val sx = (roi.left * live.width).roundToInt()
+                                        .coerceIn(0, (live.width - 1).coerceAtLeast(0))
+                                    val sy = (roi.top * live.height).roundToInt()
+                                        .coerceIn(0, (live.height - 1).coerceAtLeast(0))
+                                    val sw = (roi.width * live.width).roundToInt()
+                                        .coerceIn(1, live.width - sx)
+                                    val sh = (roi.height * live.height).roundToInt()
+                                        .coerceIn(1, live.height - sy)
+                                    val dw = size.width.roundToInt().coerceAtLeast(1)
+                                    val dh = size.height.roundToInt().coerceAtLeast(1)
+                                    if (ui.cropSpec.isMirrored) {
+                                        withTransform({
+                                            scale(scaleX = -1f, scaleY = 1f, pivot = center)
+                                        }) {
+                                            drawImage(
+                                                image = image,
+                                                srcOffset = IntOffset(sx, sy),
+                                                srcSize = IntSize(sw, sh),
+                                                dstSize = IntSize(dw, dh)
+                                            )
+                                        }
+                                    } else {
+                                        drawImage(
+                                            image = image,
+                                            srcOffset = IntOffset(sx, sy),
+                                            srcSize = IntSize(sw, sh),
+                                            dstSize = IntSize(dw, dh)
+                                        )
+                                    }
+                                }
+                            } else {
+                                Image(
+                                    bitmap = live.asImageBitmap(),
+                                    contentDescription = "即時底片預覽",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        if (!geometryReady && ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED) {
+                            Box(
+                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "取景幾何確認中…",
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                         }
                         ViewfinderOverlay(
                             cropSpec = overlayCropSpec,

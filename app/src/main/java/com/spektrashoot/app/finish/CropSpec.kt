@@ -118,7 +118,8 @@ data class CropSpec(
 
     /**
      * A02 — 把 normalizedCropRect 映射到指定 preview stream 解析度（像素 rect）。
-     * 結果由 normalizedCropRect 直接縮放，供 Preview.setViewPortCropRect 使用；
+     * 結果由 normalizedCropRect 直接縮放，屬純幾何投影（供測試/診斷/像素驗收）；
+     * CameraX Preview 不再使用 ViewPort crop（A02-R 已移除 RestrictedApi 路徑）。
      * ImageCapture 永不使用此 rect，原始 JPEG/DNG 保持 full-sensor。
      */
     fun viewPortRect(streamWidth: Int, streamHeight: Int): AspectRatioPolicy.CropRect {
@@ -196,11 +197,13 @@ data class CropSpec(
     }
 
     /**
-     * A02 — GPU preview composition matrix：在 CameraX 已套用旋轉/mirror 的
-     * GL 輸出 quad（原點左下）座標系中，選取 displayNormalizedRect 對應的子矩形。
+     * A02 — GPU preview composition matrix：在 GL 輸出 quad（原點左下）座標系中，
+     * 選取 displayNormalizedRect 對應的子矩形，把 ROI 採樣到 quad。
      *
      * 與 CameraX 的 updatedMatrix 相乘（updatedMatrix * glCropQuadMatrix）即可
-     * 得到最終 uniform matrix；此矩陣本身不做第二次裁切（no double-crop）。
+     * 得到最終 uniform matrix。FilmPreviewEffect 以 glViewport letterbox 把 quad
+     * 限制在 ROI 等比例的置中視口，PreviewView FILL_CENTER 精準裁掉黑邊；
+     * 不做第二次裁切（no double-crop）。
      */
     fun glCropQuadMatrix(
         rotationDegrees: Int,
@@ -320,8 +323,13 @@ data class CropSpec(
     }
 }
 
-/** A02 — what the Preview bind verification should do next (pure decision). */
-enum class PreviewCropAction { KEEP, RETRY_WITH_BOUND_SIZE, FALLBACK_CROP_FREE }
+/** A02-R — geometry actually committed to the preview renderer for one bind epoch. */
+data class AppliedPreviewCrop(
+    val spec: CropSpec,
+    val rotationDegrees: Int,
+    val isMirrored: Boolean,
+    val bindEpoch: Long
+)
 
 /** A02 — when a geometry change needs a Preview rebind. */
 enum class PreviewRebindPlan { NONE, REBIND_NOW, DEFER }
@@ -364,41 +372,28 @@ object PreviewCropPolicy {
         ?: sensorRelativeRotationDegrees?.let { normalizeRotationDegrees(it) }
         ?: 0
 
-    /**
-     * Decides the bind verification action for a Preview that may carry a
-     * ViewPort crop rect baked before bind.
-     *
-     * While `bakedCrop` is true the GPU must never apply its own crop, so an
-     * unknown bound resolution stays on the safe baked assumption (`KEEP`) and
-     * a mismatch is retried once with the bound size; a second mismatch falls
-     * back to a crop-free Preview where the GPU owns the crop.
-     */
-    fun decideAfterBind(
-        bakedCrop: Boolean,
-        requestedWidth: Int,
-        requestedHeight: Int,
-        boundWidth: Int?,
-        boundHeight: Int?,
-        retryUsed: Boolean
-    ): PreviewCropAction {
-        if (!bakedCrop) return PreviewCropAction.KEEP
-        if (requestedWidth <= 0 || requestedHeight <= 0) return PreviewCropAction.KEEP
-        if (boundWidth == null || boundHeight == null) return PreviewCropAction.KEEP
-        if (boundWidth == requestedWidth && boundHeight == requestedHeight) {
-            return PreviewCropAction.KEEP
-        }
-        return if (!retryUsed) {
-            PreviewCropAction.RETRY_WITH_BOUND_SIZE
-        } else {
-            PreviewCropAction.FALLBACK_CROP_FREE
-        }
-    }
+    /** A CropSpec can drive the preview only when it has real source dimensions. */
+    fun isUsablePreviewCrop(spec: CropSpec?): Boolean =
+        spec != null && spec.sourceWidth > 0 && spec.sourceHeight > 0 &&
+            spec.cropRect.width > 0 && spec.cropRect.height > 0
 
     /**
-     * GPU applies the CropSpec crop only when the attached Preview has NO
-     * crop rect baked into its surface stream.
+     * A02-R: a requested crop may be committed only when it is valid, the
+     * camera is bound, no geometry rebind is queued and no aspect-ratio change
+     * is still waiting for in-flight captures to drain. Invalid 0×0 / unbound
+     * specs never consume the dirty latch.
      */
-    fun gpuShouldApplyCrop(bakedCrop: Boolean): Boolean = !bakedCrop
+    fun shouldCommitPreviewCrop(
+        spec: CropSpec?,
+        hasBoundCamera: Boolean,
+        rebindPending: Boolean,
+        pendingAspectRatioId: String?
+    ): Boolean = isUsablePreviewCrop(spec) && hasBoundCamera &&
+        !rebindPending && pendingAspectRatioId == null
+
+    /** True when the latched aspect-ratio request still differs from the applied one. */
+    fun hasPendingAspectRatio(currentId: String, pendingId: String?): Boolean =
+        pendingId != null && pendingId != currentId
 
     /**
      * Plans a Preview rebind for a film-format / rotation change. While

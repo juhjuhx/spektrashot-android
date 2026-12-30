@@ -69,7 +69,7 @@
     "pin": {
       "repo_main": "0c54a65c359c876a5aad035f26b29b292380c4ec",
       "version_code": 59,
-      "worktree": "D:/666/SpectraShot/repo/r4-u01"
+      "worktree": "r4-u01 (local worktree; path omitted)"
     },
     "native_schema_rows": 99,
     "native_schema_by_type": {
@@ -2797,7 +2797,7 @@
     },
     {
       "id": "EV-NATIVE-DEFAULTS",
-      "claim": "Defaults resolved from params.hpp default-constructed Params; stored in D:/Temp/u01_native_rows.json (reproducible from this pin).",
+      "claim": "Defaults resolved from params.hpp default-constructed Params; parsed from params.hpp defaults at this pin (helper script + raw parse rows were local scratch, not committed).",
       "file": "app/src/main/cpp/spektralab/core/params.hpp",
       "lines": "571 lines; struct defaults",
       "verified": true
@@ -2854,6 +2854,7 @@
     "recipe_dto_fields": 38,
     "recipe_ui_exposed": 24,
     "recipe_ui_hidden": 14,
+    "recipe_ui_hidden_note": "counts the 38 DTO fields only; schemaVersion is not a DTO field and is excluded from the hidden count",
     "film_stocks": 12,
     "papers": 10,
     "bundled_profiles": 34,

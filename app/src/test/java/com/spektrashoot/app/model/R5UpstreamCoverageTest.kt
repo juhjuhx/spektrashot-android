@@ -156,8 +156,9 @@ class R5UpstreamCoverageTest {
     }
 
     @Test
-    fun recipeJsonKeysMatchToJsonStringOrderAndRoundTripIsStable() {
-        val coverageKeys = coverage().getJSONArray("recipe_json_keys")
+    fun recipeJsonKeysMatchToJsonStringAndRoundTripIsStable() {
+        val c = coverage()
+        val coverageKeys = c.getJSONArray("recipe_json_keys")
         val expected = (0 until coverageKeys.length()).map { coverageKeys.getJSONObject(it).getString("key") }
         assertEquals(39, expected.size)
         assertEquals("recipe_json_keys must be unique", 39, expected.toSet().size)
@@ -171,6 +172,10 @@ class R5UpstreamCoverageTest {
         val obj = JSONObject(json)
         val actual = obj.keys().asSequence().toSet()
         assertEquals("toJsonString key set must equal coverage recipe_json_keys", expected.toSet(), actual)
+        assertTrue(
+            "coverage must document that persisted key order is HashMap order, not declaration order",
+            c.getString("recipe_json_keys_serialization_note").contains("HashMap"),
+        )
 
         // round trip: parse → serialize → parse must be byte-stable
         val again = FilmRecipe.fromJsonString(json).toJsonString()
@@ -249,6 +254,10 @@ class R5UpstreamCoverageTest {
         val ids = stocks.getJSONArray("ids").let { a -> (0 until a.length()).map { a.getString(it) } }
         assertEquals(ids, FilmStockCatalogue.all.map { it.id })
         assertEquals(12, ids.size)
+        val papers = cat.getJSONObject("papers_in_app_catalogue")
+        val paperIds = papers.getJSONArray("ids").let { a -> (0 until a.length()).map { a.getString(it) } }
+        assertEquals(paperIds, PaperCatalogue.allPapers.map { it.id })
+        assertEquals(10, paperIds.size)
         assertEquals(10, PaperCatalogue.allPapers.size)
 
         val profilesDir = File(repoRoot(), "app/src/main/assets/resources/profiles")
@@ -291,5 +300,14 @@ class R5UpstreamCoverageTest {
         assertTrue(rules.contains("negative development"))
         assertTrue(rules.contains("DEVICE_PENDING"))
         assertNotNull(policy.getString("status"))
+    }
+
+    @Test
+    fun coverageDocsContainNoLocalAbsolutePaths() {
+        val root = repoRoot()
+        for (name in listOf("R5_UPSTREAM_COVERAGE.json", "R5_UPSTREAM_COVERAGE.md")) {
+            val text = File(root, "docs/research/$name").readText()
+            assertFalse("$name must not embed local absolute paths", text.contains("D:/") || text.contains("C:/") || text.contains("file://"))
+        }
     }
 }

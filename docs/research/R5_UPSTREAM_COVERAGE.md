@@ -2,7 +2,7 @@
 
 - **Schema:** `spektrashot.r5-upstream-coverage/v1`
 - **Task:** `U01`（產品研發 / developer-z2sztq）
-- **Pin:** repo `main` `0c54a65c359c876a5aad035f26b29b292380c4ec`（vc59），worktree `D:/666/SpectraShot/repo/r4-u01`
+- **Pin:** repo `main` `0c54a65c359c876a5aad035f26b29b292380c4ec`（vc59），worktree `r4-u01`
 - **Generated:** 2026-12-30
 - **Status:** `DOCS_AND_JVM_TESTS_DONE; NO_ENGINE_CHANGE; LMC_PROFILE_SCHEMA_DOC_ONLY; DEVICE_PENDING`
 - **Scope:** 只改 3 個 allowlist 檔（本文件、`R5_UPSTREAM_COVERAGE.json`、`app/src/test/.../model/R5UpstreamCoverageTest.kt`）。未改核心 engine / build / CI / version。
@@ -48,7 +48,6 @@
 - `not_sent_undocumented`（39）：app 從未送、無任何註記；全靠 native 預設值
 
 | # | key | type | layer | range | default | live | classification |
-| # | JSON key | 型別 | 預設 | UI 可達 | native 目標 | 作用 | 備註 |
 | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `film_stock` | str | shoot | — | "kodak_portra_400" |  | app_mapped |
 | 2 | `print_stock` | str | print | — | "kodak_portra_endura" |  | app_mapped |
@@ -175,8 +174,8 @@
 | `m_filter_shift` | recipe.`mFilterShift` | coerceIn(-1f, 1f) | FilmRecipe.kt:110 |
 | `y_filter_shift` | recipe.`yFilterShift` | coerceIn(-1f, 1f) | FilmRecipe.kt:111 |
 | `preflash_exposure` | recipe.`preflashExposure` | coerceIn(0f, 1f) | FilmRecipe.kt:113 |
-| `input_color_space` | SourceEncoding`SourceEncoding.colorSpace` | ingress contract of the session (not a recipe field) | FilmRecipe.kt:117 |
-| `input_cctf_decoding` | SourceEncoding`SourceEncoding.cctfDecoding` | ingress contract of the session (not a recipe field) | FilmRecipe.kt:118 |
+| `input_color_space` | `SourceEncoding.colorSpace` | ingress contract of the session (not a recipe field) | FilmRecipe.kt:117 |
+| `input_cctf_decoding` | `SourceEncoding.cctfDecoding` | ingress contract of the session (not a recipe field) | FilmRecipe.kt:118 |
 | `output_color_space` | recipe.`outputColorSpace` | direct | FilmRecipe.kt:119 |
 | `output_cctf_encoding` | constant | true (always) | FilmRecipe.kt:120 |
 | `scan_film` | derived(filmProfileId + paperProfileId) | true iff stock.category == COLOR_REVERSAL || paperProfileId == 'scan_direct' | FilmRecipe.kt:122-127 |
@@ -206,6 +205,7 @@ UI 可達 **24** 個欄位、UI 不可達 **14** 個欄位。
 
 `order` 是 `FilmRecipe.toJsonString()` 原始碼中 `obj.put(...)` 的宣告順序；`org.json.JSONObject` 以 HashMap 順序序列化，落盤文字 key 順序不穩定，往返契約是 39 個 key 的集合（由 `R5UpstreamCoverageTest` 驗證）。
 
+| # | JSON key | 型別 | 預設 | UI 可達 | native 目標 | 作用 | 備註 |
 | ---: | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `schemaVersion` | int | 6 (SCHEMA_VERSION) | 否 | — | version | Written first by toJsonString (FilmRecipe.kt:137); read leniently by fromJsonString (old v1 rows have no schemaVersion). Bump on new fields (FilmRecipe.kt:15-16). |
 | 2 | `recipeId` | string | "recipe_<currentTimeMillis>" | 否 | — | metadata | Identifier assigned when a recipe is saved (VM:884-885). |
@@ -403,7 +403,6 @@ UI 可達 **24** 個欄位、UI 不可達 **14** 個欄位。
 
 ## 10. 驗證與限制
 
-- 已驗：`docs/research/R5_UPSTREAM_COVERAGE.json` 可 parse；99 native names 唯一、型別/分層合法；26 個 mapped key 全部存在於 native schema；39 個 recipe JSON key 順序與 `FilmRecipe.toJsonString()` 實際輸出一致；`R5UpstreamCoverageTest` JVM 測試（見 CI／本地 targeted gradle 收據）。
+- 已驗：`docs/research/R5_UPSTREAM_COVERAGE.json` 可 parse；99 native names 唯一、型別/分層合法；26 個 mapped key 全部存在於 native schema；39 個 recipe JSON key 集合與 `FilmRecipe.toJsonString()` 輸出一致（`order` 1..39 是原始碼 `obj.put(...)` 宣告順序；`org.json.JSONObject` 以 HashMap 序列化，落盤文字 key 順序不穩定）；`R5UpstreamCoverageTest` JVM 測試（見 CI／本地 targeted gradle 收據）。
 - 未驗 / DEVICE_PENDING：沒有 X200 Pro / MIAD01、沒有校準原圖、沒有 native binary 執行、沒有上游網路抓取（上游 pin 取自 repo 的 `THIRD_PARTY_NOTICES.md`）。
 - 舊觀測 25 films + 2 excluded / 8 papers / 175 / 121 無法由同 pin 重現，已標 UNVERIFIED 並非本矩陣 denominator。
-

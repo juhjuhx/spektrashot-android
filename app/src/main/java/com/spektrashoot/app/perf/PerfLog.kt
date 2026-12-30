@@ -63,6 +63,26 @@ object PerfLog {
         Log.i(TAG, "$event $detail")
     }
 
+    /**
+     * P01: emit one scoped stage sample tied to the immutable operation context
+     * (operationId + digests + actual engine/tier/resolution/thermal/cache).
+     * The detail carries digests/opaque ids only — never a filename or path.
+     * Only bench_* events receive the active fixture id via [mark].
+     */
+    fun markStage(
+        stage: String,
+        context: RenderBenchmarkFixture.OperationContext,
+        durationMs: Long,
+        state: RenderBenchmarkFixture.SampleState = RenderBenchmarkFixture.SampleState.MEASURED,
+        note: String? = null
+    ) {
+        if (!buffer.enabled) return
+        mark(
+            RenderBenchmarkFixture.stageEventName(stage),
+            RenderBenchmarkFixture.stageDetail(durationMs, context, state, note)
+        )
+    }
+
     fun recordImage(
         width: Int,
         height: Int,
@@ -113,8 +133,9 @@ object PerfLog {
      */
     fun benchmarkReport(fixture: RenderBenchmarkFixture.Fixture): JSONObject? {
         if (!buffer.enabled) return null
-        val entries = buffer.entries()
+        val allEntries = buffer.entries()
             .mapNotNull { runCatching { JSONObject(it) }.getOrNull() }
+        val entries = allEntries
             .filter { it.optString("event", "").startsWith("bench_total") }
             .filter { e ->
                 // R9.9/R04: only report samples actually stamped with this
@@ -122,10 +143,40 @@ object PerfLog {
                 // to a caller-supplied (possibly real-device) fixture.
                 BenchmarkSamplePolicy.accepts(e.toString(), fixture)
             }
-        val samples = entries.mapNotNull { e ->
-            BenchmarkSamplePolicy.durationMsOf(e.optString("detail", ""))
+        val totalSamples = entries.map { e ->
+            val detail = e.optString("detail", "")
+            val tokens = RenderBenchmarkFixture.parseTokens(detail)
+            val state = RenderBenchmarkFixture.parseState(tokens["state"])
+                ?: RenderBenchmarkFixture.SampleState.MEASURED
+            val duration = BenchmarkSamplePolicy.durationMsOf(detail)
+            RenderBenchmarkFixture.StageSample("total", tokens["op"], state, duration, detail)
         }
+        val samples = totalSamples
+            .filter { it.state == RenderBenchmarkFixture.SampleState.MEASURED && it.durationMs != null }
+            .map { it.durationMs!! }
         if (samples.isEmpty()) return null
+        // P01: per-stage results for every contract stage. Stages with no
+        // samples are reported explicitly as MISSING (valid=false), never 0ms.
+        val stageResults = RenderBenchmarkFixture.MEASURE_STAGES.map { stage ->
+            if (stage == "total") {
+                RenderBenchmarkFixture.fromStageSamples(stage, totalSamples)
+            } else {
+                val eventName = RenderBenchmarkFixture.stageEventName(stage)
+                val stageSamples = allEntries
+                    .filter { it.optString("event", "") == eventName }
+                    .filter { e -> BenchmarkSamplePolicy.accepts(e.toString(), fixture) }
+                    .map { e ->
+                        RenderBenchmarkFixture.parseStageSample(stage, e.optString("detail", ""))
+                    }
+                RenderBenchmarkFixture.fromStageSamples(stage, stageSamples)
+            }
+        }
+        // P01: peak Java/native/PSS/RSS/VMHWM separately, max over every memory
+        // snapshot recorded in this trace (plus current), never a GPU guess.
+        val memoryProfiles = allEntries.mapNotNull { e ->
+            e.optJSONObject("memory")?.let { m -> RenderBenchmarkFixture.memoryProfileFromJson(m) }
+        }
+        val peakMemory = DeviceMemoryProbe.peak(memoryProfiles + DeviceMemoryProbe.snapshot(null))
         // D1: report which path actually ran (engine/route) and why it fell back,
         // parsed from the last bench_total sample this fixture produced. Unknown
         // fields stay "UNKNOWN"; never inferred from the requested recipe.
@@ -134,10 +185,11 @@ object PerfLog {
             fixture = fixture,
             samplesMs = samples,
             peakMemBytes = peakMemBytes(fixture),
-            memory = DeviceMemoryProbe.snapshot(null),
+            memory = peakMemory,
             actualEngine = detailField(lastDetail, "engine") ?: "UNKNOWN",
             actualRoute = detailField(lastDetail, "route") ?: "UNKNOWN",
-            fallbackReason = detailField(lastDetail, "fallback")?.takeIf { it != "NONE" }
+            fallbackReason = detailField(lastDetail, "fallback")?.takeIf { it != "NONE" },
+            stageResults = stageResults
         ).toJson()
     }
 

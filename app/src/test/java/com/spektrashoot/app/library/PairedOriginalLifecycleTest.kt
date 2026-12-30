@@ -565,6 +565,91 @@ class PairedOriginalLifecycleTest {
         assertEquals("cam-current", resolved.cameraId)
     }
 
+    // ── B01a review — copySingle duplicate guard (concurrent/sequential re-roll race) ──
+
+    /**
+     * Production copySingle 對目標卷既有列套用 copySingleDuplicateGuard：
+     * 同一 originalAssetUri 的合法 no-clobber sibling 也算已存在 → 拒絕，
+     * 封閉「兩個並行 copySingle（或 sequential 重做）各用 fresh UUID photoId、
+     * PK 不撞、同一原檔進卷兩次」的 race。null 原檔路徑沒有 guard。
+     */
+    @Test
+    fun copySingleDuplicateGuardRejectsExistingOriginalAndNoClobberSiblingsInTarget() {
+        val existing = listOf(
+            copySinglePhoto(photoId = "p-existing", rollId = "roll-1", originalAssetUri = "/o/123_orig.dng"),
+            copySinglePhoto(
+                photoId = "p-sibling",
+                rollId = "roll-1",
+                originalAssetUri = "/o/123_orig_1.dng",
+                companionJpegAssetUri = "/o/123_comp_1.jpg"
+            ),
+            copySinglePhoto(
+                photoId = "p-sibling-paren",
+                rollId = "roll-1",
+                originalAssetUri = "/o/123_orig (2).dng",
+                companionJpegAssetUri = "/o/123_comp (2).jpg"
+            ),
+            copySinglePhoto(
+                photoId = "p-same-null-companion",
+                rollId = "roll-1",
+                originalAssetUri = "/o/456_orig.dng",
+                companionJpegAssetUri = null
+            )
+        )
+        assertEquals(
+            "PHOTO_ORIGINAL_ALREADY_IN_ROLL",
+            FilmRollRepository.copySingleDuplicateGuard(existing, "/o/123_orig.dng")
+        )
+        // no-clobber sibling 也算同一原檔的既有紀錄（不能繞過 guard）
+        assertEquals(
+            "PHOTO_ORIGINAL_ALREADY_IN_ROLL",
+            FilmRollRepository.copySingleDuplicateGuard(existing, "/o/123_orig_1.dng")
+        )
+        assertEquals(
+            "PHOTO_ORIGINAL_ALREADY_IN_ROLL",
+            FilmRollRepository.copySingleDuplicateGuard(existing, "/o/456_orig.dng")
+        )
+        // 完全不同的原檔 → 放行
+        assertNull(FilmRollRepository.copySingleDuplicateGuard(existing, "/o/789_orig.dng"))
+        // null 原檔路徑 → 無 guard
+        assertNull(FilmRollRepository.copySingleDuplicateGuard(existing, null))
+        // 空卷 → 無 guard
+        assertNull(FilmRollRepository.copySingleDuplicateGuard(emptyList(), "/o/123_orig.dng"))
+    }
+
+    /**
+     * Stale-row 回歸：commit 前 DAO 列被刪（PHOTO_ROW_MISSING）
+     * 或被改（STALE_PHOTO_ROW / ALREADY_ROLLED）必須在 guard 與 commit 前被拒絕；
+     * 合法 no-clobber 檔名仍被接受（guard 不改動 CompanionPairPolicy 的合法後綴邏輯）。
+     */
+    @Test
+    fun staleRowBetweenReadAndCommitIsRejectedBeforeDuplicateGuard() {
+        val caller = copySinglePhoto()
+        assertCopySingleRowRejected("PHOTO_ROW_MISSING", caller, null)
+        assertCopySingleRowRejected(
+            "PHOTO_ROW_ALREADY_ROLLED", caller, caller.copy(rollId = "roll-1")
+        )
+        assertCopySingleRowRejected(
+            "STALE_PHOTO_ROW",
+            caller,
+            caller.copy(originalAssetUri = "/durable/other_orig.dng")
+        )
+        // 合法 no-clobber 後綴仍被接受（不受 guard 影響）
+        val root = tmp.newFolder("durable").absoluteFile
+        val original = pairFile(root, "frame_900_orig.dng", ByteArray(8) { 1 })
+        val sibling = File(original.parentFile, "frame_900_comp_2.jpg")
+        java.nio.file.Files.write(sibling.toPath(), ByteArray(8) { 2 })
+        val v = verdict(
+            original,
+            sibling,
+            listOf(root),
+            tmp.newFolder("cache").absoluteFile,
+            recordedCompanionPath = sibling.absolutePath,
+            recordedSha = null
+        )
+        assertTrue("legit no-clobber _2 sibling must stay accepted", v.accepted)
+    }
+
     @Test
     fun companionPolicyAcceptsNoClobberSuffixesButRejectsInvalidAttempts() {
         val root = tmp.newFolder("noclobber-roots")

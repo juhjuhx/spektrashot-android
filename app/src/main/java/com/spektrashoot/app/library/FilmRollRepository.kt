@@ -9,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -29,6 +31,35 @@ import java.util.concurrent.TimeUnit
 class FilmRollRepository(private val database: FilmRollDatabase, private val context: Context) {
 
     private val dao = database.filmRollDao()
+
+    /** B01a review — serialize copySingle read→verify→commit; closes parallel duplicate roll-move. */
+    private val copySingleLock = Mutex()
+
+    companion object {
+        /**
+         * B01a review — copySingle duplicate guard (pure Kotlin, JVM-testable):
+         * target roll already contains the same original (or a legitimate
+         * no-clobber sibling of it) → reject. Closes the race where two
+         * concurrent `copySingle` calls (each with a fresh UUID photoId, so
+         * no PK conflict) both commit the same original into one roll, and
+         * the sequential re-copy case. Null original path has no guard.
+         */
+        internal fun copySingleDuplicateGuard(
+            existingInRoll: List<PhotoEntity>,
+            originalAssetUri: String?
+        ): String? {
+            if (originalAssetUri == null) return null
+            val targetStem = File(originalAssetUri).nameWithoutExtension
+            val duplicated = existingInRoll.any { p ->
+                val uri = p.originalAssetUri ?: return@any false
+                if (uri == originalAssetUri) return@any true
+                val stem = File(uri).nameWithoutExtension
+                CompanionPairPolicy.isNoClobberVariantPublic(stem, targetStem) ||
+                    CompanionPairPolicy.isNoClobberVariantPublic(targetStem, stem)
+            }
+            return if (duplicated) "PHOTO_ORIGINAL_ALREADY_IN_ROLL" else null
+        }
+    }
 
     // ---- Rolls ----
 
@@ -319,7 +350,9 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
      * 衍生的 <orig-stem>_comp.*」同名族（含合法 no-clobber suffix），或其路徑與
      * 原檔相同、或不在持久根內，就拒絕引用（不猜測、不看 stamp、不讀全域 companion）。
      */
-    suspend fun copySingle(photo: PhotoEntity, targetId: String) = withContext(Dispatchers.IO) {
+    suspend fun copySingle(photo: PhotoEntity, targetId: String) =
+        copySingleLock.withLock {
+            withContext(Dispatchers.IO) {
         val current = resolveAuthoritativeCopySingleRow(photo, dao.getPhoto(photo.photoId))
         val original = File(requireNotNull(current.originalAssetUri))
         val originalSha = current.sha256?.takeIf { it.isNotBlank() }
@@ -349,6 +382,11 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         }
         // 有記錄的 digest 才驗；legacy 未知（null/空白）不假造 hash，新列仍計算真實 SHA-256。
         val shaForNewRow = originalSha ?: DurableAssetStore.sha256Hex(original)
+        // B01a review — 重複 guard：同一原檔（或其合法 no-clobber sibling）已在本卷
+        // 就不允许再進；與 commit 同在 lock 內，封閉並行/sequential 重複搬卷 race。
+        check(copySingleDuplicateGuard(dao.getPhotosByRoll(targetId), original.path) == null) {
+            "PHOTO_ORIGINAL_ALREADY_IN_ROLL"
+        }
         check(addPhotoToRoll(targetId, java.util.UUID.randomUUID().toString(),
             originalAssetUri = original.path, processedAssetUri = null, recipeSnapshot = null,
             captureTimestamp = current.captureTimestamp, renderStatus = "raw_only",
@@ -356,7 +394,8 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
             sha256 = shaForNewRow,
             mimeType = current.mimeType, cameraId = current.cameraId,
             companionJpegAssetUri = companion?.absolutePath) is FrameCommitResult.Committed)
-    }
+            }
+        }
 
     /**
      * B01a — canonical durable roots（外部 Pictures 與 app filesDir 的 originals /
@@ -1119,6 +1158,10 @@ internal object CompanionPairPolicy {
         if (attempt.toString() != digits) return false
         return attempt in 1 until CaptureAssetPolicy.MAX_NAME_ATTEMPTS
     }
+
+    /** Public 版 no-clobber 判定，供 FilmRollRepository.copySingleDuplicateGuard 交叉比對。 */
+    fun isNoClobberVariantPublic(companionStem: String, base: String): Boolean =
+        isNoClobberVariant(companionStem, base)
 
     fun rootOf(file: File, persistentRoots: List<File>): File? =
         persistentRoots.firstOrNull { isUnderCanonical(file, it) }?.let { canonical(it) }

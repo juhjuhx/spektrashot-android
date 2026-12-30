@@ -1,0 +1,2 @@
+# SpektraShot R5-r4 PTC
+Mira/PI: read #43 latest receipt, #89 and current main. Read PROJECT.md and queue.json, load only eligible tasks. A01/vc54 and B01/vc55 integrated; don't repeat. B02b/B01a first; Product R&D can parallel D00. One integrator, two non-overlapping writers max, unknown writer means hold. Record actual bot run ID, diff, test, CI, receipt. R6 implementation gated by R5 and measurements. READY_FOR_AGENT_PICKUP, not actual dispatch.

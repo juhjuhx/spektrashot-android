@@ -1,0 +1,59 @@
+{
+  "schema": "spektrashot.r6-benchmark/v1",
+  "targets": {
+    "previewFPS": 24,
+    "firstPreviewMs": 150,
+    "exportP95RelativeImprovementGoal": 0.2
+  },
+  "notMeasured": [
+    "X200 Pro",
+    "MIAD01"
+  ],
+  "baseline": [
+    "sourceSha",
+    "sourceDigest",
+    "actualCameraID",
+    "pixelMode",
+    "width",
+    "height",
+    "profileDigest",
+    "recipeDigest",
+    "tier",
+    "format",
+    "actualEngine",
+    "coldWarm",
+    "thermal"
+  ],
+  "measure": [
+    "queue_wait",
+    "capture_to_durable",
+    "preview_first_frame",
+    "decode",
+    "spectral_setup",
+    "negative_or_reprint",
+    "readback",
+    "postprint_tone",
+    "composition",
+    "encode",
+    "media_publish",
+    "total"
+  ],
+  "metrics": [
+    "p50",
+    "p95",
+    "sampleCount",
+    "peakPSS",
+    "RSS",
+    "VMHWM",
+    "thermal",
+    "fallbackReason"
+  ],
+  "warmup": 5,
+  "iterations": 20,
+  "notes": [
+    "Targets not measured PASS",
+    "Same resolution/quality/tier/color",
+    "GPU memory unavailable if no official API",
+    "Synthetic fixtures not device benchmarks"
+  ]
+}

@@ -1,0 +1,41 @@
+{
+  "schema": "ptc-workpack/2.0",
+  "packet_id": "camera-first-r5",
+  "revision": 4,
+  "status": "READY_FOR_AGENT_PICKUP",
+  "mode": "guided",
+  "baseline": {
+    "repo": "juhjuhx/spektrashot-android",
+    "branch": "main",
+    "sha": "1f64c1fb4a58934359982eb1874119d94b5ea0bb",
+    "active_pr": {
+      "number": 89,
+      "head": "336cd20286b0d152283b3f8f79fcb74b954d766f"
+    },
+    "control_parent": "9baa2424a55e9f364e2fd00f6078cd9330ee691e"
+  },
+  "files": {
+    "START.md": "2be9237ab321505629334915c283f48092b7ebca25f8b1a1362abc13a998315d",
+    "PROJECT.md": "c2575feb93896adef0b5f4239c1162b541f30501fe092ea8aba7532bab070957",
+    "tasks/B02b.md": "03861dc0b0fcf63890dd24e4cc99b483518cdb11f1ad71455676f57e476cc85b",
+    "tasks/B01a.md": "5d7451da61422cd05359e4d43cfe97ef38f9521f33d098254ab48b1412991467",
+    "tasks/A02.md": "8224271b862794335f2f77b2aa0a54b5ba2df1985222267fa6dbe6f429006306",
+    "tasks/C01.md": "492d88dffa5a135c2381de79ed1c2ae2ad7a63e9aa2a766c63b2f1375457f2c2",
+    "tasks/U01.md": "4445db6e3e365539b72be69015828ea46d23bc6113856ffcb42fdc8d29cdd7d8",
+    "tasks/U02.md": "a5789761a66a15a0decbadceb93f8b4c22be3ecc06cfb59037f18780f0f90df7",
+    "tasks/Z01.md": "6600fecbdb81b0e38167f19054d69fcf77b55e17bb4f420522a462f7e3b1dd5d",
+    "tasks/D00.md": "24a34c8dc4712386de68756ad52e54fbd7293546dd445a692adfa185386fc292",
+    "tasks/P01.md": "cb8cb0c881d3250f2b03d7eb73c6b8163929f796ee69e0a7679e4edee1341ace",
+    "tasks/P02.md": "d5601f742094b71f1056d34af5cfa0ddced9a917f038bd13166ce9cbc1cdca07",
+    "tasks/L01.md": "d40702c209ebb7c8044c5d66ff96fe22db6d76240c085cc97cdcd0648f4ca840",
+    "tasks/L02.md": "efbd52d39aa955af3aabb78108f790c10488c9f9e40189caea5d889939d562ee",
+    "tasks/N01.md": "f69fce58f810949ee2d15ff734c064fa53d84edc76d14a301167a1a330348b13",
+    "tasks/F01.md": "b631031a44a5e4ff080cde0165280030e425e075aa2fe70bad4dd34bac4009e7",
+    "tasks/E01.md": "0ea648469cc851246c8ce6bbd19ad03d263e0bee510c1a38dedcb5298e7d85fc",
+    "tasks/Z06.md": "9682c96627c64679dd2d4ab55c056f2d3bbca9bb37b2a6869026aa34260a18ec",
+    "queue.json": "58e0f64d17b8320ff8f377d9db6993369ddd81554f2a5ac6573508a90d79dff0",
+    "payload/look-contract.json": "885e81b7adb8949c2e2f655aa0b03a50564251f9699a0765c2d20baff72478b0",
+    "checks/perf-contract.json": "f9955bdfd37c3b1d04be0079a246f334b752fa8b701167f59b7cab6cde5b60f0",
+    "sources.md": "99f2f42ca0496f84d62c07683a12852e9d341da0fb68e0e4b52e24600af56f32"
+  }
+}

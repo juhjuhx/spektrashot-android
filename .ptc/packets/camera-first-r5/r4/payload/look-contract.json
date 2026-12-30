@@ -1,0 +1,59 @@
+{
+  "schema": "spektrashot.look-lut/v1",
+  "sizes": [
+    17,
+    33,
+    65
+  ],
+  "maxBytes": 16777216,
+  "maxLineLength": 4096,
+  "order": "RED_FASTEST",
+  "interpolation": "TRILINEAR",
+  "domain": "DISPLAY_SRGB_V1",
+  "strength": {
+    "min": 0,
+    "max": 1,
+    "neutral": 0
+  },
+  "pipeline": [
+    "native_print_scan",
+    "post_print_tone",
+    "creative_display_lut",
+    "output_composition",
+    "final_encode"
+  ],
+  "fixture": {
+    "domainMin": [
+      0,
+      0,
+      0
+    ],
+    "domainMax": [
+      1,
+      1,
+      1
+    ],
+    "identity": [
+      0.25,
+      0.5,
+      0.75
+    ],
+    "swapRB": [
+      0.75,
+      0.5,
+      0.25
+    ],
+    "strengthHalf": [
+      0.5,
+      0.5,
+      0.5
+    ],
+    "tolerance": 0.00392156862745098
+  },
+  "pack": {
+    "maxUncompressedBytes": 67108864,
+    "maxEntries": 256,
+    "execution": false,
+    "network": false
+  }
+}

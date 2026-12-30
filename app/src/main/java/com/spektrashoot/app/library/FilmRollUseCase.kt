@@ -81,51 +81,254 @@ class FilmRollUseCase(
             appFilesRoot = appContext.filesDir
         )
 
+    /** R5/B01：伴生 JPEG 的持久化結果；expected=false 時 file=null, failureReason=null。 */
+    private data class CompanionPersist(val file: File?, val failureReason: String?)
+
     /**
-     * R5/B3(ii)：把 CameraX RAW+JPEG 的 JPEG 伴生檔持久化（role="comp"），
-     * 以與 RAW 相同的 [stamp] 命名（frame_<stamp>_orig.dng + frame_<stamp>_comp.jpg），
-     * 讓同一 captureId 的兩個持久原檔可以配對。失敗回 null：保留 RAW，不把 cache 路徑寫進 DB。
+     * R5/B01：把同一個 captureId 的原生 JPEG 伴生檔持久化（role="comp"）。
+     *
+     * 新命名由已持久原檔的檔名推導（<orig-stem>_comp.jpg），所以「同 stamp
+     * 不同 captureId」的兩張照片不會因為 stamp 相同而互相配錯；舊版
+     * frame_<stamp>_comp.jpg 只在沒有 owner 可推導時保留作為 fallback。
+     * 失敗回明確理由，保留 RAW、不把 cache 路徑寫進 DB、也不假造第二檔。
      */
-    private fun persistCompanion(companionJpeg: File?, stamp: Long): File? {
-        if (companionJpeg == null || !companionJpeg.exists() || companionJpeg.length() <= 0L) return null
+    private fun persistCompanionDetailed(
+        companionJpeg: File?,
+        stamp: Long,
+        ownerDurable: File? = null
+    ): CompanionPersist {
+        if (companionJpeg == null) return CompanionPersist(null, null) // RAW_ONLY/JPEG_ONLY：沒有預期第二檔
+        if (!companionJpeg.exists() || !companionJpeg.isFile || companionJpeg.length() <= 0L) {
+            return CompanionPersist(null, "COMPANION_SOURCE_MISSING_OR_EMPTY")
+        }
+        val preferred = ownerDurable?.nameWithoutExtension?.let { "$it" + "_comp." + companionJpeg.extension.ifEmpty { "jpg" } }
         val result = DurableAssetStore.save(
             source = companionJpeg,
             cacheRoot = appContext.cacheDir,
             externalPicturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
             role = "comp",
             stamp = stamp,
-            appFilesRoot = appContext.filesDir
+            appFilesRoot = appContext.filesDir,
+            preferredNameOverride = preferred
         )
         return if (DurableAssetStore.canCommit(result, appContext.cacheDir)) {
-            (result as DurableSaveResult.Success).file
+            CompanionPersist((result as DurableSaveResult.Success).file, null)
         } else {
-            Log.w(TAG, "JPEG 伴生檔持久化失敗：${(result as? DurableSaveResult.Failure)?.reason}")
-            null
+            val why = (result as? DurableSaveResult.Failure)?.reason ?: "DURABLE_ASSET_VERIFY_FAILED"
+            Log.w(TAG, "JPEG 伴生檔持久化失敗：$why")
+            CompanionPersist(null, "COMPANION_DURABLE_SAVE_FAILED: $why")
+        }
+    }
+
+    private fun persistCompanion(companionJpeg: File?, stamp: Long, ownerDurable: File? = null): File? =
+        persistCompanionDetailed(companionJpeg, stamp, ownerDurable).file
+
+    private fun refOf(id: String, role: String, file: File): DurableAssetRef =
+        DurableAssetRef(
+            id = id,
+            role = role,
+            path = file.absolutePath,
+            sizeBytes = file.length(),
+            sha256 = try { DurableAssetStore.sha256Hex(file) } catch (_: Throwable) { "" }
+        )
+
+    private fun pendingDir(): File {
+        val root = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES) ?: appContext.filesDir
+        return File(root, PendingCapturePolicy.PENDING_SUBDIR).apply { mkdirs() }
+    }
+
+    /**
+     * R5/B01：第一道閘門前的 precommit journal（no-clobber 原子發布）。
+     * 記錄本次 captureId 的原 RAW 與可選 JPEG 伴生檔（path/size/SHA256/role）
+     * 及任何明確 partial 原因，作為 process death / cancel / exception 的
+     * 可恢復紀錄。DB 成功後只清這份本次 journal，不刪任何檔案。
+     */
+    private fun writePrecommitJournal(
+        photoId: String,
+        rollId: String?,
+        recipeSnapshotJson: String,
+        recipeSignature: String,
+        capturedAtMs: Long,
+        original: File,
+        companion: File?,
+        partialReason: String?
+    ): File? {
+        val journal = File(pendingDir(), PendingCapturePolicy.precommitJournalName(original))
+        val content = CapturePersistencePolicy.metadata(
+            context = CapturePersistencePolicy.Context(
+                photoId = photoId,
+                rollId = rollId,
+                recipeSnapshotJson = recipeSnapshotJson,
+                recipeSignature = recipeSignature,
+                capturedAtMs = capturedAtMs
+            ),
+            originalPath = original.absolutePath,
+            sizeBytes = original.length(),
+            reason = "PRECOMMIT_DURABLE_BEFORE_ROOM_COMMIT",
+            recoveryStatus = "PRECOMMIT",
+            originalSha256 = try { DurableAssetStore.sha256Hex(original) } catch (_: Throwable) { null },
+            companionId = photoId,
+            companionPath = companion?.absolutePath,
+            companionSizeBytes = companion?.length(),
+            companionSha256 = companion?.let { try { DurableAssetStore.sha256Hex(it) } catch (_: Throwable) { null } },
+            partialReason = partialReason,
+            phase = "PRECOMMIT"
+        )
+        val published = PendingCapturePolicy.writeMetadataSafely(journal, content)
+        if (published == null) Log.w(TAG, "precommit journal 發布失敗（不刪任何檔）：${journal.name}")
+        return published
+    }
+
+    /** 只刪本嘗試自己發布的 journal，且驗 photoId + originalPath 後才刪。 */
+    private suspend fun clearOwnJournal(journal: File?, photoId: String, originalPath: String) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            if (PendingCapturePolicy.deleteOwnJournal(journal, photoId, originalPath)) {
+                Log.i(TAG, "DB 成功後已清除本次 precommit metadata（不刪檔）：${journal?.name}")
+            }
+        }
+    }
+
+    /** R5/B01：單張持久化結果；partialReason 表示預期雙檔但只有一個 durable。 */
+    data class SingleSaveOutcome(
+        val photo: PhotoEntity?,
+        val failureReason: String?,
+        val partialReason: String? = null,
+        val original: DurableAssetRef? = null,
+        val companion: DurableAssetRef? = null,
+        val pendingResult: PendingCapturePolicy.PendingSaveResult? = null
+    ) {
+        val isSuccess: Boolean get() = photo != null && failureReason == null
+        val hasPartialFailure: Boolean get() = partialReason != null
+    }
+
+    /**
+     * R5/B01 — 單張持久化（與 roll 同一資料契約）：
+     *  1. 先持久原 RAW，再持久可選原生 JPEG 伴生檔（重用已 durable 檔、no-clobber），
+     *     兩者都在任何閘門之前；
+     *  2. 寫 precommit journal（photoId + 兩檔 path/size/SHA256/role + partialReason）；
+     *  3. insertSingle；成功 → 只清本次 journal，不刪檔；
+     *  4. 拒絕 / cancel / exception / process death → 保留兩檔；
+     *  5. commit race 用 NonCancellable readback：成功或 unknown 都不刪任何檔。
+     */
+    suspend fun saveSingleWithOutcome(
+        source: File,
+        id: String,
+        recipe: String,
+        at: Long,
+        camera: String?,
+        companionFile: File? = null,
+        captureContext: CaptureContextPolicy.Context? = null
+    ): SingleSaveOutcome = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val saved = persistAsset(source, "orig", stamp = at)
+        if (!DurableAssetStore.canCommit(saved, appContext.cacheDir)) {
+            val why = (saved as? DurableSaveResult.Failure)?.reason ?: "DURABLE_ASSET_VERIFY_FAILED"
+            return@withContext SingleSaveOutcome(null, why)
+        }
+        val file = (saved as DurableSaveResult.Success).file
+        val origRef = refOf(id, "orig", file)
+
+        // 伴生檔：在任何閘門/插入之前持久化，且綁定 owner 原檔名稱。
+        val compDetail = persistCompanionDetailed(companionFile, at, file)
+        val companion = compDetail.file
+        val partial = if (companionFile != null && companion == null) {
+            compDetail.failureReason ?: "COMPANION_NOT_DURABLE"
+        } else null
+        val compRef = companion?.let { refOf(id, "comp", it) }
+
+        val pendingCtx: CaptureContextPolicy.Context = captureContext
+            ?: CaptureContextPolicy.freeze(
+                mode = CaptureContextPolicy.Mode.SINGLE_SHOT,
+                rollId = null,
+                photoId = id,
+                recipeSignature = "",
+                cameraId = camera,
+                lensId = null,
+                capturedAtMs = at,
+                recipeSnapshotJson = recipe
+            )
+        val journal = writePrecommitJournal(
+            photoId = id, rollId = pendingCtx.rollId, recipeSnapshotJson = pendingCtx.recipeSnapshotJson,
+            recipeSignature = pendingCtx.recipeSignature, capturedAtMs = at,
+            original = file, companion = companion, partialReason = partial
+        )
+
+        val photo = PhotoEntity(id, null, 0, file.absolutePath, null, recipe, at,
+            renderStatus = "raw_only", fileSize = file.length(), sha256 = origRef.sha256,
+            cameraId = camera, mimeType = if (file.extension.equals("dng", true)) "image/dng" else "image/jpeg",
+            companionJpegAssetUri = companion?.absolutePath)
+
+        try {
+            repository.insertSingle(photo)
+            clearOwnJournal(journal, id, file.absolutePath)
+            SingleSaveOutcome(photo, null, partial, origRef, compRef)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                val readback = runCatching { repository.getPhotoById(id) }
+                val existing = readback.getOrNull()
+                if (existing != null) {
+                    // commit 已成功：清本次 journal、保留兩檔。
+                    clearOwnJournal(journal, id, file.absolutePath)
+                } else {
+                    // 尚未成功或 unknown：保留兩檔 + journal，並建立 pending metadata。
+                    persistPendingCapture(
+                        originalFile = source, captureContext = pendingCtx,
+                        reason = "SINGLE_INSERT_CANCELLED",
+                        alreadyDurable = file,
+                        companionSource = companionFile,
+                        companionAlreadyDurable = companion,
+                        partialReason = partial
+                    )
+                }
+            }
+            throw e
+        } catch (e: Throwable) {
+            val readback = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { repository.getPhotoById(id) }
+            }
+            val existing = readback.getOrNull()
+            if (existing != null) {
+                // commit race：DB 已有此 photoId → 成功，清本次 journal，不刪檔。
+                clearOwnJournal(journal, id, file.absolutePath)
+                SingleSaveOutcome(existing, null, partial, origRef, compRef)
+            } else {
+                // 失敗或 readback unknown：兩檔 + journal 一律保留。
+                val pending = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching {
+                        persistPendingCapture(
+                            originalFile = source, captureContext = pendingCtx,
+                            reason = "SINGLE_INSERT_FAILED: ${e.message}",
+                            alreadyDurable = file,
+                            companionSource = companionFile,
+                            companionAlreadyDurable = companion,
+                            partialReason = partial
+                        )
+                    }.getOrNull()
+                }
+                SingleSaveOutcome(null, "SINGLE_INSERT_FAILED: ${e.message}", partial, origRef, compRef, pending)
+            }
         }
     }
 
     /** 持久化失敗的明確原因（供 ViewModel 顯示，不再以 null 混充成功）。 */
     suspend fun saveSingle(source: File, id: String, recipe: String, at: Long,
-                           camera: String?, companionFile: File? = null): PhotoEntity = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val saved = persistAsset(source, "orig", stamp = at)
-        check(DurableAssetStore.canCommit(saved, appContext.cacheDir))
-        val file = (saved as DurableSaveResult.Success).file
-        // R5/B3(ii)：同 captureId/at 的 JPEG 伴生檔（CameraX RAW+JPEG）；失敗只留 RAW，不假造路徑。
-        val companion = persistCompanion(companionFile, at)
-        val photo = PhotoEntity(id, null, 0, file.absolutePath, null, recipe, at,
-            renderStatus = "raw_only", fileSize = file.length(), sha256 = null,
-            cameraId = camera, mimeType = if (file.extension.equals("dng", true)) "image/dng" else "image/jpeg",
-            companionJpegAssetUri = companion?.absolutePath)
-        repository.insertSingle(photo)
-        photo
+                           camera: String?, companionFile: File? = null): PhotoEntity {
+        val outcome = saveSingleWithOutcome(source, id, recipe, at, camera, companionFile)
+        return outcome.photo ?: error(outcome.failureReason ?: "SINGLE_INSERT_FAILED")
     }
 
     data class CaptureOutcome(
         val frameNumber: Int?,
         val failureReason: String?,
-        val pendingResult: PendingCapturePolicy.PendingSaveResult? = null
+        val pendingResult: PendingCapturePolicy.PendingSaveResult? = null,
+        /** R5/B01：預期雙檔但只有一個 durable 時的明確原因；null = 無 partial。 */
+        val partialReason: String? = null,
+        val original: DurableAssetRef? = null,
+        val companion: DurableAssetRef? = null
     ) {
         val isSuccess: Boolean get() = frameNumber != null && failureReason == null
+        /** 不得單憑 RAW 成功或 JPEG 失敗就宣稱雙檔完整。 */
+        val hasPartialFailure: Boolean get() = partialReason != null
+        val dualAssetComplete: Boolean get() = isSuccess && companion != null && partialReason == null
     }
 
     /**
@@ -149,7 +352,13 @@ class FilmRollUseCase(
         captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context,
         reason: String,
         recoveryStatus: String = "RECOVERABLE_PENDING",
-        alreadyDurable: java.io.File? = null
+        alreadyDurable: java.io.File? = null,
+        /** R5/B01：可選的原生 JPEG 伴生檔（cache 暫存），與原 RAW 在同一次 pending 中一起持久化。 */
+        companionSource: java.io.File? = null,
+        /** R5/B01：呼叫端已持久化的伴生檔（重用，不複製第二份）。 */
+        companionAlreadyDurable: java.io.File? = null,
+        /** R5/B01：若呼叫端已判定 partial，沿用該明確原因。 */
+        partialReason: String? = null
     ): PendingCapturePolicy.PendingSaveResult {
         val picturesRoot = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
         val internalRoot = appContext.filesDir
@@ -180,8 +389,41 @@ class FilmRollUseCase(
             (result as DurableSaveResult.Success).file
         }
 
+        // R5/B01：伴生檔在同一次 pending 中持久化（重用已 durable、no-clobber、綁 owner 檔名）。
+        val durableCompanion: java.io.File? = when {
+            companionAlreadyDurable != null &&
+                DurableAssetStore.isValidDurableAsset(companionAlreadyDurable, appContext.cacheDir) ->
+                companionAlreadyDurable
+            companionSource != null -> {
+                val compResult = DurableAssetStore.save(
+                    source = companionSource,
+                    cacheRoot = appContext.cacheDir,
+                    externalPicturesRoot = picturesRoot,
+                    role = "comp",
+                    stamp = captureContext.capturedAtMs,
+                    appFilesRoot = internalRoot,
+                    preferredNameOverride = durable.nameWithoutExtension + "_comp." +
+                        companionSource.extension.ifEmpty { "jpg" }
+                )
+                if (DurableAssetStore.canCommit(compResult, appContext.cacheDir)) {
+                    (compResult as DurableSaveResult.Success).file
+                } else {
+                    Log.w(TAG, "Pending 伴生 JPEG 持久化失敗：${(compResult as? DurableSaveResult.Failure)?.reason}")
+                    null
+                }
+            }
+            else -> null
+        }
+        val effectivePartial = if (durableCompanion == null && (companionSource != null || partialReason != null)) {
+            partialReason ?: "COMPANION_NOT_DURABLE"
+        } else null
+
         // C1-C：以 temp + flush + 驗證 + 安全發布（atomic rename）寫入 metadata
         val metadataFile = java.io.File(pendingDir, PendingCapturePolicy.metadataName(durable))
+        val origSha = try { DurableAssetStore.sha256Hex(durable) } catch (_: Throwable) { null }
+        val compSha = durableCompanion?.let {
+            try { DurableAssetStore.sha256Hex(it) } catch (_: Throwable) { null }
+        }
         val metadataContent = CapturePersistencePolicy.metadata(
             context = CapturePersistencePolicy.Context(
                 photoId = captureContext.photoId,
@@ -193,17 +435,29 @@ class FilmRollUseCase(
             originalPath = durable.absolutePath,
             sizeBytes = durable.length(),
             reason = reason,
-            recoveryStatus = recoveryStatus
+            recoveryStatus = recoveryStatus,
+            originalSha256 = origSha,
+            companionId = captureContext.photoId,
+            companionPath = durableCompanion?.absolutePath,
+            companionSizeBytes = durableCompanion?.length(),
+            companionSha256 = compSha,
+            partialReason = effectivePartial
         )
 
         val published = PendingCapturePolicy.writeMetadataSafely(metadataFile, metadataContent)
         return if (published != null) {
             Log.i(TAG, "Pending Capture 已保存：${durable.name}（原因 $reason，metadata 已安全發布" +
                 "，沿用既有持久檔=${alreadyDurable != null}，不刪除、不換卷）")
-            PendingCapturePolicy.PendingSaveResult.DurableWithMetadata(durable, published, recoveryStatus)
+            PendingCapturePolicy.PendingSaveResult.DurableWithMetadata(
+                durable, published, recoveryStatus, durableCompanion, effectivePartial
+            )
         } else {
             Log.w(TAG, "Pending Capture metadata 寫入失敗（原圖仍已持久保存於 ${durable.absolutePath}，標記為 DURABLE_UNINDEXED）")
-            PendingCapturePolicy.PendingSaveResult.DurableUnindexed(durable, "PENDING_METADATA_WRITE_FAILED")
+            PendingCapturePolicy.PendingSaveResult.DurableUnindexed(
+                durable, "PENDING_METADATA_WRITE_FAILED",
+                companionFile = durableCompanion,
+                partialReason = effectivePartial
+            )
         }
     }
 
@@ -385,34 +639,47 @@ class FilmRollUseCase(
         /** T-02：凍結的 Capture Context；提供時所有拒絕都能建立 Pending 記錄。 */
         captureContext: com.spektrashoot.app.library.CaptureContextPolicy.Context? = null,
         /**
-         * R5/B3(ii)：同一 captureId 的 JPEG 伴生檔（CameraX RAW+JPEG，cache 暫存）。
-         * 與 RAW 使用相同 stamp 持久化為 frame_<stamp>_comp.jpg，路徑寫入
-         * PhotoEntity.companionJpegAssetUri；未提供或失敗時只保留 RAW（不假造）。
+         * R5/B01：同一 captureId 的 JPEG 伴生檔（CameraX RAW+JPEG，cache 暫存）。
+         * 與 RAW 都在第一道閘門之前持久化（<orig-stem>_comp.jpg），路徑寫入
+         * PhotoEntity.companionJpegAssetUri；未提供時是正常 RAW_ONLY，不假造。
+         * 預期有但持久化失敗 → partialReason 明示，且保留已 durable 的那一檔。
          */
         companionJpeg: File? = null
     ): CaptureOutcome {
-        // T-02 統一流徑：CAPTURED → DURABLE_ORIGINAL → ROOM_COMMIT / RECOVERABLE_PENDING。
+        // T-02 統一流徑：CAPTURED → DURABLE_ORIGINAL + COMPANION → PRECOMMIT JOURNAL → ROOM_COMMIT / RECOVERABLE_PENDING。
         // 所有拒絕都走同一個 recover()；不允許任何閘門在持久化前直接 return。
         val pendingCtx = captureContext
-        // 讓 catch（SQLite rollback / constraint）也能沿用同一份持久原圖，
-        // 不重複複製第二張照片。
+        val captureStamp = captureContext?.capturedAtMs ?: System.currentTimeMillis()
+        // 讓 catch（SQLite rollback / constraint）也能沿用同一份持久原圖/伴生檔，
+        // 不重複複製第二份。
         var durableOriginal: java.io.File? = null
+        var durableCompanion: File? = null
+        var partialReason: String? = null
+        var originalRef: DurableAssetRef? = null
+        var companionRef: DurableAssetRef? = null
 
-        /** 任一拒絕：以已持久原圖建立可恢復記錄，明確回報，不換卷、不刪除。 */
+        /** 任一拒絕：以已持久原 RAW + 可選伴生檔建立可恢復記錄，明確回報，不換卷、不刪除。 */
         suspend fun recover(reason: String, durable: java.io.File?): CaptureOutcome {
+            val comp = durableCompanion
+            val part = partialReason
             val pendingRes = if (pendingCtx != null && durable != null) {
-                persistPendingCapture(
-                    originalFile = originalFile,
-                    captureContext = pendingCtx,
-                    reason = reason,
-                    alreadyDurable = durable
-                )
+                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    persistPendingCapture(
+                        originalFile = originalFile,
+                        captureContext = pendingCtx,
+                        reason = reason,
+                        alreadyDurable = durable,
+                        companionSource = if (comp == null) companionJpeg else null,
+                        companionAlreadyDurable = comp,
+                        partialReason = part
+                    )
+                }
             } else null
-            return CaptureOutcome(null, reason, pendingRes)
+            if (durable != null && originalRef == null) originalRef = refOf(photoId, "orig", durable)
+            if (comp != null && companionRef == null) companionRef = refOf(photoId, "comp", comp)
+            return CaptureOutcome(null, reason, pendingRes, part, originalRef, companionRef)
         }
 
-        val captureStamp = captureContext?.capturedAtMs ?: System.currentTimeMillis()
-        var durableCompanion: File? = null
         return try {
             // ── 階段 1：原圖先完成持久化（唯一持久化入口，避免重複複製）──
             val persisted = persistAsset(originalFile, "orig", stamp = captureStamp)
@@ -425,8 +692,29 @@ class FilmRollUseCase(
             }
             val durable = (persisted as DurableSaveResult.Success).file
             durableOriginal = durable
+            originalRef = refOf(photoId, "orig", durable)
 
-            // ── 階段 2：所有閘門；任何拒絕都以 durable 建立 Pending ──
+            // R5/B01：伴生 JPEG 也必須在第一道閘門之前持久化（不可等容量閘之後才做）。
+            // 綁定 owner 原檔名（不是只靠 stamp），重用已 durable 檔，no-clobber。
+            durableCompanion = persistCompanion(companionJpeg, captureStamp, durable)
+            partialReason = if (companionJpeg != null && durableCompanion == null) {
+                "COMPANION_NOT_DURABLE"
+            } else null
+            companionRef = durableCompanion?.let { refOf(photoId, "comp", it) }
+
+            // 第一道閘門前的 precommit journal（process death / cancel / reject 皆可恢復）。
+            val journal: File? = writePrecommitJournal(
+                photoId = photoId,
+                rollId = pendingCtx?.rollId ?: rollId,
+                recipeSnapshotJson = pendingCtx?.recipeSnapshotJson ?: frozenRecipeJson ?: "",
+                recipeSignature = pendingCtx?.recipeSignature ?: recipe.recipeId,
+                capturedAtMs = captureStamp,
+                original = durable,
+                companion = durableCompanion,
+                partialReason = partialReason
+            )
+
+            // ── 階段 2：所有閘門；任何拒絕都以 durable(+companion) 建立 Pending ──
             val roll = if (rollId != null) {
                 repository.getRoll(rollId)
                     ?: return recover("SELECTED_ROLL_NOT_FOUND", durable)
@@ -455,8 +743,7 @@ class FilmRollUseCase(
             }
 
             // ── 階段 3：Room Transaction Commit ──
-            // R5/B3(ii)：同一 captureId/stamp 的 JPEG 伴生檔先持久化；只把持久路徑寫進 Room。
-            durableCompanion = persistCompanion(companionJpeg, captureStamp)
+            // R5/B01：只把已持久路徑寫進 Room；伴生檔已在階段 1 持久化。
             val result = repository.addPhotoToRoll(
                 rollId = roll.rollId,
                 photoId = photoId,
@@ -469,6 +756,7 @@ class FilmRollUseCase(
                 height = 0,
                 mimeType = if (durable.name.lowercase().endsWith(".dng")) "image/dng" else "image/jpeg",
                 fileSize = durable.length(),
+                sha256 = originalRef?.sha256,
                 cameraId = cameraId,
                 lensId = lensId,
                 iso = recipe.iso,
@@ -479,43 +767,68 @@ class FilmRollUseCase(
 
             val rejectedReason = (result as? FrameCommitResult.Rejected)?.reason
             if (rejectedReason != null) {
-                // 交易內容量競爭 / ABORT / rollback → 原圖已在持久區，建立恢復記錄。
-                // R5/B3(ii)：未入庫的持久伴生檔是精確孤兒，立即清除（原始 RAW 不受影響）。
-                durableCompanion?.let { orphan ->
-                    if (orphan.delete()) Log.i(TAG, "已清理未入庫 JPEG 伴生檔 ${orphan.name}")
+                // B01：交易內容量競爭 / ABORT / rollback。不得刪除已持久伴生檔或原 RAW；
+                // 以 NonCancellable readback 確認是否有 commit race 成功。
+                val readback = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching { repository.getPhotoById(photoId) }
                 }
-                durableCompanion = null
-                return recover(rejectedReason, durable)
-            }
-            val nextFrame = (result as FrameCommitResult.Committed).frameNumber
+                val existing = readback.getOrNull()
+                if (existing != null) {
+                    // commit race 成功：清本次 journal，不刪任何檔。
+                    clearOwnJournal(journal, photoId, durable.absolutePath)
+                    CaptureOutcome(existing.frameNumber.takeIf { it > 0 } ?: 1, null, null, partialReason, originalRef, companionRef)
+                } else {
+                    // 拒絕或 readback unknown：兩檔與 journal 一律保留，建 pending。
+                    return recover(rejectedReason, durable)
+                }
+            } else {
+                val nextFrame = (result as FrameCommitResult.Committed).frameNumber
 
-            val updatedRoll = repository.getRoll(roll.rollId)
-            if (updatedRoll != null && updatedRoll.remainingCount <= 0) {
-                repository.finishRoll(roll.rollId, early = false)
-                Log.i(TAG, "底片卷 ${roll.rollId} 已滿，自動標記 FULL")
-            }
+                // DB 成功後只清本次 precommit metadata，不刪檔。
+                clearOwnJournal(journal, photoId, durable.absolutePath)
 
-            Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${durable.name}（未顯影）")
-            CaptureOutcome(nextFrame, null)
+                val updatedRoll = repository.getRoll(roll.rollId)
+                if (updatedRoll != null && updatedRoll.remainingCount <= 0) {
+                    repository.finishRoll(roll.rollId, early = false)
+                    Log.i(TAG, "底片卷 ${roll.rollId} 已滿，自動標記 FULL")
+                }
+
+                Log.i(TAG, "Film Roll Capture: 第 $nextFrame 格寫入原始檔 ${durable.name}（未顯影）")
+                CaptureOutcome(nextFrame, null, null, partialReason, originalRef, companionRef)
+            }
         } catch (e: Throwable) {
             // C1-D：結構化並發 — CancellationException 不得被當作普通失敗吞沒
             if (e is kotlinx.coroutines.CancellationException) {
-                if (pendingCtx != null && durableOriginal != null) {
+                // B01：取消前先 NonCancellable readback；成功/unknown 都不刪兩檔。
+                val existing = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    runCatching { repository.getPhotoById(photoId) }.getOrNull()
+                }
+                if (existing == null && pendingCtx != null && durableOriginal != null) {
                     kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                         persistPendingCapture(
                             originalFile = originalFile,
                             captureContext = pendingCtx,
                             reason = "COROUTINE_CANCELLED_BEFORE_ROOM_COMMIT",
-                            alreadyDurable = durableOriginal
+                            alreadyDurable = durableOriginal,
+                            companionSource = if (durableCompanion == null) companionJpeg else null,
+                            companionAlreadyDurable = durableCompanion,
+                            partialReason = partialReason
                         )
                     }
                 }
                 throw e
             }
-            // SQLite Constraint / rollback / 其他例外 → 沿用階段 1 已持久原圖，
-            // 建立可恢復記錄（不重新複製，避免第二份）。
+            // SQLite Constraint / rollback / 其他例外 → 以 NonCancellable readback 判定
+            // commit race；成功/unknown 都不刪任何檔，失敗則沿用已持久兩檔建立恢復記錄。
             Log.e(TAG, "Film Roll Capture 寫入失敗: ${e.message}", e)
-            recover("FRAME_COMMIT_FAILED: ${e.message}", durableOriginal)
+            val existing = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { repository.getPhotoById(photoId) }.getOrNull()
+            }
+            if (existing != null) {
+                CaptureOutcome(existing.frameNumber.takeIf { it > 0 } ?: 1, null, null, partialReason, originalRef, companionRef)
+            } else {
+                recover("FRAME_COMMIT_FAILED: ${e.message}", durableOriginal)
+            }
         }
     }
 

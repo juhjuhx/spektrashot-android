@@ -84,33 +84,43 @@ class B3DurableCompanionContractTest {
         assertTrue(repo.contains("companionJpegAssetUri = companionJpegAssetUri"))
     }
 
-    // ── FilmRollUseCase: same-stamp durable companion ────────────
+    // ── FilmRollUseCase: B01 capture-scoped durable companion ────
 
     @Test
-    fun useCasePersistsCompanionWithRoleCompAndSameCaptureStamp() {
+    fun useCasePersistsCompanionWithRoleCompAndSameCaptureIdentity() {
         val useCase = readRepoFile("java/com/spektrashoot/app/library/FilmRollUseCase.kt")
         assertTrue(useCase.contains("role = \"comp\""))
-        assertTrue(useCase.contains("private fun persistCompanion(companionJpeg: File?, stamp: Long): File?"))
-        assertTrue(useCase.contains("companionJpeg == null || !companionJpeg.exists() || companionJpeg.length() <= 0L"))
-        // saveSingle: same stamp (at) for RAW + companion, uri recorded from durable path.
+        assertTrue(useCase.contains("private fun persistCompanion(companionJpeg: File?, stamp: Long, ownerDurable: File? = null): File?"))
+        assertTrue(useCase.contains("!companionJpeg.exists() || !companionJpeg.isFile || companionJpeg.length() <= 0L"))
+        // saveSingle: B01 routes through the same durable/pair contract (owner-derived name,
+        // companion persisted before precommit journal + insertSingle).
         assertTrue(useCase.contains("persistAsset(source, \"orig\", stamp = at)"))
-        assertTrue(useCase.contains("val companion = persistCompanion(companionFile, at)"))
+        assertTrue(useCase.contains("persistCompanionDetailed(companionFile, at, file)"))
         assertTrue(useCase.contains("companionJpegAssetUri = companion?.absolutePath"))
-        // captureWithoutDevelopment: same capture stamp for RAW + companion.
+        // captureWithoutDevelopment: companion durable BEFORE the first gate, same capture stamp.
         assertTrue(useCase.contains("companionJpeg: File? = null"))
         assertTrue(useCase.contains("val captureStamp = captureContext?.capturedAtMs ?: System.currentTimeMillis()"))
         assertTrue(useCase.contains("persistAsset(originalFile, \"orig\", stamp = captureStamp)"))
-        assertTrue(useCase.contains("durableCompanion = persistCompanion(companionJpeg, captureStamp)"))
+        assertTrue(useCase.contains("durableCompanion = persistCompanion(companionJpeg, captureStamp, durable)"))
         assertTrue(useCase.contains("companionJpegAssetUri = durableCompanion?.absolutePath"))
+        // Companion name derives from the durable original stem, not the shared stamp alone.
+        assertTrue(useCase.contains("\"_comp.\""))
+        // Precommit journal written before the first gate.
+        val gateIdx = useCase.indexOf("commitDecision(")
+        val journalIdx = useCase.indexOf("writePrecommitJournal(")
+        assertTrue("precommit journal must precede first capacity gate", journalIdx in 0 until gateIdx)
     }
 
     @Test
-    fun rejectedRoomCommitCleansOnlyTheDurableCompanionOrphan() {
+    fun rejectedRoomCommitPreservesBothDurableAssetsNoOrphanDelete() {
         val useCase = readRepoFile("java/com/spektrashoot/app/library/FilmRollUseCase.kt")
-        assertTrue(useCase.contains("if (orphan.delete()) Log.i(TAG, \"已清理未入庫 JPEG 伴生檔"))
-        assertTrue(useCase.contains("durableCompanion = null"))
-        // The RAW durable file is never deleted on rejection.
+        // B01: no deletion of the durable companion or RAW on reject/cancel/exception;
+        // commit race is resolved by NonCancellable readback.
+        assertFalse(useCase.contains("if (orphan.delete()) Log.i(TAG, \"已清理未入庫 JPEG 伴生檔"))
+        assertFalse(useCase.contains("durableCompanion = null"))
+        assertFalse(useCase.contains("companion.delete()"))
         assertFalse(useCase.contains("durable.delete()"))
+        assertTrue(useCase.contains("kotlinx.coroutines.NonCancellable"))
     }
 
     @Test

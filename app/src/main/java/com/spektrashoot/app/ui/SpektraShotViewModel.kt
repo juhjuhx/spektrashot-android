@@ -1050,15 +1050,23 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         isProcessing = true
         rollScope.launch {
-            val saved = try {
-                filmRollUseCase.saveSingle(rawFile, frozen.photoId, frozen.recipeSnapshotJson,
-                    frozen.capturedAtMs, frozen.cameraId, companionFile = companionJpeg)
-            } catch (e: Exception) {
-                withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
-                    runCatching { filmRollUseCase.persistPendingCapture(rawFile, frozen, "SINGLE_INSERT_FAILED", alreadyDurable = rawFile) }
-                }
+            // R5/B01：單張與整卷共用同一資料契約（原 RAW + 可選原生 JPEG 伴生檔，
+            // 都在第一道閘門前持久化 + precommit journal；失敗/取消保留兩檔）。
+            val outcome = try {
+                filmRollUseCase.saveSingleWithOutcome(
+                    source = rawFile,
+                    id = frozen.photoId,
+                    recipe = frozen.recipeSnapshotJson,
+                    at = frozen.capturedAtMs,
+                    camera = frozen.cameraId,
+                    companionFile = companionJpeg,
+                    captureContext = frozen
+                )
+            } catch (e: Throwable) {
+                // saveSingleWithOutcome 自己已在失敗/取消時保留兩檔與 pending metadata；
+                // 這裡只把例外（含 CancellationException）如實反映，不假造成功。
                 if (e is kotlinx.coroutines.CancellationException) {
-                    withContext(Dispatchers.Main) { finishCapture(frozen, "SINGLE_INSERT_FAILED") }
+                    withContext(Dispatchers.Main) { finishCapture(frozen, "SINGLE_INSERT_CANCELLED") }
                     throw e
                 }
                 cameraManager.notifyCaptureFailed()
@@ -1067,6 +1075,19 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 PerfLog.mark("shutter_durable_failed", "SINGLE_INSERT_FAILED ${rawFile.name}")
                 finishCapture(frozen, "SINGLE_INSERT_FAILED")
                 return@launch
+            }
+            val saved = outcome.photo
+            if (saved == null || outcome.failureReason != null) {
+                cameraManager.notifyCaptureFailed()
+                isProcessing = false
+                errorMessage = "單張未入庫，請保留原檔並檢查空間"
+                PerfLog.mark("shutter_durable_failed", "SINGLE_INSERT_FAILED ${rawFile.name}")
+                finishCapture(frozen, "SINGLE_INSERT_FAILED")
+                return@launch
+            }
+            if (outcome.hasPartialFailure) {
+                // 預期雙檔但只有一檔 durable：明確告知 partial，不宣稱雙檔完整。
+                errorMessage = "單張已保存，但伴生 JPEG 未持久化：${outcome.partialReason}"
             }
             cameraManager.notifyCaptureCommitted()
             // D1: single-shot shutter→durable elapsed (opt-in; no-op when PerfLog disabled).
@@ -1231,6 +1252,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             withContext(Dispatchers.Main) {
                 isProcessing = false
                 if (outcome.isSuccess) {
+                    if (outcome.hasPartialFailure) {
+                        // 預期雙檔但只有一檔 durable：明確 partial，不宣稱雙檔完整。
+                        errorMessage = "已寫入，但伴生 JPEG 未持久化：${outcome.partialReason}"
+                    }
                     // D1: roll frame shutter→durable elapsed; per-shot commit does not wait for development.
                     PerfLog.mark(
                         "shutter_durable",

@@ -173,31 +173,57 @@ object CapturePersistencePolicy {
     /**
      * Pending Metadata：至少含 Photo ID、原目標卷、配方快照識別、原圖路徑、
      * 檔案長度、失敗原因與恢復狀態；明確標記不得刪除。
+     *
+     * R5/B01 additive optional fields: one captureId/photoId pairs the durable
+     * original (role=orig) with an optional durable native JPEG companion
+     * (role=comp).  Each side records path + byte size + SHA-256 + role, and a
+     * partial failure carries an explicit `partialReason`.  Defaults keep the
+     * v1 JSON shape (old readers ignore unknown fields; new readers parse v1).
      */
     fun metadata(
         context: Context,
         originalPath: String,
         sizeBytes: Long,
         reason: String,
-        recoveryStatus: String
+        recoveryStatus: String,
+        kind: String = "RECOVERABLE_PENDING",
+        originalSha256: String? = null,
+        companionId: String? = null,
+        companionPath: String? = null,
+        companionSizeBytes: Long? = null,
+        companionSha256: String? = null,
+        partialReason: String? = null,
+        phase: String? = null
     ): String {
         fun js(s: String?) = escapeJson(s)
-        return "{" +
-            "\"kind\":\"RECOVERABLE_PENDING\"," +
-            "\"photoId\":${js(context.photoId)}," +
-            "\"originalRollId\":${js(context.rollId)}," +
-            "\"recipeSignature\":${js(context.recipeSignature)}," +
-            "\"recipeSnapshotJson\":${js(context.recipeSnapshotJson)}," +
-            "\"originalPath\":${js(originalPath)}," +
-            "\"sizeBytes\":$sizeBytes," +
-            "\"capturedAtMs\":${context.capturedAtMs}," +
-            "\"reason\":${js(reason)}," +
-            "\"recoveryStatus\":${js(recoveryStatus)}," +
-            "\"action\":\"MARK_ONLY_NO_DELETE\"," +
-            "\"claimable\":true," +
-            "\"reassociateable\":true," +
-            "\"exportable\":true," +
-            "\"detectedAt\":${System.currentTimeMillis()}" +
-            "}"
+        val sb = StringBuilder("{")
+        sb.append("\"kind\":${js(kind)},")
+        sb.append("\"photoId\":${js(context.photoId)},")
+        sb.append("\"originalRollId\":${js(context.rollId)},")
+        sb.append("\"recipeSignature\":${js(context.recipeSignature)},")
+        sb.append("\"recipeSnapshotJson\":${js(context.recipeSnapshotJson)},")
+        sb.append("\"originalPath\":${js(originalPath)},")
+        sb.append("\"originalRole\":\"orig\",")
+        sb.append("\"sizeBytes\":$sizeBytes,")
+        if (originalSha256 != null) sb.append("\"originalSha256\":${js(originalSha256)},")
+        if (companionPath != null) {
+            sb.append("\"companionId\":${js(companionId ?: context.photoId)},")
+            sb.append("\"companionPath\":${js(companionPath)},")
+            sb.append("\"companionRole\":\"comp\",")
+            if (companionSizeBytes != null) sb.append("\"companionSizeBytes\":$companionSizeBytes,")
+            if (companionSha256 != null) sb.append("\"companionSha256\":${js(companionSha256)},")
+        }
+        if (partialReason != null) sb.append("\"partialReason\":${js(partialReason)},")
+        if (phase != null) sb.append("\"phase\":${js(phase)},")
+        sb.append("\"capturedAtMs\":${context.capturedAtMs},")
+        sb.append("\"reason\":${js(reason)},")
+        sb.append("\"recoveryStatus\":${js(recoveryStatus)},")
+        sb.append("\"action\":\"MARK_ONLY_NO_DELETE\",")
+        sb.append("\"claimable\":true,")
+        sb.append("\"reassociateable\":true,")
+        sb.append("\"exportable\":true,")
+        sb.append("\"detectedAt\":${System.currentTimeMillis()}")
+        sb.append("}")
+        return sb.toString()
     }
 }

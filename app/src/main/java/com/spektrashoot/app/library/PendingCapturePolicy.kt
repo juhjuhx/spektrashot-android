@@ -923,6 +923,7 @@ internal fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
             }
         }
         val original = VerifiedAsset(photoId, "orig", originalPath, originalSize, originalSha)
+        val partialReason = (json.opt("partialReason") as? String)?.takeIf { it.isNotBlank() }
 
         val companionPathValue = json.opt("companionPath")
         var companion: VerifiedAsset? = null
@@ -951,20 +952,27 @@ internal fun tryOsLink(tempFile: File, targetFile: File): LinkOutcome {
                 !CaptureAssetPolicy.isUnderPersistentRoot(companionFile, persistentRoots)) {
                 return invalid("COMPANION_NOT_DURABLE")
             }
+            var companionPresent = true
             if (checkFilesOnDisk) {
-                if (!companionFile.isFile || companionFile.length() <= 0L) return invalid("COMPANION_MISSING")
-                if (compSize != null && companionFile.length() != compSize) {
+                if (!companionFile.isFile || companionFile.length() <= 0L) {
+                    if (partialReason == null) return invalid("COMPANION_MISSING")
+                    // 合法 partial recovery：missing companion 已有明確 partialReason，
+                    // 原檔仍可恢復；不建立 companion asset、不假造 digest。
+                    companionPresent = false
+                }
+                if (companionPresent && compSize != null && companionFile.length() != compSize) {
                     return invalid("COMPANION_SIZE_MISMATCH")
                 }
-                if (compSha != null &&
+                if (companionPresent && compSha != null &&
                     !DurableAssetStore.sha256Hex(companionFile).equals(compSha, ignoreCase = true)) {
                     return invalid("COMPANION_SHA_MISMATCH")
                 }
             }
-            val verifiedSize = compSize ?: companionFile.length()
-            companion = VerifiedAsset(companionId, "comp", companionPathValue, verifiedSize, compSha)
+            if (companionPresent) {
+                val verifiedSize = compSize ?: companionFile.length()
+                companion = VerifiedAsset(companionId, "comp", companionPathValue, verifiedSize, compSha)
+            }
         }
-        val partialReason = (json.opt("partialReason") as? String)?.takeIf { it.isNotBlank() }
         val recoveryStatus = json.opt("recoveryStatus") as? String
         val phase = json.opt("phase") as? String
         return RecoveryVerification.Valid(

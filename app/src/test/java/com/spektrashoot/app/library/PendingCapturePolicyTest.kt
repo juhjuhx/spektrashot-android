@@ -401,4 +401,310 @@ class PendingCapturePolicyTest {
         assertEquals("COMPANION_NOT_DURABLE", pair.partialReason)
         assertTrue("original file must remain on disk", orig.isFile && orig.length() == 32L)
     }
+
+    @Test
+    fun `verifyRecoveryMetadata accepts missing companion file recorded with partialReason`() {
+        val root = tempDir("verify_partial_missing_file")
+        val orig = File(root, "frame_45_orig.dng").apply { writeBytes(ByteArray(32) { 7 }) }
+        val comp = File(root, "frame_45_comp.jpg").apply { writeBytes(ByteArray(16) { 8 }) }
+        val content = CapturePersistencePolicy.metadata(
+            context = CapturePersistencePolicy.Context("cap-45", "roll-45", "{}", "sig", 45L),
+            originalPath = orig.absolutePath,
+            sizeBytes = orig.length(),
+            reason = "PROCESS_DEATH_BEFORE_ROOM_COMMIT",
+            recoveryStatus = "PRECOMMIT",
+            originalSha256 = DurableAssetStore.sha256Hex(orig),
+            companionId = "cap-45",
+            companionPath = comp.absolutePath,
+            companionSizeBytes = comp.length(),
+            companionSha256 = DurableAssetStore.sha256Hex(comp),
+            partialReason = "COMPANION_NOT_DURABLE",
+            phase = "PRECOMMIT"
+        )
+        assertTrue(comp.delete())
+
+        val check = PendingCapturePolicy.verifyRecoveryMetadata(
+            metadataText = content,
+            expectedPhotoId = "cap-45",
+            persistentRoots = listOf(root)
+        )
+        assertTrue("expected Valid, was $check", check is PendingCapturePolicy.RecoveryVerification.Valid)
+        val pair = (check as PendingCapturePolicy.RecoveryVerification.Valid).pair
+        assertNull("missing companion must not be fabricated", pair.companion)
+        assertEquals("COMPANION_NOT_DURABLE", pair.partialReason)
+        assertTrue("original must remain on disk", orig.isFile && orig.length() == 32L)
+    }
+
+    // ── B01a r2 — production recovery scan entry (scanPendingRecoveryRoots) ──
+
+    private fun recoveryMetadata(
+        orig: File,
+        comp: File?,
+        photoId: String,
+        originalSha: Boolean = true,
+        companionSha: Boolean = true,
+        partialReason: String? = null,
+        recoveryStatus: String = "RECOVERABLE_PENDING",
+        phase: String? = null
+    ): String = CapturePersistencePolicy.metadata(
+        context = CapturePersistencePolicy.Context(photoId, "roll-1", "{}", "sig", 10L),
+        originalPath = orig.absolutePath,
+        sizeBytes = orig.length(),
+        reason = "TEST_RECOVERY",
+        recoveryStatus = recoveryStatus,
+        originalSha256 = if (originalSha) DurableAssetStore.sha256Hex(orig) else null,
+        companionId = comp?.let { photoId },
+        companionPath = comp?.absolutePath,
+        companionSizeBytes = comp?.length(),
+        companionSha256 = if (comp != null && companionSha) DurableAssetStore.sha256Hex(comp) else null,
+        partialReason = partialReason,
+        phase = phase
+    )
+
+    private fun writeRecoveryMetadata(dir: File, fileName: String, content: String): File =
+        File(dir, fileName).apply { writeText(content) }
+
+    @Test
+    fun `scanPendingRecoveryRoots reports LEGACY for digest-null metadata and preserves files`() {
+        val root = tempDir("scan_legacy")
+        val cache = tempDir("scan_legacy_cache")
+        val orig = File(root, "frame_10_pending.dng").apply { writeBytes(ByteArray(32) { 1 }) }
+        val comp = File(root, "frame_10_pending_comp.jpg").apply { writeBytes(ByteArray(16) { 2 }) }
+        val metadata = writeRecoveryMetadata(
+            root,
+            PendingCapturePolicy.metadataName(orig),
+            recoveryMetadata(orig, comp, "cap-legacy", originalSha = false, companionSha = false)
+        )
+        val origBytes = orig.readBytes()
+        val compBytes = comp.readBytes()
+        val metaBytes = metadata.readBytes()
+
+        val report = scanPendingRecoveryRoots(
+            scanRoots = listOf(root),
+            persistentRoots = listOf(root),
+            cacheRoot = cache
+        )
+        assertEquals(1, report.total)
+        assertEquals(1, report.legacyCount)
+        assertEquals(0, report.recoverableCount)
+        assertEquals(0, report.verifiedCount)
+        assertEquals(0, report.invalidCount)
+        val entry = report.entries.single()
+        assertEquals(PendingRecoveryStatus.LEGACY, entry.status)
+        assertEquals("cap-legacy", entry.pair!!.photoId)
+        assertNull("legacy original digest must stay null", entry.pair!!.original.sha256)
+        assertNull("legacy companion digest must stay null", entry.pair!!.companion!!.sha256)
+        assertTrue("original kept", origBytes.contentEquals(orig.readBytes()))
+        assertTrue("companion kept", compBytes.contentEquals(comp.readBytes()))
+        assertTrue("metadata kept", metaBytes.contentEquals(metadata.readBytes()))
+    }
+
+    @Test
+    fun `scanPendingRecoveryRoots reports VERIFIED for valid digest metadata`() {
+        val root = tempDir("scan_verified")
+        val cache = tempDir("scan_verified_cache")
+        val orig = File(root, "frame_11_pending.dng").apply { writeBytes(ByteArray(32) { 3 }) }
+        val comp = File(root, "frame_11_pending_comp.jpg").apply { writeBytes(ByteArray(16) { 4 }) }
+        val metadata = writeRecoveryMetadata(
+            root,
+            PendingCapturePolicy.metadataName(orig),
+            recoveryMetadata(orig, comp, "cap-verified")
+        )
+
+        val report = scanPendingRecoveryRoots(listOf(root), listOf(root), cache)
+        assertEquals(1, report.total)
+        assertEquals(1, report.verifiedCount)
+        assertEquals(0, report.legacyCount)
+        assertEquals(0, report.recoverableCount)
+        assertEquals(0, report.invalidCount)
+        val entry = report.entries.single()
+        assertEquals(PendingRecoveryStatus.VERIFIED, entry.status)
+        assertEquals(DurableAssetStore.sha256Hex(orig), entry.pair!!.original.sha256)
+        assertEquals(DurableAssetStore.sha256Hex(comp), entry.pair!!.companion!!.sha256)
+        assertTrue(metadata.isFile && orig.isFile && comp.isFile)
+    }
+
+    @Test
+    fun `scanPendingRecoveryRoots reports INVALID for corrupt digest without deleting files`() {
+        val root = tempDir("scan_corrupt")
+        val cache = tempDir("scan_corrupt_cache")
+        val orig = File(root, "frame_12_pending.dng").apply { writeBytes(ByteArray(32) { 5 }) }
+        val comp = File(root, "frame_12_pending_comp.jpg").apply { writeBytes(ByteArray(16) { 6 }) }
+        val metadata = File(root, PendingCapturePolicy.metadataName(orig))
+        val valid = recoveryMetadata(orig, comp, "cap-corrupt")
+        metadata.writeText(
+            org.json.JSONObject(valid).put("originalSha256", "0".repeat(64)).toString()
+        )
+        val origBytes = orig.readBytes()
+        val compBytes = comp.readBytes()
+        val metaBytes = metadata.readBytes()
+
+        val report = scanPendingRecoveryRoots(listOf(root), listOf(root), cache)
+        assertEquals(1, report.total)
+        assertEquals(1, report.invalidCount)
+        val entry = report.entries.single()
+        assertEquals(PendingRecoveryStatus.INVALID, entry.status)
+        assertEquals("ORIGINAL_SHA_MISMATCH", entry.reason)
+        assertNull(entry.pair)
+        assertTrue("original must be untouched", origBytes.contentEquals(orig.readBytes()))
+        assertTrue("companion must be untouched", compBytes.contentEquals(comp.readBytes()))
+        assertTrue("metadata must be untouched", metaBytes.contentEquals(metadata.readBytes()))
+    }
+
+    @Test
+    fun `scanPendingRecoveryRoots rejects mismatched photoId derived from metadata filename`() {
+        val root = tempDir("scan_wrong_id")
+        val cache = tempDir("scan_wrong_id_cache")
+        val orig = File(root, "frame_13_pending.dng").apply { writeBytes(ByteArray(32) { 7 }) }
+        val comp = File(root, "frame_13_pending_comp.jpg").apply { writeBytes(ByteArray(16) { 8 }) }
+        val metadata = writeRecoveryMetadata(
+            root,
+            "expected-photo-13.pending.json",
+            recoveryMetadata(orig, comp, "other-photo")
+        )
+        assertEquals("expected-photo-13", expectedPhotoIdFromPendingMetadataFileName(metadata.name))
+        assertNull(expectedPhotoIdFromPendingMetadataFileName(PendingCapturePolicy.metadataName(orig)))
+
+        val report = scanPendingRecoveryRoots(listOf(root), listOf(root), cache)
+        assertEquals(1, report.total)
+        assertEquals(1, report.invalidCount)
+        val entry = report.entries.single()
+        assertEquals(PendingRecoveryStatus.INVALID, entry.status)
+        assertEquals("PHOTO_ID_MISMATCH", entry.reason)
+        assertEquals("expected-photo-13", entry.expectedPhotoId)
+        assertTrue(metadata.isFile && orig.isFile && comp.isFile)
+    }
+
+    @Test
+    fun `scanPendingRecoveryRoots recovers original when companion missing with partialReason`() {
+        val root = tempDir("scan_partial")
+        val cache = tempDir("scan_partial_cache")
+        val orig = File(root, "frame_14_pending.dng").apply { writeBytes(ByteArray(32) { 9 }) }
+        val comp = File(root, "frame_14_pending_comp.jpg").apply { writeBytes(ByteArray(16) { 10 }) }
+        val metadata = writeRecoveryMetadata(
+            root,
+            PendingCapturePolicy.metadataName(orig),
+            recoveryMetadata(orig, comp, "cap-partial", partialReason = "COMPANION_NOT_DURABLE")
+        )
+        val origBytes = orig.readBytes()
+        assertTrue(comp.delete())
+
+        val report = scanPendingRecoveryRoots(listOf(root), listOf(root), cache)
+        assertEquals(1, report.total)
+        assertEquals(1, report.recoverableCount)
+        assertEquals(0, report.invalidCount)
+        val entry = report.entries.single()
+        assertEquals(PendingRecoveryStatus.RECOVERABLE, entry.status)
+        assertNull(entry.pair!!.companion)
+        assertEquals("COMPANION_NOT_DURABLE", entry.pair!!.partialReason)
+        assertFalse("deleted companion must not reappear", comp.exists())
+        assertTrue("original preserved", origBytes.contentEquals(orig.readBytes()))
+        assertTrue("metadata preserved", metadata.isFile)
+    }
+
+    @Test
+    fun `scanPendingRecoveryRoots rejects missing companion without partialReason`() {
+        val root = tempDir("scan_missing_comp")
+        val cache = tempDir("scan_missing_comp_cache")
+        val orig = File(root, "frame_15_pending.dng").apply { writeBytes(ByteArray(32) { 11 }) }
+        val comp = File(root, "frame_15_pending_comp.jpg").apply { writeBytes(ByteArray(16) { 12 }) }
+        val metadata = writeRecoveryMetadata(
+            root,
+            PendingCapturePolicy.metadataName(orig),
+            recoveryMetadata(orig, comp, "cap-missing")
+        )
+        assertTrue(comp.delete())
+
+        val report = scanPendingRecoveryRoots(listOf(root), listOf(root), cache)
+        assertEquals(1, report.total)
+        assertEquals(1, report.invalidCount)
+        val entry = report.entries.single()
+        assertEquals(PendingRecoveryStatus.INVALID, entry.status)
+        assertEquals("COMPANION_MISSING", entry.reason)
+        assertTrue("original preserved", orig.isFile && orig.length() == 32L)
+        assertTrue("metadata preserved", metadata.isFile)
+    }
+
+    @Test
+    fun `scanPendingRecoveryRoots reports precommit journal pair as RECOVERABLE without deleting`() {
+        val root = tempDir("scan_process_death")
+        val cache = tempDir("scan_process_death_cache")
+        val orig = File(root, "frame_16_pending.dng").apply { writeBytes(ByteArray(40) { 13 }) }
+        val comp = File(root, "frame_16_pending_comp.jpg").apply { writeBytes(ByteArray(20) { 14 }) }
+        val journal = writeRecoveryMetadata(
+            root,
+            PendingCapturePolicy.precommitJournalName(orig),
+            recoveryMetadata(
+                orig, comp, "cap-process-death",
+                recoveryStatus = "PRECOMMIT", phase = "PRECOMMIT"
+            )
+        )
+        val origBytes = orig.readBytes()
+        val compBytes = comp.readBytes()
+        val journalBytes = journal.readBytes()
+
+        val report = scanPendingRecoveryRoots(listOf(root), listOf(root), cache)
+        assertEquals(1, report.total)
+        assertEquals(1, report.recoverableCount)
+        assertEquals(0, report.invalidCount)
+        val entry = report.entries.single()
+        assertEquals(PendingRecoveryStatus.RECOVERABLE, entry.status)
+        assertEquals("PRECOMMIT", entry.pair!!.phase)
+        assertEquals(orig.absolutePath, entry.pair!!.original.path)
+        assertEquals(comp.absolutePath, entry.pair!!.companion!!.path)
+        assertTrue("process-death pair must stay on disk", orig.isFile && comp.isFile && journal.isFile)
+        assertTrue(origBytes.contentEquals(orig.readBytes()))
+        assertTrue(compBytes.contentEquals(comp.readBytes()))
+        assertTrue(journalBytes.contentEquals(journal.readBytes()))
+    }
+
+    @Test
+    fun `scanPendingRecoveryRoots repeated entry calls over same roots are stable`() {
+        val rootA = tempDir("scan_restart_a")
+        val rootB = tempDir("scan_restart_b")
+        val cache = tempDir("scan_restart_cache")
+
+        val legacyOrig = File(rootA, "frame_20_pending.dng").apply { writeBytes(ByteArray(24) { 1 }) }
+        val legacyComp = File(rootA, "frame_20_pending_comp.jpg").apply { writeBytes(ByteArray(12) { 2 }) }
+        val legacyMeta = writeRecoveryMetadata(
+            rootA, PendingCapturePolicy.metadataName(legacyOrig),
+            recoveryMetadata(legacyOrig, legacyComp, "cap-legacy", originalSha = false, companionSha = false)
+        )
+        val verifiedOrig = File(rootB, "frame_21_pending.dng").apply { writeBytes(ByteArray(24) { 3 }) }
+        val verifiedComp = File(rootB, "frame_21_pending_comp.jpg").apply { writeBytes(ByteArray(12) { 4 }) }
+        val verifiedMeta = writeRecoveryMetadata(
+            rootB, PendingCapturePolicy.metadataName(verifiedOrig),
+            recoveryMetadata(verifiedOrig, verifiedComp, "cap-verified")
+        )
+        val invalidOrig = File(rootB, "frame_22_pending.dng").apply { writeBytes(ByteArray(24) { 5 }) }
+        val invalidMeta = writeRecoveryMetadata(
+            rootB, PendingCapturePolicy.metadataName(invalidOrig),
+            recoveryMetadata(invalidOrig, null, "cap-invalid").replace("\"sizeBytes\":24", "\"sizeBytes\":25")
+        )
+        val ignored = File(rootA, "frame_20_pending.dng").apply { writeBytes(ByteArray(24) { 9 }) }
+
+        val first = scanPendingRecoveryRoots(
+            scanRoots = listOf(rootA, rootB, File(rootA, "does-not-exist")),
+            persistentRoots = listOf(rootA, rootB),
+            cacheRoot = cache
+        )
+        val second = scanPendingRecoveryRoots(
+            scanRoots = listOf(rootA, rootB, File(rootA, "does-not-exist")),
+            persistentRoots = listOf(rootA, rootB),
+            cacheRoot = cache
+        )
+        assertEquals("fresh entry call over same roots must return same report", first, second)
+        assertEquals(3, first.total)
+        assertEquals(1, first.legacyCount)
+        assertEquals(1, first.verifiedCount)
+        assertEquals(1, first.invalidCount)
+        assertEquals(0, first.recoverableCount)
+        assertEquals(
+            first.total,
+            first.legacyCount + first.recoverableCount + first.verifiedCount + first.invalidCount
+        )
+        assertTrue("metadata files kept", legacyMeta.isFile && verifiedMeta.isFile && invalidMeta.isFile)
+        assertTrue("original files kept", legacyOrig.isFile && verifiedOrig.isFile && invalidOrig.isFile)
+        assertTrue("unrelated pending original not misread as metadata", ignored.isFile)
+    }
 }

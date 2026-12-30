@@ -490,4 +490,133 @@ class PairedOriginalLifecycleTest {
         assertEquals(hex(MessageDigest.getInstance("SHA-256").digest(orig.readBytes())), goodSha)
         assertEquals(goodSha, DurableAssetStore.sha256Hex(orig))
     }
+
+    // ── B01a r2 — DAO-authoritative copySingle resolver (policy helper) ────
+
+    private fun copySinglePhoto(
+        photoId: String = "photo-1",
+        rollId: String? = null,
+        originalAssetUri: String? = "/durable/frame_123_orig.dng",
+        companionJpegAssetUri: String? = "/durable/frame_123_comp.jpg",
+        sha256: String? = "a".repeat(64),
+        recipeSnapshotJson: String? = "{\"r\":1}",
+        captureTimestamp: Long = 123L,
+        mimeType: String = "image/x-adobe-dng",
+        cameraId: String? = "0"
+    ): PhotoEntity = PhotoEntity(
+        photoId = photoId,
+        rollId = rollId,
+        frameNumber = 0,
+        originalAssetUri = originalAssetUri,
+        processedAssetUri = null,
+        recipeSnapshotJson = recipeSnapshotJson,
+        captureTimestamp = captureTimestamp,
+        renderStatus = "raw_only",
+        mimeType = mimeType,
+        sha256 = sha256,
+        cameraId = cameraId,
+        companionJpegAssetUri = companionJpegAssetUri
+    )
+
+    private fun assertCopySingleRowRejected(expected: String, caller: PhotoEntity, current: PhotoEntity?) {
+        val error = assertThrows(IllegalStateException::class.java) {
+            resolveAuthoritativeCopySingleRow(caller, current)
+        }
+        assertEquals(expected, error.message)
+    }
+
+    @Test
+    fun authoritativeCopySingleRowRejectsMissingRolledAndStaleCaller() {
+        val current = copySinglePhoto()
+        assertCopySingleRowRejected("PHOTO_ROW_MISSING", current, null)
+        assertCopySingleRowRejected("PHOTO_ROW_ALREADY_ROLLED", current, current.copy(rollId = "roll-1"))
+        assertCopySingleRowRejected("STALE_PHOTO_ROW", current.copy(rollId = "roll-1"), current)
+        assertCopySingleRowRejected(
+            "STALE_PHOTO_ROW", current.copy(originalAssetUri = "/durable/other_orig.dng"), current
+        )
+        assertCopySingleRowRejected(
+            "STALE_PHOTO_ROW", current.copy(companionJpegAssetUri = "/durable/other_comp.jpg"), current
+        )
+        assertCopySingleRowRejected(
+            "STALE_PHOTO_ROW", current.copy(sha256 = "b".repeat(64)), current
+        )
+    }
+
+    @Test
+    fun authoritativeCopySingleRowReturnsCurrentRowAsCanonicalAuthority() {
+        val current = copySinglePhoto(
+            recipeSnapshotJson = "{\"authority\":true}",
+            captureTimestamp = 4242L,
+            mimeType = "image/x-adobe-dng",
+            cameraId = "cam-current"
+        )
+        // Caller matches only the identity fields; all other caller fields are stale.
+        val caller = copySinglePhoto(
+            recipeSnapshotJson = "{\"stale\":true}",
+            captureTimestamp = 1L,
+            mimeType = "image/jpeg",
+            cameraId = "cam-stale"
+        )
+        val resolved = resolveAuthoritativeCopySingleRow(caller, current)
+        assertTrue("must return the DAO current row, not caller's", resolved === current)
+        assertEquals("{\"authority\":true}", resolved.recipeSnapshotJson)
+        assertEquals(4242L, resolved.captureTimestamp)
+        assertEquals("image/x-adobe-dng", resolved.mimeType)
+        assertEquals("cam-current", resolved.cameraId)
+    }
+
+    @Test
+    fun companionPolicyAcceptsNoClobberSuffixesButRejectsInvalidAttempts() {
+        val root = tmp.newFolder("noclobber-roots")
+        val cache = tmp.newFolder("noclobber-cache")
+        val roots = listOf(root)
+        val orig = pairFile(root, "frame_700_orig.dng", ByteArray(48) { 1 })
+
+        val acceptedNames = listOf(
+            "frame_700_comp.jpg",
+            "frame_700_orig_comp.jpg",
+            "frame_700_comp_1.jpg",
+            "frame_700_orig_comp_1.jpg",
+            "frame_700_comp (1).jpg",
+            "frame_700_comp(1).jpg",
+            "frame_700_comp_63.jpg"
+        )
+        acceptedNames.forEachIndexed { index, name ->
+            val companion = pairFile(root, name, ByteArray(24) { (index + 2).toByte() })
+            assertTrue("$name must be treated as owned no-clobber variant",
+                CompanionPairPolicy.isOwnedCompanionName(orig, companion))
+            assertTrue("$name must be accepted with recorded path",
+                verdict(orig, companion, roots, cache).accepted)
+        }
+
+        val rejectedNames = listOf(
+            "frame_700_comp_0.jpg",
+            "frame_700_comp_64.jpg",
+            "frame_700_comp_01.jpg",
+            "frame_700_comp_alt.jpg",
+            "frame_700_comp (0).jpg"
+        )
+        rejectedNames.forEachIndexed { index, name ->
+            val companion = pairFile(root, name, ByteArray(24) { (index + 10).toByte() })
+            assertFalse("$name must not be owned",
+                CompanionPairPolicy.isOwnedCompanionName(orig, companion))
+            assertEquals("COMPANION_OWNERSHIP_UNVERIFIED",
+                verdict(orig, companion, roots, cache).reason)
+        }
+    }
+
+    @Test
+    fun companionPolicyAcceptsNoClobberSuffixInDifferentPersistentRoot() {
+        val rootA = tmp.newFolder("suffix-rootA")
+        val rootB = tmp.newFolder("suffix-rootB")
+        val cache = tmp.newFolder("suffix-cache")
+        val roots = listOf(rootA, rootB)
+        val orig = pairFile(rootA, "frame_888_orig.dng", ByteArray(48) { 1 })
+        val comp = pairFile(rootB, "frame_888_comp_1.jpg", ByteArray(24) { 2 })
+        val result = verdict(orig, comp, roots, cache, recordedCompanionPath = comp.absolutePath)
+        assertTrue("no-clobber suffix in another persistent root must be accepted when recorded: $result",
+            result.accepted)
+        assertEquals("COMPANION_NOT_RECORDED",
+            verdict(orig, comp, roots, cache, recordedCompanionPath = null).reason)
+    }
 }

@@ -304,19 +304,28 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     }
 
     /**
-     * R5/B01 — 單張歸卷：引用原合法 companion（同 captureId），ownership 必須可驗。
+     * R5/B01 — 單張歸卷：DAO current row 是唯一 authority。
+     *
+     * caller 傳入的 [PhotoEntity] 只當作「要搬哪個 photoId」的線索；進入後一律以
+     * `dao.getPhoto(photo.photoId)` 重讀目前列：
+     *  - 找不到列 → PHOTO_ROW_MISSING；
+     *  - current 已歸卷 → PHOTO_ROW_ALREADY_ROLLED；
+     *  - caller 的 originalAssetUri / companionJpegAssetUri / sha256 與 current 不一致
+     *    （或 caller 自帶 rollId）→ STALE_PHOTO_ROW（不可用 caller 值繞過）；
+     *  - 之後所有欄位（原檔、companion、digest、recipe、時間、mime、camera）與 candidate
+     *    路徑都只取自 current。
      *
      * 原 RAW 與伴生 JPEG 都必須在持久區、非空、長度>0；伴生檔若不是「原檔名
-     * 衍生的 <orig-stem>_comp.*」同名族，或其路徑與原檔相同、或不在持久根內，
-     * 就拒絕引用（不猜測、不看 stamp、不讀全域 companion）。
+     * 衍生的 <orig-stem>_comp.*」同名族（含合法 no-clobber suffix），或其路徑與
+     * 原檔相同、或不在持久根內，就拒絕引用（不猜測、不看 stamp、不讀全域 companion）。
      */
     suspend fun copySingle(photo: PhotoEntity, targetId: String) = withContext(Dispatchers.IO) {
-        require(photo.rollId == null)
-        val original = File(requireNotNull(photo.originalAssetUri))
-        val originalSha = photo.sha256?.takeIf { it.isNotBlank() }
+        val current = resolveAuthoritativeCopySingleRow(photo, dao.getPhoto(photo.photoId))
+        val original = File(requireNotNull(current.originalAssetUri))
+        val originalSha = current.sha256?.takeIf { it.isNotBlank() }
         val persistentRoots = durablePersistentRoots()
-        val companionPath = photo.companionJpegAssetUri
-        val companion: File? = if (companionPath.isNullOrBlank()) {
+        val companionPath = current.companionJpegAssetUri?.takeIf { it.isNotBlank() }
+        val companion: File? = if (companionPath == null) {
             val verdict = CompanionPairPolicy.verifyOriginalOnly(
                 original = original,
                 persistentRoots = persistentRoots,
@@ -342,10 +351,10 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
         val shaForNewRow = originalSha ?: DurableAssetStore.sha256Hex(original)
         check(addPhotoToRoll(targetId, java.util.UUID.randomUUID().toString(),
             originalAssetUri = original.path, processedAssetUri = null, recipeSnapshot = null,
-            captureTimestamp = photo.captureTimestamp, renderStatus = "raw_only",
-            frozenRecipeJson = requireNotNull(photo.recipeSnapshotJson), fileSize = original.length(),
+            captureTimestamp = current.captureTimestamp, renderStatus = "raw_only",
+            frozenRecipeJson = requireNotNull(current.recipeSnapshotJson), fileSize = original.length(),
             sha256 = shaForNewRow,
-            mimeType = photo.mimeType, cameraId = photo.cameraId,
+            mimeType = current.mimeType, cameraId = current.cameraId,
             companionJpegAssetUri = companion?.absolutePath) is FrameCommitResult.Committed)
     }
 
@@ -1043,31 +1052,76 @@ internal fun escapeJsonString(value: String): String {
  *  - 不同 canonical 持久根（且 recorded、同一 base 名族）→ 接受，不誤拒原本合法的紀錄；
  *  - 同一持久根內不同目錄（不同 parent）→ 拒絕 COMPANION_OWNERSHIP_UNVERIFIED。
  */
+internal fun resolveAuthoritativeCopySingleRow(
+    caller: PhotoEntity,
+    current: PhotoEntity?
+): PhotoEntity {
+    if (current == null) error("PHOTO_ROW_MISSING")
+    if (current.rollId != null) error("PHOTO_ROW_ALREADY_ROLLED")
+    if (caller.rollId != null) error("STALE_PHOTO_ROW")
+    if (caller.originalAssetUri != current.originalAssetUri ||
+        caller.companionJpegAssetUri != current.companionJpegAssetUri ||
+        caller.sha256 != current.sha256
+    ) {
+        error("STALE_PHOTO_ROW")
+    }
+    return current
+}
+
 internal object CompanionPairPolicy {
 
     data class Verdict(val accepted: Boolean, val reason: String? = null)
 
     private val OK = Verdict(true)
 
+    /** CaptureAssetPolicy 的 `_N` 與常見 ` (N)` no-clobber 後綴；只接受正整數嘗試序號。 */
+    private val NO_CLOBBER_SUFFIX = Regex("""^(?:_(\d+)| ?\((\d+)\))$""")
+
+    private fun canonical(file: File): File =
+        try { file.canonicalFile } catch (_: Throwable) { file.absoluteFile }
+
+    private fun isUnderCanonical(file: File, root: File): Boolean {
+        val src = canonical(file).path
+        val base = canonical(root).path.trimEnd(File.separatorChar)
+        return src == base || src.startsWith(base + File.separatorChar)
+    }
+
     /** 允許的 companion 檔名前綴（不含副檔名）。 */
-    fun allowedCompanionPrefixes(original: File): List<String> {
+    fun allowedCompanionPrefixes(original: File): List<String> =
+        allowedCompanionStems(original).map { "$it." }
+
+    fun allowedCompanionStems(original: File): List<String> {
         val stem = original.nameWithoutExtension
-        val prefixes = mutableListOf("${stem}_comp.")
+        val stems = mutableListOf("${stem}_comp")
         if (stem.endsWith("_orig", ignoreCase = true)) {
             val base = stem.substring(0, stem.length - "_orig".length)
-            if (base.isNotEmpty()) prefixes.add("${base}_comp.")
+            if (base.isNotEmpty()) stems.add("${base}_comp")
         }
-        return prefixes
+        return stems
     }
 
     fun isOwnedCompanionName(original: File, companion: File): Boolean {
         val ext = companion.extension
         if (ext.isEmpty()) return false
-        return allowedCompanionPrefixes(original).any { prefix -> companion.name == prefix + ext }
+        val companionStem = companion.nameWithoutExtension
+        return allowedCompanionStems(original).any { base ->
+            companionStem == base || isNoClobberVariant(companionStem, base)
+        }
+    }
+
+    private fun isNoClobberVariant(companionStem: String, base: String): Boolean {
+        if (!companionStem.startsWith(base)) return false
+        val suffix = companionStem.substring(base.length)
+        val match = NO_CLOBBER_SUFFIX.matchEntire(suffix) ?: return false
+        val digits = match.groupValues[1].ifEmpty { match.groupValues[2] }
+        val attempt = digits.toIntOrNull() ?: return false
+        // 拒絕前導零奇形（_01 / (01)），只接受實際 no-clobber 會產生的序號。
+        if (attempt.toString() != digits) return false
+        return attempt in 1 until CaptureAssetPolicy.MAX_NAME_ATTEMPTS
     }
 
     fun rootOf(file: File, persistentRoots: List<File>): File? =
-        persistentRoots.firstOrNull { CaptureAssetPolicy.isUnderPersistentRoot(file, listOf(it)) }
+        persistentRoots.firstOrNull { isUnderCanonical(file, it) }?.let { canonical(it) }
 
     fun verifyOriginalOnly(
         original: File,
@@ -1076,7 +1130,7 @@ internal object CompanionPairPolicy {
         recordedOriginalSha256: String? = null
     ): Verdict {
         if (!original.isFile || original.length() <= 0L) return Verdict(false, "ORIGINAL_MISSING")
-        if (CaptureAssetPolicy.isUnderCache(original, cacheRoot)) return Verdict(false, "ORIGINAL_IN_CACHE")
+        if (isUnderCanonical(original, cacheRoot)) return Verdict(false, "ORIGINAL_IN_CACHE")
         if (rootOf(original, persistentRoots) == null) return Verdict(false, "ORIGINAL_NOT_DURABLE")
         val recorded = recordedOriginalSha256?.takeIf { it.isNotBlank() }
         if (recorded != null && !DurableAssetStore.sha256Hex(original).equals(recorded, ignoreCase = true)) {
@@ -1096,8 +1150,10 @@ internal object CompanionPairPolicy {
         val origVerdict = verifyOriginalOnly(original, persistentRoots, cacheRoot, recordedOriginalSha256)
         if (!origVerdict.accepted) return origVerdict
         if (!companion.isFile || companion.length() <= 0L) return Verdict(false, "COMPANION_MISSING")
-        if (companion.absolutePath == original.absolutePath) return Verdict(false, "COMPANION_IS_ORIGINAL")
-        if (CaptureAssetPolicy.isUnderCache(companion, cacheRoot)) return Verdict(false, "COMPANION_IN_CACHE")
+        val originalCanonical = canonical(original)
+        val companionCanonical = canonical(companion)
+        if (companionCanonical.path == originalCanonical.path) return Verdict(false, "COMPANION_IS_ORIGINAL")
+        if (isUnderCanonical(companion, cacheRoot)) return Verdict(false, "COMPANION_IN_CACHE")
         val originalRoot = rootOf(original, persistentRoots) ?: return Verdict(false, "ORIGINAL_NOT_DURABLE")
         val companionRoot = rootOf(companion, persistentRoots) ?: return Verdict(false, "COMPANION_NOT_DURABLE")
         if (recordedCompanionPath.isNullOrBlank() || recordedCompanionPath != companion.absolutePath) {
@@ -1106,9 +1162,9 @@ internal object CompanionPairPolicy {
         if (!isOwnedCompanionName(original, companion)) {
             return Verdict(false, "COMPANION_OWNERSHIP_UNVERIFIED")
         }
-        val sameParent = companion.parentFile?.absolutePath == original.parentFile?.absolutePath
+        val sameParent = companionCanonical.parentFile?.path == originalCanonical.parentFile?.path
         if (!sameParent) {
-            if (originalRoot.canonicalPath == companionRoot.canonicalPath) {
+            if (originalRoot.path == companionRoot.path) {
                 return Verdict(false, "COMPANION_OWNERSHIP_UNVERIFIED")
             }
         }

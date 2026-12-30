@@ -7,12 +7,16 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.spektrashoot.app.library.CaptureAssetPolicy
+import com.spektrashoot.app.library.CapturePersistencePolicy
 import com.spektrashoot.app.library.DurableAssetStore
 import com.spektrashoot.app.library.FilmRollDatabase
 import com.spektrashoot.app.library.FilmRollRepository
+import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.FrameCommitResult
 import com.spektrashoot.app.library.OrphanAssetPolicy
 import com.spektrashoot.app.library.OrphanAssetReconciler
+import com.spektrashoot.app.library.PendingCapturePolicy
+import com.spektrashoot.app.library.PendingRecoveryStatus
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.model.FilmRecipe
 import kotlinx.coroutines.runBlocking
@@ -292,5 +296,259 @@ class PairedOriginalLifecycleInstrumentedTest {
         assertTrue(rOrig.readBytes().contentEquals(orig.readBytes()))
         assertTrue(rComp.readBytes().contentEquals(comp.readBytes()))
         assertNotNull(rp.recipeSnapshotJson)
+    }
+
+    // ── B01a r2 — DAO-authoritative copySingle (real Room) ──
+
+    @Test
+    fun copySingleUsesDaoCurrentRowAsCanonicalAuthority() = runBlocking {
+        val root = durableRoot()
+        val tag = System.nanoTime()
+        val orig = newDurableFile(root, "inst_auth_${tag}.dng", ByteArray(48) { 1 })
+        val comp = newDurableFile(root, "inst_auth_${tag}_comp.jpg", ByteArray(24) { 2 })
+        cleanup += listOf(orig, comp)
+
+        val rollId = "roll-auth-$tag"
+        repo.createRoll(rollId, "auth", "silver", 200, "35mm", null, capacity = 36)
+        val stored = PhotoEntity(
+            photoId = "p-auth-$tag",
+            rollId = null,
+            frameNumber = 0,
+            originalAssetUri = orig.absolutePath,
+            processedAssetUri = null,
+            recipeSnapshotJson = "{\"from\":\"dao\"}",
+            captureTimestamp = 111L,
+            renderStatus = "raw_only",
+            mimeType = "image/x-adobe-dng",
+            sha256 = DurableAssetStore.sha256Hex(orig),
+            cameraId = "cam-dao",
+            companionJpegAssetUri = comp.absolutePath
+        )
+        repo.insertSingle(stored)
+
+        // Caller carries stale recipe/timestamp/mime/camera; DAO row must win.
+        val staleCaller = stored.copy(
+            recipeSnapshotJson = "{\"from\":\"caller-stale\"}",
+            captureTimestamp = 999L,
+            mimeType = "image/jpeg",
+            cameraId = "cam-stale"
+        )
+        repo.copySingle(staleCaller, rollId)
+
+        val copied = repo.getPhotosByRoll(rollId).single()
+        assertEquals("{\"from\":\"dao\"}", copied.recipeSnapshotJson)
+        assertEquals(111L, copied.captureTimestamp)
+        assertEquals("image/x-adobe-dng", copied.mimeType)
+        assertEquals("cam-dao", copied.cameraId)
+        assertEquals(orig.absolutePath, copied.originalAssetUri)
+        assertEquals(comp.absolutePath, copied.companionJpegAssetUri)
+        assertTrue(orig.isFile && comp.isFile)
+    }
+
+    @Test
+    fun copySingleRejectsStaleMissingAndRolledRows() = runBlocking {
+        val root = durableRoot()
+        val tag = System.nanoTime()
+        val orig = newDurableFile(root, "inst_stale_${tag}.dng", ByteArray(48) { 3 })
+        val comp = newDurableFile(root, "inst_stale_${tag}_comp.jpg", ByteArray(24) { 4 })
+        cleanup += listOf(orig, comp)
+
+        val rollId = "roll-stale-$tag"
+        repo.createRoll(rollId, "stale", "silver", 200, "35mm", null, capacity = 36)
+        val row = PhotoEntity(
+            photoId = "p-stale-$tag",
+            rollId = null,
+            frameNumber = 0,
+            originalAssetUri = orig.absolutePath,
+            processedAssetUri = null,
+            recipeSnapshotJson = "{}",
+            captureTimestamp = 1L,
+            renderStatus = "raw_only",
+            sha256 = DurableAssetStore.sha256Hex(orig),
+            companionJpegAssetUri = comp.absolutePath
+        )
+        repo.insertSingle(row)
+
+        // Stale digest / stale companion path / stale original path -> reject before any commit.
+        for (stale in listOf(
+            row.copy(sha256 = "f".repeat(64)),
+            row.copy(companionJpegAssetUri = orig.absolutePath),
+            row.copy(originalAssetUri = comp.absolutePath)
+        )) {
+            try {
+                repo.copySingle(stale, rollId)
+                fail("expected STALE_PHOTO_ROW")
+            } catch (e: IllegalStateException) {
+                assertEquals("STALE_PHOTO_ROW", e.message)
+            }
+        }
+        assertTrue("rejected copies must not add frames", repo.getPhotosByRoll(rollId).isEmpty())
+        assertEquals("DAO row stays unrolled", null, repo.getPhotoById(row.photoId)!!.rollId)
+
+        // Missing DAO row -> PHOTO_ROW_MISSING.
+        try {
+            repo.copySingle(row.copy(photoId = "p-missing-$tag"), rollId)
+            fail("expected PHOTO_ROW_MISSING")
+        } catch (e: IllegalStateException) {
+            assertEquals("PHOTO_ROW_MISSING", e.message)
+        }
+
+        // Legit copy using the DAO row itself succeeds.
+        repo.copySingle(row, rollId)
+        assertEquals(1, repo.getPhotosByRoll(rollId).size)
+
+        // Re-copy of an already rolled DAO row -> PHOTO_ROW_ALREADY_ROLLED.
+        val rolled = repo.getPhotosByRoll(rollId).single()
+        try {
+            repo.copySingle(rolled, rollId)
+            fail("expected PHOTO_ROW_ALREADY_ROLLED")
+        } catch (e: IllegalStateException) {
+            assertEquals("PHOTO_ROW_ALREADY_ROLLED", e.message)
+        }
+        assertEquals(1, repo.getPhotosByRoll(rollId).size)
+    }
+
+    @Test
+    fun copySingleAcceptsNoClobberSuffixAndDifferentPersistentRoot() = runBlocking {
+        val root = durableRoot()
+        val pendingRoot = File(context.filesDir, PendingCapturePolicy.PENDING_SUBDIR).apply { mkdirs() }
+        val tag = System.nanoTime()
+
+        // Legal no-clobber suffix in the same persistent root.
+        val origA = newDurableFile(root, "inst_suffix_${tag}_orig.dng", ByteArray(40) { 5 })
+        val compA = newDurableFile(root, "inst_suffix_${tag}_orig_comp_1.jpg", ByteArray(20) { 6 })
+        cleanup += listOf(origA, compA)
+        val rollA = "roll-suffix-$tag"
+        repo.createRoll(rollA, "suffix", "silver", 200, "35mm", null, capacity = 36)
+        val rowA = PhotoEntity(
+            photoId = "p-suffix-$tag",
+            rollId = null,
+            frameNumber = 0,
+            originalAssetUri = origA.absolutePath,
+            processedAssetUri = null,
+            recipeSnapshotJson = "{}",
+            captureTimestamp = 1L,
+            renderStatus = "raw_only",
+            sha256 = DurableAssetStore.sha256Hex(origA),
+            companionJpegAssetUri = compA.absolutePath
+        )
+        repo.insertSingle(rowA)
+        repo.copySingle(rowA, rollA)
+        val copiedA = repo.getPhotosByRoll(rollA).single()
+        assertEquals(compA.absolutePath, copiedA.companionJpegAssetUri)
+        assertTrue(origA.isFile && compA.isFile)
+
+        // Recorded companion in a different legal persistent root (pending_captures) stays accepted.
+        val origB = newDurableFile(root, "inst_otherroot_${tag}_orig.dng", ByteArray(40) { 7 })
+        val compB = newDurableFile(
+            pendingRoot,
+            "inst_otherroot_${tag}_orig_comp_1.jpg",
+            ByteArray(20) { 8 }
+        )
+        cleanup += listOf(origB, compB)
+        val rollB = "roll-otherroot-$tag"
+        repo.createRoll(rollB, "otherroot", "silver", 200, "35mm", null, capacity = 36)
+        val rowB = PhotoEntity(
+            photoId = "p-otherroot-$tag",
+            rollId = null,
+            frameNumber = 0,
+            originalAssetUri = origB.absolutePath,
+            processedAssetUri = null,
+            recipeSnapshotJson = "{}",
+            captureTimestamp = 1L,
+            renderStatus = "raw_only",
+            sha256 = DurableAssetStore.sha256Hex(origB),
+            companionJpegAssetUri = compB.absolutePath
+        )
+        repo.insertSingle(rowB)
+        repo.copySingle(rowB, rollB)
+        val copiedB = repo.getPhotosByRoll(rollB).single()
+        assertEquals(compB.absolutePath, copiedB.companionJpegAssetUri)
+        assertTrue(origB.isFile && compB.isFile)
+    }
+
+    @Test
+    fun copySingleRejectsRecordedCorruptDigestWithoutCommitting() = runBlocking {
+        val root = durableRoot()
+        val tag = System.nanoTime()
+        val orig = newDurableFile(root, "inst_corrupt_${tag}.dng", ByteArray(48) { 9 })
+        val comp = newDurableFile(root, "inst_corrupt_${tag}_comp.jpg", ByteArray(24) { 10 })
+        cleanup += listOf(orig, comp)
+
+        val rollId = "roll-corrupt-$tag"
+        repo.createRoll(rollId, "corrupt", "silver", 200, "35mm", null, capacity = 36)
+        val badDigest = "0".repeat(64)
+        val row = PhotoEntity(
+            photoId = "p-corrupt-$tag",
+            rollId = null,
+            frameNumber = 0,
+            originalAssetUri = orig.absolutePath,
+            processedAssetUri = null,
+            recipeSnapshotJson = "{}",
+            captureTimestamp = 1L,
+            renderStatus = "raw_only",
+            sha256 = badDigest,
+            companionJpegAssetUri = comp.absolutePath
+        )
+        repo.insertSingle(row)
+        try {
+            repo.copySingle(row, rollId)
+            fail("expected ORIGINAL_SHA_MISMATCH")
+        } catch (e: IllegalStateException) {
+            assertEquals("ORIGINAL_SHA_MISMATCH", e.message)
+        }
+        assertTrue(repo.getPhotosByRoll(rollId).isEmpty())
+        assertEquals(badDigest, repo.getPhotoById(row.photoId)!!.sha256)
+        assertTrue(orig.isFile && comp.isFile)
+    }
+
+    // ── B01a r2 — production pending recovery entry on device (read-only) ──
+
+    @Test
+    fun productionScanPendingRecoveryReportsVerifiedWithoutDeleting() = runBlocking {
+        val pendingRoot = File(context.filesDir, PendingCapturePolicy.PENDING_SUBDIR).apply { mkdirs() }
+        val tag = System.nanoTime()
+        val orig = newDurableFile(pendingRoot, "inst_recovery_${tag}.dng", ByteArray(32) { 11 })
+        val comp = newDurableFile(pendingRoot, "inst_recovery_${tag}_comp.jpg", ByteArray(16) { 12 })
+        val photoId = "cap-inst-$tag"
+        val metadata = File(pendingRoot, PendingCapturePolicy.metadataName(orig)).apply {
+            writeText(
+                CapturePersistencePolicy.metadata(
+                    context = CapturePersistencePolicy.Context(photoId, "roll-inst", "{}", "sig", 1L),
+                    originalPath = orig.absolutePath,
+                    sizeBytes = orig.length(),
+                    reason = "INSTRUMENTED_RECOVERY",
+                    recoveryStatus = "RECOVERABLE_PENDING",
+                    originalSha256 = DurableAssetStore.sha256Hex(orig),
+                    companionId = photoId,
+                    companionPath = comp.absolutePath,
+                    companionSizeBytes = comp.length(),
+                    companionSha256 = DurableAssetStore.sha256Hex(comp),
+                    partialReason = null,
+                    phase = null
+                )
+            )
+        }
+        cleanup += listOf(orig, comp, metadata)
+        val origBytes = orig.readBytes()
+        val compBytes = comp.readBytes()
+        val metaBytes = metadata.readBytes()
+
+        val useCase = FilmRollUseCase(context, repo)
+        val report = useCase.scanPendingRecovery()
+        val entry = report.entries.firstOrNull { it.metadataPath == metadata.absolutePath }
+            ?: error("production scan must include ${metadata.absolutePath}")
+        assertEquals(PendingRecoveryStatus.VERIFIED, entry.status)
+        assertEquals(photoId, entry.pair!!.photoId)
+        assertEquals(orig.absolutePath, entry.pair!!.original.path)
+        assertEquals(comp.absolutePath, entry.pair!!.companion!!.path)
+        assertEquals(
+            report.total,
+            report.legacyCount + report.recoverableCount + report.verifiedCount + report.invalidCount
+        )
+        assertTrue("report must count at least this fixture", report.total >= 1)
+        assertTrue("original kept", origBytes.contentEquals(orig.readBytes()))
+        assertTrue("companion kept", compBytes.contentEquals(comp.readBytes()))
+        assertTrue("metadata kept", metaBytes.contentEquals(metadata.readBytes()))
     }
 }

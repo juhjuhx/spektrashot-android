@@ -143,10 +143,22 @@ internal class FilmPreviewSurfaceProcessor(
     private val updatedMatrix = FloatArray(16)
     private val composedMatrix = FloatArray(16)
 
-    @Volatile private var previewCropSpec: CropSpec? = null
-    @Volatile private var previewRotationDegrees: Int = 0
-    @Volatile private var previewMirrored: Boolean = false
-    @Volatile private var previewCropAppliedByViewPort: Boolean = true
+    private data class PreviewCropState(
+        val cropSpec: CropSpec?,
+        val rotationDegrees: Int,
+        val mirrored: Boolean,
+        val cropAppliedByViewPort: Boolean
+    )
+
+    // A02 — one immutable snapshot per frame: all crop inputs are read together
+    // so geometry (image rotation, mirror, ViewPort-baked flag) can never mix
+    // between concurrent setPreviewCropSpec calls.
+    @Volatile private var previewCropState = PreviewCropState(
+        cropSpec = null,
+        rotationDegrees = 0,
+        mirrored = false,
+        cropAppliedByViewPort = true
+    )
 
     fun setFilm(preset: FilmPreset?, strength: Float) {
         filmPreset = preset
@@ -159,10 +171,12 @@ internal class FilmPreviewSurfaceProcessor(
         isMirrored: Boolean,
         cropAppliedByViewPort: Boolean
     ) {
-        previewCropSpec = cropSpec
-        previewRotationDegrees = rotationDegrees
-        previewMirrored = isMirrored
-        previewCropAppliedByViewPort = cropAppliedByViewPort
+        previewCropState = PreviewCropState(
+            cropSpec = cropSpec,
+            rotationDegrees = rotationDegrees,
+            mirrored = isMirrored,
+            cropAppliedByViewPort = cropAppliedByViewPort
+        )
     }
 
     // ---- SurfaceProcessor ----
@@ -244,12 +258,13 @@ internal class FilmPreviewSurfaceProcessor(
             // A02 — 消費 CropSpec pure helper 導出的 matrix。
             // Preview ViewPort 已套用 cropRect 時 includeCrop=false → identity，
             // 不會 double-crop；Preview 未套 ViewPort 的管線則補上裁切/方向。
-            val activeCropSpec = previewCropSpec
+            val cropState = previewCropState
+            val activeCropSpec = cropState.cropSpec
             val finalMatrix = if (activeCropSpec != null) {
                 val helper = activeCropSpec.glCropQuadMatrix(
-                    previewRotationDegrees,
-                    previewMirrored,
-                    includeCrop = !previewCropAppliedByViewPort
+                    cropState.rotationDegrees,
+                    cropState.mirrored,
+                    includeCrop = !cropState.cropAppliedByViewPort
                 )
                 multiplyColumnMajor(updatedMatrix, helper, composedMatrix)
                 composedMatrix

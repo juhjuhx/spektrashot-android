@@ -319,3 +319,106 @@ data class CropSpec(
         }
     }
 }
+
+/** A02 — what the Preview bind verification should do next (pure decision). */
+enum class PreviewCropAction { KEEP, RETRY_WITH_BOUND_SIZE, FALLBACK_CROP_FREE }
+
+/** A02 — when a geometry change needs a Preview rebind. */
+enum class PreviewRebindPlan { NONE, REBIND_NOW, DEFER }
+
+/**
+ * A02 — pure pixel-rotation / rebind / ViewPort-crop policy shared by the
+ * CameraManager wiring and JVM tests. No Android framework dependency.
+ *
+ * CameraX semantics: `CameraInfo.getSensorRotationDegrees(targetRotation)`
+ * (and `ResolutionInfo.getRotationDegrees()`) return the **image rotation**
+ * (sensor → display target rotation), which is what CropSpec's display/GL
+ * projection helpers expect. The display-surface rotation passed to
+ * `setTargetRotation(ROTATION_*)` is a different value and must never be
+ * fed to those helpers as image rotation.
+ */
+object PreviewCropPolicy {
+    /** Normalizes any degree value to 0/90/180/270. */
+    fun normalizeRotationDegrees(degrees: Int): Int {
+        val r = ((degrees % 360) + 360) % 360
+        return (r / 90) * 90
+    }
+
+    /**
+     * Image rotation in degrees from the absolute sensor orientation and the
+     * display target rotation (both clockwise). Back camera sensor 90 with an
+     * upright display (0) yields 90; front camera sensor 270 yields 270.
+     */
+    fun imageRotationDegrees(sensorOrientationDegrees: Int, targetRotationDegrees: Int): Int =
+        normalizeRotationDegrees(sensorOrientationDegrees - targetRotationDegrees)
+
+    /**
+     * Prefers the bound stream's own rotation from public
+     * `Preview.resolutionInfo?.rotationDegrees`; falls back to the public
+     * `CameraInfo.getSensorRotationDegrees(targetRotation)` value before bind.
+     */
+    fun resolveImageRotation(
+        resolutionInfoRotationDegrees: Int?,
+        sensorRelativeRotationDegrees: Int?
+    ): Int = resolutionInfoRotationDegrees?.let { normalizeRotationDegrees(it) }
+        ?: sensorRelativeRotationDegrees?.let { normalizeRotationDegrees(it) }
+        ?: 0
+
+    /**
+     * Decides the bind verification action for a Preview that may carry a
+     * ViewPort crop rect baked before bind.
+     *
+     * While `bakedCrop` is true the GPU must never apply its own crop, so an
+     * unknown bound resolution stays on the safe baked assumption (`KEEP`) and
+     * a mismatch is retried once with the bound size; a second mismatch falls
+     * back to a crop-free Preview where the GPU owns the crop.
+     */
+    fun decideAfterBind(
+        bakedCrop: Boolean,
+        requestedWidth: Int,
+        requestedHeight: Int,
+        boundWidth: Int?,
+        boundHeight: Int?,
+        retryUsed: Boolean
+    ): PreviewCropAction {
+        if (!bakedCrop) return PreviewCropAction.KEEP
+        if (requestedWidth <= 0 || requestedHeight <= 0) return PreviewCropAction.KEEP
+        if (boundWidth == null || boundHeight == null) return PreviewCropAction.KEEP
+        if (boundWidth == requestedWidth && boundHeight == requestedHeight) {
+            return PreviewCropAction.KEEP
+        }
+        return if (!retryUsed) {
+            PreviewCropAction.RETRY_WITH_BOUND_SIZE
+        } else {
+            PreviewCropAction.FALLBACK_CROP_FREE
+        }
+    }
+
+    /**
+     * GPU applies the CropSpec crop only when the attached Preview has NO
+     * crop rect baked into its surface stream.
+     */
+    fun gpuShouldApplyCrop(bakedCrop: Boolean): Boolean = !bakedCrop
+
+    /**
+     * Plans a Preview rebind for a film-format / rotation change. While
+     * captures are still in flight the rebind is deferred instead of dropped.
+     */
+    fun planRebind(
+        needsRebind: Boolean,
+        pendingCaptures: Int,
+        canBind: Boolean
+    ): PreviewRebindPlan = when {
+        !needsRebind -> PreviewRebindPlan.NONE
+        pendingCaptures > 0 -> PreviewRebindPlan.DEFER
+        canBind -> PreviewRebindPlan.REBIND_NOW
+        else -> PreviewRebindPlan.NONE
+    }
+
+    /** True when a previously deferred rebind may run now. */
+    fun shouldRunDeferredRebind(
+        pending: Boolean,
+        pendingCaptures: Int,
+        canBind: Boolean
+    ): Boolean = pending && pendingCaptures == 0 && canBind
+}

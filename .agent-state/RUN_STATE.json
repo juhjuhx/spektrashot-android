@@ -20,7 +20,7 @@
   },
   "mission": "SPEKTRASHOT_R8_FULL_ENGINEERING",
   "schemaVersion": 2,
-  "updatedAt": "2026-12-09T17:12:00+08:00",
+  "updatedAt": "2026-12-30T11:10:53.636788+08:00",
   "currentHeadSha": "09ef5d92f00185bdf0317ec5c16e739ad9f6b06d",
   "baseline": {
     "repo": "https://github.com/juhjuhx/spektrashot-android",
@@ -291,5 +291,77 @@
     "Hosted CI workflow 404744943 is disabled_manually; local 7-gate run is authoritative and is not hosted CI.",
     "FC-07 historical token revocation requires an owner statement.",
     "Physical device X200 Pro / MIAD01 not attached — DEVICE_PENDING."
-  ]
+  ],
+  "dazzResearch": {
+    "issue": 90,
+    "issueUrl": "https://github.com/juhjuhx/spektrashot-android/issues/90",
+    "task": "PTC RESEARCH D00-DAZZ",
+    "branch": "research/dazz-clean-room-r1",
+    "baseSha": "13d5d099125989485383314f29fa8956d39bba79",
+    "worktree": "D:\\666\\SpectraShot\\dazz-clean-room-r1",
+    "startedAt": "2026-12-30T11:10:53.636788+08:00",
+    "d0Identity": {
+      "apkPath": "C:\\Users\\USER\\.mirasim\\chat\\blobs\\sha256\\61\\e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "sha256": "61e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "sizeBytes": 53527300,
+      "package": "com.camerafilm.lofiretro",
+      "label": "OMO Rolls",
+      "versionCode": 559,
+      "versionName": "5.0.56",
+      "compileSdk": 36,
+      "minSdk": 24,
+      "targetSdk": 36,
+      "signatureScheme": "v2",
+      "signerDN": "CN=mons, OU=mons, O=mons, C=US",
+      "certSha256": "58254fe878a3778f63813673c1580e6c5ad9b7d88ef7bfcd0a14cec05165cc24",
+      "apksignerVerified": true,
+      "discrepancy": "Package com.camerafilm.lofiretro / label OMO Rolls != official com.dazz.cam.vintage.camera (DAZZ PTE. LTD.); cannot confirm this APK is the official Dazz app"
+    },
+    "d1StaticForensics": {
+      "entries": 1831,
+      "badZip": null,
+      "duplicateCount": 0,
+      "dexFiles": [
+        "classes.dex",
+        "classes2.dex",
+        "classes3.dex"
+      ],
+      "permissions": [
+        "com.android.vending.BILLING",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "com.google.android.gms.permission.AD_ID"
+      ],
+      "usesFeature": [
+        "android.hardware.camera (required)",
+        "android.hardware.camera.autofocus",
+        "android.hardware.camera.front",
+        "android.hardware.microphone"
+      ],
+      "frameworks": [
+        "CameraX camera2/core/lifecycle/video/view",
+        "Compose Material3",
+        "Hilt",
+        "Room",
+        "WorkManager",
+        "Firebase/Play billing/ads/analytics",
+        "Yandex mobileads",
+        "AppMetrica"
+      ],
+      "metaInfCount": 114,
+      "tools": {
+        "apksigner": "35.0.0",
+        "aapt2": "35.0.0",
+        "apkanalyzer": "JDK17",
+        "python zipfile": "read-only"
+      },
+      "method": "read-only isolated temp; apksigner verify --print-certs -v; aapt2 dump badging/manifest; apkanalyzer manifest print; python zipfile listing; no decompiled output extracted or leaked"
+    },
+    "status": "D0_D1_DONE_D2_D6_PENDING"
+  }
 }

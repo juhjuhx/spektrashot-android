@@ -1,0 +1,158 @@
+{
+  "title": "DAZZ_CLEAN_ROOM_R1 evidence ledger",
+  "issue": 90,
+  "issueUrl": "https://github.com/juhjuhx/spektrashot-android/issues/90",
+  "branch": "research/dazz-clean-room-r1",
+  "baseSha": "13d5d099125989485383314f29fa8956d39bba79",
+  "worktree": "D:\\666\\SpectraShot\\dazz-clean-room-r1",
+  "generatedAt": "2026-12-30T11:15:00+08:00",
+  "method": "read-only isolated static forensics; no decompiled output, internal strings, credentials, paid assets, LUT, noise texture, shader or UI asset extracted or leaked",
+  "classifications": ["SOURCE","STATIC","DEVICE","HYPOTHESIS","NOT_EXECUTED"],
+  "evidence": [
+    {
+      "evidence_id": "SHA256_APK",
+      "source_url": "file:///C:/Users/USER/.mirasim/chat/blobs/sha256/61/e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "source_version": "owner-delivered APK blob",
+      "observation": "APK SHA-256 = 61e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d; size = 53,527,300 bytes; hash matches the content-addressed storage path (originality/integrity confirmed); certutil -hashfile and apksigner both consistent",
+      "classification": "STATIC",
+      "confidence": "high",
+      "target_task": "D0",
+      "acceptance": "SHA-256 recorded; size recorded; hash matches storage path"
+    },
+    {
+      "evidence_id": "APK_PKG_VER",
+      "source_url": "file:///C:/Users/USER/.mirasim/chat/blobs/sha256/61/e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "source_version": "APK manifest via aapt2 35.0.0 / apkanalyzer JDK17",
+      "observation": "package=com.camerafilm.lofiretro; label=OMO Rolls; versionCode=559; versionName=5.0.56; compileSdk=36; minSdk=24; targetSdk=36; 3 DEX files (classes.dex/classes2.dex/classes3.dex); 1831 ZIP entries, valid zip, 0 duplicates",
+      "classification": "STATIC",
+      "confidence": "high",
+      "target_task": "D0/D1",
+      "acceptance": "package/version/SDK/DEX/structure recorded"
+    },
+    {
+      "evidence_id": "APK_SIGN_V2",
+      "source_url": "file:///C:/Users/USER/.mirasim/chat/blobs/sha256/61/e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "source_version": "apksigner 35.0.0 verify --print-certs -v",
+      "observation": "APK Signature Scheme v2 = PASS; 1 signer; signer DN CN=mons, OU=mons, O=mons, C=US; cert SHA-256 = 58254fe878a3778f63813673c1580e6c5ad9b7d88ef7bfcd0a14cec05165cc24; RSA 2048; v3/v3.1/v4/SourceStamp = false",
+      "classification": "STATIC",
+      "confidence": "high",
+      "target_task": "D0",
+      "acceptance": "signature scheme, signer DN, cert digest recorded; signature verified"
+    },
+    {
+      "evidence_id": "D0_DISCREPANCY",
+      "source_url": "https://play.google.com/store/apps/details?id=com.dazz.cam.vintage.camera",
+      "source_version": "official Dazz Play Store listing (issue #90 reference)",
+      "observation": "delivered APK package com.camerafilm.lofiretro / label OMO Rolls != official com.dazz.cam.vintage.camera (DAZZ PTE. LTD.); signer CN=mons != DAZZ PTE. LTD.; cannot confirm this APK is the official Dazz app",
+      "classification": "STATIC",
+      "confidence": "high",
+      "target_task": "D0",
+      "acceptance": "discrepancy recorded in DAZZ_CLEAN_ROOM_R1.md §D0; research does not assume this APK is official Dazz"
+    },
+    {
+      "evidence_id": "PERMISSIONS",
+      "source_url": "file:///C:/Users/USER/.mirasim/chat/blobs/sha256/61/e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "source_version": "aapt2 dump badging / manifest print",
+      "observation": "permissions: com.android.vending.BILLING, CAMERA, RECORD_AUDIO, INTERNET, ACCESS_NETWORK_STATE, ACCESS_WIFI_STATE, com.google.android.gms.permission.AD_ID, READ_EXTERNAL_STORAGE(maxSdk 32), WRITE_EXTERNAL_STORAGE(maxSdk 28); uses-feature: camera(required), autofocus, camera.front, microphone",
+      "classification": "STATIC",
+      "confidence": "high",
+      "target_task": "D1",
+      "acceptance": "permission and feature list recorded"
+    },
+    {
+      "evidence_id": "FRAMEWORKS",
+      "source_url": "file:///C:/Users/USER/.mirasim/chat/blobs/sha256/61/e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "source_version": "aapt2 resources / META-INF version files",
+      "observation": "visible framework dependencies: CameraX (camera2/core/lifecycle/video/view), Compose Material3, Hilt, Room, WorkManager; 32 native libraries under lib/ (names not extracted — internal asset)",
+      "classification": "STATIC",
+      "confidence": "medium",
+      "target_task": "D1",
+      "acceptance": "framework list recorded; native libs not enumerated"
+    },
+    {
+      "evidence_id": "META_INF_SDKS",
+      "source_url": "file:///C:/Users/USER/.mirasim/chat/blobs/sha256/61/e64b232c55a19bb7293fb67fe23dde5bad4af9ff48190a6bf14bd8cf9a0a7d",
+      "source_version": "zipfile listing of META-INF/*version/verification files",
+      "observation": "META-INF (114 entries) contains verification/properties for Yandex mobileads, AppMetrica analytics, Firebase/Play billing/ads/analytics — ad, analytics and billing SDKs present",
+      "classification": "STATIC",
+      "confidence": "medium",
+      "target_task": "D1",
+      "acceptance": "ad/analytics/billing SDK presence recorded"
+    },
+    {
+      "evidence_id": "FIMO_AGC_R88_REPORT",
+      "source_url": "https://github.com/juhjuhx/spektrashot-android/blob/6a9fba24a8d7c3045df0a72b9ebd9b03934386aa/docs/research/GCAM_AGC8_FIMO_RESEARCH_2026-12-30.md",
+      "source_version": "issue #88 / PR #88 report (branch docs/gcam-agc8-fimo-research-2026-12-30)",
+      "observation": "FIMO 3.14.3 (Flutter + CameraView + OrangeFilter SDK 4.5, encrypted per-roll film bundles, preview vs full-output split); AGC 8.4 (70 styles over ~259 libpatcher params, DNG NoiseProfile S/O model, 15-frame HDR+ Merge Method 3 log evidence); SpektraShot gaps (no .cube LUT import, no vignette/CA recipe layer, no RAW noise model/merge, JPEG-only export, no user preset import/export, no film pack install, no 16-bit/float export, no Motion Photo)",
+      "classification": "SOURCE",
+      "confidence": "high",
+      "target_task": "D2/D5/D6",
+      "acceptance": "#88 report cited as comparison baseline; used only for architecture/product structure, not assets"
+    },
+    {
+      "evidence_id": "DAZZ_PUBLIC_STORE",
+      "source_url": "https://apps.apple.com/us/app/dazz-cam-vintage-camera/id1422471180; https://play.google.com/store/apps/details?id=com.dazz.cam.vintage.camera",
+      "source_version": "official Dazz App Store / Play Store listings (issue #90 reference)",
+      "observation": "both listings show DAZZ PTE. LTD.; iOS notes some models can save negative for later exposure/color re-processing; Android package and iOS app should not be assumed identical; multiple same-named products exist",
+      "classification": "SOURCE",
+      "confidence": "medium",
+      "target_task": "D0/D2",
+      "acceptance": "public store metadata recorded; package mismatch vs delivered APK highlighted in D0_DISCREPANCY"
+    },
+    {
+      "evidence_id": "D2_PRODUCT_MAP",
+      "source_url": "DAZZ_PUBLIC_STORE; FIMO_AGC_R88_REPORT",
+      "source_version": "public listings + #88 report",
+      "observation": "capture→review→reprocess→export, 135/half/120/instant/CCD classifications, focus/ISO/shutter/EV/WB, output ratios, straight-out vs keep-negative, camera-control placement, first-load/switch-roll/burst/output/background-recovery — all unconfirmed on device",
+      "classification": "HYPOTHESIS",
+      "confidence": "low",
+      "target_task": "D2",
+      "acceptance": "product map recorded as hypothesis; NOT_EXECUTED for device-verified steps"
+    },
+    {
+      "evidence_id": "D3_BLACKBOX",
+      "source_url": "none (no installed app, no device, no owner test images)",
+      "source_version": "n/a",
+      "observation": "black-box image test NOT_EXECUTED: no legally installed app, no X200 Pro/MIAD01, no owner-supplied test images/styles; per issue, do not wait, do not claim reverse-engineered",
+      "classification": "NOT_EXECUTED",
+      "confidence": "n/a",
+      "target_task": "D3",
+      "acceptance": "NOT_EXECUTED recorded; conditions defined for when app + device + images available"
+    },
+    {
+      "evidence_id": "D4_SPEED_MEM",
+      "source_url": "none (no device, no app)",
+      "source_version": "n/a",
+      "observation": "speed/memory experiment NOT_EXECUTED: no physical X200 Pro/MIAD01 attached (DEVICE_PENDING); no app to run; per issue, insufficient samples => NOT_EXECUTED; iOS/Android hardware differences not used as engine-speed evidence",
+      "classification": "NOT_EXECUTED",
+      "confidence": "n/a",
+      "target_task": "D4",
+      "acceptance": "NOT_EXECUTED recorded; measurement plan defined in DAZZ_BENCHMARK_PROTOCOL_R1.md"
+    },
+    {
+      "evidence_id": "D5_KEEP_REUSE_REJECT",
+      "source_url": "DAZZ_CLEAN_ROOM_R1.md §D5; FIMO_AGC_R88_REPORT; PhotonCamera/Spektrafilm/CameraX public sources",
+      "source_version": "public upstreams + #88 report",
+      "observation": "12-item KEEP/REUSE/REFACTOR/REJECT table mapping Dazz observations to SpektraShot settings; preserves R6 spectral authority; no proprietary asset copy; no paywall bypass",
+      "classification": "HYPOTHESIS",
+      "confidence": "medium",
+      "target_task": "D5",
+      "acceptance": "table recorded; each row has evidence/confidence/existing-file/dependency/benefit/R6-task mapping"
+    },
+    {
+      "evidence_id": "D6_ACCEPTANCE",
+      "source_url": "issue #90 whitelist + AGENTS.md §8/#90 compliance rules",
+      "source_version": "issue #90",
+      "observation": "acceptance: git diff --check pass; whitelist 3 files only; JSON parseable and traceable; no private binaries / decompiled output / internal strings / credentials / paid assets in repo; large files & test images kept local; no DRM/paywall/encrypted-asset/license bypass; does not block R5/R6; no new product writer",
+      "classification": "STATIC",
+      "confidence": "high",
+      "target_task": "D6",
+      "acceptance": "acceptance criteria recorded; maps to F01/P01/P02/L02 via PI"
+    }
+  ],
+  "notes": [
+    "Delivered APK is com.camerafilm.lofiretro / OMO Rolls, not official com.dazz.cam.vintage.camera — treat as 'owner-delivered APK', not 'Dazz APK'.",
+    "D3/D4 are NOT_EXECUTED pending device (X200 Pro/MIAD01) and app availability.",
+    "All evidence is read-only static or public-source; no reverse-engineered internals are included."
+  ]
+}

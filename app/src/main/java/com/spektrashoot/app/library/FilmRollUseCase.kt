@@ -986,6 +986,35 @@ class FilmRollUseCase(
     }
 
     /**
+     * B01a — 真正的 pending / precommit recovery 掃描入口（production）。
+     *
+     * 掃描外部與內部兩個持久 pending 根目錄中的 `*.pending.json` /
+     * `*.precommit.pending.json`，逐檔呼叫
+     * [PendingCapturePolicy.verifyRecoveryMetadata]（含 persistentRoots、cacheRoot、
+     * checkFilesOnDisk=true），回傳明確的 LEGACY / RECOVERABLE / VERIFIED / INVALID(reason)。
+     * **只讀不改**：不建立、不改寫、不刪除任何原檔或 metadata（mark only）。
+     */
+    suspend fun scanPendingRecovery(): PendingRecoveryReport = withContext(Dispatchers.IO) {
+        val pictures = appContext.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+        val scanRoots = listOfNotNull(
+            pictures?.let { File(it, PendingCapturePolicy.PENDING_SUBDIR) },
+            File(appContext.filesDir, PendingCapturePolicy.PENDING_SUBDIR)
+        ).map { it.absoluteFile }.distinctBy { it.absolutePath }
+        val persistentRoots = listOfNotNull(
+            pictures?.let { File(it, CaptureAssetPolicy.ORIGINALS_SUBDIR) },
+            pictures?.let { File(it, PendingCapturePolicy.PENDING_SUBDIR) },
+            File(appContext.filesDir, CaptureAssetPolicy.ORIGINALS_SUBDIR),
+            File(appContext.filesDir, PendingCapturePolicy.PENDING_SUBDIR)
+        ).map { it.absoluteFile }.distinctBy { it.absolutePath }
+        scanPendingRecoveryRoots(
+            scanRoots = scanRoots,
+            persistentRoots = persistentRoots,
+            cacheRoot = appContext.cacheDir,
+            checkFilesOnDisk = true
+        )
+    }
+
+    /**
      * 把 `filmFormatMm` 映射成可讀的片幅名稱。
      * 這裡刻意只做標籤，不做實際裁切——裁切屬於
      * [com.spektrashoot.app.finish.OutputComposition]（ADR-001）。
@@ -997,4 +1026,126 @@ class FilmRollUseCase(
         scope.cancel()
         repository.close()
     }
+}
+
+/** B01a — pending/precommit recovery 掃描結果狀態。 */
+enum class PendingRecoveryStatus { LEGACY, RECOVERABLE, VERIFIED, INVALID }
+
+data class PendingRecoveryEntry(
+    val metadataPath: String,
+    val status: PendingRecoveryStatus,
+    val reason: String? = null,
+    val pair: PendingCapturePolicy.VerifiedPair? = null,
+    val expectedPhotoId: String? = null
+) {
+    val metadataFileName: String get() = File(metadataPath).name
+}
+
+data class PendingRecoveryReport(val entries: List<PendingRecoveryEntry>) {
+    val total: Int get() = entries.size
+    val legacyCount: Int get() = entries.count { it.status == PendingRecoveryStatus.LEGACY }
+    val recoverableCount: Int get() = entries.count { it.status == PendingRecoveryStatus.RECOVERABLE }
+    val verifiedCount: Int get() = entries.count { it.status == PendingRecoveryStatus.VERIFIED }
+    val invalidCount: Int get() = entries.count { it.status == PendingRecoveryStatus.INVALID }
+
+    fun summary(): String = buildString {
+        append("total=").append(total)
+        append(" legacy=").append(legacyCount)
+        append(" recoverable=").append(recoverableCount)
+        append(" verified=").append(verifiedCount)
+        append(" invalid=").append(invalidCount)
+        if (invalidCount > 0) {
+            append(" invalidReasons=[")
+            append(entries.filter { it.status == PendingRecoveryStatus.INVALID }
+                .joinToString(",") { "${it.metadataFileName}:${it.reason ?: "UNKNOWN"}" })
+            append("]")
+        }
+    }
+}
+
+private val PRE_COMMIT_METADATA_SUFFIX = ".precommit" + PendingCapturePolicy.METADATA_EXT
+
+/**
+ * 若 metadata 檔名本身是 `<photoId>.pending.json` / `<photoId>.precommit.pending.json`
+ * （dot-less photoId），帶入 expectedPhotoId 做交叉檢查；canonical `<原檔名>.pending.json`
+ * 的內層含副檔名，不從檔名猜 photoId（回 null）。
+ */
+internal fun expectedPhotoIdFromPendingMetadataFileName(fileName: String): String? {
+    val stem = when {
+        fileName.endsWith(PRE_COMMIT_METADATA_SUFFIX) -> fileName.removeSuffix(PRE_COMMIT_METADATA_SUFFIX)
+        fileName.endsWith(PendingCapturePolicy.METADATA_EXT) ->
+            fileName.removeSuffix(PendingCapturePolicy.METADATA_EXT)
+        else -> return null
+    }
+    if (stem.isBlank() || stem.contains('.') || stem.contains('/') || stem.contains('\\')) return null
+    return stem
+}
+
+/**
+ * B01a — 可注入 scanRoots / persistentRoots / cacheRoot 的 recovery 掃描核心（JVM-testable）。
+ * 只讀：`readText()` 與 `listFiles()`，不刪不改任何檔案或 metadata。
+ */
+fun scanPendingRecoveryRoots(
+    scanRoots: List<File>,
+    persistentRoots: List<File> = scanRoots,
+    cacheRoot: File? = null,
+    checkFilesOnDisk: Boolean = true
+): PendingRecoveryReport {
+    val metadataFiles = scanRoots
+        .filter { it.isDirectory }
+        .flatMap { root ->
+            root.listFiles()?.filter {
+                it.isFile && it.name.endsWith(PendingCapturePolicy.METADATA_EXT)
+            } ?: emptyList()
+        }
+        .map { it.absoluteFile }
+        .distinctBy { it.path }
+        .sortedBy { it.path }
+    val entries = metadataFiles.map { metadataFile ->
+        val text = try {
+            metadataFile.readText()
+        } catch (_: Throwable) {
+            return@map PendingRecoveryEntry(
+                metadataPath = metadataFile.absolutePath,
+                status = PendingRecoveryStatus.INVALID,
+                reason = "METADATA_READ_FAILED"
+            )
+        }
+        val expectedPhotoId = expectedPhotoIdFromPendingMetadataFileName(metadataFile.name)
+        when (val check = PendingCapturePolicy.verifyRecoveryMetadata(
+            metadataText = text,
+            expectedPhotoId = expectedPhotoId,
+            persistentRoots = persistentRoots,
+            cacheRoot = cacheRoot,
+            checkFilesOnDisk = checkFilesOnDisk
+        )) {
+            is PendingCapturePolicy.RecoveryVerification.Invalid -> PendingRecoveryEntry(
+                metadataPath = metadataFile.absolutePath,
+                status = PendingRecoveryStatus.INVALID,
+                reason = check.reason,
+                expectedPhotoId = expectedPhotoId
+            )
+            is PendingCapturePolicy.RecoveryVerification.Valid -> {
+                val pair = check.pair
+                val legacyDigestNull = pair.original.sha256 == null ||
+                    (pair.companion != null && pair.companion.sha256 == null)
+                val status = when {
+                    legacyDigestNull -> PendingRecoveryStatus.LEGACY
+                    pair.partialReason != null ||
+                        pair.phase == "PRECOMMIT" ||
+                        pair.recoveryStatus == "PRECOMMIT" ||
+                        metadataFile.name.endsWith(PRE_COMMIT_METADATA_SUFFIX) ->
+                        PendingRecoveryStatus.RECOVERABLE
+                    else -> PendingRecoveryStatus.VERIFIED
+                }
+                PendingRecoveryEntry(
+                    metadataPath = metadataFile.absolutePath,
+                    status = status,
+                    pair = pair,
+                    expectedPhotoId = expectedPhotoId
+                )
+            }
+        }
+    }
+    return PendingRecoveryReport(entries)
 }

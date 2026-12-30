@@ -544,6 +544,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 } catch (_: Throwable) {
                     // 對帳失敗不影響拍攝流程，也不刪任何檔案。
                 }
+                try {
+                    // B01a：真正的 pending/precommit recovery 掃描入口（只讀、只標記、不刪檔）。
+                    val recovery = filmRollUseCase.scanPendingRecovery()
+                    Log.i("SpektraShotViewModel", "Pending recovery scan: ${recovery.summary()}")
+                } catch (_: Throwable) {
+                    // recovery 掃描失敗不影響拍攝流程，也不刪任何檔案。
+                }
             }
         }
     }

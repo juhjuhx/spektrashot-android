@@ -46,38 +46,25 @@ class OrphanAssetReconciler(
     /** 掃描一次；回傳對帳報告（供 Log / 診斷 UI，不直接改 Room）。 */
     suspend fun reconcile(): OrphanAssetPolicy.Report {
         val roots = persistentRoots()
-        val referenced = try {
-            val paths = mutableSetOf<String>()
-            // F-21-05：分卷 Photo。
-            repository.getAllRolls().forEach { roll ->
-                repository.getPhotosByRoll(roll.rollId).forEach { photo ->
-                    photo.originalAssetUri?.let { paths.add(it) }
-                    photo.processedAssetUri?.let { paths.add(it) }
-                }
-            }
-            // F-21-05：未分卷 Photo（rollId IS NULL）也必須視為已參照，
-            // 否則會被誤判成孤兒。「單張拍攝」的永久原圖就屬这一类。
-            repository.getUnassignedPhotos().forEach { photo ->
-                photo.originalAssetUri?.let { paths.add(it) }
-                photo.processedAssetUri?.let { paths.add(it) }
-            }
-            paths
-        } catch (e: Throwable) {
-            // F-21-05：Room 查詢不完整/失敗 → 直接跳過對帳。
-            // 政策本身只標記不刪除，但「用不完整的 referencedPaths 去跑」
-            // 仍會產生誤導性 marker，所以這裡選擇不跑，絕不做破壞性清理。
-            Log.e(TAG, "讀取 Room 參照失敗，本次跳過對帳（不刪任何檔、不寫 marker）: ${e.message}")
-            return OrphanAssetPolicy.Report(emptyList())
-        }
         val markerDir = File(
             roots.firstOrNull() ?: File(context.filesDir, CaptureAssetPolicy.ORIGINALS_SUBDIR),
             OrphanAssetPolicy.MARKER_SUBDIR
         )
-        val report = OrphanAssetPolicy.reconcile(
-            persistentRoots = roots,
-            referencedPaths = referenced,
-            markerDir = markerDir
-        )
+        // B01a：DB 讀取失敗 → 不掃描、不寫 marker（由 gate 統一處理，JVM 可測）。
+        val report = reconcileWithRoomGate(
+            roots = roots,
+            markerDir = markerDir,
+            loadReferencedPaths = {
+                val rolled = mutableListOf<PhotoEntity>()
+                repository.getAllRolls().forEach { roll ->
+                    rolled.addAll(repository.getPhotosByRoll(roll.rollId))
+                }
+                collectReferencedPaths(rolled, repository.getUnassignedPhotos())
+            },
+            onReadFailure = { e ->
+                Log.e(TAG, "讀取 Room 參照失敗，本次跳過對帳（不刪任何檔、不寫 marker）: ${e.message}")
+            }
+        ) ?: return OrphanAssetPolicy.Report(emptyList())
         Log.i(
             TAG,
             "對帳完成：orphans=${report.orphans.size} clearedMarkers=${report.clearedMarkers} " +
@@ -85,4 +72,39 @@ class OrphanAssetReconciler(
         )
         return report
     }
+}
+
+/** B01a：一個 PhotoEntity 已參照的所有持久路徑（原檔 / 成片 / 合法 companion）。 */
+internal fun photoReferencedPaths(photo: PhotoEntity): List<String> = buildList {
+    photo.originalAssetUri?.let(::add)
+    photo.processedAssetUri?.let(::add)
+    photo.companionJpegAssetUri?.let(::add)
+}
+
+/** B01a：分卷 + 未分卷照片的 referencedPaths（companion 也納入，避免被誤判孤兒）。 */
+internal fun collectReferencedPaths(
+    rolledPhotos: List<PhotoEntity>,
+    unassignedPhotos: List<PhotoEntity>
+): Set<String> = buildSet {
+    rolledPhotos.forEach { addAll(photoReferencedPaths(it)) }
+    unassignedPhotos.forEach { addAll(photoReferencedPaths(it)) }
+}
+
+/**
+ * B01a：先讀 Room 參照，再跑 [OrphanAssetPolicy.reconcile]；讀取失敗回 null 且不掃描、
+ * 不寫任何 marker（純函式，JVM 可用 lambda 注入 load / failure，不需 Room）。
+ */
+internal suspend fun reconcileWithRoomGate(
+    roots: List<File>,
+    markerDir: File,
+    loadReferencedPaths: suspend () -> Set<String>,
+    onReadFailure: (Throwable) -> Unit
+): OrphanAssetPolicy.Report? {
+    val referenced = try {
+        loadReferencedPaths()
+    } catch (e: Throwable) {
+        onReadFailure(e)
+        return null
+    }
+    return OrphanAssetPolicy.reconcile(roots, referenced, markerDir)
 }

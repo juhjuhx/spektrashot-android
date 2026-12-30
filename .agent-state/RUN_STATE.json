@@ -362,6 +362,15 @@
       },
       "method": "read-only isolated temp; apksigner verify --print-certs -v; aapt2 dump badging/manifest; apkanalyzer manifest print; python zipfile listing; no decompiled output extracted or leaked"
     },
-    "status": "D0_D1_DONE_D2_D6_PENDING"
+    "pr": {
+      "number": 92,
+      "url": "https://github.com/juhjuhx/spektrashot-android/pull/92",
+      "branch": "research/dazz-clean-room-r1",
+      "baseSha": "13d5d099125989485383314f29fa8956d39bba79",
+      "headSha": "ede3458",
+      "pushedAt": "2026-12-30T11:22:29+08:00"
+    },
+    "status": "DOCS_WRITTEN_PR_OPENED_PENDING_REVIEW",
+    "endedAt": "2026-12-30T11:22:45+08:00"
   }
 }

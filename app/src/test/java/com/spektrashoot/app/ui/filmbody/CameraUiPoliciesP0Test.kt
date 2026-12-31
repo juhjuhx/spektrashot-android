@@ -1,0 +1,252 @@
+package com.spektrashoot.app.ui.filmbody
+
+import com.spektrashoot.app.camera.R5LensRoute
+import com.spektrashoot.app.camera.R5PhysicalVerdict
+import com.spektrashoot.app.camera.R5Stop
+import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.ui.state.ControlStatus
+import com.spektrashoot.app.ui.state.EvState
+import com.spektrashoot.app.ui.state.ManualControlState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * P0 急修（UI 切片）純政策測試。
+ * 全部 JVM 可跑，不碰 Android、不碰 Compose。
+ */
+class CameraUiPoliciesP0Test {
+
+    // ── CameraFeedbackPolicy ──────────────────────────────────────────
+    @Test
+    fun degradedReasonHasHumanLabelForBothKnownCodes() {
+        assertEquals(
+            "GPU 底片預覽不可用 · 已降級（CPU 即時預覽）",
+            CameraFeedbackPolicy.degradedLabel(CameraFeedbackPolicy.DEGRADED_GPU_PREVIEW)
+        )
+        assertEquals(
+            "即時分析不可用 · 已降級（原生預覽）",
+            CameraFeedbackPolicy.degradedLabel(CameraFeedbackPolicy.DEGRADED_LIVE_PREVIEW)
+        )
+        assertNull(CameraFeedbackPolicy.degradedLabel(null))
+    }
+
+    @Test
+    fun unknownDegradedCodeIsNotSwallowed() {
+        assertEquals("預覽降級：SOME_NEW_CODE", CameraFeedbackPolicy.degradedLabel("SOME_NEW_CODE"))
+    }
+
+    @Test
+    fun bannerPrefersDegradedOverBindError() {
+        assertEquals(
+            "GPU 底片預覽不可用 · 已降級（CPU 即時預覽）",
+            CameraFeedbackPolicy.bannerText("GPU_PREVIEW:BIND_FAILED", "boom")
+        )
+        assertEquals("取景綁定失敗：boom", CameraFeedbackPolicy.bannerText(null, "boom"))
+        assertNull(CameraFeedbackPolicy.bannerText(null, null))
+        assertNull(CameraFeedbackPolicy.bannerText(null, "   "))
+    }
+
+    @Test
+    fun retryEnabledOnlyWhenThereIsSomethingToRetry() {
+        assertTrue(CameraFeedbackPolicy.retryEnabled("GPU_PREVIEW:BIND_FAILED", null))
+        assertTrue(CameraFeedbackPolicy.retryEnabled(null, "boom"))
+        assertFalse(CameraFeedbackPolicy.retryEnabled(null, null))
+        assertFalse(CameraFeedbackPolicy.retryEnabled("", ""))
+    }
+
+    @Test
+    fun finderStatusDistinguishesBindFailureFromGeometryPending() {
+        assertNull(
+            CameraFeedbackPolicy.finderStatusText(
+                "CAMERA_PERMISSION_REQUESTED", false, null, null
+            )
+        )
+        assertEquals(
+            "取景綁定失敗 · 按重試",
+            CameraFeedbackPolicy.finderStatusText("ERROR", false, null, "boom")
+        )
+        assertEquals(
+            "取景幾何確認中…",
+            CameraFeedbackPolicy.finderStatusText("PREVIEW_STREAMING", false, null, null)
+        )
+        assertEquals(
+            "GPU 底片預覽不可用 · 已降級（CPU 即時預覽）",
+            CameraFeedbackPolicy.finderStatusText("PREVIEW_STREAMING", true, "GPU_PREVIEW:BIND_FAILED", null)
+        )
+        assertNull(
+            CameraFeedbackPolicy.finderStatusText("PREVIEW_STREAMING", true, null, null)
+        )
+    }
+
+    // ── LensEnumerationPolicy ─────────────────────────────────────────
+    @Test
+    fun opticalSwitchVsDigitalCropIsDistinguished() {
+        assertEquals(
+            LensEnumerationPolicy.Kind.OPTICAL_SWITCH,
+            LensEnumerationPolicy.kindOf(R5LensRoute.DirectExposed("0"))
+        )
+        assertEquals(
+            LensEnumerationPolicy.Kind.OPTICAL_SWITCH,
+            LensEnumerationPolicy.kindOf(R5LensRoute.LogicalZoom("0", 2.0f, "3"))
+        )
+        assertEquals(
+            LensEnumerationPolicy.Kind.DIGITAL_CROP,
+            LensEnumerationPolicy.kindOf(R5LensRoute.DigitalCrop("0", 2.0f))
+        )
+        assertEquals(
+            LensEnumerationPolicy.Kind.UNAVAILABLE,
+            LensEnumerationPolicy.kindOf(R5LensRoute.Unavailable("NO_LENS"))
+        )
+    }
+
+    @Test
+    fun stopsCarryOpticalOrDigitalDescriptionFromRuntimeVerdict() {
+        val stops = listOf(
+            R5Stop("direct:0", null, "1.0×", R5LensRoute.DirectExposed("0"), "0"),
+            R5Stop("logical:0:2", 2.0f, "2.0×", R5LensRoute.LogicalZoom("0", 2.0f, "2"), "2"),
+            R5Stop("zoom:0:3.7", 3.7f, "3.7×", R5LensRoute.DigitalCrop("0", 3.7f), null)
+        )
+        val verdicts = mapOf(
+            "direct:0" to R5PhysicalVerdict.CONFIRMED_PHYSICAL,
+            "logical:0:2" to R5PhysicalVerdict.CONFIRMED_PHYSICAL,
+            "zoom:0:3.7" to R5PhysicalVerdict.DIGITAL_CROP
+        )
+        val out = LensEnumerationPolicy.stops(stops, verdicts)
+        assertEquals(3, out.size)
+        assertEquals(LensEnumerationPolicy.Kind.OPTICAL_SWITCH, out[0].kind)
+        assertEquals(LensEnumerationPolicy.Kind.OPTICAL_SWITCH, out[1].kind)
+        assertEquals(LensEnumerationPolicy.Kind.DIGITAL_CROP, out[2].kind)
+        assertTrue(out[0].description.contains("光學切換"))
+        assertTrue(out[2].description.contains("數位裁切"))
+        assertTrue(out.all { it.enabled })
+        assertTrue(out[0].confirmed)
+        assertTrue(out[2].confirmed)
+    }
+
+    @Test
+    fun unavailableStopIsDisabledAndNotConfirmed() {
+        val stops = listOf(
+            R5Stop("u", null, "鏡頭不可用", R5LensRoute.Unavailable("NO_LENS"), null)
+        )
+        val out = LensEnumerationPolicy.stops(stops, mapOf("u" to R5PhysicalVerdict.UNAVAILABLE))
+        assertFalse(out[0].enabled)
+        assertFalse(out[0].confirmed)
+        assertEquals(LensEnumerationPolicy.Kind.UNAVAILABLE, out[0].kind)
+    }
+
+    @Test
+    fun zoomRangeTextIsHonestWhenRangeInvalid() {
+        assertEquals("沒有連續變焦範圍", LensEnumerationPolicy.zoomRangeText(1f, 1f))
+        assertEquals("沒有連續變焦範圍", LensEnumerationPolicy.zoomRangeText(0f, 5f))
+        assertEquals("沒有連續變焦範圍", LensEnumerationPolicy.zoomRangeText(5f, 1f))
+        assertEquals("0.6×–5.0×", LensEnumerationPolicy.zoomRangeText(0.6f, 5.0f))
+    }
+
+    @Test
+    fun zoomStatusSeparatesRequestedFromConfirmed() {
+        val pending = LensEnumerationPolicy.zoomStatusText(2.0f, 1.0f, "PENDING", 0.6f, 5.0f)
+        assertTrue(pending.contains("1.0×"))
+        assertTrue(pending.contains("套用中"))
+        assertTrue(pending.contains("要求 2.0×"))
+        val confirmed = LensEnumerationPolicy.zoomStatusText(2.0f, 2.0f, "CONFIRMED", 0.6f, 5.0f)
+        assertTrue(confirmed.contains("2.0×"))
+        assertFalse(confirmed.contains("要求"))
+    }
+
+    @Test
+    fun stopsOutsideRealRangeAreDetected() {
+        val inside = listOf(
+            LensEnumerationPolicy.Stop("a", "1.0×", LensEnumerationPolicy.Kind.OPTICAL_SWITCH, 1.0f, true, true, false, "")
+        )
+        assertTrue(LensEnumerationPolicy.allWithinRange(inside, 0.6f, 5.0f))
+        val outside = inside + LensEnumerationPolicy.Stop(
+            "b", "3.7×", LensEnumerationPolicy.Kind.DIGITAL_CROP, 3.7f, true, false, false, ""
+        )
+        assertFalse(LensEnumerationPolicy.allWithinRange(outside, 0.6f, 3.0f))
+    }
+
+    // ── ExposureControlPolicy ─────────────────────────────────────────
+    @Test
+    fun evUnavailableIsExplicit() {
+        val unavailable = EvState(lowerIndex = 0, upperIndex = 0)
+        assertEquals("曝光補償：本鏡頭不支援（AE 自動）", ExposureControlPolicy.evLabel(unavailable))
+        assertTrue(ExposureControlPolicy.evCapability(unavailable).contains("不可用"))
+    }
+
+    @Test
+    fun evLabelShowsConfirmedAndRequestedSeparately() {
+        val pending = EvState(
+            requestedIndex = 6, confirmedIndex = 0, step = 1f / 3f,
+            lowerIndex = -6, upperIndex = 6, status = ControlStatus.PENDING
+        )
+        val label = ExposureControlPolicy.evLabel(pending)
+        assertTrue(label.contains("0.0 EV"))
+        assertTrue(label.contains("套用中"))
+        assertTrue(label.contains("要求 +2.0 EV"))
+        assertTrue(label.contains("-2.0…+2.0 EV"))
+    }
+
+    @Test
+    fun exposureLinesWithoutCapabilitiesSaySo() {
+        val lines = ExposureControlPolicy.exposureLines(ManualControlState())
+        assertEquals(listOf("ISO／快門：尚未讀到鏡頭能力"), lines)
+    }
+
+    @Test
+    fun exposureLinesIncludeRequestedAndConfirmedAndMessage() {
+        val manual = ManualControlState(
+            exposure = com.spektrashoot.app.ui.state.ManualExposureUi(
+                requestedIso = 400,
+                confirmedIso = 800,
+                requestedExposureTimeNs = 1_000_000L,
+                confirmedExposureTimeNs = 2_000_000L,
+                status = ControlStatus.CONFIRMED,
+                message = "夾到上限"
+            )
+        )
+        val lines = ExposureControlPolicy.exposureLines(manual)
+        assertTrue(lines.any { it.contains("要求：ISO 400") })
+        assertTrue(lines.any { it.contains("確認：ISO 800") })
+        assertTrue(lines.any { it.contains("限制：夾到上限") })
+    }
+
+    @Test
+    fun torchAndFaceShutterNeverClaimWhatIsNotThere() {
+        assertEquals("補光：本鏡頭無補光燈", ExposureControlPolicy.torchLine(hasFlash = false, torchOn = false))
+        assertEquals("補光：已開啟（持續光源）", ExposureControlPolicy.torchLine(hasFlash = true, torchOn = true))
+        assertEquals("補光：可用（關閉中）", ExposureControlPolicy.torchLine(hasFlash = true, torchOn = false))
+        assertEquals("補光：本機未提供補光控制介面", ExposureControlPolicy.torchLine(true, false, supported = false))
+        assertTrue(ExposureControlPolicy.faceShutterLine(supported = false).contains("不支援"))
+    }
+
+    @Test
+    fun manualOverrideNoteOnlyWhenExposureIsTakenOver() {
+        assertNull(ExposureControlPolicy.manualOverrideNote(false))
+        assertNotNull(ExposureControlPolicy.manualOverrideNote(true))
+    }
+
+    // ── EngineChoicePolicy ────────────────────────────────────────────
+    @Test
+    fun fullEngineIsSelectableOnlyWhenVulkanIsAvailable() {
+        val noVulkan = EngineChoicePolicy.choices(EngineType.FAST, false, "no device")
+        val full = noVulkan.first { it.engine == EngineType.SPECTRAL }
+        assertFalse(full.enabled)
+        assertTrue(full.reason!!.contains("FULL 不可用"))
+        assertTrue(noVulkan.first { it.engine == EngineType.FAST }.enabled)
+
+        val withVulkan = EngineChoicePolicy.choices(EngineType.FAST, true, null)
+        assertTrue(withVulkan.first { it.engine == EngineType.SPECTRAL }.enabled)
+        assertNull(withVulkan.first { it.engine == EngineType.SPECTRAL }.reason)
+    }
+
+    @Test
+    fun fullEngineReasonFallsBackWhenInitErrorMissing() {
+        val full = EngineChoicePolicy.choices(EngineType.FAST, false, null)
+            .first { it.engine == EngineType.SPECTRAL }
+        assertTrue(full.reason!!.contains("Vulkan"))
+    }
+}

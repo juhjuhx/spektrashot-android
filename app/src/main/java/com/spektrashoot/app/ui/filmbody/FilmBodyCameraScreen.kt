@@ -76,6 +76,7 @@ import com.spektrashoot.app.ui.components.R5LensStop
 import com.spektrashoot.app.ui.components.R5Mode
 import com.spektrashoot.app.ui.components.R5Panel
 import com.spektrashoot.app.ui.state.ControlStatus
+import com.spektrashoot.app.render.SpectralEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.spektrashoot.app.ui.components.AspectRatioPicker
@@ -517,15 +518,46 @@ fun FilmBodyCameraScreen(
                         }
                         if (!geometryReady && ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED) {
                             Box(
-                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)),
+                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "取景幾何確認中…",
+                                    text = CameraFeedbackPolicy.finderStatusText(
+                                        ui.cameraState.name, geometryReady,
+                                        ui.previewDegradedReason, ui.bindError
+                                    ) ?: "取景幾何確認中…",
                                     color = skin.primaryColor,
                                     fontFamily = FontFamily.Monospace,
                                     style = MaterialTheme.typography.labelSmall
                                 )
+                            }
+                        }
+                        // P0 急修：降級／綁定失敗的可見錯誤條＋重試（不遮住原生 Preview，
+                        // 只佔頂部一條；重試真的走 cameraManager.retryPreview()）。
+                        val feedbackBanner = CameraFeedbackPolicy.bannerText(
+                            ui.previewDegradedReason, ui.bindError
+                        )
+                        if (feedbackBanner != null) {
+                            Row(
+                                Modifier.align(Alignment.TopCenter)
+                                    .background(Color.Black.copy(alpha = 0.72f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    feedbackBanner,
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                TextButton(
+                                    onClick = { cameraManager.retryPreview() },
+                                    enabled = CameraFeedbackPolicy.retryEnabled(
+                                        ui.previewDegradedReason, ui.bindError
+                                    ),
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) { Text("重試") }
                             }
                         }
                         ViewfinderOverlay(
@@ -630,46 +662,46 @@ fun FilmBodyCameraScreen(
         val confirmedRatio = ui.zoom.confirmedRatio
         val ratioConfirmed = ui.zoom.status == ControlStatus.CONFIRMED
         val currentBindEpoch = cameraManager.bindEpoch
-        val r5LensStops = lensStops.map { stop ->
-            val verdict = R5LensRoutePolicy.verdict(
-                route = stop.route,
-                streaming = streaming,
-                // R5 C1a2：epochMatches 必須是 ui 上次回讀的 epoch 與目前 bindEpoch 的
-                // 真比對（不再是 confirmedCameraId != null 的假確認）。
-                epochMatches = ui.finder.epoch == currentBindEpoch && currentBindEpoch > 0L,
-                boundLogicalOrDirect = ui.lens.confirmedCameraId,
-                confirmedRatio = if (ratioConfirmed) confirmedRatio else null,
-                // 實際服務的實體鏡頭 id（CameraManager capture result 讀回；讀不到→null，
-                // verdict 誠實回 SYSTEM_SELECTED／PENDING，不假裝 CONFIRMED_PHYSICAL）。
-                actualPhysicalId = ui.finder.physical
-            )
-            val isConfirmed = when (val route = stop.route) {
-                is R5LensRoute.DirectExposed ->
-                    ui.lens.confirmedCameraId == route.id && verdict != R5PhysicalVerdict.UNAVAILABLE
-                is R5LensRoute.LogicalZoom ->
-                    ui.lens.confirmedCameraId == route.id && ratioConfirmed &&
-                        kotlin.math.abs(confirmedRatio - route.ratio) <= 0.08f
-                is R5LensRoute.DigitalCrop ->
-                    ui.lens.confirmedCameraId == route.id && ratioConfirmed &&
-                        kotlin.math.abs(confirmedRatio - route.ratio) <= 0.08f
-                is R5LensRoute.Unavailable -> false
+        val r5LensStops = run {
+            val verdicts = lensStops.associate { stop ->
+                stop.stableId to R5LensRoutePolicy.verdict(
+                    route = stop.route,
+                    streaming = streaming,
+                    // R5 C1a2：epochMatches 必須是 ui 上次回讀的 epoch 與目前 bindEpoch 的
+                    // 真比對（不再是 confirmedCameraId != null 的假確認）。
+                    epochMatches = ui.finder.epoch == currentBindEpoch && currentBindEpoch > 0L,
+                    boundLogicalOrDirect = ui.lens.confirmedCameraId,
+                    confirmedRatio = if (ratioConfirmed) confirmedRatio else null,
+                    // 實際服務的實體鏡頭 id（CameraManager capture result 讀回；讀不到→null，
+                    // verdict 誠實回 SYSTEM_SELECTED／PENDING，不假裝 CONFIRMED_PHYSICAL）。
+                    actualPhysicalId = ui.finder.physical
+                )
             }
-            R5LensStop(
-                id = stop.stableId,
-                label = stop.label,
-                description = "${stop.label}：" + when (verdict) {
-                    R5PhysicalVerdict.CONFIRMED_PHYSICAL -> "已確認實體鏡頭"
-                    R5PhysicalVerdict.SYSTEM_SELECTED -> "系統選取（未確認實體）"
-                    R5PhysicalVerdict.DIFFERENT_PHYSICAL -> "由其他實體鏡頭服務"
-                    R5PhysicalVerdict.DIGITAL_CROP -> "數位裁切（非光學）"
-                    R5PhysicalVerdict.UNAVAILABLE ->
-                        (stop.route as? R5LensRoute.Unavailable)?.let { "不可用（${it.reason}）" } ?: "目前不可用"
-                    R5PhysicalVerdict.PENDING -> "等待確認"
-                },
-                enabled = verdict != R5PhysicalVerdict.UNAVAILABLE,
-                confirmed = isConfirmed,
-                pending = streaming && !isConfirmed
-            )
+            val listed = LensEnumerationPolicy.stops(lensStops, verdicts)
+            listed.map { stop ->
+                val route = lensStops.firstOrNull { it.stableId == stop.id }?.route
+                val isConfirmed = when (route) {
+                    is R5LensRoute.DirectExposed ->
+                        ui.lens.confirmedCameraId == route.id &&
+                            verdicts[stop.id] != R5PhysicalVerdict.UNAVAILABLE
+                    is R5LensRoute.LogicalZoom ->
+                        ui.lens.confirmedCameraId == route.id && ratioConfirmed &&
+                            kotlin.math.abs(confirmedRatio - route.ratio) <= 0.08f
+                    is R5LensRoute.DigitalCrop ->
+                        ui.lens.confirmedCameraId == route.id && ratioConfirmed &&
+                            kotlin.math.abs(confirmedRatio - route.ratio) <= 0.08f
+                    is R5LensRoute.Unavailable -> false
+                    null -> stop.confirmed
+                }
+                R5LensStop(
+                    id = stop.id,
+                    label = stop.label,
+                    description = stop.description,
+                    enabled = stop.enabled,
+                    confirmed = isConfirmed,
+                    pending = streaming && !isConfirmed
+                )
+            }
         }
         var pendingLensZoom by remember { mutableStateOf<PendingLensZoom?>(null) }
         val selectLens: (String) -> Unit = { stopId ->
@@ -723,8 +755,10 @@ fun FilmBodyCameraScreen(
         val lensStatus = when {
             ui.lens.availableLenses.isEmpty() -> "鏡頭清單未就緒"
             !ui.lens.catalogReady -> "鏡頭掃描中"
-            else -> "$eqText · ${String.format(Locale.US, "%.1f", confirmedRatio)}× " +
-                (if (ratioConfirmed) "已確認" else "未確認")
+            else -> "$eqText · " + LensEnumerationPolicy.zoomStatusText(
+                ui.zoom.requestedRatio, ui.zoom.confirmedRatio,
+                ui.zoom.status.name, ui.zoom.minRatio, ui.zoom.maxRatio
+            )
         }
         val r5State = R5ChromeState(
             bodyName = bodyDisplayName,
@@ -880,6 +914,22 @@ fun FilmBodyCameraScreen(
                             } else {
                                 Text(CameraControlDisplayPolicy.evUnavailableText(), color = skin.primaryColor)
                             }
+                            Text(
+                                ExposureControlPolicy.evCapability(ev),
+                                color = skin.primaryColor,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            ExposureControlPolicy.manualOverrideNote(
+                                viewModel.manualState.previewPlan.applyExposure
+                            )?.let { note ->
+                                Text(
+                                    note,
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                             TextButton(
                                 onClick = { cameraManager.cycleFlashMode() },
                                 enabled = !busy && ui.finder.flash,
@@ -887,8 +937,29 @@ fun FilmBodyCameraScreen(
                             ) {
                                 Text(if (ui.finder.flash) "閃燈 ${FlashModePolicy.label(FlashMode.from(ui.flashMode))}" else "無閃燈")
                             }
+                            TextButton(
+                                onClick = { cameraManager.toggleTorch() },
+                                enabled = !busy && ui.finder.flash,
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(ExposureControlPolicy.torchLine(ui.finder.flash, ui.finder.torch))
+                            }
+                            Text(
+                                ExposureControlPolicy.faceShutterLine(supported = false),
+                                color = skin.primaryColor,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
                         }
                         R5Panel.ISO, R5Panel.SHUTTER -> {
+                            ExposureControlPolicy.exposureLines(viewModel.manualState).forEach { line ->
+                                Text(
+                                    line,
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                             ManualControlPanel(
                                 state = viewModel.manualState,
                                 previewPlan = viewModel.manualState.previewPlan,
@@ -901,20 +972,34 @@ fun FilmBodyCameraScreen(
                         R5Panel.SETTINGS -> {
                             // 引擎切換必須先出現（面板高度上限 40%，不能被 manual 面板推出去）。
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                FilterChip(
-                                    selected = viewModel.activeEngine == EngineType.SPECTRAL,
-                                    onClick = { viewModel.toggleEngineType() },
-                                    label = {
-                                        Text(
-                                            if (viewModel.activeEngine == EngineType.SPECTRAL) "完整光譜"
-                                            else "FAST 快顯"
-                                        )
-                                    }
-                                )
+                                EngineChoicePolicy.choices(
+                                    viewModel.activeEngine,
+                                    SpectralEngine.isVulkanAvailable,
+                                    SpectralEngine.initError
+                                ).forEach { choice ->
+                                    FilterChip(
+                                        selected = choice.selected,
+                                        onClick = { viewModel.toggleEngineType() },
+                                        enabled = choice.enabled,
+                                        label = { Text(choice.label) }
+                                    )
+                                }
                                 FilterChip(
                                     selected = body.manualAdvance,
                                     onClick = { body = body.copy(manualAdvance = !body.manualAdvance) },
                                     label = { Text(if (body.manualAdvance) "MANUAL" else "SAFE AUTO") }
+                                )
+                            }
+                            EngineChoicePolicy.choices(
+                                viewModel.activeEngine,
+                                SpectralEngine.isVulkanAvailable,
+                                SpectralEngine.initError
+                            ).firstOrNull { it.reason != null }?.let { blocked ->
+                                Text(
+                                    blocked.reason!!,
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
                                 )
                             }
                             ManualControlPanel(
@@ -943,12 +1028,26 @@ fun FilmBodyCameraScreen(
                                 ) { Text("從相簿匯入") }
                             }
                         }
-                        R5Panel.LENS -> LensSelector(
-                            lenses = ui.lens.availableLenses,
-                            activeCameraId = ui.lens.confirmedCameraId,
-                            mainEquivalentMm = ui.lens.mainEquivalentMm,
-                            onSelectLens = { lens -> cameraManager.selectLens(lens.cameraId) }
-                        )
+                        R5Panel.LENS -> {
+                            Text(
+                                "連續倍率：" + LensEnumerationPolicy.zoomRangeText(
+                                    ui.zoom.minRatio, ui.zoom.maxRatio
+                                ) + " · " + LensEnumerationPolicy.zoomStatusText(
+                                    ui.zoom.requestedRatio, ui.zoom.confirmedRatio,
+                                    ui.zoom.status.name, ui.zoom.minRatio, ui.zoom.maxRatio
+                                ),
+                                color = skin.primaryColor,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            r5LensStops.forEach { stop ->
+                                R5RowOption(
+                                    label = stop.description,
+                                    selected = stop.confirmed,
+                                    enabled = stop.enabled && !busy
+                                ) { selectLens(stop.id) }
+                            }
+                        }
                     }
                 }
             },

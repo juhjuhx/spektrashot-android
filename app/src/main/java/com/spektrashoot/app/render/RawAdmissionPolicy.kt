@@ -48,6 +48,7 @@ object RawAdmissionPolicy {
     const val REASON_METADATA_UNAVAILABLE = "RAW_ADMISSION:METADATA_UNAVAILABLE"
     const val REASON_RESERVATION_DENIED = "RAW_ADMISSION:RESERVATION_DENIED"
     const val REASON_LOAD_FAILED = "RAW_ADMISSION:LOAD_FAILED"
+    const val REASON_GEOMETRY_MISMATCH = "RAW_ADMISSION:GEOMETRY_MISMATCH"
 
     /** 明確標示：這個估算不是 whole-pipeline 峰值（實測校正前不可對外宣稱）。 */
     const val ESTIMATE_SEMANTICS = "INGRESS_LOWER_BOUND_NOT_PIPELINE_PEAK"
@@ -106,6 +107,50 @@ object RawAdmissionPolicy {
     }
 
     fun validDimension(value: Int): Boolean = value in 1..MAX_DIMENSION
+
+    /**
+     * M01：RAW ingress 的單一 [AllocationPlan]（與 process-wide ledger 共用）。
+     *
+     * - nativeBytes = LibRaw demosaic image 8 B/px（decode/copy 期間的尖峰，完成後釋放）。
+     * - retainedBytes = packed float RGB 12 B/px（copy 後仍持續持有）。
+     * - javaBytes = 0（direct buffer 不在 JVM heap）。
+     * - gpuBytesOrUnknown = null（沒有可觀測 GPU 記憶體 API，不冒充已知）。
+     *
+     * 兩項合計 20 B/px 恰為 ingress 下界（不是 whole-pipeline 峰值）；任何溢位回 null 拒絕。
+     */
+    fun allocationPlan(
+        width: Int,
+        height: Int,
+        stage: String = "raw_ingress",
+        qualityTier: MemoryQualityTier = MemoryQualityTier.FULL
+    ): AllocationPlan? {
+        if (!validDimension(width) || !validDimension(height)) return null
+        val pixels = try {
+            Math.multiplyExact(width.toLong(), height.toLong())
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        val native = try {
+            Math.multiplyExact(pixels, RAW_IMAGE_BYTES_PER_PIXEL)
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        val retained = try {
+            Math.multiplyExact(pixels, PACKED_RGB_BYTES_PER_PIXEL)
+        } catch (_: ArithmeticException) {
+            return null
+        }
+        return AllocationPlan(
+            stage = stage,
+            width = width,
+            height = height,
+            javaBytes = 0L,
+            nativeBytes = native,
+            gpuBytesOrUnknown = null,
+            retainedBytes = retained,
+            qualityTier = qualityTier
+        )
+    }
 
     /**
      * @param cancelled 呼叫端是否已取消（拒絕且不解碼）
@@ -286,42 +331,24 @@ object RawAdmissionPolicy {
     private fun u32(buf: ByteBuffer, offset: Int): Long = buf.getInt(offset).toLong() and 0xFFFFFFFFL
 
     /**
-     * 目前存活 RAW 產物的位元組保留（CAS）。用來把「同時多張／既有 cache」納入
-     * ceiling，而不是只看單張 ingress 估算。
+     * M01：統一的 process-wide 預算 ledger 取代原本獨立計數的 RawReservation。
      *
-     * 生命週期：`loadNative` 先保留 ingress peak，copy 完成後釋放 peak、改保留
-     * sustained packed（12 B/px）；`RawLinearInput.releaseAll` 釋放 sustained。
-     * 只追蹤 RAW 緩衝（不含 bitmap/driver/native session），如實標示範圍。
+     * 此 shim 保留既有 API/source 契約（測試、診斷用），但保留量本體是
+     * [MemoryBudgetController.reservedBytes]；新程式碼一律使用
+     * [MemoryBudgetController.reserve] 取得 [ReservationLease]。
      */
     object RawReservation {
-        private val reserved = AtomicLong(0L)
-
-        fun tryReserve(bytes: Long, ceilingBytes: Long): Boolean {
-            if (bytes <= 0L || ceilingBytes <= 0L) return false
-            while (true) {
-                val current = reserved.get()
-                if (current > ceilingBytes) return false
-                // 以 ceiling-current 比較，避免 current+bytes 溢位後被誤判為可容納。
-                val available = ceilingBytes - current
-                if (bytes > available) return false
-                val next = current + bytes
-                if (reserved.compareAndSet(current, next)) return true
-            }
-        }
+        fun tryReserve(bytes: Long, ceilingBytes: Long): Boolean =
+            MemoryBudgetController.tryReserveLegacy(bytes, ceilingBytes)
 
         fun release(bytes: Long) {
-            if (bytes <= 0L) return
-            while (true) {
-                val current = reserved.get()
-                val next = if (bytes >= current) 0L else current - bytes
-                if (reserved.compareAndSet(current, next)) return
-            }
+            MemoryBudgetController.releaseLegacy(bytes)
         }
 
-        fun currentBytes(): Long = reserved.get()
+        fun currentBytes(): Long = MemoryBudgetController.reservedBytes()
 
         fun reset() {
-            reserved.set(0L)
+            MemoryBudgetController.resetReservationsForTesting()
         }
     }
 

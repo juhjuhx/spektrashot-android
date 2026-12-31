@@ -423,7 +423,9 @@ class RawLinearAdmissionTest {
         assertTrue(policy.contains("Math.multiplyExact"))
         val raw = readRepoFile("java/com/spektrashoot/app/render/RawLinearInput.kt")
         assertTrue(raw.contains("releaseAll"))
-        assertTrue(raw.contains("RawReservation.tryReserve"))
+        // M01：RAW ingress 走單一 process-wide ledger 租約，不再用舊的獨立 RawReservation.tryReserve。
+        assertTrue(raw.contains("MemoryBudgetController.reserve"))
+        assertTrue(raw.contains("activeLease.resize(sustained)"))
         assertTrue(raw.contains("reservedBytes"))
         val rc = readRepoFile("java/com/spektrashoot/app/render/RenderCoordinator.kt")
         assertTrue(rc.contains("REASON_METADATA_UNAVAILABLE"))

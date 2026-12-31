@@ -85,13 +85,19 @@ class CameraUiPoliciesP0Test {
     // ── LensEnumerationPolicy ─────────────────────────────────────────
     @Test
     fun opticalSwitchVsDigitalCropIsDistinguished() {
+        // codex finding 5107331145：只有 CONFIRMED_PHYSICAL 才算光學切換；
+        // 沒有確認證據（verdict null）不標光學。
         assertEquals(
             LensEnumerationPolicy.Kind.OPTICAL_SWITCH,
-            LensEnumerationPolicy.kindOf(R5LensRoute.DirectExposed("0"))
+            LensEnumerationPolicy.kindOf(
+                R5LensRoute.DirectExposed("0"), R5PhysicalVerdict.CONFIRMED_PHYSICAL
+            )
         )
         assertEquals(
             LensEnumerationPolicy.Kind.OPTICAL_SWITCH,
-            LensEnumerationPolicy.kindOf(R5LensRoute.LogicalZoom("0", 2.0f, "3"))
+            LensEnumerationPolicy.kindOf(
+                R5LensRoute.LogicalZoom("0", 2.0f, "3"), R5PhysicalVerdict.CONFIRMED_PHYSICAL
+            )
         )
         assertEquals(
             LensEnumerationPolicy.Kind.DIGITAL_CROP,
@@ -101,6 +107,55 @@ class CameraUiPoliciesP0Test {
             LensEnumerationPolicy.Kind.UNAVAILABLE,
             LensEnumerationPolicy.kindOf(R5LensRoute.Unavailable("NO_LENS"))
         )
+    }
+
+    @Test
+    fun genericLogicalZoomIsNotLabelledOptical() {
+        // expectedPhysicalId == null 的 generic 2×/3×/5× 是系統選取，不是光學。
+        assertEquals(
+            LensEnumerationPolicy.Kind.SYSTEM_SELECTED,
+            LensEnumerationPolicy.kindOf(
+                R5LensRoute.LogicalZoom("0", 2.0f, null), R5PhysicalVerdict.SYSTEM_SELECTED
+            )
+        )
+        // PENDING／SYSTEM_SELECTED／DIFFERENT_PHYSICAL 都不可誤標光學。
+        assertEquals(
+            LensEnumerationPolicy.Kind.SYSTEM_SELECTED,
+            LensEnumerationPolicy.kindOf(
+                R5LensRoute.DirectExposed("0"), R5PhysicalVerdict.PENDING
+            )
+        )
+        assertEquals(
+            LensEnumerationPolicy.Kind.OTHER_PHYSICAL,
+            LensEnumerationPolicy.kindOf(
+                R5LensRoute.DirectExposed("0"), R5PhysicalVerdict.DIFFERENT_PHYSICAL
+            )
+        )
+        val stops = listOf(
+            R5Stop("zoom:0:2.0", 2.0f, "2.0×", R5LensRoute.LogicalZoom("0", 2.0f, null), null)
+        )
+        val out = LensEnumerationPolicy.stops(stops, mapOf("zoom:0:2.0" to R5PhysicalVerdict.SYSTEM_SELECTED))
+        assertEquals(LensEnumerationPolicy.Kind.SYSTEM_SELECTED, out[0].kind)
+        assertTrue(out[0].description.contains("系統選取"))
+        assertFalse(out[0].description.contains("光學切換"))
+    }
+
+    @Test
+    fun unboundDirectExposedStopStaysSelectable() {
+        // codex finding 5107331157：未綁定的 DirectExposed verdict=UNAVAILABLE
+        // 只是未綁定，不是不可用；仍可點選切換。
+        val stops = listOf(
+            R5Stop("direct:0", null, "1.0×", R5LensRoute.DirectExposed("0"), "0"),
+            R5Stop("u", null, "鏡頭不可用", R5LensRoute.Unavailable("NO_LENS"), null)
+        )
+        val out = LensEnumerationPolicy.stops(
+            stops,
+            mapOf("direct:0" to R5PhysicalVerdict.UNAVAILABLE, "u" to R5PhysicalVerdict.UNAVAILABLE)
+        )
+        assertTrue(out[0].enabled)
+        assertFalse(out[0].confirmed)
+        assertTrue(out[0].description.contains("未綁定"))
+        assertFalse(out[1].enabled)
     }
 
     @Test
@@ -248,6 +303,23 @@ class CameraUiPoliciesP0Test {
         val full = EngineChoicePolicy.choices(EngineType.FAST, false, null)
             .first { it.engine == EngineType.SPECTRAL }
         assertTrue(full.reason!!.contains("Vulkan"))
+    }
+
+    @Test
+    fun engineChipIsSelectNotToggle() {
+        // codex finding 5107331148：點已選中的 chip 不再反轉；停用項不可觸發。
+        val fast = EngineChoicePolicy.choices(EngineType.FAST, true, null)
+            .first { it.engine == EngineType.FAST }
+        val full = EngineChoicePolicy.choices(EngineType.FAST, true, null)
+            .first { it.engine == EngineType.SPECTRAL }
+        assertFalse(EngineChoicePolicy.shouldToggle(EngineType.FAST, fast))
+        assertTrue(EngineChoicePolicy.shouldToggle(EngineType.FAST, full))
+        assertFalse(EngineChoicePolicy.shouldToggle(EngineType.SPECTRAL, full))
+        assertTrue(EngineChoicePolicy.shouldToggle(EngineType.SPECTRAL, fast))
+
+        val noVulkan = EngineChoicePolicy.choices(EngineType.FAST, false, "no device")
+        val blockedFull = noVulkan.first { it.engine == EngineType.SPECTRAL }
+        assertFalse(EngineChoicePolicy.shouldToggle(EngineType.FAST, blockedFull))
     }
 
     // ── CameraFeedbackPolicy：几何未确认不遮全画面 + 禁拍 ─────────────────

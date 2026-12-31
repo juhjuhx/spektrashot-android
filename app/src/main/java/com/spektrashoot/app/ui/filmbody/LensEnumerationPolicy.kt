@@ -11,14 +11,18 @@ import com.spektrashoot.app.camera.R5Stop
  *  - 只顯示**實際枚舉到**的可用焦段，不生成硬體沒有的倍率（3.7x 只在硬體
  *    支援時出現）。
  *  - 連續倍率範圍用真實 min–max（來自 `CameraUiState.zoom.minRatio/maxRatio`）。
- *  - `R5LensRoute.LogicalZoom`（同一 logical 相機內的實體子鏡頭）與
- *    `R5LensRoute.DirectExposed`（直接曝露的另一顆鏡頭）＝光學切換；
- *    `R5LensRoute.DigitalCrop` ＝數位裁切，絕不標成光學。
- *  - `R5LensRoute.Unavailable` 顯示原因、不可選。
+ *  - 光學切換 vs 數位裁切**依真實 verdict** 判定（codex findings 5107331145）：
+ *    `LogicalZoom` 也用於 generic 2×/3×/5×（expectedPhysicalId == null），那是
+ *    系統選取、不是光學。只有 `CONFIRMED_PHYSICAL` 才標光學切換；
+ *    `SYSTEM_SELECTED`／`PENDING`／`expectedPhysicalId == null` → 系統選取（未確認實體）；
+ *    `DIGITAL_CROP` → 數位裁切；`DIFFERENT_PHYSICAL` → 由其他實體鏡頭服務，不標光學。
+ *  - 只有 `R5LensRoute.Unavailable` 才是真正不可用；其他 route 的
+ *    verdict=UNAVAILABLE 只是「目前未綁定」（findings 5107331157），仍可點選切換，
+ *    顯示「未綁定（切換後確認）」。
  */
 object LensEnumerationPolicy {
 
-    enum class Kind { OPTICAL_SWITCH, DIGITAL_CROP, UNAVAILABLE }
+    enum class Kind { OPTICAL_SWITCH, SYSTEM_SELECTED, DIGITAL_CROP, OTHER_PHYSICAL, UNAVAILABLE }
 
     data class Stop(
         val id: String,
@@ -31,10 +35,21 @@ object LensEnumerationPolicy {
         val description: String
     )
 
-    fun kindOf(route: R5LensRoute): Kind = when (route) {
-        is R5LensRoute.DirectExposed, is R5LensRoute.LogicalZoom -> Kind.OPTICAL_SWITCH
-        is R5LensRoute.DigitalCrop -> Kind.DIGITAL_CROP
+    /**
+     * 依 route ＋真實 verdict 判定類別。verdict 為 null（未給）一律不當光學——
+     * 沒有 `CONFIRMED_PHYSICAL` 就沒有光學切換的證據。
+     */
+    fun kindOf(route: R5LensRoute, verdict: R5PhysicalVerdict? = null): Kind = when (route) {
         is R5LensRoute.Unavailable -> Kind.UNAVAILABLE
+        is R5LensRoute.DigitalCrop -> Kind.DIGITAL_CROP
+        is R5LensRoute.DirectExposed, is R5LensRoute.LogicalZoom -> when {
+            route is R5LensRoute.LogicalZoom && route.expectedPhysicalId == null ->
+                Kind.SYSTEM_SELECTED
+            verdict == R5PhysicalVerdict.CONFIRMED_PHYSICAL -> Kind.OPTICAL_SWITCH
+            verdict == R5PhysicalVerdict.DIGITAL_CROP -> Kind.DIGITAL_CROP
+            verdict == R5PhysicalVerdict.DIFFERENT_PHYSICAL -> Kind.OTHER_PHYSICAL
+            else -> Kind.SYSTEM_SELECTED
+        }
     }
 
     /**
@@ -44,27 +59,33 @@ object LensEnumerationPolicy {
     fun stops(runtimeStops: List<R5Stop>, verdicts: Map<String, R5PhysicalVerdict>): List<Stop> =
         runtimeStops.map { stop ->
             val verdict = verdicts[stop.stableId] ?: R5PhysicalVerdict.PENDING
-            val kind = kindOf(stop.route)
+            val kind = kindOf(stop.route, verdict)
+            val routeUnavailable = stop.route is R5LensRoute.Unavailable
             Stop(
                 id = stop.stableId,
                 label = stop.label,
                 kind = kind,
                 ratio = stop.ratio,
-                enabled = verdict != R5PhysicalVerdict.UNAVAILABLE,
-                confirmed = verdict == R5PhysicalVerdict.CONFIRMED_PHYSICAL ||
-                    verdict == R5PhysicalVerdict.DIGITAL_CROP,
-                pending = verdict == R5PhysicalVerdict.PENDING,
-                description = "${stop.label}：" + when (verdict) {
-                    R5PhysicalVerdict.CONFIRMED_PHYSICAL -> "已確認光學鏡頭"
-                    R5PhysicalVerdict.SYSTEM_SELECTED -> "系統選取（未確認實體）"
-                    R5PhysicalVerdict.DIFFERENT_PHYSICAL -> "由其他實體鏡頭服務"
-                    R5PhysicalVerdict.DIGITAL_CROP -> "數位裁切（非光學）"
-                    R5PhysicalVerdict.UNAVAILABLE -> "目前不可用"
-                    R5PhysicalVerdict.PENDING -> "等待確認"
+                // 只有 route 本身不可用才禁選；「未綁定」仍可點來切鏡（切換後才確認）。
+                enabled = !routeUnavailable,
+                confirmed = !routeUnavailable &&
+                    (verdict == R5PhysicalVerdict.CONFIRMED_PHYSICAL ||
+                        verdict == R5PhysicalVerdict.DIGITAL_CROP),
+                pending = verdict == R5PhysicalVerdict.PENDING ||
+                    (verdict == R5PhysicalVerdict.UNAVAILABLE && !routeUnavailable),
+                description = "${stop.label}：" + when {
+                    routeUnavailable -> "目前不可用"
+                    verdict == R5PhysicalVerdict.UNAVAILABLE -> "未綁定（切換後確認）"
+                    verdict == R5PhysicalVerdict.CONFIRMED_PHYSICAL -> "已確認光學鏡頭"
+                    verdict == R5PhysicalVerdict.SYSTEM_SELECTED -> "系統選取（未確認實體）"
+                    verdict == R5PhysicalVerdict.DIFFERENT_PHYSICAL -> "由其他實體鏡頭服務"
+                    verdict == R5PhysicalVerdict.DIGITAL_CROP -> "數位裁切（非光學）"
+                    else -> "等待確認"
                 } + when (kind) {
                     Kind.OPTICAL_SWITCH -> " · 光學切換"
                     Kind.DIGITAL_CROP -> " · 數位裁切"
-                    Kind.UNAVAILABLE -> ""
+                    Kind.OTHER_PHYSICAL -> " · 非本鏡頭實體"
+                    Kind.SYSTEM_SELECTED, Kind.UNAVAILABLE -> ""
                 }
             )
         }

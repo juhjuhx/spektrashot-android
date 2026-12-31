@@ -998,7 +998,13 @@ fun FilmBodyCameraScreen(
                                 ).forEach { choice ->
                                     FilterChip(
                                         selected = choice.selected,
-                                        onClick = { viewModel.toggleEngineType() },
+                                        // 明確選取：已選中早退（點已選的 FAST 不再反轉成 FULL），
+                                        // 停用項（FULL 無 Vulkan）不可觸發；必要時才 toggle（不改 ViewModel）。
+                                        onClick = {
+                                            if (EngineChoicePolicy.shouldToggle(viewModel.activeEngine, choice)) {
+                                                viewModel.toggleEngineType()
+                                            }
+                                        },
                                         enabled = choice.enabled,
                                         label = { Text(choice.label) }
                                     )

@@ -516,21 +516,22 @@ fun FilmBodyCameraScreen(
                                 )
                             }
                         }
+                        // P0 急修：串流可見但幾何未確認時**不遮全畫面**——只畫一條細提示
+                        // （edge banner），原生 Preview 保持可見可看不可拍。
                         if (!geometryReady && ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED) {
-                            Box(
-                                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = CameraFeedbackPolicy.finderStatusText(
-                                        ui.cameraState.name, geometryReady,
-                                        ui.previewDegradedReason, ui.bindError
-                                    ) ?: "取景幾何確認中…",
-                                    color = skin.primaryColor,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
+                            val geoText = CameraFeedbackPolicy.finderStatusText(
+                                ui.cameraState.name, geometryReady,
+                                ui.previewDegradedReason, ui.bindError
+                            ) ?: "取景幾何確認中…"
+                            Text(
+                                text = geoText,
+                                color = skin.primaryColor,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                                    .background(Color.Black.copy(alpha = 0.55f))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                         // P0 急修：降級／綁定失敗的可見錯誤條＋重試（不遮住原生 Preview，
                         // 只佔頂部一條；重試真的走 cameraManager.retryPreview()）。
@@ -777,6 +778,18 @@ fun FilmBodyCameraScreen(
             cameraReady = ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED &&
                 ui.cameraState != CameraState.ERROR &&
                 ui.cameraState != CameraState.INITIALIZING,
+            shootEnabled = CameraFeedbackPolicy.shootEnabled(
+                ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED &&
+                    ui.cameraState != CameraState.ERROR &&
+                    ui.cameraState != CameraState.INITIALIZING,
+                ui.finder.ready && geometryReady
+            ),
+            shootReason = CameraFeedbackPolicy.shootBlockReason(
+                ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED &&
+                    ui.cameraState != CameraState.ERROR &&
+                    ui.cameraState != CameraState.INITIALIZING,
+                ui.finder.ready && geometryReady
+            ),
             hasPreviousPhoto = previous != null,
             canFlip = frontLens != null,
             hasFastPreview = ui.livePreviewActive && (viewModel.livePreviewEffectApplied || gpuPreviewActive),
@@ -803,7 +816,13 @@ fun FilmBodyCameraScreen(
                 if (viewModel.captureMode != target) viewModel.switchCaptureMode(target)
             },
             selectLens = selectLens,
-            togglePreview = { showLivePreview = !showLivePreview },
+            togglePreview = {
+                showLivePreview = !showLivePreview
+                // 切換即時 FAST：關閉時送 identity（清掉 GPU surface 上的舊底片），
+                // 不重新綁定相機；VM 下次快照刷新時仍會以 currentPreset 寫回。
+                if (!showLivePreview) cameraManager.setGpuPreviewFilm(null, 0f)
+                else cameraManager.setGpuPreviewFilm(viewModel.currentPreset, viewModel.customStrength)
+            },
             shoot = { pressShutter() },
             review = {
                 val p = previous
@@ -1046,6 +1065,37 @@ fun FilmBodyCameraScreen(
                                     selected = stop.confirmed,
                                     enabled = stop.enabled && !busy
                                 ) { selectLens(stop.id) }
+                            }
+                            // 連續倍率：只在本鏡頭真實 min–max 範圍內可拉，3.7× 僅硬體支援時才落在範圍內。
+                            if (ui.zoom.isUsable && ui.zoom.maxRatio > ui.zoom.minRatio) {
+                                Text(
+                                    "連續變焦 ${String.format(Locale.US, "%.1f", ui.zoom.minRatio)}×–" +
+                                        String.format(Locale.US, "%.1f", ui.zoom.maxRatio) +
+                                        " · 目前要求 " + String.format(Locale.US, "%.1f", ui.zoom.requestedRatio) + "×",
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = {
+                                            val next = (ui.zoom.requestedRatio - 0.5f)
+                                                .coerceAtLeast(ui.zoom.minRatio)
+                                            cameraController.requestZoomRatio(next)
+                                        },
+                                        enabled = !busy && ui.zoom.requestedRatio > ui.zoom.minRatio,
+                                        modifier = Modifier.size(48.dp)
+                                    ) { Text("−") }
+                                    IconButton(
+                                        onClick = {
+                                            val next = (ui.zoom.requestedRatio + 0.5f)
+                                                .coerceAtMost(ui.zoom.maxRatio)
+                                            cameraController.requestZoomRatio(next)
+                                        },
+                                        enabled = !busy && ui.zoom.requestedRatio < ui.zoom.maxRatio,
+                                        modifier = Modifier.size(48.dp)
+                                    ) { Text("+") }
+                                }
                             }
                         }
                     }

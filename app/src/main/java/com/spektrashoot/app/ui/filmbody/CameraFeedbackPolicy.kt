@@ -46,6 +46,29 @@ object CameraFeedbackPolicy {
      * 綁定失敗時取景窗的文案。不可只說「黑屏」：要說明是綁定失敗、可重試。
      * 降級不是失敗，原生 Preview 仍在串流，文案要區分。
      */
+    /**
+     * 串流可見但幾何未確認時的**細提示**（edge banner），不遮住原生 Preview。
+     * 回傳 null 代表不需要提示。
+     */
+    fun geometryBannerText(geometryReady: Boolean, bindError: String?, degradedReason: String?): String? {
+        if (geometryReady) return null
+        if (!bindError.isNullOrBlank()) return "取景綁定失敗 · 按重試"
+        return "取景幾何確認中（畫面可見，先不拍攝）"
+    }
+
+    /**
+     * 快門是否可按：必須同時有「相機狀態可拍」與「幾何已確認（finder.ready）」。
+     * 幾何未確認時禁止拍攝，並回傳原因——不靠遮罩假裝擋住。
+     */
+    fun shootBlockReason(cameraReady: Boolean, finderReady: Boolean): String? = when {
+        !cameraReady -> "相機尚未就緒"
+        !finderReady -> "取景幾何未確認（可看不可拍）"
+        else -> null
+    }
+
+    fun shootEnabled(cameraReady: Boolean, finderReady: Boolean): Boolean =
+        shootBlockReason(cameraReady, finderReady) == null
+
     fun finderStatusText(
         cameraStateName: String,
         geometryReady: Boolean,

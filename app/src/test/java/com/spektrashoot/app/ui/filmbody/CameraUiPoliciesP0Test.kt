@@ -249,4 +249,42 @@ class CameraUiPoliciesP0Test {
             .first { it.engine == EngineType.SPECTRAL }
         assertTrue(full.reason!!.contains("Vulkan"))
     }
+
+    // ── CameraFeedbackPolicy：几何未确认不遮全画面 + 禁拍 ─────────────────
+    @Test
+    fun geometryBannerIsNullWhenGeometryReady() {
+        assertNull(CameraFeedbackPolicy.geometryBannerText(true, null, null))
+    }
+
+    @Test
+    fun geometryBannerShowsThinHintWhenNotReadyAndNoMaskIsUsed() {
+        val text = CameraFeedbackPolicy.geometryBannerText(false, null, null)
+        assertNotNull(text)
+        assertTrue(text!!.contains("幾何確認中"))
+    }
+
+    @Test
+    fun geometryBannerPrefersBindErrorOverPendingGeometry() {
+        val text = CameraFeedbackPolicy.geometryBannerText(false, "BIND_FAIL", null)
+        assertTrue(text!!.contains("綁定失敗"))
+    }
+
+    @Test
+    fun shootBlockedWhenGeometryNotConfirmedEvenIfCameraReady() {
+        assertNotNull(CameraFeedbackPolicy.shootBlockReason(true, false))
+        assertTrue(CameraFeedbackPolicy.shootBlockReason(true, false)!!.contains("幾何未確認"))
+        assertFalse(CameraFeedbackPolicy.shootEnabled(true, false))
+    }
+
+    @Test
+    fun shootBlockedWhenCameraNotReady() {
+        assertNotNull(CameraFeedbackPolicy.shootBlockReason(false, true))
+        assertFalse(CameraFeedbackPolicy.shootEnabled(false, true))
+    }
+
+    @Test
+    fun shootEnabledOnlyWhenBothCameraAndGeometryReady() {
+        assertTrue(CameraFeedbackPolicy.shootEnabled(true, true))
+        assertNull(CameraFeedbackPolicy.shootBlockReason(true, true))
+    }
 }

@@ -185,11 +185,10 @@ class RenderCoordinator(private val context: Context) {
     @Volatile
     private var lastRawAdmissionReason: String? = null
 
-    /** M01：process-wide RAW ingress lease 的單調 generation 計數。 */
-    private val rawLeaseGeneration = AtomicLong(0L)
-
     /**
-     * M01：以 process-wide ledger 取得 RAW ingress 租約。
+     * M01-R1：以 process-wide ledger 取得 RAW ingress 租約。generation 由
+     * [MemoryBudgetController.nextGeneration] 這個 process-wide 配置器發出 — 不隨
+     * RenderCoordinator 重建而重置，新舊 instance 的租約世代互相取代而不誤拒。
      * 回傳 null 代表預算不足/尺寸不合法/世代過期 — 呼叫端必須停止，不得繼續 decode。
      */
     private fun reserveRawLease(geom: RawAdmissionPolicy.Size, owner: String): ReservationLease? {
@@ -197,7 +196,7 @@ class RenderCoordinator(private val context: Context) {
         return MemoryBudgetController.reserve(
             plan = plan,
             owner = owner,
-            generation = rawLeaseGeneration.incrementAndGet(),
+            generation = MemoryBudgetController.nextGeneration(owner),
             ceilingBytes = MemoryBudgetController.effectiveCeilingBytes()
         )
     }

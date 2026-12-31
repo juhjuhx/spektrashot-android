@@ -218,13 +218,47 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     var livePreviewActive: Boolean = false
         private set
 
-    /** 最近一幀的像素尺寸（未旋轉的感測器方向）；0 = 尚未收到影格。 */
+    /**
+     * P0 急修：預覽幾何狀態（來源、尺寸、寫入時的 bind epoch）。
+     *
+     * 過去 previewFrameWidth/Height 只在 ImageAnalysis 的 analyzer 裡寫入；分析
+     * 建不起來、綁不上或 toBitmap 丢例外時永遠是 0×0，UI 的 geometryReady 也就
+     * 永遠 false（整片黑遮罩蓋住原生 Preview）。現在由公開 CameraX API
+     * `preview.resolutionInfo.resolution` 於綁定成功後立即確認幾何，分析幀只是
+     * 更新，且不得覆蓋同一個 bind epoch 的 BOUND_PREVIEW。
+     *
+     * 規則本身在純 Kotlin 的 [PreviewGeometryPolicy]（JVM 可測）；這裡只持有
+     * 一個不可變快照，避免舊 callback 寫到新 session。
+     */
     @Volatile
-    var previewFrameWidth: Int = 0
-        private set
-    @Volatile
-    var previewFrameHeight: Int = 0
-        private set
+    private var previewGeometry: PreviewGeometryPolicy.Geometry = PreviewGeometryPolicy.NONE
+
+    /** 已確認的像素尺寸（未旋轉的感測器方向）；0 = 尚未確認。 */
+    val previewFrameWidth: Int get() = previewGeometry.width
+    val previewFrameHeight: Int get() = previewGeometry.height
+    val previewGeometrySource: PreviewGeometryPolicy.Source get() = previewGeometry.source
+    val previewGeometryBindEpoch: Long get() = previewGeometry.epoch
+
+    /** 幾何已由公開 API 確認（綁定尺寸或分析幀）且屬於當前 bind epoch。 */
+    val previewGeometryConfirmed: Boolean get() = previewGeometry.confirmedAt(bindEpoch)
+
+    /** 寫入預覽幾何；回傳 true 表示數值真的變了。 */
+    private fun markPreviewGeometry(
+        width: Int,
+        height: Int,
+        source: PreviewGeometryPolicy.Source,
+        epoch: Long
+    ): Boolean {
+        val before = previewGeometry
+        val after = PreviewGeometryPolicy.apply(before, width, height, source, epoch, bindEpoch)
+        if (after == before) return false
+        previewGeometry = after
+        return true
+    }
+
+    private fun resetPreviewGeometry() {
+        previewGeometry = PreviewGeometryPolicy.NONE
+    }
 
     /**
      * 即時底片預覽影格回呼；在分析執行緒上被呼叫。bitmap 的所有權交給
@@ -438,8 +472,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private fun stopLivePreview() {
         val wasActive = livePreviewActive
         livePreviewActive = false
-        previewFrameWidth = 0
-        previewFrameHeight = 0
+        resetPreviewGeometry()
         liveAnalysis?.clearAnalyzer()
         liveAnalysis = null
         liveAnalysisExecutor?.shutdownNow()
@@ -592,12 +625,31 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         private set
     val hasFlash get() = camera?.cameraInfo?.hasFlashUnit() == true
     private var streaming = false
+
+    /**
+     * P0 急修：可選功能（GPU 底片效果／即時分析）無法加入本次綁定而降級時的原因。
+     * null = 完整綁定。UI 必須明示降級，不能假裝有即時底片效果。
+     */
+    @Volatile
+    var previewDegradedReason: String? = null
+        private set
+
+    /** P0 急修：最近一次綁定失敗的訊息（null = 沒有失敗）；UI 據此顯示錯誤與重試。 */
+    @Volatile
+    var lastBindError: String? = null
+        private set
+
     val canCapture get() = streaming && imageCapture != null && camera != null &&
-        previewView.previewStreamState.value == PreviewView.StreamState.STREAMING
+        previewView.previewStreamState.value == PreviewView.StreamState.STREAMING &&
+        previewGeometryConfirmed
 
     fun retryPreview() {
         if (pendingCaptures != 0) return
         val owner = lastLifecycleOwner ?: return
+        // P0 急修：重試要真的重新嘗試可選功能（GPU 底片預覽／分析幀），先清除上次的降級與失敗標記。
+        gpuPreviewFailed = false
+        previewDegradedReason = null
+        lastBindError = null
         if (cameraProvider == null) startCamera(owner) else bindPreviewAndCapture(owner)
     }
     val isTorchOn get() = camera?.cameraInfo?.torchState?.value == androidx.camera.core.TorchState.ON
@@ -958,6 +1010,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val epoch = ++bindEpoch
         gpuPendingRebindOwner = null
         previewCropRebindPending = false
+        previewDegradedReason = null
+        lastBindError = null
         stopLivePreview()
         gpuPreviewStatus = GpuPreviewStatus.IDLE
         streaming = false
@@ -1203,8 +1257,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         if (!bmp.isRecycled) bmp.recycle()
                         return@setAnalyzer
                     }
-                    previewFrameWidth = width
-                    previewFrameHeight = height
+                    markPreviewGeometry(width, height, PreviewGeometryPolicy.Source.ANALYSIS_FRAME, epoch)
                     if (!livePreviewActive) {
                         livePreviewActive = true
                         mainHandler.post {
@@ -1295,7 +1348,22 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 useCases.forEach { addUseCase(it) }
                 if (gpuEffect != null) addEffect(gpuEffect)
             }.build()
-            camera = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
+            camera = try {
+                provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
+            } catch (bindError: Throwable) {
+                // P0 急修：整組（含可選的 GPU 效果／即時分析）綁不起來時，
+                // 只降級可選功能，保留 Preview + ImageCapture 的原生預覽。
+                bindDegradedGroup(
+                    boundProvider = provider,
+                    lifecycleOwner = lifecycleOwner,
+                    cameraSelector = cameraSelector,
+                    preview = preview,
+                    imageCapture = imageCapture,
+                    analysis = analysis,
+                    gpuEffect = gpuEffect,
+                    primaryError = bindError
+                )
+            }
             // A02-R: the bound stream's own public rotation (resolutionInfo)
             // is authoritative for image rotation; the requested preview size
             // is a bounded-cost preference — a different bound size is harmless
@@ -1306,6 +1374,16 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 resolutionInfoRotationDegrees = resolutionInfo?.rotationDegrees,
                 sensorRelativeRotationDegrees = sensorRelativeRotation
             )
+            // P0 急修：幾何直接取自公開 API 的已綁定尺寸，不再等 ImageAnalysis
+            // 第一幀（分析沒建成／沒綁上／toBitmap 失敗都不該讓取景窗變黑）。
+            resolutionInfo?.resolution?.let { bound ->
+                markPreviewGeometry(
+                    bound.width,
+                    bound.height,
+                    PreviewGeometryPolicy.Source.BOUND_PREVIEW,
+                    epoch
+                )
+            }
             previewCropDirty = true
             appliedPreviewCrop = null
             // R06-R99-01: remember which owner instance holds the binding so a
@@ -1398,6 +1476,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             appliedPreviewCrop = null
             previewCropRebindPending = false
             stopLivePreview()
+            lastBindError = e.message
             logState(CameraState.ERROR, errorCode = "BIND_FAIL", message = e.message)
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
             // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
@@ -1411,6 +1490,71 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 bindPreviewAndCapture(lifecycleOwner, retryAfterFallback = false, failedId = requestedId)
             }
         }
+    }
+
+    /**
+     * P0 急修：可選功能（GPU 預覽效果、即時分析）不支援時，只降級可選功能，
+     * 保留 Preview + ImageCapture 的原生預覽；可選功能失敗不得拖垮整個 session。
+     *
+     * 主綁定（effect + analysis 全上）失敗時依 [PreviewBindDegradationPolicy.steps]
+     * 依序重試：先丟掉 GPU 效果（保留即時分析 → CPU 即時底片預覽），再丟掉即時
+     * 分析（只留 Preview + ImageCapture → 原生預覽）。全部失敗才把最後的例外往外
+     * 拋，交給既有 ERROR／鏡頭退回路徑。
+     *
+     * 注意：provider 參數命名為 boundProvider，讓本檔內「provider 的 bindToLifecycle」
+     * 只出現一次（主綁定）——既有測試以它定位主綁定。
+     */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")
+    private fun bindDegradedGroup(
+        boundProvider: ProcessCameraProvider,
+        lifecycleOwner: LifecycleOwner,
+        cameraSelector: CameraSelector,
+        preview: Preview?,
+        imageCapture: ImageCapture?,
+        analysis: ImageAnalysis?,
+        gpuEffect: FilmPreviewEffect?,
+        primaryError: Throwable
+    ): Camera {
+        if (preview == null) throw primaryError
+        var lastError: Throwable = primaryError
+        var keepAnalysis = analysis != null
+        for (step in PreviewBindDegradationPolicy.steps(gpuEffect != null, analysis != null)) {
+            when (step) {
+                PreviewBindDegradationPolicy.Step.DROP_EFFECT -> {
+                    gpuEffect?.let { runCatching { it.close() } }
+                    if (gpuPreviewEffect === gpuEffect) gpuPreviewEffect = null
+                    gpuEffectGeneration++
+                    gpuPreviewFailed = true
+                    gpuPreviewStatus = GpuPreviewStatus.FAILED
+                    onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+                }
+                PreviewBindDegradationPolicy.Step.DROP_ANALYSIS -> {
+                    keepAnalysis = false
+                    liveAnalysis?.clearAnalyzer()
+                    liveAnalysis = null
+                    liveAnalysisExecutor?.shutdownNow()
+                    liveAnalysisExecutor = null
+                    livePreviewActive = false
+                }
+            }
+            previewDegradedReason = PreviewBindDegradationPolicy.reasonFor(step)
+            Log.w(
+                TAG,
+                "可選功能無法與本次綁定相容（${previewDegradedReason}），降級重試: ${lastError.message}"
+            )
+            val attempt = runCatching {
+                boundProvider.unbindAll()
+                val degraded = androidx.camera.core.UseCaseGroup.Builder().apply {
+                    addUseCase(preview)
+                    imageCapture?.let { addUseCase(it) }
+                    if (keepAnalysis && analysis != null) addUseCase(analysis)
+                }.build()
+                boundProvider.bindToLifecycle(lifecycleOwner, cameraSelector, degraded)
+            }
+            attempt.getOrNull()?.let { return it }
+            lastError = attempt.exceptionOrNull() ?: lastError
+        }
+        throw lastError
     }
 
     fun switchCamera(lifecycleOwner: LifecycleOwner) {

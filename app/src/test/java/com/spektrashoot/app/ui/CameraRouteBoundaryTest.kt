@@ -114,7 +114,12 @@ class CameraRouteBoundaryTest {
         )
         assertTrue(
             "the refresh must be keyed on cameraRevision",
-            cameraRoute.contains("LaunchedEffect(cameraRevision)")
+            cameraRoute.contains("LaunchedEffect(cameraRevision")
+        )
+        // P0 急修：配方／預設／畫幅／引擎變更也必須刷新快照（GPU 底片矩陣、CropSpec、UI 選項）
+        assertTrue(
+            "recipe/preset/aspect/engine changes must refresh the camera snapshot",
+            cameraRoute.contains("LaunchedEffect(cameraRevision, viewModel.cameraSnapshotRequest)")
         )
     }
 

@@ -39,6 +39,31 @@ class SpectralSession(
         lastInvalidationAsked = false
     }
 
+    /**
+     * U03b：把 render policy 決定的分帶執行設定送給 native。
+     *
+     * 三鍵（striped／strip_rows／strip_budget_bytes）在 native schema 皆為
+     * `live`：走 `apply_live_delta`，不重建管線、不改動任何像素、不讓負片
+     * 失效；因此不進配方 params JSON，也不碰 [lastInvalidationJson]。
+     * OFF（[StripedExecutionPolicy.StripedExecution.striped] 為 false）時
+     * 不送任何 delta —— 舊路徑的 native 預設完全不變。
+     *
+     * @return 是否真的送出 delta
+     */
+    fun applyStripedExecution(execution: StripedExecutionPolicy.StripedExecution): Boolean {
+        check(!isClosed) { "Session 已關閉" }
+        if (!execution.striped) return false
+        return JniTransactionLock.withLock {
+            try {
+                nativeSession.setParams(execution.toDeltaJson())
+                true
+            } catch (t: Throwable) {
+                Log.w(TAG, "applyStripedExecution 失敗: ${t.message}")
+                false
+            }
+        }
+    }
+
     // --- R8-F03 / P1-A：Native 失效資訊 -------------------------------------
 
     private var lastInvalidationJson: String? = null

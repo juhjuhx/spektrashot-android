@@ -488,24 +488,26 @@ public:
     bool print_output(const Chain& in, Chain& out, std::string& error);
 
     /// §7's **one policy call site**, called from exactly one place
-    /// (`strip_plan`). RFC-020's body is constant: the caller's requested
-    /// height, or the whole plane when it asked for none. RFC-021 replaces
-    /// this body with one that derives the height from `budget_bytes` -- and
-    /// because the budget is already a parameter, that is a new body and no
-    /// new ABI field.
+    /// (`strip_plan`). A non-zero `requested_rows` wins (clamped to the
+    /// plane); otherwise `budget_bytes` decides the height: one row of a
+    /// strip is `plane_w * 3 * sizeof(float)` bytes (three float32 planes),
+    /// so the budget affords `budget_bytes / row_bytes` rows, clamped to
+    /// `[1, plane_h]`. A zero budget keeps the whole plane in one strip --
+    /// the stock default, so callers that send nothing are unaffected.
     ///
-    /// `node_count` and `budget_bytes` are accepted and unused on purpose
-    /// (§7: recorded in RFC-020, varied in RFC-021). Do not grow a second
-    /// caller, and do not key anything on the height this returns.
-    static uint32_t choose_strip_height(uint32_t plane_h, uint32_t node_count,
-                                        size_t budget_bytes, uint32_t requested_rows);
+    /// `node_count` is still accepted for RFC-021 but not consulted. Do not
+    /// grow a second caller, and do not key anything on the height this
+    /// returns.
+    static uint32_t choose_strip_height(uint32_t plane_h, uint32_t plane_w,
+                                        uint32_t node_count, size_t budget_bytes,
+                                        uint32_t requested_rows);
 
     /// The plan itself: contiguous, full-width, covering `[0, plane_h)` once.
     /// Built by the executor before it runs, and reported through
     /// `Progress::strip_plan`, because a plan nothing asserts on is a plan
     /// that can be off by a row and still hash green -- with every node
     /// whole-frame the arithmetic cannot notice.
-    std::vector<StripSpan> strip_plan(uint32_t plane_h) const;
+    std::vector<StripSpan> strip_plan(uint32_t plane_h, uint32_t plane_w) const;
 
     /// What a band read actually took: the strip it is *for*, and the rows it
     /// actually holds, which are the strip's plus `halo` each side **clamped to

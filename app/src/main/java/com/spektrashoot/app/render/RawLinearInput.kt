@@ -6,7 +6,6 @@ import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.MessageDigest
-import java.util.concurrent.atomic.AtomicLong
 
 /**
  * B1-RAW-LINEAR: 真 RAW 線性輸入。
@@ -190,9 +189,6 @@ data class RawLinearInput(
         @JvmStatic
         external fun nativeReleaseRawLinear(handle: Long)
 
-        /** M01：單一 process-wide 預算 ledger 的 generation 計數（owner = "raw_ingress"）。 */
-        private val rawLeaseGeneration = AtomicLong(0L)
-
         /**
          * 載入 RAW 並回填欄位；失敗回傳 null。由 RenderCoordinator 呼叫。
          *
@@ -239,7 +235,7 @@ data class RawLinearInput(
                     val created = MemoryBudgetController.reserve(
                         plan = plan,
                         owner = "raw_ingress",
-                        generation = rawLeaseGeneration.incrementAndGet(),
+                        generation = MemoryBudgetController.nextGeneration("raw_ingress"),
                         ceilingBytes = MemoryBudgetController.effectiveCeilingBytes()
                     ) ?: return null
                     lease = created

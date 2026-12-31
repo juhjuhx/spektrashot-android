@@ -14,6 +14,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -437,5 +438,185 @@ class MemoryLeaseContractTest {
             RawAdmissionPolicy.estimatePeakBytes(4000, 3000),
             p.peakBytes
         )
+    }
+
+    // ── 12. M01-R1 P0：close/resize 線性化（#43 8240540694） ─────────────
+
+    @Test
+    fun closeAndResizeAreLinearizedUnderOneLedgerLock() {
+        val mc = readRepoFile("java/com/spektrashoot/app/render/MemoryBudgetController.kt")
+        val closeBody = mc.substring(
+            mc.indexOf("internal fun closeLease("),
+            mc.indexOf("internal fun releaseLedger(")
+        )
+        assertTrue("closeLease 必須在 ledgerLock 內", closeBody.contains("synchronized(ledgerLock)"))
+        assertTrue("close 只執行一次（CAS-once）", closeBody.contains("markClosedIfOpen()"))
+        assertTrue(closeBody.contains("currentBytes()"))
+        assertTrue(closeBody.contains("ledgerReserved.set("))
+        // 舊競態：lock 外 CAS + getAndSet(0) 再進 releaseLedger
+        assertFalse(mc.contains("bytes.getAndSet(0L)"))
+        assertFalse(mc.contains("if (!closed.compareAndSet(false, true)) return"))
+        // 不靜默 clamp 吞 underflow：記錄違規
+        assertTrue(closeBody.contains("ledgerUnderflowViolations.incrementAndGet()"))
+        assertFalse(mc.contains("if (delta >= current) 0L else"))
+        // resize 也在同一個 ledgerLock 內提交 lease bytes 與 ledger delta
+        val resizeBody = mc.substring(
+            mc.indexOf("internal fun resizeLease("),
+            mc.indexOf("internal fun closeLease(")
+        )
+        assertTrue(resizeBody.contains("synchronized(ledgerLock)"))
+        assertTrue(resizeBody.contains("lease.isClosedFlag()"))
+        assertTrue(resizeBody.contains("commitBytes(newBytes)"))
+        // lease.close() 委派到單一線性化入口
+        assertTrue(mc.contains("MemoryBudgetController.closeLease(this)"))
+    }
+
+    @Test
+    fun concurrentCloseVersusShrinkNeverSubtractsAnotherLease() {
+        val ceiling = 4_000_000L
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(150) {
+                val a = MemoryBudgetController.reserve(
+                    plan(100, 100), "race_shrink_a",
+                    MemoryBudgetController.nextGeneration("race_shrink_a"), ceiling
+                )!!
+                val b = MemoryBudgetController.reserve(
+                    plan(50, 50), "race_shrink_b",
+                    MemoryBudgetController.nextGeneration("race_shrink_b"), ceiling
+                )!!
+                assertEquals(250_000L, ledger())
+                val barrier = CyclicBarrier(2)
+                val f1 = pool.submit { barrier.await(); a.resize(120_000L); Unit }
+                val f2 = pool.submit { barrier.await(); a.close(); Unit }
+                f1.get(5, TimeUnit.SECONDS)
+                f2.get(5, TimeUnit.SECONDS)
+                assertEquals("close A 不可扣到 B 的保留", 50_000L, ledger())
+                assertEquals(0L, MemoryBudgetController.ledgerUnderflowViolationsForTesting())
+                assertTrue(a.isClosed)
+                assertTrue(b.isActive)
+                b.close()
+                assertEquals(0L, ledger())
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun concurrentCloseVersusGrowLeavesNoPhantomReservation() {
+        val ceiling = 4_000_000L
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            repeat(150) {
+                val a = MemoryBudgetController.reserve(
+                    plan(100, 100), "race_grow_a",
+                    MemoryBudgetController.nextGeneration("race_grow_a"), ceiling
+                )!!
+                val b = MemoryBudgetController.reserve(
+                    plan(50, 50), "race_grow_b",
+                    MemoryBudgetController.nextGeneration("race_grow_b"), ceiling
+                )!!
+                assertTrue(a.resize(120_000L))
+                assertEquals(170_000L, ledger())
+                val barrier = CyclicBarrier(2)
+                val f1 = pool.submit { barrier.await(); a.resize(200_000L); Unit }
+                val f2 = pool.submit { barrier.await(); a.close(); Unit }
+                f1.get(5, TimeUnit.SECONDS)
+                f2.get(5, TimeUnit.SECONDS)
+                assertEquals("grow 與 close 交錯後不可留下 phantom", 50_000L, ledger())
+                assertEquals(0L, MemoryBudgetController.ledgerUnderflowViolationsForTesting())
+                assertTrue(a.isClosed)
+                assertTrue(b.isActive)
+                b.close()
+                assertEquals(0L, ledger())
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun concurrentDoubleCloseReleasesExactlyOnce() {
+        val ceiling = 4_000_000L
+        val closers = 8
+        val pool = Executors.newFixedThreadPool(closers)
+        try {
+            repeat(80) {
+                val a = MemoryBudgetController.reserve(
+                    plan(100, 100), "race_dc_a",
+                    MemoryBudgetController.nextGeneration("race_dc_a"), ceiling
+                )!!
+                val b = MemoryBudgetController.reserve(
+                    plan(50, 50), "race_dc_b",
+                    MemoryBudgetController.nextGeneration("race_dc_b"), ceiling
+                )!!
+                val barrier = CyclicBarrier(closers)
+                val futures = (1..closers).map { pool.submit { barrier.await(); a.close(); Unit } }
+                futures.forEach { it.get(5, TimeUnit.SECONDS) }
+                assertEquals(50_000L, ledger())
+                assertEquals(0L, MemoryBudgetController.ledgerUnderflowViolationsForTesting())
+                b.close()
+                assertEquals(0L, ledger())
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun generationAllocatorIsProcessWideAcrossCoordinatorRebuilds() {
+        val ceiling = 4_000_000L
+        val g1 = MemoryBudgetController.nextGeneration("preview_raw")
+        val oldLease = MemoryBudgetController.reserve(plan(100, 100), "preview_raw", g1, ceiling)!!
+        // 「新 RenderCoordinator instance」照樣從 process-wide allocator 拿 generation
+        val g2 = MemoryBudgetController.nextGeneration("preview_raw")
+        assertTrue(g2 > g1)
+        assertTrue(oldLease.isSuperseded)
+        assertTrue(oldLease.resize(120_000L)) // 過期仍可縮小
+        assertFalse("過期租約不可再放大", oldLease.resize(200_000L))
+        val newLease = MemoryBudgetController.reserve(plan(100, 100), "preview_raw", g2, ceiling)
+        assertNotNull("新 instance 的 generation 不可被舊 generation 拒絕", newLease)
+        oldLease.close()                       // 過期 close 仍可回收
+        assertEquals(200_000L, ledger())
+        newLease!!.close()
+        assertEquals(0L, ledger())
+
+        val rc = readRepoFile("java/com/spektrashoot/app/render/RenderCoordinator.kt")
+        val rli = readRepoFile("java/com/spektrashoot/app/render/RawLinearInput.kt")
+        assertTrue(rc.contains("MemoryBudgetController.nextGeneration(owner)"))
+        assertFalse("instance 級 generation 必須移除", rc.contains("rawLeaseGeneration"))
+        assertTrue(rli.contains("MemoryBudgetController.nextGeneration(\"raw_ingress\")"))
+        assertFalse(rli.contains("rawLeaseGeneration"))
+        assertEquals(0L, MemoryBudgetController.nextGeneration(""))
+    }
+
+    @Test
+    fun peakBytesIncludesKnownGpuBytesAndCheckedSumHandlesOverflow() {
+        val withGpu = AllocationPlan(
+            "gpu_stage", 100, 100,
+            javaBytes = 1_000L, nativeBytes = 2_000L, gpuBytesOrUnknown = 3_000L,
+            retainedBytes = 4_000L, qualityTier = MemoryQualityTier.FULL
+        )
+        assertTrue(withGpu.valid)
+        assertFalse(withGpu.gpuUnknown)
+        assertEquals(10_000L, withGpu.peakBytes) // 1k + 2k + 4k + known gpu 3k
+        val lease = MemoryBudgetController.reserve(withGpu, "gpu", 1L, 100_000L)
+        assertNotNull(lease)
+        assertEquals(10_000L, ledger())
+        lease!!.close()
+        assertEquals(0L, ledger())
+
+        // 已知 GPU 造成總和溢位 → checked sum 回 Long.MAX_VALUE → 拒絕
+        val overflow = AllocationPlan(
+            "gpu_stage", 100, 100, 1L, 0L, Long.MAX_VALUE, 0L, MemoryQualityTier.FULL
+        )
+        assertEquals(Long.MAX_VALUE, overflow.peakBytes)
+        assertNull(MemoryBudgetController.reserve(overflow, "gpu", 1L, Long.MAX_VALUE))
+
+        // null（unknown）不計入 peak、也不冒充 0
+        val unknown = plan(100, 100)
+        assertTrue(unknown.gpuUnknown)
+        assertEquals(unknown.nativeBytes + unknown.retainedBytes, unknown.peakBytes)
     }
 }

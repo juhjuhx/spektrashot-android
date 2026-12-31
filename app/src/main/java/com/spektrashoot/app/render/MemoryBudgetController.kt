@@ -17,7 +17,9 @@ enum class MemoryQualityTier { FAST, FULL }
  * - [gpuBytesOrUnknown]：`null` 代表沒有可觀測的 GPU 記憶體 API（不以 0 冒充已知）。
  * - [retainedBytes]：操作完成後仍持續持有的 native 記憶體（例如 packed float RGB 12 B/px）。
  *
- * [peakBytes] 使用 checked Long 加總（溢位回 [Long.MAX_VALUE]，一律視為拒絕）。
+ * [peakBytes] 使用 checked Long 加總（溢位回 [Long.MAX_VALUE]，一律視為拒絕），且把
+ * **已知** 的 [gpuBytesOrUnknown]（非 null 且 > 0）一併計入；`null` 代表無公開 API 可
+ * 觀測，不冒充 0（[gpuUnknown]），也不計入 [peakBytes]。
  * 20 B/px 只是 RAW ingress 的下界，不是 whole-pipeline 峰值。
  */
 data class AllocationPlan(
@@ -32,7 +34,7 @@ data class AllocationPlan(
 ) {
     val pixels: Long get() = checkedPixels(width, height)
     val gpuUnknown: Boolean get() = gpuBytesOrUnknown == null
-    val peakBytes: Long get() = checkedSum3(javaBytes, nativeBytes, retainedBytes)
+    val peakBytes: Long get() = checkedSum4(javaBytes, nativeBytes, retainedBytes, gpuBytesOrUnknown ?: 0L)
 
     val valid: Boolean
         get() = stage.isNotBlank() &&
@@ -51,8 +53,10 @@ data class AllocationPlan(
             }
         }
 
-        fun checkedSum3(a: Long, b: Long, c: Long): Long = try {
-            Math.addExact(Math.addExact(a, b), c)
+        fun checkedSum3(a: Long, b: Long, c: Long): Long = checkedSum4(a, b, c, 0L)
+
+        fun checkedSum4(a: Long, b: Long, c: Long, d: Long): Long = try {
+            Math.addExact(Math.addExact(Math.addExact(a, b), c), d)
         } catch (_: ArithmeticException) {
             Long.MAX_VALUE
         }
@@ -97,14 +101,20 @@ class ReservationLease internal constructor(
     fun resize(newBytes: Long): Boolean =
         MemoryBudgetController.resizeLease(this, newBytes, ceilingBytes)
 
+    /**
+     * M01-R1 P0（#43 8240540694）：close 與 resize 在 MemoryBudgetController 的同一個
+     * ledgerLock 下線性化（見 closeLease / resizeLease）—— closed 檢查、持有量讀取/清零、
+     * ledger 扣減在同一個 critical section，不再有「resize 讀到 old、close 並行取走 old」
+     * 造成隔壁租約被多扣，或 grow 在 close 後留下 phantom reservation 的競態。
+     */
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        val held = bytes.getAndSet(0L)
-        if (held != 0L) MemoryBudgetController.releaseLedger(held)
+        MemoryBudgetController.closeLease(this)
     }
 
+    internal fun isClosedFlag(): Boolean = closed.get()
     internal fun currentBytes(): Long = bytes.get()
     internal fun commitBytes(newBytes: Long) { bytes.set(newBytes) }
+    internal fun markClosedIfOpen(): Boolean = closed.compareAndSet(false, true)
 }
 
 /**
@@ -199,6 +209,9 @@ object MemoryBudgetController {
     private val ledgerLock = Any()
     private val ledgerReserved = AtomicLong(0L)
     private val latestGeneration = HashMap<String, Long>()
+
+    /** 帳本不變式（ledger >= lease 持有量）被破壞的次數；正常恆為 0，不靜默吞 underflow。 */
+    private val ledgerUnderflowViolations = AtomicLong(0L)
 
     /**
      * 目前實際生效的單次配置上限。
@@ -403,7 +416,7 @@ object MemoryBudgetController {
     internal fun resizeLease(lease: ReservationLease, newBytes: Long, ceilingBytes: Long): Boolean {
         if (newBytes <= 0L) return false
         synchronized(ledgerLock) {
-            if (lease.isClosed) return false
+            if (lease.isClosedFlag()) return false
             val old = lease.currentBytes()
             if (newBytes == old) return true
             if (newBytes > old) {
@@ -414,39 +427,86 @@ object MemoryBudgetController {
                 return true
             }
             val delta = old - newBytes
-            while (true) {
-                val current = ledgerReserved.get()
-                val next = if (delta >= current) 0L else current - delta
-                if (ledgerReserved.compareAndSet(current, next)) break
+            val current = ledgerReserved.get()
+            if (delta > current) {
+                // 不靜默 clamp：不變式破壞時記錄違規並歸零帳本，讓診斷/測試看得到。
+                ledgerUnderflowViolations.incrementAndGet()
+                logError("ledger underflow on shrink: delta=$delta ledger=$current owner=${lease.owner} gen=${lease.generation}")
+                ledgerReserved.set(0L)
+            } else {
+                ledgerReserved.set(current - delta)
             }
             lease.commitBytes(newBytes)
             return true
         }
     }
 
+    /**
+     * M01-R1 P0（#43 8240540694）：close 與 resize 共用 [ledgerLock] 的線性化點。
+     * closed 檢查（CAS-once）、讀取並清零 lease 持有量、ledger 扣減全部在同一個 critical
+     * section 內完成 —— resize/close 任意交錯都不會扣到別筆租約。underflow 不被 clamp
+     * 吞掉：ledger < held 代表不變式破壞，記錄違規並歸零帳本。
+     */
+    internal fun closeLease(lease: ReservationLease) {
+        synchronized(ledgerLock) {
+            if (!lease.markClosedIfOpen()) return
+            val held = lease.currentBytes()
+            lease.commitBytes(0L)
+            if (held <= 0L) return
+            val current = ledgerReserved.get()
+            if (held > current) {
+                ledgerUnderflowViolations.incrementAndGet()
+                logError("ledger underflow on close: held=$held ledger=$current owner=${lease.owner} gen=${lease.generation}")
+                ledgerReserved.set(0L)
+                return
+            }
+            ledgerReserved.set(current - held)
+        }
+    }
+
     internal fun releaseLedger(bytes: Long) {
         if (bytes <= 0L) return
         synchronized(ledgerLock) {
-            while (true) {
-                val current = ledgerReserved.get()
-                val next = if (bytes >= current) 0L else current - bytes
-                if (ledgerReserved.compareAndSet(current, next)) return
+            val current = ledgerReserved.get()
+            if (bytes > current) {
+                ledgerUnderflowViolations.incrementAndGet()
+                logError("ledger underflow on legacy release: bytes=$bytes ledger=$current")
+                ledgerReserved.set(0L)
+                return
             }
+            ledgerReserved.set(current - bytes)
         }
     }
 
     private fun tryReserveLocked(bytes: Long, ceilingBytes: Long): Boolean {
         if (bytes <= 0L || ceilingBytes <= 0L) return false
         synchronized(ledgerLock) {
-            while (true) {
-                val current = ledgerReserved.get()
-                if (current >= ceilingBytes) return false
-                val available = ceilingBytes - current
-                if (bytes > available) return false
-                val next = current + bytes
-                if (next < 0L) return false
-                if (ledgerReserved.compareAndSet(current, next)) return true
-            }
+            val current = ledgerReserved.get()
+            if (current >= ceilingBytes) return false
+            val available = ceilingBytes - current
+            if (bytes > available) return false
+            val next = current + bytes
+            if (next < 0L) return false
+            ledgerReserved.set(next)
+            return true
+        }
+    }
+
+    /** 帳本 underflow 違規次數（正常應恆為 0；測試斷言用）。 */
+    fun ledgerUnderflowViolationsForTesting(): Long = ledgerUnderflowViolations.get()
+
+    /**
+     * M01-R1：process-wide generation 配置器。同一 owner 的 generation 由單一權威遞增，
+     * 不因 RenderCoordinator 重建而重置；新 generation 一出現即取代舊租約（舊租約不可再
+     * 放大，但可縮小與關閉回收 —— 過期 close 照樣釋放）。
+     */
+    fun nextGeneration(owner: String): Long {
+        if (owner.isBlank()) return 0L
+        synchronized(ledgerLock) {
+            val latest = latestGeneration[owner] ?: 0L
+            val next = if (latest == Long.MAX_VALUE) Long.MAX_VALUE else latest + 1L
+            latestGeneration[owner] = next
+            return next
         }
     }
 
@@ -462,6 +522,7 @@ object MemoryBudgetController {
         synchronized(ledgerLock) {
             ledgerReserved.set(0L)
             latestGeneration.clear()
+            ledgerUnderflowViolations.set(0L)
         }
     }
 

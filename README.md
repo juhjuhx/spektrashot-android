@@ -16,9 +16,9 @@ SpektraShot 把底片相機、卷盒與數位暗房放在同一台 Android 裝�
 
 ## 下載與安裝
 
-**[下載 vc65 Internal QA APK](https://github.com/juhjuhx/spektrashot-android/releases/download/vR9.9.2-rc-film-mech-vc65/SpektraShot-internalQa.apk)** · [vc65 Release、manifest 與 SHA256SUMS](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc65) · [所有版本](https://github.com/juhjuhx/spektrashot-android/releases)
+**[下載 vc66 Internal QA APK](https://github.com/juhjuhx/spektrashot-android/releases/download/vR9.9.2-rc-film-mech-vc66/SpektraShot-internalQa.apk)** · [vc66 Release、manifest 與 SHA256SUMS](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc66) · [所有版本](https://github.com/juhjuhx/spektrashot-android/releases)
 
-本頁固定連到已發布的 vc65；更新版本請看 Releases，勿把開發 PR 或 Actions 的暫存包當成正式發行。APK SHA-256：`352a71ed8c35baf6e0fe7007292d86e4516e9de3bca0b74ef87c3827c1c56cd9`。
+本頁固定連到已發布的 vc66；更新版本請看 Releases，勿把開發 PR 或 Actions 的暫存包當成正式發行。APK SHA-256：`f0b529a74ed630b8b303f4158bad7498fc5c8fb60cd6ff17546e8f186b992745`。
 
 1. 確認手機為 Android 11 / API 30 以上、ARM64。下載 APK 和同版 `SHA256SUMS`。
 2. 比對 SHA-256 後，依 Android 提示允許該檔案管理器安裝未知來源 App。

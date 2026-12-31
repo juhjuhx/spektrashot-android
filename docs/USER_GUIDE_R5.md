@@ -1,10 +1,10 @@
 # SpektraShot 使用手冊 · R5 / Internal QA
 
-> 以 vc65 / main `1d25d5d` 的可見流程為基準。介面與裝置能力會變動；若與實機不同，請以實際畫面為準並回報版本。此頁不是實機認證。
+> 以 vc66 / main `f93976d` 的可見流程為基準。介面與裝置能力會變動；若與實機不同，請以實際畫面為準並回報版本。此頁不是實機認證。
 
 ## 1. 安裝前
 
-1. 從 [vc65 Release](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc65) 下載 `SpektraShot-internalQa.apk` 和 `SHA256SUMS`。核對 SHA256；支援 Android 11+ / arm64-v8a。
+1. 從 [vc66 Release](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc66) 下載 `SpektraShot-internalQa.apk` 和 `SHA256SUMS`。核對 SHA256；支援 Android 11+ / arm64-v8a。
 2. QA 使用 `com.spektrashoot.app.internalqa`，由固定測試簽章簽署。若已安裝同簽章且新版本碼較高，可覆蓋安裝。遇簽章不符先備份，**不要卸載或清資料**。
 3. 開啟相機權限。相簿匯入只需讀取你選的檔案；震動是可選回饋。App 不需網路登入。
 

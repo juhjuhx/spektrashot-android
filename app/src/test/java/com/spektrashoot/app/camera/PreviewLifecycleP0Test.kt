@@ -1,5 +1,6 @@
 package com.spektrashoot.app.camera
 
+import com.spektrashoot.app.render.GpuPreviewPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -400,5 +401,33 @@ class PreviewLifecycleP0Test {
         assertTrue("changing film stock must keep the body-chosen film format", stockBody.contains("if (FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }) {"))
         assertTrue(stockBody.contains("invalidateSavedExport()"))
         assertTrue(stockBody.contains("detachActiveExport()"))
+    }
+
+    @Test
+    fun unconfirmedGeometryReasonClearsWhenLateGeometryIsConfirmedButRealDegradationsStay() {
+        // 純規則：只有暫時性的「未確認」會在幾何確認後清掉。
+        assertEquals(null, PreviewGeometryPolicy.clearTransientReasonOnConfirmed(PreviewGeometryPolicy.REASON_UNCONFIRMED))
+        assertEquals(null, PreviewGeometryPolicy.clearTransientReasonOnConfirmed(null))
+        assertEquals(
+            "GPU degradation must survive geometry confirmation",
+            GpuPreviewPolicy.REASON_PROCESSOR_FAILED,
+            PreviewGeometryPolicy.clearTransientReasonOnConfirmed(GpuPreviewPolicy.REASON_PROCESSOR_FAILED)
+        )
+        assertEquals(
+            "analysis degradation must survive geometry confirmation",
+            PreviewBindDegradationPolicy.REASON_LIVE_PREVIEW_BIND_FAILED,
+            PreviewGeometryPolicy.clearTransientReasonOnConfirmed(PreviewBindDegradationPolicy.REASON_LIVE_PREVIEW_BIND_FAILED)
+        )
+        // 來源契約：markPreviewGeometry 在接受當前行 epoch 的確認幾何後清掉該原因。
+        val cm = source(cameraManagerPath)
+        val markIdx = cm.indexOf("private fun markPreviewGeometry(")
+        val markBody = cm.substring(markIdx, markIdx + 900)
+        assertTrue(
+            "markPreviewGeometry must clear the transient unconfirmed reason once geometry is confirmed",
+            markBody.contains("PreviewGeometryPolicy.clearTransientReasonOnConfirmed(previewDegradedReason)")
+        )
+        assertTrue(markBody.contains("if (after.confirmedAt(bindEpoch)) {"))
+        // 下游仍保留：確認後才有 canCapture；未確認原因仍由 STREAMING 區塊給出。
+        assertTrue(cm.contains("previewDegradedReason = PreviewGeometryPolicy.REASON_UNCONFIRMED"))
     }
 }

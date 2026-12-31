@@ -14,6 +14,9 @@ package com.spektrashoot.app.camera
  */
 object PreviewGeometryPolicy {
 
+    /** 串流已起但公開 API 仍讀不到幾何尺寸時，給 UI 的降級原因。 */
+    const val REASON_UNCONFIRMED = "GEOMETRY:UNCONFIRMED"
+
     enum class Source { NONE, BOUND_PREVIEW, ANALYSIS_FRAME }
 
     data class Geometry(

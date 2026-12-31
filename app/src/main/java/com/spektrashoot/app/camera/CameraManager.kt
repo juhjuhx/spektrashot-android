@@ -1060,7 +1060,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val epoch = ++bindEpoch
         gpuPendingRebindOwner = null
         previewCropRebindPending = false
-        previewDegradedReason = null
+        // P0 #107 看門狗：FIRST_FRAME_TIMEOUT 原因要跨越它自己觸發的重綁可見
+        // （bind 開頭清 null 會把它吞成 PROCESSOR_FAILED）；retryPreview() 會先清掉。
+        if (previewDegradedReason != PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT) previewDegradedReason = null
         lastBindError = null
         // P0 STEER：新綁定失效上一顆鏡頭／上一個畫幅算出的 ROI；等這次的幾何確認後
         // 由 ViewModel 重算並 syncPreviewCrop 才 commit。
@@ -2798,9 +2800,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      */
     private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect) {
         mainHandler.postDelayed({
-            if (epoch != bindEpoch) return@postDelayed
-            if (gpuPreviewStatus == GpuPreviewStatus.ACTIVE) return@postDelayed
-            if (gpuPreviewEffect !== effect) return@postDelayed
+            val action = PreviewStagePolicy.watchdogAction(
+                active = gpuPreviewStatus == GpuPreviewStatus.ACTIVE,
+                sameEffect = gpuPreviewEffect === effect,
+                sameEpoch = epoch == bindEpoch,
+                pendingCaptures = pendingCaptures
+            )
+            if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return@postDelayed
             gpuPreviewFailed = true
             previewStage = PreviewStagePolicy.afterGpuTimeout()
             gpuPreviewStatus = GpuPreviewStatus.FAILED
@@ -2808,10 +2814,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
             gpuPreviewEffect?.close()
             gpuPreviewEffect = null
-            if (pendingCaptures == 0) {
-                lastLifecycleOwner?.let { owner ->
-                    if (boundOwner === owner) bindPreviewAndCapture(owner)
-                }
+            val owner = boundOwner
+            if (action == PreviewStagePolicy.WatchdogAction.DEFER_REBIND) {
+                // 快門仍在途：關 effect 後不可停在這裡——登記 deferred rebind，
+                // 由 releaseCaptureSlot() 在最後一個 capture 收尾時補重綁。
+                if (owner != null) gpuPendingRebindOwner = owner
+            } else if (owner != null) {
+                bindPreviewAndCapture(owner)
             }
         }, PreviewStagePolicy.GPU_FIRST_FRAME_TIMEOUT_MS)
     }

@@ -89,13 +89,51 @@ class PreviewStagePolicyTest {
         val cm = cameraManagerSource()
         assertTrue(cm.contains("gpuEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }"))
         assertTrue(cm.contains("private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect)"))
-        assertTrue(cm.contains("if (gpuPreviewStatus == GpuPreviewStatus.ACTIVE) return@postDelayed"))
+        assertTrue(cm.contains("val action = PreviewStagePolicy.watchdogAction("))
+        assertTrue(cm.contains("if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return@postDelayed"))
         assertTrue(cm.contains("previewStage = PreviewStagePolicy.afterGpuTimeout()"))
         assertTrue(cm.contains("previewDegradedReason = PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT"))
         assertTrue(cm.contains("PreviewStagePolicy.GPU_FIRST_FRAME_TIMEOUT_MS"))
         assertEquals(
             "GPU_PREVIEW:FIRST_FRAME_TIMEOUT",
             PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT
+        )
+    }
+
+    @Test
+    fun watchdogActionDefersRebindWhileCaptureIsPendingAndNeverDropsIt() {
+        assertEquals(
+            PreviewStagePolicy.WatchdogAction.IGNORE,
+            PreviewStagePolicy.watchdogAction(active = true, sameEffect = true, sameEpoch = true, pendingCaptures = 0)
+        )
+        assertEquals(
+            PreviewStagePolicy.WatchdogAction.IGNORE,
+            PreviewStagePolicy.watchdogAction(active = false, sameEffect = false, sameEpoch = true, pendingCaptures = 0)
+        )
+        assertEquals(
+            PreviewStagePolicy.WatchdogAction.IGNORE,
+            PreviewStagePolicy.watchdogAction(active = false, sameEffect = true, sameEpoch = false, pendingCaptures = 0)
+        )
+        assertEquals(
+            PreviewStagePolicy.WatchdogAction.DEFER_REBIND,
+            PreviewStagePolicy.watchdogAction(active = false, sameEffect = true, sameEpoch = true, pendingCaptures = 1)
+        )
+        assertEquals(
+            PreviewStagePolicy.WatchdogAction.REBIND_NOW,
+            PreviewStagePolicy.watchdogAction(active = false, sameEffect = true, sameEpoch = true, pendingCaptures = 0)
+        )
+    }
+
+    @Test
+    fun watchdogRegistersDeferredRebindAndTimeoutReasonSurvivesItsOwnRebind() {
+        val cm = cameraManagerSource()
+        assertTrue(
+            "pendingCaptures > 0 must register deferred rebind, not go dark",
+            cm.contains("if (owner != null) gpuPendingRebindOwner = owner")
+        )
+        assertTrue(
+            "bind must not erase FIRST_FRAME_TIMEOUT reason set by the watchdog",
+            cm.contains("if (previewDegradedReason != PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT) previewDegradedReason = null")
         )
     }
 }

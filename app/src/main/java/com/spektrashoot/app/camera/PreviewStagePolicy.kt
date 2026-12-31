@@ -36,4 +36,18 @@ object PreviewStagePolicy {
         hasAnalysis -> Stage.WITH_ANALYSIS
         else -> Stage.NATIVE_ONLY
     }
+
+    /** 看門狗到點時該做什麼。 */
+    enum class WatchdogAction { IGNORE, REBIND_NOW, DEFER_REBIND }
+
+    /**
+     * 看門狗決策：已在輸出（ACTIVE）、epoch 已換、或 effect 已不是同一顆 → 不理會。
+     * 拍攝仍在途（pendingCaptures > 0）→ 等 slot 釋放再重綁（DEFER_REBIND），
+     * 不可只關 effect 不登記重綁（那會黑到下次無關重綁）。
+     */
+    fun watchdogAction(active: Boolean, sameEffect: Boolean, sameEpoch: Boolean, pendingCaptures: Int): WatchdogAction = when {
+        active || !sameEffect || !sameEpoch -> WatchdogAction.IGNORE
+        pendingCaptures > 0 -> WatchdogAction.DEFER_REBIND
+        else -> WatchdogAction.REBIND_NOW
+    }
 }

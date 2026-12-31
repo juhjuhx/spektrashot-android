@@ -36,11 +36,8 @@ class GpuFirstFrameWatchdogTest {
             }
         }
 
-        /** 直接執行最近一次被排程的 runnable（模擬已取消但仍被平台呼叫的舊回呼）。 */
-        fun runLastScheduledEvenIfCancelled() {
-            val last = tasks.lastOrNull() ?: return
-            last.runnable.run()
-        }
+        /** 最近一次排程的 runnable（可保留參考，模擬晚到的舊回呼）。 */
+        fun lastScheduled(): Runnable? = tasks.lastOrNull()?.runnable
 
         val pending: Int get() = tasks.count { !it.cancelled && !it.done }
     }
@@ -143,15 +140,38 @@ class GpuFirstFrameWatchdogTest {
         val (watchdog, clock) = fixture()
         val fired = mutableListOf<Long>()
         watchdog.arm(1L) { fired += it }
+        val epoch1Runnable = requireNotNull(clock.lastScheduled())
         watchdog.pause()
-        // 平台晚到的舊回呼（已取消但被呼叫）→ 狀態不是 ARMED，直接忽略。
-        clock.runLastScheduledEvenIfCancelled()
+        // 平台晚到的舊回呼（已取消但被呼叫）→ 已不是當前計時器，直接忽略。
+        epoch1Runnable.run()
         assertTrue(fired.isEmpty())
 
         watchdog.resume(1L, streaming = true)
         watchdog.arm(2L) { fired += it }
-        clock.runLastScheduledEvenIfCancelled() // 舊 epoch 1 的 runnable
-        assertTrue("a stale callback must not fire the new epoch", fired.none { it == 1L })
+        // 新 epoch 已 ARMED；舊 epoch 1 的 runnable 晚到時 timer 已不是它 → 不得觸發。
+        epoch1Runnable.run()
+        assertTrue("a stale callback must not fire the new epoch", fired.isEmpty())
+
+        clock.advance(timeout)
+        assertEquals(listOf(2L), fired)
+    }
+
+    @Test
+    fun staleTimerOfTheSameEpochAfterResumeCannotFireEarly() {
+        val (watchdog, clock) = fixture()
+        val fired = mutableListOf<Long>()
+        watchdog.arm(5L) { fired += it }
+        val firstTimer = requireNotNull(clock.lastScheduled())
+        clock.advance(timeout - 100)
+        watchdog.pause()
+        watchdog.resume(5L, streaming = true)
+        // 同一 epoch，但這是重新計時前的舊計時器 → 不得提前觸發。
+        firstTimer.run()
+        assertTrue(fired.isEmpty())
+        clock.advance(timeout - 1)
+        assertTrue(fired.isEmpty())
+        clock.advance(1)
+        assertEquals(listOf(5L), fired)
     }
 
     @Test

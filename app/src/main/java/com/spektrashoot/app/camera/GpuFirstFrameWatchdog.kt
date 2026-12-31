@@ -65,14 +65,17 @@ class GpuFirstFrameWatchdog(
         cancelTimer()
         state = State.ARMED
         val forEpoch = armedEpoch
-        val runnable = Runnable {
-            if (state != State.ARMED || armedEpoch != forEpoch) return@Runnable
-            timer = null
-            state = State.IDLE
-            armedEpoch = -1L
-            val callback = onTimeout
-            onTimeout = null
-            callback?.invoke(forEpoch)
+        val runnable = object : Runnable {
+            override fun run() {
+                // 同一個看門狗若已 pause 或已重新 arm，這個 runnable 不再是當前計時器 → 忽略。
+                if (timer !== this || state != State.ARMED || armedEpoch != forEpoch) return
+                timer = null
+                state = State.IDLE
+                armedEpoch = -1L
+                val callback = onTimeout
+                onTimeout = null
+                callback?.invoke(forEpoch)
+            }
         }
         timer = runnable
         scheduler.postDelayed(runnable, timeoutMs)

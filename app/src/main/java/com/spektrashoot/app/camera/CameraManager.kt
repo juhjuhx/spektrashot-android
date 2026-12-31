@@ -681,6 +681,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     var lastBindError: String? = null
         private set
 
+    /**
+     * P0 #107：分層取景目前所在層（NATIVE_ONLY → WITH_ANALYSIS → WITH_GPU）。
+     * 冷啟動從只有 Preview + ImageCapture 的最小路徑開始，串流起來後逐層升級。
+     */
+    @Volatile
+    var previewStage: PreviewStagePolicy.Stage = PreviewStagePolicy.Stage.NATIVE_ONLY
+        private set
+
     val canCapture get() = streaming && imageCapture != null && camera != null &&
         previewView.previewStreamState.value == PreviewView.StreamState.STREAMING &&
         previewGeometryConfirmed
@@ -1253,7 +1261,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // C1-LIVE-PREVIEW：在同一個 bindToLifecycle 掛低解析度 ImageAnalysis。
             // KEEP_ONLY_LATEST + 每幀 finally close()，不無界堆積；失敗只降級為
             // 原生預覽（livePreviewActive=false），不影響拍照。
-            val analysis = try {
+            val analysis = if (!PreviewStagePolicy.includesAnalysis(previewStage)) {
+                null
+            } else try {
                 val aspectStrategy = if (nativeAspect == 1) {
                     AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
                 } else {
@@ -1445,6 +1455,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // re-entrant startCamera() can skip the destructive rebind.
             boundOwner = lifecycleOwner
             commitPreviewCropIfPossible()
+            // P0 #107：GPU effect 已掛上但沒有真的 swap 出畫面（靜默黑屏）時，
+            // 由看門狗降回 WITH_ANALYSIS 並重綁，不讓預覽永远停在黑。
+            gpuEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }
 
             val actualId = readBoundCameraId(camera)
             activeLens = actualId?.let { catalog?.byCameraId(it) }
@@ -1536,6 +1549,15 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (!frameReceivedEmitted) {
                         frameReceivedEmitted = true
                         logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收並顯示")
+                    }
+                    // P0 #107：現場串流起來後才升下一層（分析 → GPU）。升不上去時
+                    // bindDegradedGroup 會退回低層，原生 Preview 永遠可見。
+                    val nextStage = PreviewStagePolicy.next(previewStage)
+                    if (nextStage != null && pendingCaptures == 0 && camera != null) {
+                        previewStage = nextStage
+                        mainHandler.post {
+                            if (epoch == bindEpoch) bindPreviewAndCapture(lifecycleOwner)
+                        }
                     }
                 }
             }
@@ -2769,6 +2791,31 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * 建立 PREVIEW-only GPU 底片效果。回傳 null 代表改用既有 CPU 路徑
      * （沒有 FAST 底片、GL 失敗過、或建立失敗）；不宣稱 GPU 即時效果。
      */
+    /**
+     * P0 #107：GPU effect 首幀看門狗。若 bind 了 WITH_GPU 但時限內 gpuPreviewStatus
+     * 還沒變 ACTIVE（沒有任何一次成功 eglSwapBuffers），視為靜默失敗：標示原因、
+     * 關掉 effect、退到 WITH_ANALYSIS 並重綁 —— 原生預覽/分析幀繼續可見。
+     */
+    private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect) {
+        mainHandler.postDelayed({
+            if (epoch != bindEpoch) return@postDelayed
+            if (gpuPreviewStatus == GpuPreviewStatus.ACTIVE) return@postDelayed
+            if (gpuPreviewEffect !== effect) return@postDelayed
+            gpuPreviewFailed = true
+            previewStage = PreviewStagePolicy.afterGpuTimeout()
+            gpuPreviewStatus = GpuPreviewStatus.FAILED
+            previewDegradedReason = PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT
+            onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+            gpuPreviewEffect?.close()
+            gpuPreviewEffect = null
+            if (pendingCaptures == 0) {
+                lastLifecycleOwner?.let { owner ->
+                    if (boundOwner === owner) bindPreviewAndCapture(owner)
+                }
+            }
+        }, PreviewStagePolicy.GPU_FIRST_FRAME_TIMEOUT_MS)
+    }
+
     private fun createGpuPreviewEffect(lifecycleOwner: LifecycleOwner): FilmPreviewEffect? {
         gpuPreviewEffect?.close()
         gpuPreviewEffect = null
@@ -2776,6 +2823,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // queued ACTIVE/UNAVAILABLE/ERROR callback from a previous bind/session is
         // rejected on the main thread and cannot overwrite or close the new effect.
         val effectToken = ++gpuEffectGeneration
+        // P0 #107：只有升到 WITH_GPU 這一層才掛 effect；之前只走原生預覽（＋分析幀）。
+        if (!PreviewStagePolicy.includesGpu(previewStage)) {
+            return null
+        }
         if (gpuPreviewFailed || !GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)) {
             if (gpuPreviewStatus != GpuPreviewStatus.UNAVAILABLE) gpuPreviewStatus = GpuPreviewStatus.IDLE
             return null

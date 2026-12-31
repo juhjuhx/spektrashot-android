@@ -193,14 +193,20 @@ class PreviewLifecycleP0Test {
     @Test
     fun cameraManagerGeometryIsEpochGuardedAndGatesCapture() {
         val cm = source(cameraManagerPath)
-        assertTrue(Regex("val previewGeometryConfirmed: Boolean get\\(\\) = previewGeometry\\.confirmedAt\\(bindEpoch\\)").containsMatchIn(cm))
+        assertTrue(
+            "geometry read/write must be linearized under previewGeometryLock",
+            Regex("val previewGeometryConfirmed: Boolean\\s+get\\(\\) = synchronized\\(previewGeometryLock\\) \\{ previewGeometry\\.confirmedAt\\(bindEpoch\\) \\}").containsMatchIn(cm)
+        )
         assertTrue(cm.contains("PreviewGeometryPolicy.apply(before, width, height, source, epoch, bindEpoch)"))
         assertTrue(
             "capture is protected while geometry is unconfirmed",
             Regex("val canCapture get\\(\\) = .*previewGeometryConfirmed", RegexOption.DOT_MATCHES_ALL).containsMatchIn(cm)
         )
         assertTrue(cm.contains("resetPreviewGeometry()"))
-        assertTrue(cm.contains("private fun resetPreviewGeometry() {\n        previewGeometry = PreviewGeometryPolicy.NONE"))
+        assertTrue(
+            "reset runs under the same lock",
+            cm.contains("private fun resetPreviewGeometry() {\n        synchronized(previewGeometryLock) {\n            previewGeometry = PreviewGeometryPolicy.NONE")
+        )
     }
 
     @Test
@@ -283,5 +289,116 @@ class PreviewLifecycleP0Test {
         assertTrue(body.contains("gpuPreviewFailed = false"))
         assertTrue(body.contains("previewDegradedReason = null"))
         assertTrue(body.contains("lastBindError = null"))
+    }
+
+    // ------------------------------------------------------------------
+    // 5. STEER r2：舊 callback／舊 CropSpec／能力回讀
+    // ------------------------------------------------------------------
+
+    @Test
+    fun geometryHasOneLockedSnapshotAccessorForTheViewModel() {
+        val cm = source(cameraManagerPath)
+        assertTrue(cm.contains("private val previewGeometryLock = Any()"))
+        assertTrue(
+            "VM must read width/height/source/epoch as one locked snapshot",
+            cm.contains("fun currentPreviewGeometry(): PreviewGeometryPolicy.Geometry = synchronized(previewGeometryLock) {")
+        )
+        val vm = source(viewModelPath)
+        assertTrue(vm.contains("val geometry = cameraManager.currentPreviewGeometry()"))
+        assertTrue(vm.contains("val geometryCurrent = geometry.epoch == cameraManager.bindEpoch"))
+        assertFalse(
+            "VM must not re-assemble geometry from separate volatile reads",
+            vm.contains("val frameW = cameraManager.previewFrameWidth")
+        )
+        assertTrue(cm.contains("private fun markPreviewGeometry("))
+        val markIdx = cm.indexOf("private fun markPreviewGeometry(")
+        val markBody = cm.substring(markIdx, cm.indexOf("\n    }", markIdx))
+        assertTrue("epoch check and write must run in one critical section", markBody.contains("synchronized(previewGeometryLock)"))
+        assertTrue(markBody.contains("if (epoch != bindEpoch) return false"))
+    }
+
+    @Test
+    fun staleAnalysisFramesAreDroppedByBindAndAttemptGeneration() {
+        val cm = source(cameraManagerPath)
+        assertTrue(cm.contains("private var analysisAttempt: Long = 0L"))
+        assertTrue(cm.contains("val attempt = ++analysisAttempt"))
+        val staleChecks = Regex("epoch != bindEpoch \\|\\| attempt != analysisAttempt").findAll(cm).count()
+        assertTrue("analyzer must gate delivery on both epoch and attempt (found $staleChecks)", staleChecks >= 2)
+        assertTrue(cm.contains("if (epoch == bindEpoch && attempt == analysisAttempt) {"))
+        val stopIdx = cm.indexOf("fun stopLivePreview()")
+        val stopBody = cm.substring(stopIdx, cm.indexOf("\n    }", stopIdx))
+        assertTrue("dropping analysis must expire in-flight frames", stopBody.contains("analysisAttempt++"))
+        val dropIdx = cm.indexOf("PreviewBindDegradationPolicy.Step.DROP_ANALYSIS ->")
+        val dropBody = cm.substring(dropIdx, dropIdx + 400)
+        assertTrue("DROP_ANALYSIS must expire in-flight frames", dropBody.contains("analysisAttempt++"))
+    }
+
+    @Test
+    fun cropSpecFromAnotherGeometryOrEpochIsNeverCommitted() {
+        val cm = source(cameraManagerPath)
+        val bindIdx = cm.indexOf("val epoch = ++bindEpoch")
+        val bindStart = cm.substring(bindIdx, bindIdx + 600)
+        assertTrue("a new bind must invalidate the previous ROI", bindStart.contains("lastPreviewCropSpec = null"))
+        val syncIdx = cm.indexOf("fun syncPreviewCrop(")
+        val syncBody = cm.substring(syncIdx, syncIdx + 1600)
+        assertTrue(syncBody.contains("val geometry = currentPreviewGeometry()"))
+        assertTrue(syncBody.contains("spec.sourceWidth == geometry.width && spec.sourceHeight == geometry.height"))
+        val commitIdx = cm.indexOf("fun commitPreviewCropIfPossible(")
+        val commitBody = cm.substring(commitIdx, commitIdx + 1200)
+        assertTrue(commitBody.contains("val geometry = currentPreviewGeometry()"))
+        assertTrue(commitBody.contains("spec.sourceWidth != geometry.width || spec.sourceHeight != geometry.height"))
+    }
+
+    @Test
+    fun streamingRereadsPublicGeometryAndReportsUnconfirmedReason() {
+        val cm = source(cameraManagerPath)
+        val obsIdx = cm.indexOf("previewStreamState.observe(lifecycleOwner)")
+        assertTrue(obsIdx >= 0)
+        val obsBody = cm.substring(obsIdx, obsIdx + 2000)
+        assertTrue(obsBody.contains("if (!previewGeometryConfirmed) {"))
+        assertTrue(obsBody.contains("preview?.resolutionInfo?.let { info ->"))
+        assertTrue(obsBody.contains("PreviewGeometryPolicy.Source.BOUND_PREVIEW"))
+        assertTrue(obsBody.contains("PreviewGeometryPolicy.REASON_UNCONFIRMED"))
+        assertTrue(PreviewGeometryPolicy.REASON_UNCONFIRMED.isNotBlank())
+    }
+
+    @Test
+    fun gpuFailuresReportSpecificDegradedReasons() {
+        val cm = source(cameraManagerPath)
+        assertTrue(cm.contains("previewDegradedReason = GpuPreviewPolicy.REASON_GL_UNAVAILABLE"))
+        val processor = Regex("previewDegradedReason = GpuPreviewPolicy\\.REASON_PROCESSOR_FAILED").findAll(cm).count()
+        assertTrue("processor failure path and deferred-null path both set the reason (found $processor)", processor >= 2)
+        assertTrue(
+            "a later bind must keep the reason when the GPU effect is skipped as failed",
+            cm.contains("if (gpuEffect == null && gpuPreviewFailed && previewDegradedReason == null) {")
+        )
+    }
+
+    @Test
+    fun blockedZoomAndEvRequestsExplainWhyInsteadOfSilentlyReturning() {
+        val cm = source(cameraManagerPath)
+        assertTrue(cm.contains("controlNote = \"變焦未套用：拍攝寫入中\""))
+        assertTrue(cm.contains("controlNote = \"變焦未套用：RAW/DNG 路徑\""))
+        assertTrue(cm.contains("controlNote = \"EV 未支援：裝置回報不支援曝光補償\""))
+        assertTrue(cm.contains("controlNote = \"EV 失敗\""))
+    }
+
+    @Test
+    fun recipeAspectAndFilmChangesReachTheCameraBinding() {
+        val vm = source(viewModelPath)
+        assertTrue(
+            "recipe/body/aspect changes must request the matching CameraX aspect rebind",
+            vm.contains("cameraManager.applyAspectRatio(currentRecipe.outputAspectRatio)")
+        )
+        val loadIdx = vm.indexOf("fun loadRecipe(recipe: FilmRecipe) {")
+        val loadBody = vm.substring(loadIdx, loadIdx + 1200)
+        assertTrue("loading a recipe must sync the FAST preview preset", loadBody.contains("val loadedPreset = FilmPresets.byId(recipe.filmProfileId)"))
+        assertTrue(loadBody.contains("currentPreset = loadedPreset"))
+        assertTrue(loadBody.contains("customStrength = loadedPreset.strength"))
+        val stockIdx = vm.indexOf("fun selectFilmStock(stock: FilmStock) {")
+        val stockBody = vm.substring(stockIdx, stockIdx + 1600)
+        assertTrue("changing film stock must keep the body-chosen film format", stockBody.contains("if (FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }) {"))
+        assertTrue(stockBody.contains("invalidateSavedExport()"))
+        assertTrue(stockBody.contains("detachActiveExport()"))
     }
 }

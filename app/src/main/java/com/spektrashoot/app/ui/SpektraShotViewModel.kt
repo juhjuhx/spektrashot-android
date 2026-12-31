@@ -930,6 +930,23 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             saveLastStock(stock.id)
         }
         activeEngine = recipe.engineType
+        // P0 STEER：GPU 即時預覽（FAST matrix + 強度）要和載入的配方同一顆底片；
+        // 之前只改 recipe，currentPreset 還是上一顆 → 首幀會先顯示舊底片。
+        val loadedPreset = FilmPresets.byId(recipe.filmProfileId)
+            ?: FilmStockCatalogue.byId(recipe.filmProfileId)?.let { stock ->
+                FilmPreset(
+                    id = stock.id,
+                    name = stock.displayName,
+                    matrix = stock.fastMatrix,
+                    strength = 1.0f,
+                    iso = stock.boxIso
+                )
+            }
+        if (loadedPreset != null) {
+            currentPreset = loadedPreset
+            customStrength = loadedPreset.strength
+            saveLastPreset(loadedPreset.id)
+        }
         clearPreview()
         postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
             recipe.postPrintToneJson
@@ -985,8 +1002,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         currentRecipe = currentRecipe.copy(
             filmProfileId = stock.id,
-            filmFormat = stock.defaultFilmFormat,
-            filmFormatMm = FilmRecipe.filmFormats.firstOrNull { it.first == stock.defaultFilmFormat }?.second ?: 35.0f,
+            // P0 STEER：換底片只改底片與其預設，不覆蓋已選機身片幅（獨立覆寫保留）；
+            // 只有目前片幅不在合法清單時才退回底片預設。
+            filmFormat = if (FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }) {
+                currentRecipe.filmFormat
+            } else {
+                stock.defaultFilmFormat
+            },
+            filmFormatMm = if (FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }) {
+                currentRecipe.filmFormatMm
+            } else {
+                FilmRecipe.filmFormats.firstOrNull { it.first == stock.defaultFilmFormat }?.second ?: 35.0f
+            },
             paperProfileId = stock.defaultPrintMedium,
             engineType = activeEngine
         )
@@ -1109,14 +1136,21 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             if (status.isGpuActive) invalidateLivePreviewFrames()
         }
         cameraManager.setGpuPreviewFilm(currentPreset, customStrength)
+        // P0 STEER：配方（機身預設／載入配方／畫幅面板）改了輸出畫幅 → CameraX 的原生
+        // 串流比例與 ROI 要跟著重綁；同一 id 會 early-return，不會形成迴圈。
+        cameraManager.applyAspectRatio(currentRecipe.outputAspectRatio)
         val wasLivePreviewActive = livePreviewActive
         livePreviewActive = cameraManager.livePreviewActive
         // 停止/rebind：撤掉舊覆蓋層與在途影格，不殘留上一台鏡頭的畫面。
         if (wasLivePreviewActive && !livePreviewActive) invalidateLivePreviewFrames()
         // C1：共用 CropSpec —— 預覽 viewport 與輸出裁切用同一份計算。
         // 尚未收到分析影格前用 0x0（輸出端仍以實際來源尺寸計算）。
-        val frameW = cameraManager.previewFrameWidth
-        val frameH = cameraManager.previewFrameHeight
+        // P0 STEER：一次讀出同一份幾何快照；只有屬於當前 bind epoch 的確認幾何才算數，
+        // 不把分開讀到的寬高（可能一新一舊）拼成 CropSpec。
+        val geometry = cameraManager.currentPreviewGeometry()
+        val geometryCurrent = geometry.epoch == cameraManager.bindEpoch
+        val frameW = if (geometryCurrent) geometry.width else 0
+        val frameH = if (geometryCurrent) geometry.height else 0
         val previewMirrored = cameraManager.currentLensFacing ==
             android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT
         val cropSpec = if (frameW > 0 && frameH > 0) {

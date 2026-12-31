@@ -233,31 +233,52 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     @Volatile
     private var previewGeometry: PreviewGeometryPolicy.Geometry = PreviewGeometryPolicy.NONE
 
+    /** P0 STEER：序列化 previewGeometry 與 bindEpoch 的讀寫；舊 epoch 的 callback 不能寫進新 session。 */
+    private val previewGeometryLock = Any()
+
+    /** P0 STEER：分析 attempt 世代。新綁定／放下分析都 +1，在途舊 analyzer 的影格一律丟棄。 */
+    @Volatile
+    private var analysisAttempt: Long = 0L
+
     /** 已確認的像素尺寸（未旋轉的感測器方向）；0 = 尚未確認。 */
     val previewFrameWidth: Int get() = previewGeometry.width
     val previewFrameHeight: Int get() = previewGeometry.height
     val previewGeometrySource: PreviewGeometryPolicy.Source get() = previewGeometry.source
     val previewGeometryBindEpoch: Long get() = previewGeometry.epoch
 
-    /** 幾何已由公開 API 確認（綁定尺寸或分析幀）且屬於當前 bind epoch。 */
-    val previewGeometryConfirmed: Boolean get() = previewGeometry.confirmedAt(bindEpoch)
+    /**
+     * P0 STEER：一次讀出同一份幾何快照（寬、高、來源、epoch 一起）。
+     * ViewModel 只用這一份算 CropSpec，不把分開讀到的寬高拼成新舊混合的幾何。
+     */
+    fun currentPreviewGeometry(): PreviewGeometryPolicy.Geometry = synchronized(previewGeometryLock) {
+        previewGeometry
+    }
 
-    /** 寫入預覽幾何；回傳 true 表示數值真的變了。 */
+    /** 幾何已由公開 API 確認（綁定尺寸或分析幀）且屬於當前 bind epoch。 */
+    val previewGeometryConfirmed: Boolean
+        get() = synchronized(previewGeometryLock) { previewGeometry.confirmedAt(bindEpoch) }
+
+    /** 寫入預覽幾何；回傳 true 表示數值真的變了。epoch 檢查與寫入在同一鎖內線性化。 */
     private fun markPreviewGeometry(
         width: Int,
         height: Int,
         source: PreviewGeometryPolicy.Source,
         epoch: Long
     ): Boolean {
-        val before = previewGeometry
-        val after = PreviewGeometryPolicy.apply(before, width, height, source, epoch, bindEpoch)
-        if (after == before) return false
-        previewGeometry = after
-        return true
+        synchronized(previewGeometryLock) {
+            if (epoch != bindEpoch) return false
+            val before = previewGeometry
+            val after = PreviewGeometryPolicy.apply(before, width, height, source, epoch, bindEpoch)
+            if (after == before) return false
+            previewGeometry = after
+            return true
+        }
     }
 
     private fun resetPreviewGeometry() {
-        previewGeometry = PreviewGeometryPolicy.NONE
+        synchronized(previewGeometryLock) {
+            previewGeometry = PreviewGeometryPolicy.NONE
+        }
     }
 
     /**
@@ -349,12 +370,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         if (displayDegrees != lastPreviewDisplayRotation) {
             onPreviewDisplayRotationChanged(displayDegrees)
         }
-        if (PreviewCropPolicy.isUsablePreviewCrop(spec)) {
+        // P0 STEER：ROI 必須是「這個 bind epoch 確認的幾何」算出來的；舊鏡頭／舊畫幅／
+        // 舊解析度的 CropSpec 不能存成待 commit 的 spec，否則新 bind 會蓋上新 epoch。
+        val geometry = currentPreviewGeometry()
+        val geometryMatches = geometry.width <= 0 ||
+            (spec.sourceWidth == geometry.width && spec.sourceHeight == geometry.height)
+        if (PreviewCropPolicy.isUsablePreviewCrop(spec) && geometryMatches) {
             if (lastPreviewCropSpec != spec) previewCropDirty = true
             lastPreviewCropSpec = spec
         } else {
             // 0×0 before the first frame: keep the latch dirty, never clear it.
-            previewCropDirty = true
+            if (lastPreviewCropSpec != spec) previewCropDirty = true
+            if (PreviewCropPolicy.isUsablePreviewCrop(spec) && !geometryMatches) {
+                lastPreviewCropSpec = null
+            }
         }
         if (filmChanged) previewCropDirty = true
         commitPreviewCropIfPossible()
@@ -448,6 +477,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             pendingAspectRatioId = pendingAspectRatioId
         )
         if (!canCommit || spec == null) return
+        // P0 STEER：只 commit 屬於「這個 bind epoch 已確認幾何」的 ROI。
+        val geometry = currentPreviewGeometry()
+        if (geometry.width > 0 &&
+            (spec.sourceWidth != geometry.width || spec.sourceHeight != geometry.height)
+        ) return
         if (!previewCropDirty && appliedPreviewCrop?.bindEpoch == bindEpoch) return
         val mirrored = currentLensFacing == CameraSelector.LENS_FACING_FRONT
         val rotation = lastPreviewImageRotation
@@ -472,6 +506,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private fun stopLivePreview() {
         val wasActive = livePreviewActive
         livePreviewActive = false
+        // P0 STEER：先讓在途 analyzer 世代過期，再放下分析。
+        analysisAttempt++
         resetPreviewGeometry()
         liveAnalysis?.clearAnalyzer()
         liveAnalysis = null
@@ -1012,7 +1048,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         previewCropRebindPending = false
         previewDegradedReason = null
         lastBindError = null
+        // P0 STEER：新綁定失效上一顆鏡頭／上一個畫幅算出的 ROI；等這次的幾何確認後
+        // 由 ViewModel 重算並 syncPreviewCrop 才 commit。
+        lastPreviewCropSpec = null
         stopLivePreview()
+        // P0 STEER：分析 attempt 世代——舊 analyzer 在途的影格一律丟棄。
+        val attempt = ++analysisAttempt
         gpuPreviewStatus = GpuPreviewStatus.IDLE
         streaming = false
         frameReceivedEmitted = false
@@ -1253,7 +1294,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         proxy.close()
                     }
                     val bmp = frame ?: return@setAnalyzer
-                    if (epoch != bindEpoch) {
+                    // P0 STEER：舊 bind 或已被放下／降級的那個 analyzer 的在途影格一律丟棄。
+                    if (epoch != bindEpoch || attempt != analysisAttempt) {
                         if (!bmp.isRecycled) bmp.recycle()
                         return@setAnalyzer
                     }
@@ -1261,11 +1303,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (!livePreviewActive) {
                         livePreviewActive = true
                         mainHandler.post {
-                            if (epoch == bindEpoch) onStateChanged?.invoke(currentState)
+                            if (epoch == bindEpoch && attempt == analysisAttempt) {
+                                onStateChanged?.invoke(currentState)
+                            }
                         }
                     }
                     val sink = onLivePreviewFrame
-                    if (sink == null) {
+                    if (sink == null || epoch != bindEpoch || attempt != analysisAttempt) {
                         if (!bmp.isRecycled) bmp.recycle()
                     } else {
                         // 直接在分析執行緒交給有界管線（不經主執行緒佇列），
@@ -1343,6 +1387,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // CameraEffect（SurfaceProcessor/EGL）掛在同一 UseCaseGroup；
             // 其餘情況（SPECTRAL、GL 失敗）退回既有的 ImageAnalysis CPU 路徑。
             val gpuEffect = createGpuPreviewEffect(lifecycleOwner)
+            if (gpuEffect == null && gpuPreviewFailed && previewDegradedReason == null) {
+                // P0 STEER：GPU 效果曾在綁定後才失敗（processor error）→ 這次不掛 effect
+                // 是預期降級；原因要留下給 UI，綁定開頭的清 null 不能把它吞掉。
+                previewDegradedReason = GpuPreviewPolicy.REASON_PROCESSOR_FAILED
+            }
             val useCases = listOfNotNull(preview, imageCapture, analysis)
             val group = androidx.camera.core.UseCaseGroup.Builder().apply {
                 useCases.forEach { addUseCase(it) }
@@ -1458,6 +1507,23 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 streaming = streamState == PreviewView.StreamState.STREAMING
                 if (!streaming) onStateChanged?.invoke(currentState)
                 if (streaming) {
+                    // P0 STEER：綁定當下公開幾何可能還沒就緒；串流真的起來後再讀一次公開 API。
+                    if (!previewGeometryConfirmed) {
+                        preview?.resolutionInfo?.let { info ->
+                            markPreviewGeometry(
+                                info.resolution.width,
+                                info.resolution.height,
+                                PreviewGeometryPolicy.Source.BOUND_PREVIEW,
+                                epoch
+                            )
+                            lastPreviewImageRotation = PreviewCropPolicy.resolveImageRotation(
+                                info.rotationDegrees, sensorRelativeRotation
+                            )
+                        }
+                    }
+                    if (!previewGeometryConfirmed && previewDegradedReason == null) {
+                        previewDegradedReason = PreviewGeometryPolicy.REASON_UNCONFIRMED
+                    }
                     // A02-R: a deferred / unbound geometry commits once streaming.
                     commitPreviewCropIfPossible()
                     logState(CameraState.PREVIEW_STREAMING, message = "即時預覽影格流暢傳輸中")
@@ -1530,6 +1596,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 }
                 PreviewBindDegradationPolicy.Step.DROP_ANALYSIS -> {
                     keepAnalysis = false
+                    // P0 STEER：放下分析前讓 attempt 過期，在途 analyzer 的影格不得再交出去。
+                    analysisAttempt++
                     liveAnalysis?.clearAnalyzer()
                     liveAnalysis = null
                     liveAnalysisExecutor?.shutdownNow()
@@ -1692,8 +1760,23 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private var zoomSerial = 0L
 
     fun setZoomRatio(requested: Float) {
-        val cam = camera ?: return
-        if (pendingCaptures != 0 || qualityDecision?.requiresDngPath == true) return
+        val cam = camera
+        if (cam == null) {
+            controlNote = "變焦未套用：相機會話尚未就緒"
+            logState(currentState, message = controlNote)
+            return
+        }
+        if (pendingCaptures != 0) {
+            controlNote = "變焦未套用：拍攝寫入中"
+            logState(currentState, message = controlNote)
+            return
+        }
+        val requiresDng = qualityDecision?.requiresDngPath == true
+        if (requiresDng) {
+            controlNote = "變焦未套用：RAW/DNG 路徑"
+            logState(currentState, message = controlNote)
+            return
+        }
         val serial = ++zoomSerial
         val epoch = bindEpoch
         val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
@@ -1729,8 +1812,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * EV offset（例如 +1.5）→ 相機 index（套用真實 step）→ setExposureCompensationIndex。
      */
     fun setEvOffset(offsetEv: Float) {
-        val state = evState ?: return
-        if (!CameraControlPolicy.isEvUsable(state)) return
+        val state = evState
+        if (state == null) {
+            controlNote = "EV 未套用：尚未讀到曝光能力"
+            logState(currentState, message = controlNote)
+            return
+        }
+        if (!CameraControlPolicy.isEvUsable(state)) {
+            controlNote = "EV 未支援：裝置回報不支援曝光補償"
+            logState(currentState, message = controlNote)
+            return
+        }
         val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
         // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
         requestedEvIndex = idx
@@ -1757,6 +1849,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             logState(currentState, message = "要求曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
+            requestedEvIndex = evIndex
+            controlNote = "EV 失敗"
+            logState(currentState, message = controlNote)
         }
     }
 
@@ -2697,6 +2792,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (effectToken != gpuEffectGeneration) return@post
                     if (gpuPreviewStatus != GpuPreviewStatus.FAILED) {
                         gpuPreviewFailed = true
+                        previewDegradedReason = GpuPreviewPolicy.REASON_GL_UNAVAILABLE
                         gpuPreviewStatus = GpuPreviewStatus.FAILED
                         onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
                     }
@@ -2708,6 +2804,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (effectToken != gpuEffectGeneration) return@post
                     if (gpuPreviewStatus == GpuPreviewStatus.FAILED) return@post
                     gpuPreviewFailed = true
+                    previewDegradedReason = GpuPreviewPolicy.REASON_PROCESSOR_FAILED
                     gpuPreviewStatus = GpuPreviewStatus.FAILED
                     onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
                     gpuPreviewEffect?.close()

@@ -2470,23 +2470,31 @@ bool Pipeline::film_segment(const Image& in, Image& out, std::string& error) {
     return true;
 }
 
-// §7's one policy call site. Constant body: the caller's requested height, or
-// the whole plane when it asked for none. `node_count` and `budget_bytes` are
-// parameters and nothing else -- accepted and recorded here so RFC-021 can
-// consult them without adding an ABI field, and deliberately not consulted
-// yet, because a budget that already varied something would be RFC-021's
-// policy landed a release early.
-uint32_t Pipeline::choose_strip_height(uint32_t plane_h, uint32_t node_count,
-                                       size_t budget_bytes, uint32_t requested_rows) {
+// §7's one policy call site. `requested_rows` (when non-zero) wins: the
+// caller's height clamped to the plane. Otherwise the budget decides -- the
+// working unit of a film pass is one strip of `plane_w` pixels across the
+// three float32 planes (`plane_w * 3 * sizeof(float)` bytes per row), so the
+// height a budget affords is `budget_bytes / row_bytes`, at least one row and
+// never more than the plane. `node_count` is still accepted for RFC-021 but
+// not consulted. Zero budget (the stock default) keeps the whole plane in one
+// strip, so every caller that sends nothing sees exactly the behaviour it had.
+uint32_t Pipeline::choose_strip_height(uint32_t plane_h, uint32_t plane_w,
+                                       uint32_t node_count, size_t budget_bytes,
+                                       uint32_t requested_rows) {
     (void)node_count;
-    (void)budget_bytes;
     if (plane_h == 0) return 1;
-    if (requested_rows == 0 || requested_rows >= plane_h) return plane_h;
-    return requested_rows;
+    if (requested_rows != 0) return std::min(requested_rows, plane_h);
+    if (budget_bytes == 0 || plane_w == 0) return plane_h;
+    const size_t row_bytes = size_t(plane_w) * 3 * sizeof(float);
+    if (row_bytes == 0) return plane_h;
+    const size_t rows = budget_bytes / row_bytes;
+    if (rows == 0) return 1;
+    if (rows >= size_t(plane_h)) return plane_h;
+    return uint32_t(rows);
 }
 
-std::vector<StripSpan> Pipeline::strip_plan(uint32_t plane_h) const {
-    const uint32_t rows = choose_strip_height(plane_h, uint32_t(node_count_),
+std::vector<StripSpan> Pipeline::strip_plan(uint32_t plane_h, uint32_t plane_w) const {
+    const uint32_t rows = choose_strip_height(plane_h, plane_w, uint32_t(node_count_),
                                               size_t(params_.settings.strip_budget_bytes),
                                               uint32_t(params_.settings.strip_rows));
     std::vector<StripSpan> plan;
@@ -2740,7 +2748,7 @@ bool Pipeline::run_film_striped(const Image& in, Image& out, Progress* progress,
     chain.cur = cur;
     Progress::StripRun report;
     report.stage = "film";
-    report.plan = strip_plan(cur.h);
+    report.plan = strip_plan(cur.h, cur.w);
     if (!run_stages_striped(kFilmStages, kFilmStageCount, chain, report.plan, report, error)) {
         return false;
     }
@@ -2875,7 +2883,7 @@ bool Pipeline::run_print_striped(const Image& cmy, Image& out, Progress* progres
     chain.cur = cmy;
     Progress::StripRun report;
     report.stage = "print";
-    report.plan = strip_plan(cmy.h);
+    report.plan = strip_plan(cmy.h, cmy.w);
     const bool ok = run_stages_striped(kPrintStages, kPrintStageCount, chain, report.plan, report,
                                        error);
     release_contrast_mask();

@@ -1139,7 +1139,26 @@ class RenderCoordinator(private val context: Context) {
                                         null
                                     }
                                 }
-                                opened?.also { it.applyRecipe(recipe) }
+                                opened?.also { session ->
+                                    session.applyRecipe(recipe)
+                                    // U03b：分帶執行由 render policy 決定（非使用者輸入）。
+                                    // 真機 bit-identical parity 證據尚未取得（DEVICE_PENDING）→
+                                    // parityVerified=false → OFF，不送任何 delta，舊路徑不變。
+                                    val striped = StripedExecutionPolicy.decide(
+                                        tier = RenderTier.SPECTRAL_FULL,
+                                        width = sourceWidth,
+                                        height = sourceHeight,
+                                        budgetBytes = MemoryBudgetController.effectiveCeilingBytes(),
+                                        parityVerified = false
+                                    )
+                                    if (session.applyStripedExecution(striped)) {
+                                        Log.i(
+                                            TAG,
+                                            "striped executor policy: budget=${striped.stripBudgetBytes} " +
+                                                "reason=${striped.reason} ($sourceWidth x $sourceHeight)"
+                                        )
+                                    }
+                                }
                             }
                             if (fullSession != null) {
                                 fullSession.use { s ->

@@ -480,7 +480,7 @@ struct SettingsParams {
     // next render, and no rebuild for a change that cannot move a pixel.
     bool striped = false;              ///< run the striped executor at all
     int strip_rows = 0;                ///< 0 = let `choose_strip_height` decide
-    int strip_budget_bytes = 0;        ///< accepted, recorded, varies nothing yet (§7)
+    int strip_budget_bytes = 0;        ///< 0 = whole plane; else choose_strip_height derives rows from it (§7)
 };
 
 struct DebugParams {

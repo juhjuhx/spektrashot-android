@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 284" role="img" aria-labelledby="title desc">
+<title id="title">SpektraShot capture-to-export workflow</title>
+<desc id="desc">Capture an original, preserve it with a recipe, render in the darkroom, and export a new file. This is a schematic, not a screenshot.</desc>
+<rect width="1000" height="284" rx="20" fill="#151b20"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="30" y="43" fill="#e8dfca" font-size="21" font-weight="700">CAPTURE → DARKROOM</text>
+<text x="970" y="43" fill="#e2ad66" font-size="13" text-anchor="end">WORKFLOW / R5</text>
+<g fill="#232d33" stroke="#536269" stroke-width="1.5">
+<rect x="30" y="76" width="211" height="159" rx="13"/><rect x="273" y="76" width="211" height="159" rx="13"/><rect x="516" y="76" width="211" height="159" rx="13"/><rect x="759" y="76" width="211" height="159" rx="13"/>
+</g>
+<g stroke="#e2ad66" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+<circle cx="68" cy="110" r="17"/><circle cx="68" cy="110" r="8"/>
+<rect x="303" y="94" width="35" height="29" rx="4"/><path d="M310 103h21m-21 8h21"/>
+<circle cx="554" cy="109" r="17"/><path d="m544 114 8-12 5 15 9-14"/>
+<path d="M791 96v25h34V96m-17-6v20m-7-7 7 7 7-7"/>
+<path d="M247 155h19m-7-6 7 6-7 6M490 155h19m-7-6 7 6-7 6M733 155h19m-7-6 7 6-7 6"/>
+</g>
+<g fill="#e8dfca" font-size="21" font-weight="700"><text x="49" y="163">Capture</text><text x="292" y="163">Preserve</text><text x="535" y="163">Render</text><text x="778" y="163">Export</text></g>
+<g fill="#aebcb9" font-size="14"><text x="49" y="190">CameraX / Camera2</text><text x="292" y="190">Original + recipe</text><text x="535" y="190">FAST / SPECTRAL</text><text x="778" y="190">New MediaStore file</text></g>
+<text x="30" y="264" fill="#aebcb9" font-size="13">Schematic · capabilities depend on the device</text>
+</g>
+</svg>

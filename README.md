@@ -1,97 +1,141 @@
 <p align="center">
   <img src="docs/brand/spektrashot-icon.svg" alt="SpektraShot spectral aperture" width="124" height="124">
 </p>
-
 <h1 align="center">SpektraShot</h1>
-<p align="center"><strong>拍下光，慢慢顯影。</strong><br>Analog-inspired camera &amp; spectral darkroom for Android.</p>
-
+<p align="center"><strong>拍下光，慢慢顯影。</strong><br>Local-first analog-inspired camera and spectral darkroom for Android.</p>
 <p align="center">
-  <a href="https://github.com/juhjuhx/spektrashot-android/releases"><img alt="GitHub pre-releases" src="https://img.shields.io/badge/Download-Internal%20QA-E2AD66?style=flat-square"></a>
-  <a href="https://github.com/juhjuhx/spektrashot-android/actions/workflows/ci.yml"><img alt="GitHub CI" src="https://github.com/juhjuhx/spektrashot-android/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="Android 11 and later" src="https://img.shields.io/badge/Android-11%2B-70B6AD?style=flat-square">
+  <a href="https://github.com/juhjuhx/spektrashot-android/releases"><img alt="Internal QA releases" src="https://img.shields.io/badge/Download-Internal%20QA-E2AD66?style=flat-square"></a>
+  <a href="https://github.com/juhjuhx/spektrashot-android/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/juhjuhx/spektrashot-android/actions/workflows/ci.yml/badge.svg"></a>
+  <img alt="Android 11+" src="https://img.shields.io/badge/Android-11%2B-70B6AD?style=flat-square">
   <img alt="arm64" src="https://img.shields.io/badge/ABI-arm64--v8a-151B20?style=flat-square">
 </p>
 
-SpektraShot 是以底片攝影為靈感、在 Android 上運作的離線相機與暗房。它不只是在照片上疊一層濾鏡，而是把機身操作、底片卷、鏡頭能力與光譜顯影放進同一個攝影流程。為想要保留拍攝儀式感、同時需要快速直出的使用者而設計。
+SpektraShot 把底片相機、卷盒與數位暗房放在同一台 Android 裝置上。先保留原片，再選底片、畫幅與顯影方式；可單張直出，也可整卷整理、顯影與檢視接觸印樣。影像處理在裝置內完成，不需要帳號或雲端顯影。
 
-## 下載與試拍
+**這是 Internal QA 工程預覽，不是 Google Play 正式版。** CI 通過不等於每支手機的相機、RAW、GPU 或拍攝速度都已驗收。X200 Pro／MIAD01 的實機驗收仍為 `DEVICE_PENDING`。
 
-**[前往 GitHub Releases 選擇最新 Internal QA 預發行版本](https://github.com/juhjuhx/spektrashot-android/releases)**
+## 下載與安裝
 
-已驗證的開發里程碑：[vc29 · 2026-12-29](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc29)（[直接下載 APK](https://github.com/juhjuhx/spektrashot-android/releases/download/vR9.9.2-rc-film-mech-vc29/SpektraShot-internalQa.apk)）。之後的 APK 請以 Releases 頁面為準。
+**[下載 vc65 Internal QA APK](https://github.com/juhjuhx/spektrashot-android/releases/download/vR9.9.2-rc-film-mech-vc65/SpektraShot-internalQa.apk)** · [vc65 Release、manifest 與 SHA256SUMS](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc65) · [所有版本](https://github.com/juhjuhx/spektrashot-android/releases)
 
-1. 使用 Android 11（API 30）以上、arm64-v8a 裝置，下載 `SpektraShot-internalQa.apk` 與同包 `SHA256SUMS`。
-2. 確認 SHA-256 相符，再允許瀏覽器或檔案管理器安裝該 APK。
-3. 已安裝同套件、同簽章版本時，直接覆蓋更新。**不要先卸載**，卸載可能刪除既有底片卷、原片與設定；重要照片先備份。
-4. QA 套件為 `com.spektrashoot.app.internalqa`，與正式版身份分開。QA 金鑰不是正式發行金鑰。
+本頁固定連到已發布的 vc65；更新版本請看 Releases，勿把開發 PR 或 Actions 的暫存包當成正式發行。APK SHA-256：`352a71ed8c35baf6e0fe7007292d86e4516e9de3bca0b74ef87c3827c1c56cd9`。
 
-> **目前是工程預覽 / Internal QA。** GitHub CI 綠燈不等於 X200 Pro、MIAD01 或其他 Android 實機都已驗收。相機 RAW、實體鏡頭、手動控制與 Vulkan 支援取決於 OEM/裝置能力；沒有開放的鏡頭不冒充可用。遇到錯誤請保留原片，回報裝置、Android 版本及 APK 版本。
+1. 確認手機為 Android 11 / API 30 以上、ARM64。下載 APK 和同版 `SHA256SUMS`。
+2. 比對 SHA-256 後，依 Android 提示允許該檔案管理器安裝未知來源 App。
+3. QA 套件為 `com.spektrashoot.app.internalqa`，使用固定 QA debug 簽章，與正式套件分開。舊 QA 若為同簽章可覆蓋；簽章或版本不符時**先停下，不要為了安裝而卸載或清除資料**。
+4. 第一次開啟時允許相機；相簿匯入與震動依功能使用。重要原片先備份，卸載會移除 App 專屬資料。
 
-## 攝影工作流
+在 macOS / Linux 比對單檔：
 
-| 模式 | 設計 |
-|---|---|
-| **直出 · Quick shot** | 大取景窗、一級控制、一次快門後保存原片，再依所選引擎產出成片。 |
-| **整卷 · Film roll** | 用機身與膠卷預設整理曝光，選格、接觸印樣及批次顯影；機械回饋不應阻擋快拍。 |
-| **暗房 · Darkroom** | 以既有光譜引擎調整底片／相紙回應，在裝置支援的情況下提高顯影品質。 |
-| **FAST / SPECTRAL** | FAST 為快速近似，SPECTRAL 為光譜處理；實際引擎、降階與失敗需清楚區分。 |
+~~~sh
+shasum -a 256 SpektraShot-internalQa.apk
+~~~
 
-機身構想涵蓋 135 旁軸、半格、SLR、6×7、CCD、即影即有。畫幅、焦段及膠卷效果以真實可用控制優先，不宣稱每種機身的完整實拍體驗均已交付。
+Windows PowerShell：
 
-## 目前進度
+~~~powershell
+Get-FileHash .\SpektraShot-internalQa.apk -Algorithm SHA256
+~~~
 
-| 項目 | 狀態 |
-|---|---|
-| 相機前端、一級控制、單拍/整卷路由 | vc28 A1/A2 已合併；真機待驗 |
-| RAW 線性入口 | vc29 B1 接入 LibRaw 0.22.3 與既有光譜引擎；Android 真 DNG 驗收待完成 |
-| 即時效果、共用畫幅與取景/出片 | C1 後續工作 |
-| RAW 記憶體、色域與渲染效能 | D1 後續工作；未測實機峰值與延遲 |
-| 實體 Android、相容性、穩定發行 | E1 / FINAL；`DEVICE_PENDING` |
+比對 Release 的同檔名摘要。ADB 安裝只適用已開啟 USB 偵錯且授權此電腦的裝置：`adb install -r SpektraShot-internalQa.apk`。無法更新通常須先核對裝置 ABI、Android 版本、簽章及 versionCode；不要直接卸載。
 
-各版來源、測試、產物與後續計畫：[工程主工單 #43](https://github.com/juhjuhx/spektrashot-android/issues/43) · [GitHub Actions](https://github.com/juhjuhx/spektrashot-android/actions) · [使用說明與限制](docs/FILM_BODY_R2.md)。
+## 第一次拍攝
 
-## 架構
+| 目的 | 操作 | 應該看到什麼 |
+|---|---|---|
+| 快速拍一張 | 開啟相機，選「單張」，選畫幅／底片與可用鏡頭，對焦後按快門 | 原片成功寫入後才算完成；單張不會自動開卷 |
+| 拍完整卷 | 在機身選「整卷」，建立或指定拍攝卷，確認卷名及剩餘格數 | 每次成功寫入一格；查看別卷不會自動改拍攝卷 |
+| 檢查與顯影 | 開卷盒／相簿查看已寫入的格，收卷後選顯影，再開暗房調整 | 保留原片；成片與失敗／降階狀態分開顯示 |
+| 匯出或分享 | 在暗房選擇輸出、確認後匯出，再用系統分享 | 成片寫入 `Pictures/SpektraShot`；分享不等於原片備份 |
 
-```text
-Jetpack Compose / Material 3
-        │
-CameraX + Camera2 Interop ── 原片 / JPEG / DNG
-        │
-Film Roll · Room · WorkManager
-        │
-RenderCoordinator ─────── FAST（快速近似）
-        │
-LibRaw → Linear RGB → SpektraLab / Vulkan Compute
-        │
-畫幅 · 成片 · 讀回及匯出
-```
+- **焦段與鏡頭：**只會列裝置公開且可請求的能力。倍率可能是數位裁切；要求的鏡頭不等於實際啟用的實體鏡頭。以診斷回讀與成片為準。
+- **FAST / SPECTRAL：**FAST 是快速近似，SPECTRAL 使用光譜路徑；不支援或資源不足時會有回退／拒絕。不要把回退當完整光譜結果。
+- **RAW / DNG：**需要 Camera2 RAW 能力；手機可能不提供，或只提供特定尺寸。大圖可能因記憶體預算被拒絕，原片仍應保留。
+- **原片備份：**卷詳情選「備份含原片」輸出 `.spkroll`，從卷盒「還原新卷」。檔案未加密，可能含 EXIF；放在私密位置。先驗證還原成功再刪原檔。
 
-- **Android:** Kotlin 2.3.0、Compose、Material 3、CameraX/Camera2，minSdk 30 / targetSdk 36。
-- **影像:** C++20 / JNI、LibRaw、SpektraLab、Vulkan、libjpeg-turbo。真 RAW 不以嵌入縮圖冒充線性解碼。
-- **資料:** Room、Coroutines、WorkManager。保存原片、透明回報實際狀態，避免覆寫原始曝光。
-- **隱私:** 主要拍攝與渲染流程在裝置上運行。App 不需要雲端顯影服務。
+詳見 [逐步使用手冊](docs/USER_GUIDE_R5.md)、[相機操作與備份限制](docs/FILM_BODY_R2.md)、[隱私與權限](PRIVACY.md)。
 
-## 從原始碼建置
+## 工作流程與架構
 
-所需工具：JDK 17、Android SDK 36、NDK `29.0.14206865`、CMake 3.22.1；Gradle Wrapper 請以倉庫版本為準。
+![Capture, preserve, render, export workflow schematic](docs/brand/workflow-r5.svg)
 
-```bash
+*流程示意，非 App 截圖。原片、配方與匯出結果分開管理；介面不直接操作 JNI 全域結果。*
+
+~~~text
+Compose / CameraX + Camera2
+    → ViewModel / Use cases → Room + durable originals
+    → RenderCoordinator
+        ├─ FAST approximation
+        └─ SpectralSession → JNI → SpektraLab / Vulkan
+    → output composition → MediaStore export
+~~~
+
+Android 使用 Kotlin、Compose、CameraX/Camera2、Room、WorkManager；原生層使用 C++20、LibRaw、SpektraLab 與 Vulkan。共用渲染由 RenderCoordinator 管理，機身外觀不另建渲染器。程式與資料來源、限制及授權見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 從原始碼編譯
+
+需要 **JDK 17、Android SDK Platform 36、Build-Tools 36.0.0、NDK 29.0.14206865、CMake 3.22.1**。使用倉庫的 Gradle Wrapper（8.13），首次建置需網路。先透過 Android Studio SDK Manager 或 sdkmanager 安裝上述元件，並接受 SDK 授權。專案不提交 `local.properties` 或金鑰。
+
+### macOS
+
+~~~sh
+export JAVA_HOME="$(/usr/libexec/java_home -v 17)"
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
 git clone https://github.com/juhjuhx/spektrashot-android.git
 cd spektrashot-android
-./gradlew :app:assembleInternalQa
-```
+chmod +x gradlew
+./gradlew :app:assembleInternalQa --no-daemon
+~~~
 
-APK 輸出位於 `app/build/outputs/apk/internalQa/`。Windows 使用 `gradlew.bat`。建置/簽章詳見 [BUILDING.md](docs/BUILDING.md)。日常開發只做必要的本機針對性檢查；完整七關在 GitHub Actions 對同一提交執行。最終發行由 CI 產生 APK、來源包、manifest、測試 receipt 與 SHA256SUMS。不要以 debug/unsigned 產物代替正式簽章版本或偽造通過結果。
+### Linux
 
-## 文件
+~~~sh
+export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+export ANDROID_HOME="$HOME/Android/Sdk"
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
+git clone https://github.com/juhjuhx/spektrashot-android.git
+cd spektrashot-android
+chmod +x gradlew
+./gradlew :app:assembleInternalQa --no-daemon
+~~~
 
-- [相機與操作契約](docs/FILM_BODY_R2.md)
-- [開發路線圖](docs/ROADMAP.md)
-- [工程交接](docs/START_HERE.md)
-- [圖示與品牌素材](docs/brand/README.md)
-- [早期工程 README 原文（歷史，非目前驗收結果）](docs/history/README-film-body-vc16.md)
-- [第三方來源與授權](THIRD_PARTY_NOTICES.md)
+Linux 的 JDK 路徑依發行版調整，`java -version` 必須顯示 17。SDK 若在其他位置，設定 `ANDROID_HOME` 或於本機 `local.properties` 寫 `sdk.dir`。
 
-## 致謝與授權
+### Windows PowerShell
 
-本專案整合 [SpektraLab](https://github.com/JamesQiu2005/SpektraLab)、[SpektraLab Android](https://github.com/SAINTTaiYi/SpektraLab-Android)、[spektrafilm](https://github.com/andreavolpato/spektrafilm)、[LibRaw](https://github.com/LibRaw/LibRaw) 等開源技術。App 層及整合引擎、光譜資料使用不同授權；散發 APK 時須遵守 GPL、CC BY-SA、LibRaw 及其他相應授權條件。參見 [LICENSE](LICENSE)、[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 與 vendored license；不宣稱所有元件均為 Apache-2.0，商業發行前仍需完成授權檢查。
+~~~powershell
+# 將 JAVA_HOME 改為本機 JDK 17 安裝位置
+$env:JAVA_HOME = "C:\Program Files\Java\jdk-17"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+$env:Path = "$env:JAVA_HOME\bin;$env:ANDROID_HOME\platform-tools;$env:Path"
+git clone https://github.com/juhjuhx/spektrashot-android.git
+cd spektrashot-android
+.\gradlew.bat :app:assembleInternalQa --no-daemon
+~~~
+
+QA APK 輸出於 `app/build/outputs/apk/internalQa/`。若需要本機測試版：`./gradlew :app:assembleDebug`（Windows 用 `.\gradlew.bat`）。本機 debug 簽章通常**不等於** GitHub QA 固定簽章，不能保證覆蓋已安裝版本。不要提交 keystore、密碼或 token。正式簽章另需發行者提供的安全設定，缺少時不可將 QA 當正式版。
+
+## 驗證與排錯
+
+~~~sh
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon
+~~~
+
+Windows 改用 `.\gradlew.bat`。需連接裝置時另跑 `:app:connectedDebugAndroidTest`；編譯 androidTest 不等於裝置已執行。日常採針對性測試，完整七關與同版發行由 [GitHub Actions](https://github.com/juhjuhx/spektrashot-android/actions/workflows/ci.yml) 核對。
+
+| 遇到的狀況 | 先檢查 |
+|---|---|
+| Gradle 或 AGP 啟動失敗 | `java -version`、`JAVA_HOME` 是否為 JDK 17；SDK / NDK / CMake 是否安裝 |
+| 安裝時簽章不符 | 不卸載；核對套件 ID、簽章與版本，先備份原片 |
+| 找不到超廣角或長焦 | 裝置 HAL 是否公開該鏡頭；倍率可能是裁切，匯出診斷核對 |
+| RAW 拒絕或匯出失敗 | 保留原片，查看記憶體／格式限制與實際引擎；不要清 App 資料 |
+| 需要回報問題 | 到 [#43](https://github.com/juhjuhx/spektrashot-android/issues/43) 提供版本、Android 版本、重現步驟及去識別診斷；不要上傳私人照片或序號 |
+
+## 文件與授權
+
+- [使用手冊](docs/USER_GUIDE_R5.md) · [Film Body 操作契約](docs/FILM_BODY_R2.md)
+- [建置細節](docs/BUILDING.md) · [工程交接](docs/START_HERE.md) · [目前工單](https://github.com/juhjuhx/spektrashot-android/issues/43)
+- [隱私](PRIVACY.md) · [品牌素材](docs/brand/README.md) · [授權清單](THIRD_PARTY_NOTICES.md)
+
+App 原始碼、SpektraLab 整合、光譜資料與 LibRaw 各有不同授權。散布時須遵守適用的 Apache-2.0、GPL-3.0-or-later、CC BY-SA 4.0、LibRaw 及其他第三方條款，並保留對應來源與聲明；請以 [LICENSE](LICENSE) 和第三方清單為準。

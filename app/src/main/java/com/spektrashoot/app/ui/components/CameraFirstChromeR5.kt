@@ -65,7 +65,9 @@ data class R5ChromeState(
     val canFlip: Boolean,
     val hasFastPreview: Boolean,
     val previewLabel: String, // confirmed FAST / 原始 / 預覽不可用; do not infer from export mode
-    val panel: R5Panel? = null
+    val panel: R5Panel? = null,
+    val shootEnabled: Boolean = cameraReady,
+    val shootReason: String? = null
 )
 data class R5ChromeActions(
     val openPanel: (R5Panel) -> Unit,
@@ -203,6 +205,10 @@ private fun panelTitle(p: R5Panel) = when (p) {
             }
         }
         HorizontalDivider(color = R5Line)
+        if (s.shootReason != null) {
+            Text(s.shootReason, color = R5Muted, fontSize = 10.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             R5Field("畫幅", s.aspectLabel, !s.busy, { a.openPanel(R5Panel.ASPECT) }, Modifier.weight(1f))
             R5Field("EV", s.evLabel, !s.busy, { a.openPanel(R5Panel.EXPOSURE) }, Modifier.weight(1f))
@@ -236,11 +242,11 @@ private fun panelTitle(p: R5Panel) = when (p) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { thumb() }
                 }
             }
-            Surface(onClick = a.shoot, enabled = s.cameraReady && !s.busy,
+            Surface(onClick = a.shoot, enabled = s.shootEnabled && !s.busy,
                 modifier = Modifier.size(72.dp).semantics { contentDescription = "拍攝" },
                 shape = CircleShape, color = R5Bg, border = androidx.compose.foundation.BorderStroke(2.dp, R5Ink)) {
                 Box(contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(56.dp).background(if (s.cameraReady && !s.busy) R5Ink else R5Line, CircleShape))
+                    Box(Modifier.size(56.dp).background(if (s.shootEnabled && !s.busy) R5Ink else R5Line, CircleShape))
                 }
             }
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {

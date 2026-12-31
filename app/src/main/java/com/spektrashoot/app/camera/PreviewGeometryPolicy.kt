@@ -17,6 +17,13 @@ object PreviewGeometryPolicy {
     /** 串流已起但公開 API 仍讀不到幾何尺寸時，給 UI 的降級原因。 */
     const val REASON_UNCONFIRMED = "GEOMETRY:UNCONFIRMED"
 
+    /**
+     * 幾何後到確認時，只清除暫時性的「未確認」原因；真正的 GPU／分析降級原因
+     * 必須保留到重綁或使用者按重試為止。
+     */
+    fun clearTransientReasonOnConfirmed(reason: String?): String? =
+        if (reason == REASON_UNCONFIRMED) null else reason
+
     enum class Source { NONE, BOUND_PREVIEW, ANALYSIS_FRAME }
 
     data class Geometry(

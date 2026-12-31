@@ -271,6 +271,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             val after = PreviewGeometryPolicy.apply(before, width, height, source, epoch, bindEpoch)
             if (after == before) return false
             previewGeometry = after
+            // P0 後續（Codex P2）：幾何後到確認時清掉暫時性的「未確認」原因，
+            // 但保留真正的 GPU／分析降級原因。
+            if (after.confirmedAt(bindEpoch)) {
+                previewDegradedReason =
+                    PreviewGeometryPolicy.clearTransientReasonOnConfirmed(previewDegradedReason)
+            }
             return true
         }
     }

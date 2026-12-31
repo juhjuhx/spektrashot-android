@@ -90,7 +90,7 @@ class PreviewStagePolicyTest {
         assertTrue(cm.contains("gpuEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }"))
         assertTrue(cm.contains("private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect)"))
         assertTrue(cm.contains("val action = PreviewStagePolicy.watchdogAction("))
-        assertTrue(cm.contains("if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return@postDelayed"))
+        assertTrue(cm.contains("if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return"))
         assertTrue(cm.contains("previewStage = PreviewStagePolicy.afterGpuTimeout()"))
         assertTrue(cm.contains("previewDegradedReason = PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT"))
         assertTrue(cm.contains("PreviewStagePolicy.GPU_FIRST_FRAME_TIMEOUT_MS"))
@@ -135,5 +135,15 @@ class PreviewStagePolicyTest {
             "bind must not erase FIRST_FRAME_TIMEOUT reason set by the watchdog",
             cm.contains("if (previewDegradedReason != PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT) previewDegradedReason = null")
         )
+    }
+
+    @Test
+    fun cameraManagerPausesWatchdogInBackgroundAndRearmsOnlyWhenStreamResumes() {
+        val cm = cameraManagerSource()
+        assertTrue(cm.contains("Lifecycle.Event.ON_STOP -> gpuWatchdog.pause()"))
+        assertTrue(cm.contains("Lifecycle.Event.ON_START -> gpuWatchdog.resume(epoch, streaming = false)"))
+        assertTrue(cm.contains("gpuWatchdog.resume(epoch, streaming = true)"))
+        assertTrue(cm.contains("gpuWatchdog.disarm()"))
+        assertTrue("watchdog must be armed through the pure state machine", cm.contains("gpuWatchdog.arm(epoch) { expiredEpoch -> handleGpuFirstFrameTimeout(expiredEpoch, effect) }"))
     }
 }

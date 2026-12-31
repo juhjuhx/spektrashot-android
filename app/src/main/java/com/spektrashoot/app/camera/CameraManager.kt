@@ -27,6 +27,8 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.finish.CropSpec
@@ -308,6 +310,19 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private var gpuEffectGeneration: Long = 0L
     private var gpuPendingRebindOwner: LifecycleOwner? = null
     private var gpuPreviewFailed = false
+
+    /** P0 #107：GPU 首幀看門狗，只在「前景・串流中」計時（ON_STOP 暫停，串流恢復重新計時）。 */
+    private val gpuWatchdog: GpuFirstFrameWatchdog by lazy {
+        GpuFirstFrameWatchdog(
+            PreviewStagePolicy.GPU_FIRST_FRAME_TIMEOUT_MS,
+            object : GpuFirstFrameWatchdog.Scheduler {
+                override fun postDelayed(runnable: Runnable, delayMs: Long) { mainHandler.postDelayed(runnable, delayMs) }
+                override fun removeCallbacks(runnable: Runnable) { mainHandler.removeCallbacks(runnable) }
+            }
+        )
+    }
+    private var gpuWatchdogObserver: LifecycleEventObserver? = null
+    private var gpuWatchdogObserverOwner: LifecycleOwner? = null
     private var gpuPreviewPreset: FilmPreset? = null
     private var gpuPreviewStrength: Float = 1f
 
@@ -512,6 +527,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private fun stopLivePreview() {
         val wasActive = livePreviewActive
         livePreviewActive = false
+        // P0 #107：舊綁定的看門狗期限／生命週期觀察者隨著停用失效。
+        gpuWatchdog.disarm()
+        gpuWatchdogObserver?.let { old -> gpuWatchdogObserverOwner?.lifecycle?.removeObserver(old) }
+        gpuWatchdogObserver = null
+        gpuWatchdogObserverOwner = null
         // P0 STEER：先讓在途 analyzer 世代過期，再放下分析。
         analysisAttempt++
         resetPreviewGeometry()
@@ -1460,6 +1480,19 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // P0 #107：GPU effect 已掛上但沒有真的 swap 出畫面（靜默黑屏）時，
             // 由看門狗降回 WITH_ANALYSIS 並重綁，不讓預覽永远停在黑。
             gpuEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }
+            // P0 #107：背景（ON_STOP）時暫停首幀期限；回到前景且串流恢復才重新完整計時。
+            gpuWatchdogObserver?.let { old -> gpuWatchdogObserverOwner?.lifecycle?.removeObserver(old) }
+            val watchdogObserver = LifecycleEventObserver { _, event ->
+                if (epoch != bindEpoch) return@LifecycleEventObserver
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> gpuWatchdog.pause()
+                    Lifecycle.Event.ON_START -> gpuWatchdog.resume(epoch, streaming = false)
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(watchdogObserver)
+            gpuWatchdogObserver = watchdogObserver
+            gpuWatchdogObserverOwner = lifecycleOwner
 
             val actualId = readBoundCameraId(camera)
             activeLens = actualId?.let { catalog?.byCameraId(it) }
@@ -1528,6 +1561,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 streaming = streamState == PreviewView.StreamState.STREAMING
                 if (!streaming) onStateChanged?.invoke(currentState)
                 if (streaming) {
+                    // P0 #107：串流真的恢復後，被 ON_STOP 暫停的首幀期限重新完整計時。
+                    gpuWatchdog.resume(epoch, streaming = true)
                     // P0 STEER：綁定當下公開幾何可能還沒就緒；串流真的起來後再讀一次公開 API。
                     if (!previewGeometryConfirmed) {
                         preview?.resolutionInfo?.let { info ->
@@ -2799,30 +2834,32 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * 關掉 effect、退到 WITH_ANALYSIS 並重綁 —— 原生預覽/分析幀繼續可見。
      */
     private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect) {
-        mainHandler.postDelayed({
-            val action = PreviewStagePolicy.watchdogAction(
-                active = gpuPreviewStatus == GpuPreviewStatus.ACTIVE,
-                sameEffect = gpuPreviewEffect === effect,
-                sameEpoch = epoch == bindEpoch,
-                pendingCaptures = pendingCaptures
-            )
-            if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return@postDelayed
-            gpuPreviewFailed = true
-            previewStage = PreviewStagePolicy.afterGpuTimeout()
-            gpuPreviewStatus = GpuPreviewStatus.FAILED
-            previewDegradedReason = PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT
-            onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
-            gpuPreviewEffect?.close()
-            gpuPreviewEffect = null
-            val owner = boundOwner
-            if (action == PreviewStagePolicy.WatchdogAction.DEFER_REBIND) {
-                // 快門仍在途：關 effect 後不可停在這裡——登記 deferred rebind，
-                // 由 releaseCaptureSlot() 在最後一個 capture 收尾時補重綁。
-                if (owner != null) gpuPendingRebindOwner = owner
-            } else if (owner != null) {
-                bindPreviewAndCapture(owner)
-            }
-        }, PreviewStagePolicy.GPU_FIRST_FRAME_TIMEOUT_MS)
+        gpuWatchdog.arm(epoch) { expiredEpoch -> handleGpuFirstFrameTimeout(expiredEpoch, effect) }
+    }
+
+    private fun handleGpuFirstFrameTimeout(epoch: Long, effect: FilmPreviewEffect) {
+        val action = PreviewStagePolicy.watchdogAction(
+            active = gpuPreviewStatus == GpuPreviewStatus.ACTIVE,
+            sameEffect = gpuPreviewEffect === effect,
+            sameEpoch = epoch == bindEpoch,
+            pendingCaptures = pendingCaptures
+        )
+        if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return
+        gpuPreviewFailed = true
+        previewStage = PreviewStagePolicy.afterGpuTimeout()
+        gpuPreviewStatus = GpuPreviewStatus.FAILED
+        previewDegradedReason = PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT
+        onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+        gpuPreviewEffect?.close()
+        gpuPreviewEffect = null
+        val owner = boundOwner
+        if (action == PreviewStagePolicy.WatchdogAction.DEFER_REBIND) {
+            // 快門仍在途：關 effect 後不可停在這裡——登記 deferred rebind，
+            // 由 releaseCaptureSlot() 在最後一個 capture 收尾時補重綁。
+            if (owner != null) gpuPendingRebindOwner = owner
+        } else if (owner != null) {
+            bindPreviewAndCapture(owner)
+        }
     }
 
     private fun createGpuPreviewEffect(lifecycleOwner: LifecycleOwner): FilmPreviewEffect? {

@@ -60,7 +60,11 @@ object CameraSnapshotPolicy {
         /** C1：共用 CropSpec（預覽 viewport 與輸出裁切同一份計算）。 */
         cropSpec: CropSpec = previous.cropSpec,
         /** C1：即時底片預覽是否真的收到影格。 */
-        livePreviewActive: Boolean = previous.livePreviewActive
+        livePreviewActive: Boolean = previous.livePreviewActive,
+        /** P0 急修：可選功能降級原因（null = 完整綁定）；UI 必須明示降級。 */
+        previewDegradedReason: String? = previous.previewDegradedReason,
+        /** P0 急修：最近一次綁定失敗訊息（null = 沒有失敗）；UI 據此顯示錯誤與重試。 */
+        bindError: String? = previous.bindError
     ): CameraUiState = previous.copy(
         zoom = zoom,
         exposure = exposure,
@@ -75,6 +79,8 @@ object CameraSnapshotPolicy {
         captureMode = captureMode,
         currentRoll = currentRoll,
         cropSpec = cropSpec,
-        livePreviewActive = livePreviewActive
+        livePreviewActive = livePreviewActive,
+        previewDegradedReason = previewDegradedReason,
+        bindError = bindError
     )
 }

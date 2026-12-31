@@ -300,6 +300,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 // 都不再代表當前畫面；明確失效，完整 gate 亦會判為不符。
                 invalidateSavedExport()
                 detachActiveExport()
+                // P0 急修：配方（底片／畫幅／機身）變更 → 重新刷新相機快照，
+                // 讓 GPU 底片矩陣（setGpuPreviewFilm）與 CropSpec（syncPreviewCrop）
+                // 立即跟上，不再只靠 cameraRevision。
+                requestCameraSnapshotRefresh()
             }
             if (baseChanged) {
                 // B02b review2 A-B1: 非 tone 配方變更 → 舊 native base 立即失效；
@@ -309,13 +313,45 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 previewGeneration++
             }
         }
-    var activeEngine: EngineType by mutableStateOf(
+    private var activeEngineState: EngineType by mutableStateOf(
         if (SpectralEngine.isVulkanAvailable) EngineType.SPECTRAL else EngineType.FAST
     )
+    var activeEngine: EngineType
+        get() = activeEngineState
+        set(value) {
+            activeEngineState = value
+            requestCameraSnapshotRefresh()
+        }
 
     // 相容性維持 (供舊介面與本機測試使用)
-    var currentPreset: FilmPreset by mutableStateOf(loadLastPreset())
-    var customStrength: Float by mutableFloatStateOf(currentPreset.strength)
+    private var currentPresetState: FilmPreset by mutableStateOf(loadLastPreset())
+    var currentPreset: FilmPreset
+        get() = currentPresetState
+        set(value) {
+            currentPresetState = value
+            requestCameraSnapshotRefresh()
+        }
+    private var customStrengthState: Float by mutableFloatStateOf(currentPresetState.strength)
+    var customStrength: Float
+        get() = customStrengthState
+        set(value) {
+            customStrengthState = value
+            requestCameraSnapshotRefresh()
+        }
+
+    /**
+     * P0 急修：底片／機身／畫幅／引擎變更時遞增，作為 CameraRoute 的重新刷新鍵。
+     *
+     * [refreshCameraUiState] 是 GPU 底片矩陣（setGpuPreviewFilm）與 CropSpec
+     * （syncPreviewCrop）唯一的同步點。過去只有 cameraRevision（相機狀態機變化）
+     * 會觸發它，換底片／畫幅／機身時不會重跑，GPU 預覽與實際 capture 停在舊值。
+     */
+    var cameraSnapshotRequest: Int by mutableIntStateOf(0)
+        private set
+
+    private fun requestCameraSnapshotRefresh() {
+        cameraSnapshotRequest++
+    }
 
     /**
      * R5 C1a1：機身型號（rf/hf/slr/mf/ccd/instant）→ 預設片幅/焦距/輸出畫幅。
@@ -1126,7 +1162,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             captureMode = captureMode,
             currentRoll = currentRoll,
             cropSpec = cropSpec,
-            livePreviewActive = cameraManager.livePreviewActive
+            livePreviewActive = cameraManager.livePreviewActive,
+            previewDegradedReason = cameraManager.previewDegradedReason,
+            bindError = cameraManager.lastBindError
         ).copy(finder = com.spektrashoot.app.ui.state.FinderReadback(
             epoch = cameraManager.bindEpoch, ready = cameraManager.canCapture,
             facts = bound, logical = cameraManager.activeLens?.isLogicalCamera,

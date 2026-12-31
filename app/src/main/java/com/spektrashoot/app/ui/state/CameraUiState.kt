@@ -140,5 +140,12 @@ data class CameraUiState(
     val showFilmSheet: Boolean = false,
     val showSettingsDialog: Boolean = false,
     val showDiagnosticsSheet: Boolean = false,
-    val finder: FinderReadback = FinderReadback()
+    val finder: FinderReadback = FinderReadback(),
+    /**
+     * P0 急修：可選功能（GPU 底片效果／即時分析）無法加入本次綁定時的降級原因。
+     * null = 完整綁定。畫面必須明示降級，不能假裝有即時底片效果。
+     */
+    val previewDegradedReason: String? = null,
+    /** P0 急修：最近一次綁定失敗訊息（null = 沒有失敗）；畫面據此顯示錯誤與重試。 */
+    val bindError: String? = null
 )

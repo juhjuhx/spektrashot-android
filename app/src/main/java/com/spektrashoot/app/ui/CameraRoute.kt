@@ -141,7 +141,10 @@ fun CameraRoute(
     //
     // revision 0 是初始值，此時 cameraManager 尚未綁定，刷新只會寫入
     // INITIALIZING 等預設值；照樣刷新，讓畫面與真實狀態一致。
-    LaunchedEffect(cameraRevision) {
+    // P0 急修：cameraRevision 只在相機狀態機變化時遞增（bind／streaming／錯
+    // 誤）；換底片、改畫幅、換機身或切引擎只改 Recipe，不會動到 state。
+    // 兩者一起當 key：任何會影響 GPU 底片矩陣或 CropSpec 的變更都重新刷新。
+    LaunchedEffect(cameraRevision, viewModel.cameraSnapshotRequest) {
         viewModel.refreshCameraUiState(cameraManager)
     }
 

@@ -78,6 +78,7 @@ import com.spektrashoot.app.model.PhotoResult
 import com.spektrashoot.app.ui.theme.CameraSkin
 import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.ui.state.EngineDisplayPolicy
 import com.spektrashoot.app.ui.components.R5DarkroomHeader
 import com.spektrashoot.app.model.FilmCategory
 import com.spektrashoot.app.model.FilmRecipe
@@ -128,7 +129,7 @@ fun DarkroomScreen(
         // -------- 頂部列（R5 DARKROOM-HEADER：54dp、單一標題「暗房 · 檢視」、返回／引擎／分享）--------
         // 舊版巨型 Engine 開關與雙列標題會與下方 tab 重疊；R5 契約固定 54dp 一列。
         R5DarkroomHeader(
-            engineLabel = if (viewModel.activeEngine == EngineType.SPECTRAL) "完整光譜" else "FAST 快顯",
+            engineLabel = EngineDisplayPolicy.darkroomEngineLabel(viewModel.lastRenderEngine),
             busy = viewModel.exportInProgress || viewModel.isProcessing,
             back = { if (!viewModel.exportInProgress) onRetake() },
             toggleEngine = { viewModel.toggleEngineType() },

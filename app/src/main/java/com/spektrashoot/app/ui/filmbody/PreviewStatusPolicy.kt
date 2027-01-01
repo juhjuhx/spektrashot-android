@@ -51,12 +51,18 @@ object PreviewStatusPolicy {
         engine: EngineType,
         liveActive: Boolean,
         effectApplied: Boolean,
-        evidence: Evidence
+        evidence: Evidence,
+        previewEnabled: Boolean = true
     ): String {
+        if (!previewEnabled) return LiveFilmPreview.UNAVAILABLE_LABEL
         if (!PreviewEvidencePolicy.isFrameEvidence(evidence)) {
             return LiveFilmPreview.UNAVAILABLE_LABEL
         }
-        return LiveFilmPreview.plan(engine, liveActive, effectApplied).previewLabel
+        // R11 C：即時預覽只會套 FAST 色彩矩陣（CPU 分析幀或 GPU effect）。即使使用者
+        // 要求 FULL/SPECTRAL，也不能把 requested engine 當成預覽已走光譜而顯示
+        // 「近似」；有實際效果證據時一律以 FAST 呈現，否則維持原生預覽。
+        val previewEngine = if (effectApplied) EngineType.FAST else engine
+        return LiveFilmPreview.plan(previewEngine, liveActive, effectApplied).previewLabel
     }
 
     fun claimsLiveFilm(label: String): Boolean = label.contains(LiveFilmPreview.LIVE_LABEL)
@@ -66,9 +72,10 @@ object PreviewStatusPolicy {
         stageName: String,
         evidence: Evidence,
         liveActive: Boolean,
-        effectApplied: Boolean
+        effectApplied: Boolean,
+        previewEnabled: Boolean = true
     ): Status {
-        val label = liveLabel(engine, liveActive, effectApplied, evidence)
+        val label = liveLabel(engine, liveActive, effectApplied, evidence, previewEnabled)
         return Status(
             stageLabel = stageLabel(stageName),
             evidenceLabel = evidenceLabel(evidence),

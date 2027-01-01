@@ -50,6 +50,17 @@ import java.security.MessageDigest
  * @param directByteBuffer native direct buffer（packed linear float RGB，已正立，
  *   width*height*3*4 bytes）
  */
+/** R11 B-2：RAW FAST 匯出像素轉換結果；status/reason 明示 FULL/DEGRADED/REJECTED。 */
+data class RawFastPixels(
+    val width: Int,
+    val height: Int,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val downsampled: Boolean,
+    val reason: String?,
+    val status: ExportSizeStatus,
+    val pixels: IntArray?
+)
 data class RawLinearInput(
     val width: Int,
     val height: Int,
@@ -99,9 +110,6 @@ data class RawLinearInput(
      *   避免記憶體准入拒絕後又配置全尺寸 IntArray/Bitmap）
      */
     fun toFastFallbackBitmap(maxLongEdge: Int = 0): Bitmap? {
-        val buf = directByteBuffer ?: return null
-        if (width <= 0 || height <= 0) return null
-        if (buf.capacity().toLong() < estimatedFloatRgbBytes) return null
         return try {
             val step = if (maxLongEdge > 0) {
                 val longEdge = maxOf(width, height)
@@ -109,8 +117,80 @@ data class RawLinearInput(
             } else 1
             val outW = (width + step - 1) / step
             val outH = (height + step - 1) / step
+            val pixels = convertFastArgb(outW, outH, step) ?: return null
+            Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** R11 B-2：FAST 匯出用 RAW 像素轉換結果（實際尺寸、是否降級與原因）。 */
+    fun planFastExport(
+        maxPixels: Long,
+        heapSample: Int = 1,
+        fitsStorageBuffer: ((Int, Int) -> Boolean)? = null
+    ): ExportSizePlan = ExportSizePolicy.plan(
+        width = width,
+        height = height,
+        maxPixels = maxPixels,
+        absoluteMaxPixels = ExportSizePolicy.ABSOLUTE_EXPORT_MAX_PIXELS,
+        heapSample = heapSample,
+        fitsStorageBuffer = fitsStorageBuffer
+    )
+
+    /**
+     * R11 B-2：依匯出尺寸計畫把 linear RAW 轉為 sRGB ARGB 像素。
+     * 不配置全尺寸 bitmap；計畫被拒絕或轉換失敗時 pixels=null 且狀態/原因明示。
+     * 成功時回傳實際輸出寬高、是否降採樣與原因，不以預覽上限冒充 FULL。
+     */
+    fun toFastFallbackPixelsForExport(plan: ExportSizePlan): RawFastPixels {
+        if (plan.status == ExportSizeStatus.REJECTED) {
+            return RawFastPixels(
+                width = 0, height = 0, sourceWidth = width, sourceHeight = height,
+                downsampled = false, reason = plan.reason, status = plan.status, pixels = null
+            )
+        }
+        val outW = plan.outputWidth
+        val outH = plan.outputHeight
+        if (outW <= 0 || outH <= 0 || plan.sampleFactor <= 0) {
+            return RawFastPixels(
+                0, 0, width, height, false, "INVALID_EXPORT_PLAN", ExportSizeStatus.REJECTED, null
+            )
+        }
+        val pixels = convertFastArgb(outW, outH, plan.sampleFactor)
+        if (pixels == null) {
+            val reason = when {
+                directByteBuffer == null -> "RAW_PIXEL_BUFFER_UNAVAILABLE"
+                directByteBuffer.capacity().toLong() < estimatedFloatRgbBytes -> "RAW_PIXEL_BUFFER_TOO_SMALL"
+                width <= 0 || height <= 0 -> "RAW_INVALID_DIMENSIONS"
+                else -> "RAW_CONVERT_FAILED"
+            }
+            return RawFastPixels(
+                0, 0, width, height, plan.downsampled, reason, ExportSizeStatus.REJECTED, null
+            )
+        }
+        return RawFastPixels(
+            width = outW,
+            height = outH,
+            sourceWidth = width,
+            sourceHeight = height,
+            downsampled = plan.downsampled,
+            reason = plan.reason,
+            status = plan.status,
+            pixels = pixels
+        )
+    }
+
+    private fun convertFastArgb(outW: Int, outH: Int, step: Int): IntArray? {
+        val buf = directByteBuffer ?: return null
+        if (width <= 0 || height <= 0) return null
+        if (outW <= 0 || outH <= 0 || step <= 0) return null
+        if (buf.capacity().toLong() < estimatedFloatRgbBytes) return null
+        val total = outW.toLong() * outH.toLong()
+        if (total <= 0L || total > Int.MAX_VALUE.toLong()) return null
+        return try {
             val floats = buf.duplicate().order(ByteOrder.nativeOrder()).asFloatBuffer()
-            val pixels = IntArray(outW * outH)
+            val pixels = IntArray(total.toInt())
             for (oy in 0 until outH) {
                 val sy = minOf(oy * step, height - 1)
                 for (ox in 0 until outW) {
@@ -121,7 +201,7 @@ data class RawLinearInput(
                     )
                 }
             }
-            Bitmap.createBitmap(pixels, outW, outH, Bitmap.Config.ARGB_8888)
+            pixels
         } catch (_: Throwable) {
             null
         }

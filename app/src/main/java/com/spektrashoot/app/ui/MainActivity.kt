@@ -658,6 +658,11 @@ fun LegacyResultScreen(
             )
 
             // 引擎切換鈕 [ FAST | SPECTRAL ]
+            // R11 follow-up：Vulkan 不可用時不顯示 SPECTRAL，避免把請求當成已可用。
+            val engineBadgeSpectral = com.spektrashoot.app.ui.state.EngineDisplayPolicy.isSpectralBadge(
+                viewModel.activeEngine,
+                SpectralEngine.isVulkanAvailable
+            )
             Surface(
                 onClick = {
                     if (SpectralEngine.isVulkanAvailable) {
@@ -667,8 +672,8 @@ fun LegacyResultScreen(
                     }
                 },
                 shape = RoundedCornerShape(14.dp),
-                color = if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF1B5E20) else Color(0xFF424242),
-                border = BorderStroke(1.dp, if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF4CAF50) else Color(0xFF757575))
+                color = if (engineBadgeSpectral) Color(0xFF1B5E20) else Color(0xFF424242),
+                border = BorderStroke(1.dp, if (engineBadgeSpectral) Color(0xFF4CAF50) else Color(0xFF757575))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -678,11 +683,11 @@ fun LegacyResultScreen(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(if (viewModel.activeEngine == EngineType.SPECTRAL) Color(0xFF69F0AE) else skin.accentColor)
+                            .background(if (engineBadgeSpectral) Color(0xFF69F0AE) else skin.accentColor)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
-                        text = if (viewModel.activeEngine == EngineType.SPECTRAL) "SPECTRAL" else "FAST",
+                        text = if (engineBadgeSpectral) "SPECTRAL" else "FAST",
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold

@@ -93,6 +93,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /**
@@ -1635,6 +1636,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     // 只清掉快取檔，不得覆寫新狀態或清掉新請求的 busy。
                     if (!darkroomPreviewTracker.accept(exportToken, sourceKey)) {
                         exportFile.delete()
+                        val orphan = processedFile
+                        if (orphan != null && orphan.absolutePath != rawFile.absolutePath) orphan.delete()
                         return@withContext
                     }
                     // B-2 #107：先把持久成片按 photoId 寫回 Room，重啟才讀得回。
@@ -1663,6 +1666,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     } else false
                     val commitRejected = processedFile != null && !committed
                     if (commitRejected) {
+                        val orphan = processedFile
+                        if (orphan != null && orphan.absolutePath != rawFile.absolutePath) {
+                            withContext(Dispatchers.IO) { runCatching { orphan.delete() } }
+                        }
                         processedFile = null
                         errorMessage = "成片已存，但未能寫回單張紀錄"
                     }
@@ -1804,6 +1811,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun importPhotoFromGallery(uri: Uri, context: Context, cameraManager: CameraManager) {
+        // H2：切換到匯入照片時，上一個暗房卷格 ref 必須失效，不能存回上一張卷格。
+        darkroomFrameRef = null
         isProcessing = true
         ioExecutor.execute {
             try {
@@ -1871,6 +1880,36 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
                 currentRecipe = recipe
+
+                // H1：匯入照片必須有自己的單張 Room 列（raw_only），否則之後儲存到相簿時
+                // commitSingleDevelopment 找不到列，MediaStore 已存卻回報失敗。
+                val importRow = PhotoEntity(
+                    photoId = photoId,
+                    rollId = null,
+                    frameNumber = 0,
+                    originalAssetUri = original.absolutePath,
+                    processedAssetUri = null,
+                    recipeSnapshotJson = recipe.toJsonString(),
+                    captureTimestamp = System.currentTimeMillis(),
+                    renderStatus = SinglePhotoPersistencePolicy.RAW_ONLY_STATUS,
+                    mimeType = mimeType ?: "image/jpeg",
+                    fileSize = original.length(),
+                    sha256 = try { DurableAssetStore.sha256Hex(original) } catch (_: Throwable) { null }
+                )
+                val rowInserted = try {
+                    runBlocking { filmRollRepository.insertSingle(importRow) }
+                    true
+                } catch (e: Throwable) {
+                    Log.w("SpektraShotViewModel", "匯入單張紀錄寫入失敗: ${e.message}")
+                    false
+                }
+                if (!rowInserted) {
+                    mainHandler.post {
+                        isProcessing = false
+                        errorMessage = "匯入紀錄寫入失敗"
+                    }
+                    return@execute
+                }
 
                 // RG-R99-02: 執行期來源/generation 驗證；import 期間若離開/
                 // 重拍，舊回呼不得覆蓋新狀態。
@@ -2312,8 +2351,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         photoId: String,
         recipe: FilmRecipe,
         usedEngine: EngineType,
-        tier: RenderCoordinator.RenderTier
+        tier: RenderCoordinator.RenderTier,
+        originalFile: File?,
+        previousProcessedFile: File?
     ): Boolean = withContext(Dispatchers.IO) {
+        var newDurable: File? = null
         try {
             val app = getApplication<Application>()
             val durable = DurableAssetStore.save(
@@ -2327,7 +2369,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 Log.w("SpektraShotVM", "單張成片持久化失敗，未寫回 Room")
                 return@withContext false
             }
-            val path = (durable as DurableSaveResult.Success).file.absolutePath
+            newDurable = (durable as DurableSaveResult.Success).file
+            val path = newDurable.absolutePath
             val status = SinglePhotoPersistencePolicy.successRenderStatus(
                 spectralRequested = recipe.engineType == EngineType.SPECTRAL,
                 actuallySpectralFull = usedEngine == EngineType.SPECTRAL &&
@@ -2336,9 +2379,26 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             val committed = filmRollRepository.commitSingleDevelopment(photoId, path, status)
             if (!committed) {
                 Log.w("SpektraShotVM", "單張成片 Room 回寫失敗: $photoId")
+                runCatching { newDurable?.delete() }
+                return@withContext false
             }
-            committed
+            // M3：提交成功後才回收上一筆持久成片，避免每次儲存留下孤兒檔。
+            val roots = listOfNotNull(
+                app.filesDir?.absolutePath,
+                app.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.absolutePath
+            )
+            if (SinglePhotoPersistencePolicy.shouldDeleteOldProcessed(
+                    oldPath = previousProcessedFile?.absolutePath,
+                    newPath = path,
+                    originalPath = originalFile?.absolutePath,
+                    persistentRoots = roots
+                )
+            ) {
+                runCatching { previousProcessedFile?.delete() }
+            }
+            true
         } catch (e: Throwable) {
+            runCatching { if (newDurable?.absolutePath != exportFile.absolutePath) newDurable?.delete() }
             Log.w("SpektraShotVM", "單張成片存回失敗: ${e.message}")
             false
         }
@@ -2435,11 +2495,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             sourceKey = photo.sourceKey,
             originalFile = original,
             recipe = currentRecipe,
-            frameRef = darkroomFrameRef,
+            frameRef = SinglePhotoPersistencePolicy.frameRefForPhoto(darkroomFrameRef, photo.id),
             frameNo = frozenFrameNo,
             outputFile = exportFile,
             outputId = exportId,
         )
+        val previousProcessedFile = photo.processedFile
 
         renderCoordinator.renderExport(
             sourceFile = request.originalFile,
@@ -2465,7 +2526,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     // B02 rework: 只有本 snapshot 仍 active 且等於當前狀態，才可寫入
                     // 身份/UI state/logState/persist/onDone；遲到回呼只保留自己的 MediaStore 檔。
                     val stillActive = isExportSnapshotStillActive(snapshot)
-                    clearExportBusy(exportId)
+                    val singlePendingCommit = stillActive && saved && request.frameRef == null
+                    if (!singlePendingCommit) clearExportBusy(exportId)
                     if (stillActive) {
                         lastSavedMediaUri = if (saved) savedUri else null
                         lastSavedMediaMimeType = if (saved) "image/jpeg" else null
@@ -2490,7 +2552,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         // R9.1 / P0-03：只把「提交時凍結」的卷格成片存回原卷。
                         val frameRef = request.frameRef
                         if (saved && frameRef == null) {
-                            persistSingleAndReport(cameraManager, request, usedEngine, elapsedMs, tier, onDone)
+                            persistSingleAndReport(
+                                cameraManager, request, usedEngine, elapsedMs, tier,
+                                snapshot, exportId, previousProcessedFile, onDone
+                            )
                         } else {
                             if (saved && frameRef != null) {
                                 persistFrameSaveBack(request.outputFile, frameRef)
@@ -2504,16 +2569,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 }
             } else {
-                PerfLog.mark(
-                    "export_render_done",
-                    "${elapsedMs}ms engine=${usedEngine.name} tier=${tier.name} success=false"
-                )
                 val stillActive = isExportSnapshotStillActive(snapshot)
                 clearExportBusy(exportId)
                 if (stillActive) {
                     errorMessage = "成片導出失敗: ${err ?: "未知原因"}"
                     onDone(false)
                 }
+                PerfLog.mark(
+                    "export_render_done",
+                    "${elapsedMs}ms engine=${usedEngine.name} tier=${tier.name} success=false"
+                )
             }
         }
     }
@@ -2538,6 +2603,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         usedEngine: EngineType,
         elapsedMs: Long,
         tier: RenderCoordinator.RenderTier,
+        snapshot: ExportSnapshot,
+        exportId: Long,
+        previousProcessedFile: File?,
         onDone: (Boolean) -> Unit
     ) {
         rollScope.launch {
@@ -2546,9 +2614,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 photoId = request.photoId,
                 recipe = request.recipe,
                 usedEngine = usedEngine,
-                tier = tier
+                tier = tier,
+                originalFile = request.originalFile,
+                previousProcessedFile = previousProcessedFile
             )
             withContext(Dispatchers.Main) {
+                val stillActive = isExportSnapshotStillActive(snapshot)
+                clearExportBusy(exportId)
+                if (!stillActive) return@withContext
                 if (persisted) {
                     cameraManager.logState(
                         CameraState.SAVE_SUCCEEDED,

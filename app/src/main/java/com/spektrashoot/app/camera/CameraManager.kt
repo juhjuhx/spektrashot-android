@@ -1974,10 +1974,29 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val revision = ++meterRevision
         holdingMeter = false
         try {
-            val width = previewView.width.coerceAtLeast(1)
-            val height = previewView.height.coerceAtLeast(1)
-            val factory = previewView.meteringPointFactory
-            val point = factory.createPoint(normX * width, normY * height)
+            val applied = appliedPreviewCrop
+            val spec = applied?.spec ?: lastPreviewCropSpec
+            val rotation = applied?.rotationDegrees ?: lastPreviewImageRotation
+            val mirrored = applied?.isMirrored ?: (currentLensFacing == CameraSelector.LENS_FACING_FRONT)
+            if (!previewGeometryConfirmed || spec == null) {
+                focusStatus = CameraControlPolicy.FocusStatus.FAILURE
+                logState(currentState, message = MeteringCoordinatePolicy.UNREADY_MESSAGE)
+                return
+            }
+            val viewWidth = previewView.width
+            val viewHeight = previewView.height
+            val gpuActive = gpuPreviewStatus == GpuPreviewStatus.ACTIVE
+            val viewPoint = MeteringCoordinatePolicy.viewNormalized(
+                spec, normX, normY, rotation, mirrored, gpuActive
+            )
+            if (viewPoint == null || viewWidth <= 0 || viewHeight <= 0) {
+                focusStatus = CameraControlPolicy.FocusStatus.FAILURE
+                logState(currentState, message = MeteringCoordinatePolicy.UNREADY_MESSAGE)
+                return
+            }
+            val point = previewView.meteringPointFactory.createPoint(
+                viewPoint.x * viewWidth, viewPoint.y * viewHeight
+            )
             val action = FocusMeteringAction.Builder(
                 point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
             ).apply {

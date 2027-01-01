@@ -44,9 +44,9 @@ class R5UpstreamCoverageTest {
         assertEquals(99, counts.getInt("native_schema_rows"))
         assertEquals(26, counts.getInt("app_mapped_native_keys"))
         assertEquals(73, counts.getInt("native_only_keys"))
-        assertEquals(39, counts.getInt("recipe_json_keys"))
-        assertEquals(38, counts.getInt("recipe_dto_fields"))
-        assertEquals(24, counts.getInt("recipe_ui_exposed"))
+        assertEquals(40, counts.getInt("recipe_json_keys"))
+        assertEquals(39, counts.getInt("recipe_dto_fields"))
+        assertEquals(25, counts.getInt("recipe_ui_exposed"))
         assertEquals(14, counts.getInt("recipe_ui_hidden"))
         assertEquals(12, counts.getInt("film_stocks"))
         assertEquals(10, counts.getInt("papers"))
@@ -160,10 +160,10 @@ class R5UpstreamCoverageTest {
         val c = coverage()
         val coverageKeys = c.getJSONArray("recipe_json_keys")
         val expected = (0 until coverageKeys.length()).map { coverageKeys.getJSONObject(it).getString("key") }
-        assertEquals(39, expected.size)
-        assertEquals("recipe_json_keys must be unique", 39, expected.toSet().size)
+        assertEquals(40, expected.size)
+        assertEquals("recipe_json_keys must be unique", 40, expected.toSet().size)
         // order/put_order is the declaration order of obj.put(...) in toJsonString source
-        assertEquals((1..39).toList(), (0 until coverageKeys.length()).map { coverageKeys.getJSONObject(it).getInt("order") })
+        assertEquals((1..40).toList(), (0 until coverageKeys.length()).map { coverageKeys.getJSONObject(it).getInt("order") })
 
         val recipe = FilmRecipe()
         val json = recipe.toJsonString()
@@ -244,7 +244,7 @@ class R5UpstreamCoverageTest {
         // re-serialising upgrades to current schemaVersion with all keys present
         val upgraded = JSONObject(recipe.toJsonString())
         assertEquals(FilmRecipe.SCHEMA_VERSION, upgraded.getInt("schemaVersion"))
-        assertEquals(39, upgraded.keys().asSequence().count())
+        assertEquals(40, upgraded.keys().asSequence().count())
     }
 
     @Test

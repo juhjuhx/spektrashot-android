@@ -62,7 +62,10 @@ data class FilmRecipe(
     // R9.2：Post-Print Tone（輸出後的非破壞式色調），以 JSON 存進 Recipe / Snapshot。
     // 刻意不加入 imagingFingerprint() / filmFingerprint()：
     // 調整亮度不該讓 Native 負片失效、也不該觸發完整光譜重新顯影。
-    val postPrintToneJson: String = ""
+    val postPrintToneJson: String = "",
+    // vc91-C：FAST 矩陣的套用強度（0..1），與即時預覽使用同一個值。
+    // 只影響 FAST 色彩矩陣路徑，不送入 Native 光譜參數（toSpektraLabParamsJson）。
+    val filmStrength: Float = 1.0f
 ) {
 
     /**
@@ -175,6 +178,7 @@ data class FilmRecipe(
         obj.put("shutterSpeed", shutterSpeed)
         obj.put("outputAspectRatio", outputAspectRatio)
         obj.put("postPrintToneJson", postPrintToneJson)
+        obj.put("filmStrength", filmStrength.toDouble())
         return obj.toString()
     }
 
@@ -235,7 +239,7 @@ data class FilmRecipe(
     }
 
     companion object {
-        const val SCHEMA_VERSION = 6
+        const val SCHEMA_VERSION = 7
 
         fun fromJsonString(json: String): FilmRecipe {
             val obj = JSONObject(json)
@@ -285,7 +289,9 @@ data class FilmRecipe(
                 // R9.1 舊配方無此欄 → 原始比例（不裁切），向後相容。
                 outputAspectRatio = obj.optString("outputAspectRatio", "stock"),
             // R9.2 舊配方無此欄 → 中性色調，向後相容。
-            postPrintToneJson = obj.optString("postPrintToneJson", "")
+            postPrintToneJson = obj.optString("postPrintToneJson", ""),
+            // vc91-C 舊配方無此欄 → 1.0（與過去 FAST 匯出固定強度一致）。
+            filmStrength = obj.optDouble("filmStrength", 1.0).toFloat().coerceIn(0f, 1f)
             )
         }
 
@@ -312,7 +318,8 @@ data class FilmRecipe(
                 halationActive = stock.category != FilmCategory.BW_NEGATIVE,
                 halationStrength = 1.0f,
                 glareActive = true,
-                glareStrength = 0.8f
+                glareStrength = 0.8f,
+                filmStrength = FilmPresets.byId(stock.id)?.strength ?: 1.0f
             )
         }
 

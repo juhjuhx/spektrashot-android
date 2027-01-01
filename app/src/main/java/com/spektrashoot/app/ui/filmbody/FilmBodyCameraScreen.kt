@@ -72,6 +72,9 @@ import com.spektrashoot.app.camera.R5LensApplyPolicy
 import com.spektrashoot.app.ui.components.CameraFirstChromeR5
 import com.spektrashoot.app.ui.components.R5ChromeActions
 import com.spektrashoot.app.ui.components.R5ChromeState
+import com.spektrashoot.app.ui.components.R5EvControl
+import com.spektrashoot.app.ui.components.R5FinderStatus
+import com.spektrashoot.app.ui.components.R5FlashTorchControl
 import com.spektrashoot.app.ui.components.R5LensStop
 import com.spektrashoot.app.ui.components.R5Mode
 import com.spektrashoot.app.ui.components.R5Panel
@@ -528,51 +531,8 @@ fun FilmBodyCameraScreen(
                                 )
                             }
                         }
-                        // P0 急修：串流可見但幾何未確認時**不遮全畫面**——只畫一條細提示
-                        // （edge banner），原生 Preview 保持可見可看不可拍。
-                        if (!geometryReady && ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED) {
-                            val geoText = CameraFeedbackPolicy.finderStatusText(
-                                ui.cameraState.name, geometryReady,
-                                ui.previewDegradedReason, ui.bindError
-                            ) ?: "取景幾何確認中…"
-                            Text(
-                                text = geoText,
-                                color = skin.primaryColor,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        // P0 急修：降級／綁定失敗的可見錯誤條＋重試（不遮住原生 Preview，
-                        // 只佔頂部一條；重試真的走 cameraManager.retryPreview()）。
-                        val feedbackBanner = CameraFeedbackPolicy.bannerText(
-                            ui.previewDegradedReason, ui.bindError
-                        )
-                        if (feedbackBanner != null) {
-                            Row(
-                                Modifier.align(Alignment.TopCenter)
-                                    .background(Color.Black.copy(alpha = 0.72f))
-                                    .padding(horizontal = 8.dp, vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    feedbackBanner,
-                                    color = skin.primaryColor,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                TextButton(
-                                    onClick = { cameraManager.retryPreview() },
-                                    enabled = CameraFeedbackPolicy.retryEnabled(
-                                        ui.previewDegradedReason, ui.bindError
-                                    ),
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("重試") }
-                            }
-                        }
+                        // vc91：取景只留單一短狀態列（chrome 內的 finderStatus）與可展開詳情／重試；
+                        // 不再在畫面上疊原生預覽／比例／降級長文／單拍模式文字。
                         ViewfinderOverlay(
                             cropSpec = overlayCropSpec,
                             aspectOption = aspect,
@@ -582,26 +542,6 @@ fun FilmBodyCameraScreen(
                             portrait = portrait,
                             livePreviewLabel = previewStatus.liveLabel
                         )
-                        // 不可用狀態明確寫在取景窗上，不假裝可以拍。
-                        val why = when {
-                            !viewModel.destinationReady -> "讀取拍攝目的地…"
-                            !rollMode -> "單拍模式 · 開背裝卷可拍整卷"
-                            body.bay != com.spektrashoot.app.ui.filmbody.Bay.Closed -> "機身未合蓋"
-                            !body.cocked -> "未上弦 · 撥桿過片"
-                            busy -> "寫入中…"
-                            else -> null
-                        }
-                        if (why != null) {
-                            Text(
-                                why,
-                                color = skin.primaryColor,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                                    .background(Color.Black.copy(alpha = 0.55f))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
                     }
                 }
             }
@@ -797,7 +737,87 @@ fun FilmBodyCameraScreen(
             previewLabel = previewStatus.liveLabel,
             previewStatusLine = previewStatus.line,
             controlNote = controlNoteLine,
-            panel = r5Panel
+            panel = r5Panel,
+            finderStatus = FinderControlUiPolicy.finderStatusLine(
+                cameraStateName = ui.cameraState.name,
+                geometryReady = geometryReady,
+                degradedReason = ui.previewDegradedReason,
+                bindError = ui.bindError,
+                shootBlockReason = CameraFeedbackPolicy.shootBlockReason(
+                    ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED &&
+                        ui.cameraState != CameraState.ERROR &&
+                        ui.cameraState != CameraState.INITIALIZING,
+                    ui.finder.ready && geometryReady
+                ),
+                busy = busy
+            )?.let { line ->
+                R5FinderStatus(
+                    line = line,
+                    detail = FinderControlUiPolicy.degradationDetail(ui.previewDegradedReason, ui.bindError),
+                    retryEnabled = CameraFeedbackPolicy.retryEnabled(ui.previewDegradedReason, ui.bindError)
+                )
+            } ?: if (!geometryReady && ui.cameraState != CameraState.CAMERA_PERMISSION_REQUESTED) {
+                // 幾何未確認但策略回傳 null 時的退路（不遮畫面，只給短狀態）。
+                R5FinderStatus(line = "取景幾何確認中…")
+            } else null,
+            previewToggleEnabled = FinderControlUiPolicy.previewToggleEnabled(busy),
+            filmStateLabel = FinderControlUiPolicy.filmSelectionState(
+                selectedName = ui.activePreset.name,
+                previewEnabled = showLivePreview,
+                effectApplied = viewModel.livePreviewEffectApplied || gpuPreviewActive,
+                applying = busy,
+                degradedReason = ui.previewDegradedReason
+            ),
+            evControl = if (ui.exposure.isUsable) R5EvControl(
+                label = FinderControlUiPolicy.evReadbackLine(ui.exposure),
+                sliderValue = ui.exposure.requestedEvOffset,
+                min = ui.exposure.lowerIndex * ui.exposure.step,
+                max = ui.exposure.upperIndex * ui.exposure.step,
+                step = ui.exposure.step,
+                enabled = !busy,
+                resetEnabled = FinderControlUiPolicy.evResetEnabled(busy, ui.exposure),
+                failed = FinderControlUiPolicy.evFailed(ui.exposure),
+                meteringLabel = FinderControlUiPolicy.meteringLine(
+                    ui.finder.lockSupported, ui.finder.locked, ui.qualityDecision?.requiresDngPath == true
+                ),
+                meteringEnabled = FinderControlUiPolicy.meteringEnabled(
+                    busy, ui.finder.lockSupported, ui.qualityDecision?.requiresDngPath == true
+                ),
+                meteringLocked = ui.finder.locked == true,
+                blockedReason = FinderControlUiPolicy.manualAeBlockReason(
+                    ui.manualExposureActive,
+                    ExposureControlPolicy.manualOverrideNote(viewModel.manualState.previewPlan.applyExposure)
+                )
+            ) else null,
+            flashTorch = R5FlashTorchControl(
+                flashLabel = FinderControlUiPolicy.flashLine(
+                    hasFlash = ui.finder.flash,
+                    flashRequestedMode = ui.finder.flashRequestedMode,
+                    flashConfirmedMode = ui.finder.flashConfirmedMode,
+                    flashStatus = ui.finder.flashStatus,
+                    flashReason = ui.finder.flashReason,
+                    manualExposureActive = ui.manualExposureActive,
+                    torchOn = ui.finder.torch
+                ),
+                flashEnabled = FinderControlUiPolicy.flashControlEnabled(
+                    busy, ui.finder.flash, ui.manualExposureActive, ui.finder.torch
+                ),
+                flashModeLabel = FlashModePolicy.label(
+                    FinderControlUiPolicy.flashEffectiveMode(
+                        ui.finder.flashConfirmedMode, ui.finder.flashRequestedMode
+                    )
+                ),
+                flashConfirmed = FinderControlUiPolicy.flashConfirmed(ui.finder.flashConfirmedMode),
+                torchLabel = ExposureControlPolicy.torchLine(
+                    hasFlash = ui.finder.flash,
+                    torchOn = ui.finder.torch,
+                    requestedOn = ui.finder.torchRequested,
+                    status = ui.finder.torchStatus,
+                    reason = ui.finder.torchReason
+                ),
+                torchEnabled = PreviewStatusPolicy.torchEnabled(busy, ui.finder.flash, ui.finder.torch),
+                torchOn = ui.finder.torch
+            )
         )
         var lastBackCameraId by rememberSaveable { mutableStateOf<String?>(null) }
         val flipLens: () -> Unit = {
@@ -829,7 +849,20 @@ fun FilmBodyCameraScreen(
                 val p = previous
                 if (p != null) onOpenFrame(p) else onOpenRollList()
             },
-            flip = flipLens
+            flip = flipLens,
+            requestEv = { ev -> cameraController.requestEvOffset(ev) },
+            resetEv = { cameraController.requestEvOffset(0f) },
+            toggleAeLock = { cameraManager.requestAutoOptions(lock = ui.finder.locked != true) },
+            toggleFlash = {
+                // 三態循環（OFF→AUTO→ON→OFF）仍由 CameraManager 單一權威持有；
+                // 不在 UI 另存平行狀態，確認值只讀 ui.finder.flashConfirmedMode。
+                if (FinderControlUiPolicy.flashControlEnabled(
+                        busy, ui.finder.flash, ui.manualExposureActive, ui.finder.torch
+                    )
+                ) cameraManager.cycleFlashMode()
+            },
+            toggleTorch = { cameraManager.toggleTorch() },
+            retryPreview = { cameraManager.retryPreview() }
         )
         // R5 C1a1/C1a2：上一張縮圖改由 Coil 取樣解碼到 54dp，絕不整張 decodeFile（50MP 原片會 OOM）。
 
@@ -851,7 +884,17 @@ fun FilmBodyCameraScreen(
                                 }
                             }
                         }
-                        R5Panel.STOCK -> FilmPicker(
+                        R5Panel.STOCK -> Column {
+                            r5State.filmStateLabel?.let { label ->
+                                Text(
+                                    label,
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.semantics { contentDescription = label }
+                                )
+                            }
+                            FilmPicker(
                             presets = FilmPresets.all,
                             selectedId = ui.activePreset.id,
                             onSelect = { preset ->
@@ -869,6 +912,7 @@ fun FilmBodyCameraScreen(
                             },
                             onOpenAll = { r5PanelName = null }
                         )
+                        }
                         R5Panel.ROLL -> {
                             if (viewModel.rollList.isEmpty()) {
                                 Text("尚未建立底片卷", color = skin.primaryColor)
@@ -922,26 +966,49 @@ fun FilmBodyCameraScreen(
                                     ) { Text("+") }
                                 }
                                 TextButton(
-                                    onClick = {
-                                        cameraManager.requestAutoOptions(lock = ui.finder.locked != true)
-                                    },
-                                    enabled = !busy && ui.finder.lockSupported &&
-                                        ui.qualityDecision?.requiresDngPath != true,
+                                    onClick = { cameraController.requestEvOffset(0f) },
+                                    enabled = FinderControlUiPolicy.evResetEnabled(busy, ev),
                                     modifier = Modifier.heightIn(min = 48.dp)
-                                ) {
-                                    Text(if (ui.finder.locked == true) "AE 已鎖 · 解除" else "鎖定 AE")
-                                }
+                                ) { Text("歸零") }
                             } else {
                                 Text(CameraControlDisplayPolicy.evUnavailableText(), color = skin.primaryColor)
                             }
+                            Text(
+                                FinderControlUiPolicy.evReadbackLine(ev),
+                                color = if (FinderControlUiPolicy.evFailed(ev)) skin.primaryColor else skin.primaryColor,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
                             Text(
                                 ExposureControlPolicy.evCapability(ev),
                                 color = skin.primaryColor,
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.labelSmall
                             )
-                            ExposureControlPolicy.manualOverrideNote(
-                                viewModel.manualState.previewPlan.applyExposure
+                            // vc91：點測光（AE 鎖）與 EV 補償分開；不把測光當成已確認 EV。
+                            Text(
+                                FinderControlUiPolicy.meteringLine(
+                                    ui.finder.lockSupported, ui.finder.locked,
+                                    ui.qualityDecision?.requiresDngPath == true
+                                ),
+                                color = skin.primaryColor,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                            TextButton(
+                                onClick = {
+                                    cameraManager.requestAutoOptions(lock = ui.finder.locked != true)
+                                },
+                                enabled = FinderControlUiPolicy.meteringEnabled(
+                                    busy, ui.finder.lockSupported, ui.qualityDecision?.requiresDngPath == true
+                                ),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text(if (ui.finder.locked == true) "AE 已鎖 · 解除" else "鎖定 AE")
+                            }
+                            FinderControlUiPolicy.manualAeBlockReason(
+                                ui.manualExposureActive,
+                                ExposureControlPolicy.manualOverrideNote(viewModel.manualState.previewPlan.applyExposure)
                             )?.let { note ->
                                 Text(
                                     note,
@@ -950,28 +1017,7 @@ fun FilmBodyCameraScreen(
                                     style = MaterialTheme.typography.labelSmall
                                 )
                             }
-                            TextButton(
-                                onClick = { cameraManager.cycleFlashMode() },
-                                enabled = !busy && ui.finder.flash,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(if (ui.finder.flash) "閃燈 ${FlashModePolicy.label(FlashMode.from(ui.flashMode))}" else "無閃燈")
-                            }
-                            TextButton(
-                                onClick = { cameraManager.toggleTorch() },
-                                enabled = PreviewStatusPolicy.torchEnabled(busy, ui.finder.flash, ui.finder.torch),
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(
-                                    ExposureControlPolicy.torchLine(
-                                        hasFlash = ui.finder.flash,
-                                        torchOn = ui.finder.torch,
-                                        requestedOn = ui.finder.torchRequested,
-                                        status = ui.finder.torchStatus,
-                                        reason = ui.finder.torchReason
-                                    )
-                                )
-                            }
+                            // vc91：閃燈與常亮已移到 R5Controls 的獨立按鈕，不再藏在 EV 文字面板。
                             Text(
                                 ExposureControlPolicy.faceShutterLine(supported = false),
                                 color = skin.primaryColor,

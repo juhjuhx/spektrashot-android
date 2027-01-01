@@ -709,6 +709,26 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     var previewStage: PreviewStagePolicy.Stage = PreviewStagePolicy.Stage.NATIVE_ONLY
         private set
 
+    /**
+     * P0 #107 lane A 第 2 項：當次 bind epoch 是否已有「分析影格」真實像素證據。
+     * 只在分析器交付當次 epoch 的影格時寫入；新綁定重置。
+     */
+    @Volatile
+    private var analysisFirstFrameEpoch: Long = -1L
+
+    /**
+     * P0 #107 lane A 第 2 項：目前取景證據。`STREAMING` 只是串流狀態，不等於可見像素；
+     * 只有分析幀或 GPU 首幀到達才算真正的首幀證據（見 [PreviewEvidencePolicy]）。
+     */
+    fun previewEvidence(): PreviewEvidencePolicy.Evidence {
+        val epoch = bindEpoch
+        return PreviewEvidencePolicy.evidence(
+            streaming = streaming,
+            analysisFrameSeen = analysisFirstFrameEpoch == epoch && epoch > 0L,
+            gpuFrameSeen = gpuPreviewStatus == GpuPreviewStatus.ACTIVE
+        )
+    }
+
     val canCapture get() = streaming && imageCapture != null && camera != null &&
         previewView.previewStreamState.value == PreviewView.StreamState.STREAMING &&
         previewGeometryConfirmed
@@ -1093,6 +1113,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuPreviewStatus = GpuPreviewStatus.IDLE
         streaming = false
         frameReceivedEmitted = false
+        analysisFirstFrameEpoch = -1L
         val requestedId = failedId ?: selected?.requestedLens?.cameraId
         boundOwner?.let { owner ->
             camera?.cameraInfo?.zoomState?.removeObservers(owner)
@@ -1338,6 +1359,19 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         return@setAnalyzer
                     }
                     markPreviewGeometry(width, height, PreviewGeometryPolicy.Source.ANALYSIS_FRAME, epoch)
+                    // P0 #107 lane A 第 2 項：分析幀是 CPU 即時預覽的真實像素證據；
+                    // 只有這裡（或 GPU 首幀）才可宣稱「首幀已收到」——串流狀態不算。
+                    if (analysisFirstFrameEpoch != epoch) {
+                        analysisFirstFrameEpoch = epoch
+                        if (!frameReceivedEmitted) {
+                            frameReceivedEmitted = true
+                            mainHandler.post {
+                                if (epoch == bindEpoch) {
+                                    logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收（分析影格證據）")
+                                }
+                            }
+                        }
+                    }
                     if (!livePreviewActive) {
                         livePreviewActive = true
                         mainHandler.post {
@@ -1583,10 +1617,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     // A02-R: a deferred / unbound geometry commits once streaming.
                     commitPreviewCropIfPossible()
                     logState(CameraState.PREVIEW_STREAMING, message = "即時預覽影格流暢傳輸中")
-                    if (!frameReceivedEmitted) {
-                        frameReceivedEmitted = true
-                        logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收並顯示")
-                    }
+                    // P0 #107 lane A 第 2 項：串流狀態 ≠ 可見像素。FRAME_RECEIVED 只在
+                    // 真影格證據（分析幀或 GPU 首幀）到達時發出，不在串流狀態時假裝收到。
                     // P0 #107：現場串流起來後才升下一層（分析 → GPU）。升不上去時
                     // bindDegradedGroup 會退回低層，原生 Preview 永遠可見。
                     val nextStage = PreviewStagePolicy.next(previewStage)
@@ -2886,6 +2918,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (gpuPreviewStatus != GpuPreviewStatus.ACTIVE) {
                         gpuPreviewStatus = GpuPreviewStatus.ACTIVE
                         onGpuPreviewStatus?.invoke(GpuPreviewStatus.ACTIVE)
+                    }
+                    if (!frameReceivedEmitted) {
+                        frameReceivedEmitted = true
+                        logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收（GPU 首幀證據）")
                     }
                 }
             }

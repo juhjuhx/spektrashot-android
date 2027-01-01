@@ -45,6 +45,7 @@ import com.spektrashoot.app.library.FilmRollRepository
 import com.spektrashoot.app.library.FilmRollStatus
 import com.spektrashoot.app.library.FilmRollUseCase
 import com.spektrashoot.app.library.FrameDarkroomPolicy
+import com.spektrashoot.app.library.SinglePhotoPersistencePolicy
 import com.spektrashoot.app.library.DurableAssetStore
 import com.spektrashoot.app.library.DurableSaveResult
 import com.spektrashoot.app.library.PhotoEntity
@@ -1568,9 +1569,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val exportFile = File(exportDir, "single_${photoId}.jpg")
         val exportToken = darkroomPreviewTracker.request(sourceKey)
         isProcessing = true
-        renderCoordinator.renderExport(rawFile, recipe, exportFile) { success, exportEngine, exportElapsedMs, exportError, _ ->
+        renderCoordinator.renderExport(rawFile, recipe, exportFile) { success, exportEngine, exportElapsedMs, exportError, exportTier ->
             rollScope.launch {
                 var processedFile: File? = null
+                var durablePath: String? = null
                 if (success && exportFile.exists() && exportFile.length() > 0L) {
                     val durable = withContext(Dispatchers.IO) {
                         try {
@@ -1587,6 +1589,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     }
                     if (durable is DurableSaveResult.Success) {
                         processedFile = durable.file
+                        durablePath = durable.file.absolutePath
                     } else {
                         Log.w(
                             "SpektraShotViewModel",
@@ -1604,6 +1607,35 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         exportFile.delete()
                         return@withContext
                     }
+                    // B-2 #107：先把持久成片按 photoId 寫回 Room，重啟才讀得回。
+                    // 失敗、取消、過期回呼都不得提交成功狀態。
+                    val renderStatus = SinglePhotoPersistencePolicy.successRenderStatus(
+                        spectralRequested = recipe.engineType == EngineType.SPECTRAL,
+                        actuallySpectralFull = exportEngine == EngineType.SPECTRAL &&
+                            exportTier == RenderCoordinator.RenderTier.SPECTRAL_FULL
+                    )
+                    val committed = if (SinglePhotoPersistencePolicy.canCommit(
+                            success = processedFile != null,
+                            durablePath = durablePath,
+                            tokenAccepted = true
+                        )
+                    ) {
+                        withContext(Dispatchers.IO) {
+                            try {
+                                filmRollRepository.commitSingleDevelopment(
+                                    photoId, requireNotNull(durablePath), renderStatus
+                                )
+                            } catch (e: Throwable) {
+                                Log.w("SpektraShotViewModel", "單張成片 Room 回寫失敗: ${e.message}")
+                                false
+                            }
+                        }
+                    } else false
+                    val commitRejected = processedFile != null && !committed
+                    if (commitRejected) {
+                        processedFile = null
+                        errorMessage = "成片已存，但未能寫回單張紀錄"
+                    }
                     isProcessing = false
                     if (processedFile != null) {
                         cameraManager.logState(
@@ -1611,11 +1643,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                             message = "底片模擬渲染成功 ($exportEngine, ${exportElapsedMs}ms)"
                         )
                     } else {
-                        errorMessage = "原片已存，成片未成功"
+                        if (!commitRejected) errorMessage = "原片已存，成片未成功"
                         cameraManager.logState(
                             CameraState.ERROR,
-                            errorCode = "RENDER_OUTPUT_FAILED",
-                            message = "成片輸出失敗 ($exportEngine, ${exportElapsedMs}ms)"
+                            errorCode = if (commitRejected) "SINGLE_COMMIT_FAILED" else "RENDER_OUTPUT_FAILED",
+                            message = if (commitRejected) "單張成片紀錄回寫失敗"
+                                else "成片輸出失敗 ($exportEngine, ${exportElapsedMs}ms)"
                         )
                     }
                     resultPhoto = PhotoResult(
@@ -2217,7 +2250,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         source = exportFile,
                         cacheRoot = app.cacheDir,
                         externalPicturesRoot = app.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
-                        role = "dev"
+                        role = "dev",
+                        appFilesRoot = app.filesDir
                     )
                     if (DurableAssetStore.canCommit(durable, app.cacheDir)) {
                         val path = (durable as DurableSaveResult.Success).file.absolutePath
@@ -2235,6 +2269,48 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     Log.w("SpektraShotVM", "存回原卷失敗（相簿匯出不受影響）: ${e.message}")
                 }
             }
+        }
+    }
+
+    /**
+     * B-2 #107：單張成片持久化 + 按 photoId 回寫 Room。
+     * 只有 DurableAssetStore 成功、且在持久區（非 cache）才提交；
+     * 失敗時回 false，呼叫端不得宣稱成功。
+     */
+    private suspend fun persistSingleSaveBack(
+        exportFile: File,
+        photoId: String,
+        recipe: FilmRecipe,
+        usedEngine: EngineType,
+        tier: RenderCoordinator.RenderTier
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val app = getApplication<Application>()
+            val durable = DurableAssetStore.save(
+                source = exportFile,
+                cacheRoot = app.cacheDir,
+                externalPicturesRoot = app.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                role = GalleryImportPolicy.PROCESSED_ROLE,
+                appFilesRoot = app.filesDir
+            )
+            if (!DurableAssetStore.canCommit(durable, app.cacheDir)) {
+                Log.w("SpektraShotVM", "單張成片持久化失敗，未寫回 Room")
+                return@withContext false
+            }
+            val path = (durable as DurableSaveResult.Success).file.absolutePath
+            val status = SinglePhotoPersistencePolicy.successRenderStatus(
+                spectralRequested = recipe.engineType == EngineType.SPECTRAL,
+                actuallySpectralFull = usedEngine == EngineType.SPECTRAL &&
+                    tier == RenderCoordinator.RenderTier.SPECTRAL_FULL
+            )
+            val committed = filmRollRepository.commitSingleDevelopment(photoId, path, status)
+            if (!committed) {
+                Log.w("SpektraShotVM", "單張成片 Room 回寫失敗: $photoId")
+            }
+            committed
+        } catch (e: Throwable) {
+            Log.w("SpektraShotVM", "單張成片存回失敗: ${e.message}")
+            false
         }
     }
 
@@ -2383,14 +2459,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         OperationTrace.mark("export", "save", if (saved) "success" else "failure", usedEngine.name)
                         // R9.1 / P0-03：只把「提交時凍結」的卷格成片存回原卷。
                         val frameRef = request.frameRef
-                        if (saved && frameRef != null) {
-                            persistFrameSaveBack(request.outputFile, frameRef)
+                        if (saved && frameRef == null) {
+                            persistSingleAndReport(cameraManager, request, usedEngine, elapsedMs, tier, onDone)
+                        } else {
+                            if (saved && frameRef != null) {
+                                persistFrameSaveBack(request.outputFile, frameRef)
+                            }
+                            cameraManager.logState(
+                                if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
+                                message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}" else "相簿寫入失敗"
+                            )
+                            onDone(saved)
                         }
-                        cameraManager.logState(
-                            if (saved) CameraState.SAVE_SUCCEEDED else CameraState.ERROR,
-                            message = if (saved) "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}" else "相簿寫入失敗"
-                        )
-                        onDone(saved)
                     }
                 }
             } else {
@@ -2418,6 +2498,46 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 4. 失敗時清理未完成的 MediaStore Entry，避免相簿殘留無效項目。
      * 5. 回傳真實的儲存結果，讓 UI 向使用者正確反饋。
      */
+    /**
+     * B-2 #107：單張（未歸卷）成片持久化並按 photoId 回寫 Room，
+     * 重啟後才讀得回；成功寫回前不宣稱成功。
+     */
+    private fun persistSingleAndReport(
+        cameraManager: CameraManager,
+        request: com.spektrashoot.app.finish.ExportRequest,
+        usedEngine: EngineType,
+        elapsedMs: Long,
+        tier: RenderCoordinator.RenderTier,
+        onDone: (Boolean) -> Unit
+    ) {
+        rollScope.launch {
+            val persisted = persistSingleSaveBack(
+                exportFile = request.outputFile,
+                photoId = request.photoId,
+                recipe = request.recipe,
+                usedEngine = usedEngine,
+                tier = tier
+            )
+            withContext(Dispatchers.Main) {
+                if (persisted) {
+                    cameraManager.logState(
+                        CameraState.SAVE_SUCCEEDED,
+                        message = "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}"
+                    )
+                    onDone(true)
+                } else {
+                    errorMessage = "成片已存相簿，但未寫回單張紀錄"
+                    cameraManager.logState(
+                        CameraState.ERROR,
+                        errorCode = "SINGLE_COMMIT_FAILED",
+                        message = "單張成片紀錄更新失敗"
+                    )
+                    onDone(false)
+                }
+            }
+        }
+    }
+
     /**
      * 合成後的 JPEG 僅寫入一次、不可見到截斷檔：
      * 1. 先寫同目錄的 `.tmp_<uuid>` 檔案（與目標在同一個檔案系統，後續 rename 原子）。

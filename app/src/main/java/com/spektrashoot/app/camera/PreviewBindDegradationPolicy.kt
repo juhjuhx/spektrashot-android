@@ -58,6 +58,7 @@ object PreviewBindDegradationPolicy {
  */
 object PreviewBindCandidatePolicy {
     const val REASON_STANDARD_JPEG_FALLBACK = "STANDARD_JPEG:FALLBACK"
+    const val REASON_OPTIONAL_FEATURES_DROPPED = "PREVIEW_BIND:OPTIONAL_DROPPED"
 
     enum class Kind { CURRENT_CONFIG, NO_OPTIONAL, STANDARD_JPEG }
 
@@ -77,6 +78,9 @@ object PreviewBindCandidatePolicy {
 
     fun candidates(hasEffect: Boolean, hasAnalysis: Boolean): List<Candidate> {
         val optionalReason = when {
+            // 兩個一起被拿掉時無法證明是 GPU 的錯（可能只是共用的自訂
+            // ResolutionFilter／surface combination 失敗），不可污染 GPU 狀態。
+            hasEffect && hasAnalysis -> REASON_OPTIONAL_FEATURES_DROPPED
             hasEffect -> PreviewBindDegradationPolicy.REASON_GPU_PREVIEW_BIND_FAILED
             hasAnalysis -> PreviewBindDegradationPolicy.REASON_LIVE_PREVIEW_BIND_FAILED
             else -> null

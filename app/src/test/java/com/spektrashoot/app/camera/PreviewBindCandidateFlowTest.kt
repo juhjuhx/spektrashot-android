@@ -141,7 +141,7 @@ class PreviewBindCandidateFlowTest {
         assertTrue(all[0].includesEffect && all[0].includesAnalysis)
         assertNull(all[0].reason)
         assertFalse(all[1].includesEffect || all[1].includesAnalysis)
-        assertEquals(PreviewBindDegradationPolicy.REASON_GPU_PREVIEW_BIND_FAILED, all[1].reason)
+        assertEquals(PreviewBindCandidatePolicy.REASON_OPTIONAL_FEATURES_DROPPED, all[1].reason)
         val standard = all[2]
         assertTrue(standard.standardJpeg)
         assertEquals(PreviewBindCandidatePolicy.REASON_STANDARD_JPEG_FALLBACK, standard.reason)
@@ -307,23 +307,40 @@ class PreviewBindCandidateFlowTest {
     }
 
     @Test
-    fun cameraManagerBuildsFreshUseCasesInsideCandidateLoopAndUsesSingleBind() {
+    fun cameraManagerUsesInjectableCandidateRunnerAndBuildsFreshUseCases() {
         val source = listOf(
             "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
             "../app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt"
         ).map { java.io.File(it) }.first { it.exists() }.readText().replace("\r\n", "\n")
 
-        val loopStart = source.indexOf("for (candidate in candidates)")
-        assertTrue("candidate loop must exist", loopStart >= 0)
-        val loopBody = source.substring(loopStart, source.indexOf("val bound = boundCamera", loopStart))
-        assertTrue("fresh Preview builder created each candidate", loopBody.contains("previewBuilder = Preview.Builder()"))
-        assertTrue("fresh ImageCapture builder created each candidate", loopBody.contains("ImageCapture.Builder()"))
-        assertTrue("standard candidate uses plain preview builder", loopBody.contains("previewBuilder = Preview.Builder()\n"))
-        assertTrue("standard candidate uses plain JPEG capture builder", loopBody.contains("captureBuilder = ImageCapture.Builder().build()"))
-        assertTrue("standard candidate skips custom preview config", loopBody.contains("if (candidate.standardJpeg) {"))
-        assertTrue("epoch checked after bind", loopBody.contains("if (epoch != bindEpoch)"))
-        assertTrue("failure cleanup shuts executor", loopBody.contains("builtExecutor?.shutdownNow()"))
-        assertTrue("failure cleanup unbinds provider", loopBody.contains("runCatching { provider.unbindAll() }"))
+        val runnerStart = source.indexOf("val runner = PreviewBindRunner<")
+        assertTrue("CameraManager must use PreviewBindRunner", runnerStart >= 0)
+        val runnerEnd = source.indexOf("val round = runner.run(", runnerStart)
+        assertTrue("runner.run must exist", runnerEnd > runnerStart)
+        val runnerBody = source.substring(runnerStart, runnerEnd)
+        assertTrue(
+            "formal path must inject a real use-case factory and binder",
+            runnerBody.contains("object : PreviewBindAttemptFactory<BindCandidateUseCases>") &&
+                runnerBody.contains("object : PreviewBindBinder<LifecycleOwner, CameraSelector, BindCandidateUseCases, Camera>")
+        )
+        assertTrue("factory gives every candidate a higher analysis attempt", runnerBody.contains("holder.attempt = ++analysisAttempt"))
+        assertTrue("fresh Preview builder created each candidate", runnerBody.contains("previewBuilder = Preview.Builder()"))
+        assertTrue("fresh ImageCapture builder created each candidate", runnerBody.contains("ImageCapture.Builder()"))
+        assertTrue(
+            "standard candidate uses plain preview builder with rotation only",
+            Regex("previewBuilder = Preview\\.Builder\\(\\)\\s*\\n\\s*\\.setTargetRotation\\(displayRotation\\)").containsMatchIn(runnerBody)
+        )
+        assertTrue(
+            "standard candidate uses plain JPEG capture builder with rotation only",
+            Regex("captureBuilder = ImageCapture\\.Builder\\(\\)\\s*\\n\\s*\\.setTargetRotation\\(displayRotation\\)\\s*\\n\\s*\\.build\\(\\)").containsMatchIn(runnerBody)
+        )
+        assertTrue("standard candidate skips custom preview config", runnerBody.contains("if (candidate.standardJpeg) {"))
+        assertTrue("failure cleanup shuts executor", runnerBody.contains("builtExecutor?.shutdownNow()"))
+        assertTrue("failure cleanup unbinds provider", runnerBody.contains("unbindAll = { runCatching { provider.unbindAll() } }"))
+        assertTrue(
+            "stale epoch result is discarded through runner predicate",
+            source.contains("runner.run(lifecycleOwner, cameraSelector, epoch, candidates) { it == bindEpoch }")
+        )
         assertEquals(
             1,
             Regex("provider\\.bindToLifecycle\\(").findAll(source).count()
@@ -338,6 +355,21 @@ class PreviewBindCandidateFlowTest {
         assertTrue(
             "standard JPEG fallback marks the manual bind failed so the shutter stays usable",
             source.contains("boundManualState = BoundManualRequestPolicy.markBindFailed(boundManualState)")
+        )
+        // RAW 拍後 rebind 必須在 capture slot 釋放（onSuccess/onError wrapper）之後，
+        // 否則 pendingCaptures > 0 的守衛會吞掉還原預覽。
+        val rawBlockStart = source.indexOf("fun captureRawDng(")
+        assertTrue("captureRawDng must exist", rawBlockStart >= 0)
+        val rawBlock = source.substring(rawBlockStart, source.indexOf("fun clearMeteringOnStop", rawBlockStart))
+        val successAt = rawBlock.lastIndexOf("onSuccess(deliverFile)")
+        val rebindAt = rawBlock.lastIndexOf("if (owner != null && pendingCaptures == 0)")
+        assertTrue("RAW success path must restore preview after slot release", successAt >= 0 && rebindAt > successAt)
+        // 手動 stale bind 不可再被早期 return 拒絕（否則標準 JPEG 降級時快門永久卡住）。
+        val takePhotoAt = source.indexOf("fun takePhoto(")
+        val jpegAdmission = source.substring(takePhotoAt, source.indexOf("val boundOptions = when (bindAdmission)", takePhotoAt))
+        assertFalse(
+            "ProceedWithStaleBind must fail-open to auto exposure instead of rejecting shutter",
+            jpegAdmission.contains("Admission.ProceedWithStaleBind")
         )
     }
 

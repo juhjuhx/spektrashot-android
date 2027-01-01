@@ -220,7 +220,12 @@ class PreviewLifecycleP0Test {
         assertTrue(cm.contains("onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)"))
         assertTrue(cm.contains("runCatching { builtAnalysis?.clearAnalyzer() }"))
         assertTrue(cm.contains("builtExecutor?.shutdownNow()"))
-        assertTrue(cm.contains("val bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)"))
+        assertTrue(
+            "formal path must use the injectable candidate runner",
+            cm.contains("PreviewBindRunner<LifecycleOwner, CameraSelector, BindCandidateUseCases, Camera>(") &&
+                cm.contains("object : PreviewBindAttemptFactory<BindCandidateUseCases>")
+        )
+        assertTrue(cm.contains("val bound = provider.bindToLifecycle(owner, selector, group)"))
         assertTrue(
             "every candidate group contains Preview + ImageCapture",
             Regex("addUseCase\\(builtPreview\\)\\s*\\n\\s*addUseCase\\(builtImageCapture\\)").containsMatchIn(cm)
@@ -324,17 +329,18 @@ class PreviewLifecycleP0Test {
     fun staleAnalysisFramesAreDroppedByBindAndAttemptGeneration() {
         val cm = source(cameraManagerPath)
         assertTrue(cm.contains("private var analysisAttempt: Long = 0L"))
-        assertTrue(cm.contains("val attempt = ++analysisAttempt"))
+        assertTrue(cm.contains("holder.attempt = ++analysisAttempt"))
+        assertTrue(cm.contains("val attempt = holder.attempt"))
         val staleChecks = Regex("epoch != bindEpoch \\|\\| attempt != analysisAttempt").findAll(cm).count()
         assertTrue("analyzer must gate delivery on both epoch and attempt (found $staleChecks)", staleChecks >= 2)
         assertTrue(cm.contains("if (epoch == bindEpoch && attempt == analysisAttempt) {"))
         val stopIdx = cm.indexOf("fun stopLivePreview()")
         val stopBody = cm.substring(stopIdx, cm.indexOf("\n    }", stopIdx))
         assertTrue("dropping analysis must expire in-flight frames", stopBody.contains("analysisAttempt++"))
-        val dropIdx = cm.indexOf("} catch (bindError: Throwable) {")
-        assertTrue("candidate failure must expire in-flight frames", dropIdx >= 0)
-        val dropBody = cm.substring(dropIdx, dropIdx + 700)
-        assertTrue("failed candidate cleanup must expire in-flight frames", dropBody.contains("analysisAttempt++"))
+        val cleanupIdx = cm.indexOf("holder.cleanupAction = {")
+        assertTrue("candidate cleanup must expire in-flight frames", cleanupIdx >= 0)
+        val cleanupBody = cm.substring(cleanupIdx, cleanupIdx + 500)
+        assertTrue("failed candidate cleanup must expire in-flight frames", cleanupBody.contains("analysisAttempt++"))
     }
 
     @Test
@@ -374,7 +380,7 @@ class PreviewLifecycleP0Test {
         assertTrue("processor failure path and deferred-null path both set the reason (found $processor)", processor >= 2)
         assertTrue(
             "a later bind must keep the reason when the GPU effect is skipped as failed",
-            cm.contains("if (builtGpuEffect == null && gpuPreviewFailed && previewDegradedReason == null) {")
+            cm.contains("if (selectedUseCases.effect == null && gpuPreviewFailed && previewDegradedReason == null) {")
         )
     }
 

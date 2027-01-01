@@ -17,6 +17,7 @@ object CameraFeedbackPolicy {
     const val DEGRADED_LIVE_PREVIEW = "LIVE_PREVIEW:BIND_FAILED"
     const val DEGRADED_STANDARD_JPEG = "STANDARD_JPEG:FALLBACK"
     const val DEGRADED_GPU_FIRST_FRAME_TIMEOUT = "GPU_PREVIEW:FIRST_FRAME_TIMEOUT"
+    const val DEGRADED_OPTIONAL_DROPPED = "PREVIEW_BIND:OPTIONAL_DROPPED"
 
     /** 降級原因的人話；未知代碼也要說清楚，不能吞掉。 */
     fun degradedLabel(reason: String?): String? {
@@ -26,6 +27,7 @@ object CameraFeedbackPolicy {
             DEGRADED_LIVE_PREVIEW -> "即時分析不可用 · 已降級（原生預覽）"
             DEGRADED_STANDARD_JPEG -> "已降級為標準 JPEG 取景（相機可拍，重試可恢復完整設定）"
             DEGRADED_GPU_FIRST_FRAME_TIMEOUT -> "GPU 預覽首幀逾時 · 已降級（CPU 即時預覽）"
+            DEGRADED_OPTIONAL_DROPPED -> "已降級：移除非必要預覽功能（相機可拍，重試可恢復）"
             else -> "預覽降級：$reason"
         }
     }

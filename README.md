@@ -64,7 +64,7 @@ r11 不改相機或暗房的外觀，只把「畫面上顯示的狀態」和「�
 
 **[前往 GitHub Releases 選擇最新 Internal QA 預發行版本](https://github.com/juhjuhx/spektrashot-android/releases)**
 
-目前 GitHub 上最新的 QA 預發行是 [vc88 · 2027-01-01](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc88)（[直接下載 APK](https://github.com/juhjuhx/spektrashot-android/releases/download/vR9.9.2-rc-film-mech-vc88/SpektraShot-internalQa.apk)）。**vc89 的 release 尚未建立**：它會在本提交推上 `main`、7 關 CI 通過後，由 `.github/workflows/ci.yml` 的 release job 自動建立。
+r11（vc89）的 QA 預發行在本提交推上 `main`、7 關 CI 通過後，由 `.github/workflows/ci.yml` 的 release job 自動建立，tag 為 `vR9.9.2-rc-film-mech-vc89`；下載請以 [GitHub Releases](https://github.com/juhjuhx/spektrashot-android/releases) 頁面實際列出的檔案與同包 `SHA256SUMS` 為準。上一個 QA 預發行為 [vc88 · 2027-01-01](https://github.com/juhjuhx/spektrashot-android/releases/tag/vR9.9.2-rc-film-mech-vc88)。
 
 ### 如何找到 release 與下載
 
@@ -90,7 +90,7 @@ release 由 GitHub Actions 的 `CI` 工作流程產生，只有 `push` 到 `main
 | `SpektraShot-<前 7 位 SHA>-source.zip` | 該 commit 的原始碼（GPL/AGPL 對應來源） |
 | `LICENSE`、`THIRD_PARTY_NOTICES.md`、`PRIVACY.md`、`README.md`、`FILM_BODY_R2.md` | 授權、隱私與操作說明 |
 
-APK 的直接下載位址規則是 `.../releases/download/<Tag>/SpektraShot-internalQa.apk`；在 release 建立前該連結不存在，請以下載頁實際列出的檔案為準。
+APK 的直接下載位址規則是 `.../releases/download/<Tag>/SpektraShot-internalQa.apk`；請以下載頁實際列出的檔案與 `SHA256SUMS` 為準。
 
 1. 使用 Android 11（API 30）以上、arm64-v8a 裝置，下載 `SpektraShot-internalQa.apk` 與同包 `SHA256SUMS`。
 2. 確認 SHA-256 相符，再允許瀏覽器或檔案管理器安裝該 APK。

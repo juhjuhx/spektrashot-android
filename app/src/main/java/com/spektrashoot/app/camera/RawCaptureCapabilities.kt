@@ -1,10 +1,7 @@
 package com.spektrashoot.app.camera
 
 import android.content.Context
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraManager as SystemCameraManager
 import android.util.Log
-import android.util.Size
 
 /**
  * R8.4 拍攝輸出模式。裝置能力不足時一律退回 [JPEG_ONLY]。
@@ -22,16 +19,22 @@ enum class CaptureMode {
  *  - 只回報「真的能拿到 RAW_SENSOR 輸出流」的結果，不做樂觀假設。
  *  - ImageReader 建立失敗（HAL 不支援該尺寸）代表裝置在此組態下不可用，
  *    必須誠實回報，讓 UI 退回 JPEG，而不是等使用者按下快門才失敗。
- *  - 探測過程會釋放所有 ImageReader，不留資源。
+ *  - R11 A：探測必須綁定「同一個實際 camera ID」，不再用 lens facing
+ *    取同朝向第一顆鏡頭。指定鏡頭沒有 RAW 就明示不支援，不靜默換鏡。
+ *  - logical multi-camera 只回報這個 logical ID 的可觀測能力，
+ *    physicalCameraId 保留 null（不保證實際輸出的 physical sensor 身分）。
  */
 class RawCaptureCapabilities private constructor(
     val supportsRawSensor: Boolean,
-    val rawSizes: List<Size>,
+    val rawSizes: List<RawSize>,
     val supportsRawPlusJpeg: Boolean,
     val sensorOrientation: Int,
     val physicalCameraId: String?,
-    val diagnostic: String
-) {    /** 依使用者偏好與裝置能力決定實際輸出模式。 */
+    val diagnostic: String,
+    val cameraId: String? = null,
+    val isLogical: Boolean = false
+) {
+    /** 依使用者偏好與裝置能力決定實際輸出模式。 */
     fun resolveMode(preferRaw: Boolean, preferRawPlusJpeg: Boolean): CaptureMode = when {
         !supportsRawSensor -> CaptureMode.JPEG_ONLY
         preferRawPlusJpeg && supportsRawPlusJpeg -> CaptureMode.RAW_PLUS_JPEG
@@ -40,8 +43,8 @@ class RawCaptureCapabilities private constructor(
     }
 
     /** 最大 RAW 尺寸，供 Full Export 記憶體預算參考。 */
-    val largestRawSize: Size?
-        get() = rawSizes.maxByOrNull { it.width.toLong() * it.height.toLong() }
+    val largestRawSize: RawSize?
+        get() = rawSizes.maxByOrNull { it.area }
 
     /** 產生僅變更 diagnostic 的副本（本類別非 data class，使用 private constructor）。 */
     fun copy(diagnostic: String = this.diagnostic): RawCaptureCapabilities = RawCaptureCapabilities(
@@ -50,7 +53,9 @@ class RawCaptureCapabilities private constructor(
         supportsRawPlusJpeg = supportsRawPlusJpeg,
         sensorOrientation = sensorOrientation,
         physicalCameraId = physicalCameraId,
-        diagnostic = diagnostic
+        diagnostic = diagnostic,
+        cameraId = cameraId,
+        isLogical = isLogical
     )
 
     companion object {
@@ -68,70 +73,68 @@ class RawCaptureCapabilities private constructor(
         fun unprobed(): RawCaptureCapabilities = EMPTY
 
         /**
-         * 探測指定鏡頭（預設後鏡頭）的 RAW 能力。
-         *
-         * 這個方法會觸發硬體開啟，必須在背景執行緒呼叫，不可在 main thread 使用。
+         * R11 A：純資料探測（JVM 可測）。能力事實必須來自同一個 camera ID。
          */
-        fun probe(context: Context, lensFacing: Int = CameraCharacteristics.LENS_FACING_BACK): RawCaptureCapabilities {
-            val manager = context.getSystemService(Context.CAMERA_SERVICE) as? SystemCameraManager
-                ?: return EMPTY.copy(diagnostic = "NO_CAMERA_SERVICE")
-
-            return try {
-                val cameraId = manager.cameraIdList.firstOrNull { id ->
-                    manager.getCameraCharacteristics(id)
-                        .get(CameraCharacteristics.LENS_FACING) == lensFacing
-                } ?: return EMPTY.copy(diagnostic = "NO_CAMERA_FOR_LENS")
-
-                val chars = manager.getCameraCharacteristics(cameraId)
-                val caps = chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES) ?: IntArray(0)
-                val hasRaw = caps.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW)
-
-                if (!hasRaw) {
-                    return RawCaptureCapabilities(
-                        supportsRawSensor = false,
-                        rawSizes = emptyList(),
-                        supportsRawPlusJpeg = false,
-                        sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
-                        physicalCameraId = null,
-                        diagnostic = "RAW_SENSOR_NOT_DECLARED"
-                    )
-                }
-
-                val configMap = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                val sizes = configMap?.getOutputSizes(android.graphics.ImageFormat.RAW_SENSOR)
-                    ?.sortedByDescending { it.width.toLong() * it.height.toLong() }
-                    ?: emptyList()
-
-                if (sizes.isEmpty()) {
-                    return RawCaptureCapabilities(
-                        supportsRawSensor = false,
-                        rawSizes = emptyList(),
-                        supportsRawPlusJpeg = false,
-                        sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
-                        physicalCameraId = null,
-                        diagnostic = "RAW_SENSOR_SIZE_UNAVAILABLE"
-                    )
-                }
-
-                // 明確標註元素型別：configMap 是可空的，`?: emptyList()`
-                // 在沒有 CameraX 型別的環境下推不出 T，且在真機上
-                // getOutputSizes 也可能回 null 陣列。
-                val jpegSizes: Array<out android.util.Size> =
-                    configMap?.getOutputSizes(android.graphics.ImageFormat.JPEG)
-                        ?: emptyArray()
-                val rawPlusJpeg = jpegSizes.isNotEmpty()
-
-                RawCaptureCapabilities(
-                    supportsRawSensor = true,
-                    rawSizes = sizes,
-                    supportsRawPlusJpeg = rawPlusJpeg,
-                    sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0,
-                    physicalCameraId = cameraId,
-                    diagnostic = "RAW_OK(${sizes.size} sizes, max=${sizes.first()})"
+        fun probe(facts: RawDngCameraFacts): RawCaptureCapabilities {
+            val cameraId = facts.cameraId
+            val logical = facts.isLogical
+            val reportedPhysicalId = if (logical) null else cameraId
+            if (!facts.hasRawCapability) {
+                return RawCaptureCapabilities(
+                    supportsRawSensor = false,
+                    rawSizes = emptyList(),
+                    supportsRawPlusJpeg = false,
+                    sensorOrientation = facts.sensorOrientation,
+                    physicalCameraId = null,
+                    diagnostic = "RAW_SENSOR_NOT_DECLARED(camera=$cameraId, logical=$logical)",
+                    cameraId = cameraId,
+                    isLogical = logical
                 )
+            }
+            val sizes = facts.rawSizes.sortedByDescending { it.area }
+            if (sizes.isEmpty()) {
+                return RawCaptureCapabilities(
+                    supportsRawSensor = false,
+                    rawSizes = emptyList(),
+                    supportsRawPlusJpeg = false,
+                    sensorOrientation = facts.sensorOrientation,
+                    physicalCameraId = null,
+                    diagnostic = "RAW_SENSOR_SIZE_UNAVAILABLE(camera=$cameraId, logical=$logical)",
+                    cameraId = cameraId,
+                    isLogical = logical
+                )
+            }
+            return RawCaptureCapabilities(
+                supportsRawSensor = true,
+                rawSizes = sizes,
+                supportsRawPlusJpeg = facts.hasJpegSizes,
+                sensorOrientation = facts.sensorOrientation,
+                physicalCameraId = reportedPhysicalId,
+                diagnostic = "RAW_OK(camera=$cameraId, logical=$logical, " +
+                    "${sizes.size} sizes, max=${sizes.first().width}x${sizes.first().height})",
+                cameraId = cameraId,
+                isLogical = logical
+            )
+        }
+
+        /**
+         * R11 A：以「實際綁定／選定的 camera ID」探測 RAW 能力。
+         * 純讀 characteristics，不開相機。若該 ID 不存在或沒有 RAW，
+         * 明確回報失敗原因，絕不退回同朝向的其他鏡頭。
+         */
+        fun probe(context: Context, cameraId: String): RawCaptureCapabilities {
+            if (cameraId.isBlank()) {
+                return EMPTY.copy(diagnostic = "CAMERA_ID_REQUIRED")
+            }
+            return try {
+                val facts = RawCameraControlReader.read(context, cameraId)
+                    ?: return EMPTY.copy(
+                        diagnostic = "CAMERA_CHARACTERISTICS_UNAVAILABLE(camera=$cameraId)"
+                    )
+                probe(facts)
             } catch (e: Throwable) {
-                Log.w(TAG, "RAW 能力探測失敗: ${e.message}")
-                EMPTY.copy(diagnostic = "PROBE_ERROR: ${e.javaClass.simpleName}: ${e.message}")
+                Log.w(TAG, "RAW 能力探測失敗($cameraId): ${e.message}")
+                EMPTY.copy(diagnostic = "PROBE_ERROR(camera=$cameraId): ${e.javaClass.simpleName}: ${e.message}")
             }
         }
     }

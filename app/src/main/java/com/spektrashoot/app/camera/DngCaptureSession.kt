@@ -89,7 +89,9 @@ class DngCaptureSession(private val context: Context) {
          * 用來算 DNG Orientation（0/90/180/270），讓 DNG 內建方向標籤正確；
          * 不改動原始 DNG 像素。未提供時視為 ROTATION_0。
          */
-        deviceRotation: Int = android.view.Surface.ROTATION_0
+        deviceRotation: Int = android.view.Surface.ROTATION_0,
+        /** R11 A：同一 camera ID 的 zoom/crop 與 AE compensation 要求。 */
+        controlRequest: RawDngControlRequest = RawDngControlRequest()
     ): DngCaptureOutcome {
         // Camera2 openCamera() 需要 CAMERA 權限。此 public API 是阻塞式背景呼叫，
         // 無法在此要求執行期授權；明確回報失敗，避免 SecurityException 崩潰（lint MissingPermission）。
@@ -102,43 +104,36 @@ class DngCaptureSession(private val context: Context) {
         val manager = context.getSystemService(Context.CAMERA_SERVICE) as? SystemCameraManager
             ?: return DngCaptureOutcome.Failure("NO_CAMERA_SERVICE")
 
-        // M4-C：優先使用目前 Catalog 綁定的鏡頭 ID，讓「多鏡頭選擇」與
-        // RAW 擷取一致；若該鏡不具 RAW_SENSOR 輸出則退回同朝向中第一顆有
-        // RAW 的鏡頭。若全都沒有 RAW，仍退回同朝向第一顆，讓後面的
-        // sizes.firstOrNull() 誠實回報 NO_RAW_SENSOR_SIZE（而非靜默換成 JPEG）。
-        fun hasRawStream(id: String): Boolean {
-            val c = try {
-                manager.getCameraCharacteristics(id)
-            } catch (_: Throwable) {
-                return false
-            }
-            if (c.get(CameraCharacteristics.LENS_FACING) != lensFacing) return false
-            val sizes = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                ?.getOutputSizes(ImageFormat.RAW_SENSOR)
-            return !sizes.isNullOrEmpty()
-        }
-
-        val cameraId = try {
-            val ids = manager.cameraIdList.toList()
-            val preferred = preferredCameraId?.takeIf { hasRawStream(it) }
-            preferred
-                ?: ids.firstOrNull { hasRawStream(it) }
-                ?: ids.firstOrNull { id ->
-                    try {
-                        manager.getCameraCharacteristics(id)
-                            .get(CameraCharacteristics.LENS_FACING) == lensFacing
-                    } catch (_: Throwable) {
-                        false
-                    }
-                }
+        // R11 A：只使用「實際綁定／選定的同一個 camera ID」。
+        // 指定鏡頭不存在或沒有 RAW_SENSOR 時明示失敗；不再退回同朝向中
+        // 其他有 RAW 的鏡頭（靜默換鏡會讓 UI 鏡頭身分與檔案來源不一致）。
+        val cameraId = preferredCameraId?.takeIf { it.isNotBlank() }
+            ?: return DngCaptureOutcome.Failure(
+                "CAMERA_ID_REQUIRED: exact bound/selected cameraId required（不默換鏡頭） / DEVICE_PENDING"
+            )
+        val knownIds = try {
+            manager.cameraIdList.toList()
         } catch (e: Throwable) {
             return DngCaptureOutcome.Failure("ENUMERATE_FAILED: ${e.message}")
-        } ?: return DngCaptureOutcome.Failure("NO_CAMERA_FOR_LENS")
+        }
+        if (cameraId !in knownIds) {
+            return DngCaptureOutcome.Failure(
+                "CAMERA_NOT_FOUND(camera=$cameraId): 指定鏡頭不存在（不默換鏡頭） / DEVICE_PENDING"
+            )
+        }
 
         val chars: CameraCharacteristics = try {
             manager.getCameraCharacteristics(cameraId)
         } catch (e: Throwable) {
-            return DngCaptureOutcome.Failure("CHARACTERISTICS_FAILED: ${e.message}")
+            return DngCaptureOutcome.Failure("CHARACTERISTICS_FAILED(camera=$cameraId): ${e.message}")
+        }
+        val actualFacing = chars.get(CameraCharacteristics.LENS_FACING)
+        if (actualFacing != null && actualFacing != lensFacing) {
+            Log.w(
+                TAG,
+                "lensFacing=$lensFacing 與 camera=$cameraId 的實際 facing=$actualFacing 不同；" +
+                    "以 exact cameraId 為權威（不默換鏡頭）"
+            )
         }
         // vc40 / A01: DNG Orientation 與 resolved CameraX 1.6.2 oracle 一致：
         //   back  = (sensor - surface) % 360、front = (sensor + surface) % 360
@@ -156,10 +151,28 @@ class DngCaptureSession(private val context: Context) {
         // vc47 P0: DngCreator.setOrientation 吃 EXIF tag 1..8，不是角度。
         val dngExifOrientation = DngOrientationPolicy.exifOrientationForDegrees(dngOrientation)
 
+        val declaredRaw = try {
+            chars.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+                ?.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
+        } catch (_: Throwable) {
+            false
+        }
+        if (!declaredRaw) {
+            return DngCaptureOutcome.Failure(
+                "RAW_SENSOR_UNSUPPORTED_FOR_CAMERA(camera=$cameraId): " +
+                    "指定鏡頭未宣告 RAW_SENSOR（不默換鏡頭） / DEVICE_PENDING"
+            )
+        }
         val sizes = chars.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
             ?.getOutputSizes(ImageFormat.RAW_SENSOR)
             ?.sortedByDescending { it.width.toLong() * it.height.toLong() }
             ?: emptyList()
+        if (sizes.isEmpty()) {
+            return DngCaptureOutcome.Failure(
+                "RAW_SENSOR_SIZE_UNAVAILABLE(camera=$cameraId): " +
+                    "指定鏡頭無 RAW_SENSOR 輸出尺寸（不默換鏡頭） / DEVICE_PENDING"
+            )
+        }
         // R9.3: max-res mode uses the MAXIMUM_RESOLUTION stream map's largest RAW
         // size, never a fabricated dimension. All API-31 keys are SDK-guarded so
         // lint NewApi stays clean and binned sensors never get a false label.
@@ -184,6 +197,17 @@ class DngCaptureSession(private val context: Context) {
         }
         val size = maxResSize ?: sizes.firstOrNull()
             ?: return DngCaptureOutcome.Failure("NO_RAW_SENSOR_SIZE")
+
+        // R11 A：以同一個 camera ID 的 facts 規劃 zoom/crop 與 EV；
+        // 缺能力或 AE_MODE_OFF 與 EV 衝突時，在開相機前就明示拒絕。
+        val facts = RawCameraControlReader.read(cameraId, chars)
+        val controlPlan = RawDngControlPolicy.plan(facts, controlRequest, manualPlan)
+        if (controlPlan.failure != null) {
+            return DngCaptureOutcome.Failure("DNG_CONTROL_NOT_APPLIED: ${controlPlan.failure}")
+        }
+        if (controlPlan.zoom != null || controlPlan.ev != null) {
+            Log.i(TAG, "DNG 控制計畫: ${controlPlan.notes.joinToString("; ")}")
+        }
 
         val thread = HandlerThread("SpektraDngCapture").apply { start() }
         val handler = Handler(thread.looper)
@@ -264,6 +288,30 @@ class DngCaptureSession(private val context: Context) {
                 set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
                 set(CaptureRequest.CONTROL_AWB_MODE, CaptureRequest.CONTROL_AWB_MODE_AUTO)
                 set(CaptureRequest.CONTROL_CAPTURE_INTENT, CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE)
+
+                // R11 A：zoom / crop 與 AE compensation 依同一個 camera ID
+                // 實際支援的 key/range 送入 request；稍後用 CaptureResult 回讀驗證。
+                controlPlan.zoom?.let { zoomPlan ->
+                    when (zoomPlan.backend) {
+                        RawDngControlPolicy.ZoomBackend.CONTROL_ZOOM_RATIO -> {
+                            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                                set(CaptureRequest.CONTROL_ZOOM_RATIO, zoomPlan.actualRatio)
+                            }
+                        }
+                        RawDngControlPolicy.ZoomBackend.CROP_REGION -> {
+                            zoomPlan.crop?.let { crop ->
+                                set(
+                                    CaptureRequest.SCALER_CROP_REGION,
+                                    android.graphics.Rect(crop.left, crop.top, crop.right, crop.bottom)
+                                )
+                            }
+                        }
+                        RawDngControlPolicy.ZoomBackend.NONE -> Unit
+                    }
+                }
+                controlPlan.ev?.let { evPlan ->
+                    set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evPlan.index)
+                }
 
                 // R9.8-C3-03：手動值。只有計畫說要手動時才關掉 AE/AF，
                 // 否則維持 R9.3 的自動行為。三個值必須成組出現 ——
@@ -380,6 +428,34 @@ class DngCaptureSession(private val context: Context) {
                 )
             } else null
 
+            // R11 A：zoom/crop 與 EV 的 CaptureResult 實測回讀。
+            // 缺回報（missing）或數值不符（diverged）都明示失敗，
+            // 不能把請求值當成已套用。
+            val observedZoomRatio = if (android.os.Build.VERSION.SDK_INT >= 30) {
+                safeResultGet(result, CaptureResult.CONTROL_ZOOM_RATIO)
+            } else null
+            val observedCropRect = safeResultGet(result, CaptureResult.SCALER_CROP_REGION)?.let {
+                RawCropRect(it.left, it.top, it.right, it.bottom)
+            }
+            val observedEvIndex = safeResultGet(result, CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION)
+            val observedAeMode = safeResultGet(result, CaptureResult.CONTROL_AE_MODE)
+            val observedControls = RawDngControlPolicy.Observed(
+                zoomRatio = observedZoomRatio,
+                cropRect = observedCropRect,
+                evIndex = observedEvIndex,
+                aeMode = observedAeMode
+            )
+            val controlVerification = RawDngControlPolicy.verify(controlPlan, observedControls, manualPlan)
+            if (controlVerification.failure != null) {
+                return DngCaptureOutcome.Failure(
+                    "DNG_CONTROL_READBACK_FAILED: ${controlVerification.failure}"
+                )
+            }
+            val controlNote = RawDngControlPolicy.summarize(controlPlan, controlVerification)
+            if (controlPlan.zoom != null || controlPlan.ev != null) {
+                Log.i(TAG, "DNG 控制驗證: $controlNote")
+            }
+
             // 明確分歧 → 失敗。使用者要手動 ISO 800 而硬體給了自動值，
             // 交出一張「看起來成功」的照片等於騙他。Inconclusive 則只記錄，
             // 因為部分 HAL 不回報 SENSOR_SENSITIVITY 但確實套用了值。
@@ -441,7 +517,12 @@ class DngCaptureSession(private val context: Context) {
                 manualControlNote = manualNote,
                 perControl = perControl,
                 dngOrientation = dngOrientation,
-                dngExifOrientation = dngExifOrientation
+                dngExifOrientation = dngExifOrientation,
+                controlNote = controlNote,
+                observedZoomRatio = observedZoomRatio,
+                observedCropRect = observedCropRect,
+                observedEvIndex = observedEvIndex,
+                observedAeMode = observedAeMode
             )
         } catch (e: Throwable) {
             Log.w(TAG, "RAW 擷取失敗", e)
@@ -478,7 +559,14 @@ sealed class DngCaptureOutcome {
         /** vc47: 套用的順時針角度（0/90/180/270）。 */
         val dngOrientation: Int = 0,
         /** vc47: 實際寫入 DNG TIFF Orientation tag 的 EXIF 值（1=NORMAL, 3=180, 6=90CW, 8=270）。 */
-        val dngExifOrientation: Int = 1
+        val dngExifOrientation: Int = 1,
+        /** R11 A：zoom/EV 控制回讀摘要；controls=auto 表示未請求。 */
+        val controlNote: String = "controls=auto",
+        /** R11 A：CaptureResult 實測值，供 CameraManager 同步 requested/confirmed。 */
+        val observedZoomRatio: Float? = null,
+        val observedCropRect: RawCropRect? = null,
+        val observedEvIndex: Int? = null,
+        val observedAeMode: Int? = null
     ) : DngCaptureOutcome()
 
     data class Failure(val reason: String) : DngCaptureOutcome()

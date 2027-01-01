@@ -71,7 +71,9 @@ import com.spektrashoot.app.ui.state.LensState
 import com.spektrashoot.app.ui.state.ManualControlState
 import com.spektrashoot.app.ui.state.ManualControlTransitions
 import com.spektrashoot.app.ui.state.ExportCallbackPolicy
+import com.spektrashoot.app.ui.state.DarkroomPreviewTracker
 import com.spektrashoot.app.ui.state.ExportSnapshot
+import com.spektrashoot.app.ui.state.GalleryImportOperationGate
 import com.spektrashoot.app.ui.state.PreviewIdentity
 import com.spektrashoot.app.ui.state.PreviewProvenance
 import com.spektrashoot.app.ui.state.SavedExportRef
@@ -81,6 +83,7 @@ import com.spektrashoot.app.ui.state.ShareSnapshot
 import com.spektrashoot.app.ui.state.ShareSource
 import com.spektrashoot.app.ui.state.ShareSourceType
 import com.spektrashoot.app.ui.state.ZoomState
+import com.spektrashoot.app.ui.filmbody.PreviewEnginePolicy
 import com.spektrashoot.app.ui.state.canonicalRecipeDigest
 import com.spektrashoot.app.ui.state.baseRecipeDigest
 import java.io.DataInputStream
@@ -137,6 +140,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var gpuPreviewStatus: GpuPreviewStatus by mutableStateOf(GpuPreviewStatus.IDLE)
         private set
 
+    /**
+     * R11 C：取景即時預覽開關的唯一真實狀態（ViewModel 持有，UI 不另存副本）。
+     * 所有 refresh / rebind / 切鏡 / 換卷都依這個值決定 GPU film 是 preset 或 identity。
+     */
+    var previewEnabled: Boolean by mutableStateOf(true)
+        private set
+
+    /** 使用者要求的引擎（可能是 FULL/SPECTRAL）；實際預覽效果只會是 FAST。 */
+    val previewRequestedEngine: EngineType
+        get() = activeEngine
+
+    /**
+     * R11 C：由真 callback（GPU ACTIVE 或已交付的 Applied 影格）確認的預覽效果引擎。
+     * null 代表目前是 identity / 原生預覽，不因 requested engine 而假稱光譜。
+     */
+    var previewEffectiveEngine: EngineType? by mutableStateOf(null)
+        private set
+
     private data class LivePreviewDelivery(
         val verdict: LiveFrameVerdict,
         val key: PreviewFrameKey
@@ -177,6 +198,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         if (livePreviewCleared || gpuPreviewStatus.isGpuActive) {
             // onCleared 之後，或 GPU PREVIEW 生效中：CPU 管線不再收幀，
             // 避免與 GPU 輸出形成雙覆蓋層。
+            if (!frame.isRecycled) frame.recycle()
+        } else if (!previewEnabled) {
+            // R11 C：即時預覽關閉（identity）時不跑 CPU 效果管線。
             if (!frame.isRecycled) frame.recycle()
         } else {
             val key = previewKeyFor(rotation, epoch)
@@ -224,7 +248,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun publishLivePreviewDelivery(delivery: LivePreviewDelivery) {
         val expected = previewKeyFor(delivery.key.rotationDegrees, delivery.key.bindEpoch)
-        val stale = livePreviewCleared || delivery.key != expected ||
+        val stale = livePreviewCleared || !previewEnabled || delivery.key != expected ||
             delivery.key.bindEpoch != liveBindEpoch
         if (stale) {
             recycleVerdict(delivery.verdict)
@@ -235,6 +259,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val old = livePreviewBitmap
                 livePreviewBitmap = verdict.bitmap
                 livePreviewEffectApplied = true
+                syncPreviewEffectiveEngine()
                 retireLivePreview(old)
             }
             // NativeOnly / Failed 不可聲稱已套用效果：撤掉舊的即時覆蓋層，
@@ -259,7 +284,46 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val old = livePreviewBitmap
         livePreviewBitmap = null
         livePreviewEffectApplied = false
+        syncPreviewEffectiveEngine()
         retireLivePreview(old)
+    }
+
+    /** R11 C：只從真實 callback 狀態（GPU ACTIVE / Applied frame）推導有效預覽引擎。 */
+    private fun syncPreviewEffectiveEngine() {
+        previewEffectiveEngine = PreviewEnginePolicy.effectiveEngine(
+            previewEnabled = previewEnabled,
+            gpuActive = gpuPreviewStatus.isGpuActive,
+            liveFrameApplied = livePreviewEffectApplied,
+        )
+    }
+
+    private fun applyPreviewFilmState(cameraManager: CameraManager) {
+        if (previewEnabled) {
+            cameraManager.setGpuPreviewFilm(currentPreset, customStrength)
+        } else {
+            // 關閉即時預覽：送 identity，重新綁定／切鏡／換卷也只會維持 identity。
+            cameraManager.setGpuPreviewFilm(null, 0f)
+        }
+    }
+
+    /**
+     * R11 C：UI 唯一入口；同步更新 VM 狀態、撤除/恢復即時影格，並立即把
+     * preset 或 identity 送進 CameraManager（refresh 也會依同一狀態重套）。
+     */
+    fun setPreviewEnabled(enabled: Boolean, cameraManager: CameraManager? = null) {
+        if (previewEnabled == enabled) {
+            cameraManager?.let { applyPreviewFilmState(it) }
+            syncPreviewEffectiveEngine()
+            return
+        }
+        previewEnabled = enabled
+        if (!enabled) {
+            invalidateLivePreviewFrames()
+        } else {
+            syncPreviewEffectiveEngine()
+        }
+        cameraManager?.let { applyPreviewFilmState(it) }
+        requestCameraSnapshotRefresh()
     }
 
     /** 停止/rebind/切卷：立即撤掉覆蓋層並讓所有在途舊影格失效（主執行緒呼叫）。 */
@@ -911,6 +975,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      */
     private val darkroomPreviewTracker = com.spektrashoot.app.ui.state.DarkroomPreviewTracker()
 
+    /**
+     * R11 C：匯入 operation generation。從匯入入口建立，涵蓋所有 IO、Room 寫入與
+     * 成功／失敗／預覽回呼；retake／leave／新匯入／新拍攝／開其他照片都會使它失效。
+     */
+    private val galleryImportGate = GalleryImportOperationGate()
+
     // -----------------------------------------------------------------------
     // Recipe persistence
     // -----------------------------------------------------------------------
@@ -1137,9 +1207,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // DOTS-02 GPU PREVIEW：狀態回報 + 當前底片同步（不改綁定）。
         cameraManager.onGpuPreviewStatus = if (livePreviewCleared) null else { status ->
             gpuPreviewStatus = status
+            syncPreviewEffectiveEngine()
             if (status.isGpuActive) invalidateLivePreviewFrames()
         }
-        cameraManager.setGpuPreviewFilm(currentPreset, customStrength)
+        applyPreviewFilmState(cameraManager)
         // P0 STEER：配方（機身預設／載入配方／畫幅面板）改了輸出畫幅 → CameraX 的原生
         // 串流比例與 ROI 要跟著重綁；同一 id 會 early-return，不會形成迴圈。
         cameraManager.applyAspectRatio(currentRecipe.outputAspectRatio)
@@ -1404,6 +1475,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // R9.1 / P0-03：進入新的拍攝流程時清除「卷內格編輯」標記，
         // 避免上一格的存回目標被帶到新照片上。
         darkroomFrameRef = null
+        // R11 C：新拍攝使飛行中的相簿匯入失效，晚回呼不得覆蓋新拍攝。
+        galleryImportGate.invalidateAndClear(darkroomPreviewTracker)
         // R5/B3(ii)：一次性取回與本次 RAW 配對的 CameraX RAW+JPEG 伴生檔（路徑不符＝null），
         // 再交給單張／整卷持久化流程；late 或他次擷取的伴生檔不會混入。
         val companionJpeg = cameraManager.consumeRawJpegCompanion(rawFile)
@@ -1811,10 +1884,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun importPhotoFromGallery(uri: Uri, context: Context, cameraManager: CameraManager) {
+        // R11 C：匯入入口先建立 operation generation 並清掉舊 darkroom token；
+        // 之後所有 IO／Room／UI 回呼都必須核對同一個 operation，舊操作失效後
+        // 不得再取得新 token 或改 busy／resultPhoto／resultRoute。
+        val importOp = galleryImportGate.begin(darkroomPreviewTracker)
         // H2：切換到匯入照片時，上一個暗房卷格 ref 必須失效，不能存回上一張卷格。
         darkroomFrameRef = null
         isProcessing = true
         ioExecutor.execute {
+            var durableFile: File? = null
             try {
                 // #107 lane B：原片逐位元組保留（不重壓 JPEG、不丟 EXIF），副檔名依 MIME。
                 val dir = File(context.cacheDir, GalleryImportPolicy.IMPORT_DIR).apply { mkdirs() }
@@ -1831,9 +1909,16 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 if (copiedBytes <= 0L) {
                     staged.delete()
                     mainHandler.post {
-                        isProcessing = false
-                        errorMessage = GalleryImportPolicy.MESSAGE_ORIGINAL_READ_FAILED
+                        galleryImportGate.runIfActive(importOp) {
+                            isProcessing = false
+                            errorMessage = GalleryImportPolicy.MESSAGE_ORIGINAL_READ_FAILED
+                        }
                     }
+                    return@execute
+                }
+                if (!galleryImportGate.isActive(importOp)) {
+                    // R11 C：複製完成前已被 retake／離開／新匯入取代，清掉自己的暫存副本。
+                    staged.delete()
                     return@execute
                 }
                 // #107 r9 B2：原片不得只留在 cacheDir（會被系統清掉）。先寫入 stage，再交給
@@ -1850,14 +1935,22 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     is DurableSaveResult.Failure -> {
                         staged.delete()
                         mainHandler.post {
-                            isProcessing = false
-                            errorMessage = GalleryImportPolicy.MESSAGE_ORIGINAL_PERSIST_FAILED
+                            galleryImportGate.runIfActive(importOp) {
+                                isProcessing = false
+                                errorMessage = GalleryImportPolicy.MESSAGE_ORIGINAL_PERSIST_FAILED
+                            }
                         }
                         return@execute
                     }
                 }
+                durableFile = durableOriginal
                 if (durableOriginal.absolutePath != staged.absolutePath) staged.delete()
                 val original = durableOriginal
+                if (!galleryImportGate.isActive(importOp)) {
+                    // 尚未寫入 Room 的持久副本是孤兒；只清自己的副本，絕不刪來源 URI。
+                    discardUncommittedImportCopy(original, uri)
+                    return@execute
+                }
 
                 // #107 lane B：預覽一律解成軟體 bitmap（HARDWARE 不可 compress、不可做原生
                 // 像素存取，過去匯入因此失敗、沒有畫面）；ImageDecoder 套用 EXIF 方向並縮到
@@ -1869,17 +1962,23 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 if (previewSource == null) {
                     // r9 B2：解碼失敗保留持久原片（不刪除、不假成功），只明示失敗。
                     mainHandler.post {
-                        isProcessing = false
-                        errorMessage = GalleryImportPolicy.MESSAGE_DECODE_FAILED
+                        galleryImportGate.runIfActive(importOp) {
+                            isProcessing = false
+                            errorMessage = GalleryImportPolicy.MESSAGE_DECODE_FAILED
+                        }
                     }
                     return@execute
                 }
                 val sourceKey = PhotoResult.sourceKeyFor(photoId, original)
+                if (!galleryImportGate.bindSource(importOp, sourceKey)) {
+                    recycleStaleImportPreview(previewSource)
+                    discardUncommittedImportCopy(original, uri)
+                    return@execute
+                }
                 renderCoordinator.putCachedSource(sourceKey, previewSource)
 
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
-                currentRecipe = recipe
 
                 // H1：匯入照片必須有自己的單張 Room 列（raw_only），否則之後儲存到相簿時
                 // commitSingleDevelopment 找不到列，MediaStore 已存卻回報失敗。
@@ -1896,86 +1995,125 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     fileSize = original.length(),
                     sha256 = try { DurableAssetStore.sha256Hex(original) } catch (_: Throwable) { null }
                 )
-                val rowInserted = try {
-                    runBlocking { filmRollRepository.insertSingle(importRow) }
-                    true
-                } catch (e: Throwable) {
-                    Log.w("SpektraShotViewModel", "匯入單張紀錄寫入失敗: ${e.message}")
-                    false
+                var rowInserted = false
+                var importToken: DarkroomPreviewTracker.Token? = null
+                var staleBeforeInsert = false
+                synchronized(galleryImportGate) {
+                    if (!galleryImportGate.isActive(importOp)) {
+                        staleBeforeInsert = true
+                    } else {
+                        rowInserted = try {
+                            runBlocking { filmRollRepository.insertSingle(importRow) }
+                            true
+                        } catch (e: Throwable) {
+                            Log.w("SpektraShotViewModel", "匯入單張紀錄寫入失敗: ${e.message}")
+                            false
+                        }
+                        if (rowInserted) {
+                            currentRecipe = recipe
+                            // RG-R99-02 / R11 C：Room 寫入後仍在同一 gate monitor 內綁定
+                            // sourceKey 並取得 preview token，不讓失效操作重新取得有效 token。
+                            importToken = galleryImportGate.bindAndRequestPreview(
+                                importOp,
+                                sourceKey,
+                                darkroomPreviewTracker
+                            )
+                        }
+                    }
+                }
+                if (staleBeforeInsert) {
+                    // 未寫入 Room 的持久副本是孤兒，依既有策略清理；來源 URI 不動。
+                    discardUncommittedImportCopy(original, uri)
+                    return@execute
                 }
                 if (!rowInserted) {
                     mainHandler.post {
-                        isProcessing = false
-                        errorMessage = "匯入紀錄寫入失敗"
+                        galleryImportGate.runIfActive(importOp) {
+                            isProcessing = false
+                            errorMessage = "匯入紀錄寫入失敗"
+                        }
                     }
                     return@execute
                 }
-
-                // RG-R99-02: 執行期來源/generation 驗證；import 期間若離開/
-                // 重拍，舊回呼不得覆蓋新狀態。
-                val importToken = darkroomPreviewTracker.request(sourceKey)
+                val token = importToken ?: return@execute
                 renderCoordinator.renderPreviewFromFile(original, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
-                    if (!darkroomPreviewTracker.accept(importToken, sourceKey)) return@renderPreviewFromFile
-                    try {
-                        clearPreviewBusy()
-                        // B02b/B3: 換照片時先清除舊 preview 身分，避免 A 的 preview 被當成 B。
-                        clearPreview()
-                        if (previewBmp != null) {
-                            setNativePreview(
-                                previewBmp,
-                                photoId = photoId,
+                    if (!galleryImportGate.acceptPreviewCallback(importOp, sourceKey, darkroomPreviewTracker, token)) {
+                        return@renderPreviewFromFile
+                    }
+                    galleryImportGate.runIfActive(importOp) {
+                        try {
+                            clearPreviewBusy()
+                            // B02b/B3: 換照片時先清除舊 preview 身分，避免 A 的 preview 被當成 B。
+                            clearPreview()
+                            if (previewBmp != null) {
+                                setNativePreview(
+                                    previewBmp,
+                                    photoId = photoId,
+                                    sourceKey = sourceKey,
+                                    baseDigest = baseRecipeDigest(recipe),
+                                )
+                            }
+                            if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
+
+                            lastRenderTier = tier
+                            lastRenderEngine = usedEngine
+                            lastRenderElapsedMs = elapsedMs
+                            lastRenderErrorMsg = errorMsg
+                            lastRenderRoute = route
+
+                            // #107 r9 B2：previewBmp 只是暗房預覽，不再壓成 import_proc_*.jpg 冒充
+                            // 成片；真正的成片只在明確儲存時由 renderExport 從持久原片完整輸出。
+                            if (previewBmp == null) {
+                                val reason = errorMsg ?: GalleryImportPolicy.MESSAGE_PREVIEW_RENDER_FAILED
+                                errorMessage = reason
+                                lastRenderErrorMsg = reason
+                            }
+
+                            resultPhoto = PhotoResult(
+                                id = photoId,
                                 sourceKey = sourceKey,
-                                baseDigest = baseRecipeDigest(recipe),
+                                originalUri = uri,
+                                originalFile = original,
+                                processedUri = null,
+                                processedFile = null,
+                                filmPresetId = recipe.filmProfileId,
+                                timestampMs = System.currentTimeMillis(),
+                                recipe = recipe,
+                                engineUsed = usedEngine,
+                                renderMs = elapsedMs
                             )
+                            showOriginal = previewBmp == null
+                            resultRoute = ResultRoute.Darkroom
+                            recentPhotoFile = original
+                            // r9 B2：持久紀錄只在成片成功匯出後指向成片；匯入當下不寫「最後拍攝」
+                            // 紀錄（否則重開後會指向已不存在的預覽檔或尚未匯出的預覽）。
+                            // External images remain a preview until explicitly saved. Never infer a roll.
+                        } catch (t: Throwable) {
+                            // #107 lane B：失敗或取消都要結束 busy 並回報原因，不可卡在處理中。
+                            clearPreviewBusy()
+                            errorMessage = "匯入處理失敗：${t.message ?: t.javaClass.simpleName}"
                         }
-                        if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
-
-                        lastRenderTier = tier
-                        lastRenderEngine = usedEngine
-                        lastRenderElapsedMs = elapsedMs
-                        lastRenderErrorMsg = errorMsg
-                        lastRenderRoute = route
-
-                        // #107 r9 B2：previewBmp 只是暗房預覽，不再壓成 import_proc_*.jpg 冒充
-                        // 成片；真正的成片只在明確儲存時由 renderExport 從持久原片完整輸出。
-                        if (previewBmp == null) {
-                            val reason = errorMsg ?: GalleryImportPolicy.MESSAGE_PREVIEW_RENDER_FAILED
-                            errorMessage = reason
-                            lastRenderErrorMsg = reason
-                        }
-
-                        resultPhoto = PhotoResult(
-                            id = photoId,
-                            sourceKey = sourceKey,
-                            originalUri = uri,
-                            originalFile = original,
-                            processedUri = null,
-                            processedFile = null,
-                            filmPresetId = recipe.filmProfileId,
-                            timestampMs = System.currentTimeMillis(),
-                            recipe = recipe,
-                            engineUsed = usedEngine,
-                            renderMs = elapsedMs
-                        )
-                        showOriginal = previewBmp == null
-                        resultRoute = ResultRoute.Darkroom
-                        recentPhotoFile = original
-                        // r9 B2：持久紀錄只在成片成功匯出後指向成片；匯入當下不寫「最後拍攝」
-                        // 紀錄（否則重開後會指向已不存在的預覽檔或尚未匯出的預覽）。
-                        // External images remain a preview until explicitly saved. Never infer a roll.
-                    } catch (t: Throwable) {
-                        // #107 lane B：失敗或取消都要結束 busy 並回報原因，不可卡在處理中。
-                        clearPreviewBusy()
-                        errorMessage = "匯入處理失敗：${t.message ?: t.javaClass.simpleName}"
                     }
                 }
             } catch (e: Exception) {
                 mainHandler.post {
-                    isProcessing = false
-                    errorMessage = "相簿匯入失敗：${e.message}"
+                    galleryImportGate.runIfActive(importOp) {
+                        isProcessing = false
+                        errorMessage = "相簿匯入失敗：${e.message}"
+                    }
                 }
             }
         }
+    }
+
+    /** R11 C：只刪除本次匯入自行建立的未提交副本；來源 URI 指向的檔案永不刪除。 */
+    private fun discardUncommittedImportCopy(file: File, sourceUri: Uri) {
+        if (file.absolutePath == sourceUri.path) return
+        runCatching { file.delete() }
+    }
+
+    private fun recycleStaleImportPreview(bitmap: Bitmap) {
+        runCatching { if (!bitmap.isRecycled) bitmap.recycle() }
     }
 
     // -----------------------------------------------------------------------
@@ -2182,6 +2320,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // 避免 A 的晚回呼覆蓋 B 的畫面或讓舊 ref 被當成 B 分享。
         invalidateSavedExport()
         detachActiveExport()
+        // R11 C：開啟其他照片時使飛行中的匯入失效，避免晚回呼切回舊匯入。
+        galleryImportGate.invalidateAndClear(darkroomPreviewTracker)
         val ref = FrameDarkroomPolicy.FrameRef(
             photoId = photo.photoId,
             rollId = photo.rollId,
@@ -2263,7 +2403,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      */
     fun clearFrameEdit() {
         darkroomFrameRef = null
-        darkroomPreviewTracker.clear()
+        // R11 C：重拍／離開／切換來源同時使匯入 operation 與 preview token 失效。
+        galleryImportGate.invalidateAndClear(darkroomPreviewTracker)
     }
 
     /**
@@ -2825,6 +2966,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         livePreviewEffectApplied = false
         livePreviewActive = false
         gpuPreviewStatus = GpuPreviewStatus.IDLE
+        previewEffectiveEngine = null
+        galleryImportGate.invalidate()
         // R9.9-C: onCleared() fires only on final ViewModel destruction (a
         // configuration change reuses the same instance). clearCaches() alone
         // only queues session cleanup onto renderExecutor and leaves that

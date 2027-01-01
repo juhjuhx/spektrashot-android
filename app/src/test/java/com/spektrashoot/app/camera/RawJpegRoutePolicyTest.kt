@@ -242,8 +242,8 @@ class RawJpegRoutePolicyTest {
         assertTrue(cam.contains("onError(\"RAW 擷取失敗（只取得 JPEG，未冒充 RAW）\")"))
         // RAW 路由必須仍在 camera2 DNG fallback 之前被分派，且回傳 frozenContext。
         val idxCameraX = cam.indexOf("val cameraxRawPlan = lastRawJpegPlan")
-        val idxDng = cam.indexOf("if (qualityDecision?.requiresDngPath == true) {")
-        assertTrue("CameraX RAW 分派需在 Camera2 DNG 之前", idxCameraX in 0 until idxDng)
+        val idxDng = cam.indexOf("if (qualityDecision?.requiresDngPath == true) {", idxCameraX)
+        assertTrue("CameraX RAW 分派需在 Camera2 DNG 之前", idxCameraX >= 0 && idxDng > idxCameraX)
         // 不 unbind 相機：captureRawViaCameraX 內不得呼叫 unbindAll。
         val fnStart = cam.indexOf("private fun captureRawViaCameraX(")
         val fnEnd = cam.indexOf("private fun finishRawJpeg(", fnStart)

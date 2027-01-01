@@ -1,6 +1,7 @@
 package com.spektrashoot.app.camera
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -67,13 +68,17 @@ class ControlRequestPolicyTest {
     }
 
     @Test
-    fun evRequestOnDngPathIsBlockedWithExplicitNote() {
+    fun evRequestOnDngPathUsesSameCameraIdInsteadOfUnconditionalBlock() {
         val cm = cameraManagerSource()
-        assertTrue(cm.contains("controlNote = \"EV 未套用：RAW/DNG 路徑\""))
+        // R11 A：DNG 路徑不再無條件擋 EV；改走實際 camera ID 的 Camera2 range。
+        assertFalse(cm.contains("controlNote = \"EV 未套用：RAW/DNG 路徑\""))
         val ev = cm.indexOf("fun setEvOffset(")
-        val dng = cm.indexOf("val requiresDng = qualityDecision?.requiresDngPath == true", ev)
-        val applied = cm.indexOf("requestedEvIndex = idx", ev)
-        assertTrue("EV DNG guard must precede the request", ev >= 0 && dng > ev && dng < applied)
+        val dng = cm.indexOf("if (qualityDecision?.requiresDngPath == true) {", ev)
+        val routed = cm.indexOf("requestDngEv(offsetEv)", ev)
+        assertTrue("DNG EV route must precede the CameraX request", ev >= 0 && dng > ev && dng < routed)
+        // AE_MODE_OFF 與 EV 仍互斥且明示阻擋。
+        assertTrue(cm.contains("dngControlState.requestEv(offsetEv, manualExposureActive = true)"))
+        assertTrue(cm.contains("requestEv(offsetEv, manualExposureActive = false)"))
     }
 
     @Test

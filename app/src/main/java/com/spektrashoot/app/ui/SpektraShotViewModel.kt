@@ -1198,6 +1198,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             cropSpec = cropSpec,
             livePreviewActive = cameraManager.livePreviewActive,
             previewDegradedReason = cameraManager.previewDegradedReason,
+            controlNote = cameraManager.controlNote,
+            previewStage = cameraManager.previewStage.name,
+            previewEvidence = cameraManager.previewEvidence(),
             bindError = cameraManager.lastBindError
         ).copy(finder = com.spektrashoot.app.ui.state.FinderReadback(
             epoch = cameraManager.bindEpoch, ready = cameraManager.canCapture,

@@ -1960,6 +1960,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             logState(currentState, message = controlNote)
             return
         }
+        // P0 #107 C：RAW/DNG 路徑不吃 CameraX 曝光補償 —— 明示不假裝已套用。
+        val requiresDng = qualityDecision?.requiresDngPath == true
+        if (requiresDng) {
+            controlNote = "EV 未套用：RAW/DNG 路徑"
+            logState(currentState, message = controlNote)
+            return
+        }
         val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
         // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
         requestedEvIndex = idx

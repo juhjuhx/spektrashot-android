@@ -5,6 +5,7 @@ import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CaptureQualityDecision
 import com.spektrashoot.app.camera.CaptureQueuePolicy
 import com.spektrashoot.app.camera.LensDescriptor
+import com.spektrashoot.app.camera.PreviewEvidencePolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.finish.CropSpec
 import com.spektrashoot.app.library.FilmRollEntity
@@ -141,6 +142,12 @@ data class CameraUiState(
     val showSettingsDialog: Boolean = false,
     val showDiagnosticsSheet: Boolean = false,
     val finder: FinderReadback = FinderReadback(),
+    /** P0 #107 C：控制被拒／未支援的明示原因（空字串 = 無）。 */
+    val controlNote: String = "",
+    /** P0 #107 A：分層取景所在層（NATIVE_ONLY / WITH_ANALYSIS / WITH_GPU）。 */
+    val previewStage: String = "NATIVE_ONLY",
+    /** P0 #107 A：取景證據分級（串流狀態不等於可見像素）。 */
+    val previewEvidence: PreviewEvidencePolicy.Evidence = PreviewEvidencePolicy.Evidence.NONE,
     /**
      * P0 急修：可選功能（GPU 底片效果／即時分析）無法加入本次綁定時的降級原因。
      * null = 完整綁定。畫面必須明示降級，不能假裝有即時底片效果。

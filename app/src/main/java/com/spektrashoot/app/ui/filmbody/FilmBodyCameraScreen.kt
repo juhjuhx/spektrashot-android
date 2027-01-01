@@ -961,7 +961,15 @@ fun FilmBodyCameraScreen(
                                 enabled = PreviewStatusPolicy.torchEnabled(busy, ui.finder.flash, ui.finder.torch),
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Text(ExposureControlPolicy.torchLine(ui.finder.flash, ui.finder.torch))
+                                Text(
+                                    ExposureControlPolicy.torchLine(
+                                        hasFlash = ui.finder.flash,
+                                        torchOn = ui.finder.torch,
+                                        requestedOn = ui.finder.torchRequested,
+                                        status = ui.finder.torchStatus,
+                                        reason = ui.finder.torchReason
+                                    )
+                                )
                             }
                             Text(
                                 ExposureControlPolicy.faceShutterLine(supported = false),

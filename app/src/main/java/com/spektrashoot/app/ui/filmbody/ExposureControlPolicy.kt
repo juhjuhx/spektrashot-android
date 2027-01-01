@@ -75,9 +75,23 @@ object ExposureControlPolicy {
      * 補光（持續光源 torch）的能力與狀態。
      * `hasFlash == false` 時不可用；已亮時顯示「已開」，未亮時顯示「可開」。
      */
-    fun torchLine(hasFlash: Boolean, torchOn: Boolean, supported: Boolean = true): String = when {
+    fun torchLine(
+        hasFlash: Boolean,
+        torchOn: Boolean,
+        supported: Boolean = true,
+        requestedOn: Boolean = torchOn,
+        status: ControlStatus = ControlStatus.IDLE,
+        reason: String? = null
+    ): String = when {
         !supported -> "補光：本機未提供補光控制介面"
         !hasFlash -> "補光：本鏡頭無補光燈"
+        status == ControlStatus.UNSUPPORTED ->
+            "補光：未支援（${reason ?: "TORCH_NO_FLASH"}）"
+        status == ControlStatus.FAILED ->
+            "補光：未套用（${reason ?: "TORCH_FAILED"}）"
+        status == ControlStatus.PENDING ->
+            if (requestedOn != torchOn) "補光：請求中（要求${if (requestedOn) "開" else "關"}，等待硬體回讀）"
+            else "補光：請求中"
         torchOn -> "補光：已開啟（持續光源）"
         else -> "補光：可用（關閉中）"
     }

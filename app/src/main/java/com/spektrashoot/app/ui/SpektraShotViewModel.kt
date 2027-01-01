@@ -1213,6 +1213,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             camera2 = catalog?.lenses.orEmpty().joinToString { it.cameraId + it.physicalCameraIds },
             still = cameraManager.lastStill, hold = cameraManager.holdingMeter,
             flash = cameraManager.hasFlash, torch = cameraManager.isTorchOn,
+            torchRequested = cameraManager.torchReadback.requestedOn,
+            torchStatus = cameraManager.torchStatus,
+            torchReason = cameraManager.torchReadback.reason,
             locked = cameraManager.aeLocked, lockSupported = cameraManager.supportsAeLock,
             daylight = cameraManager.daylight, daylightSupported = cameraManager.supportsDaylight,
             note = cameraManager.controlNote
@@ -1223,29 +1226,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // 同步到面板（CONFIRMED / FAILED / UNSUPPORTED 分開，不把 requested 當確認）。
         val exposureReadback = cameraManager.manualExposureReadback
         val requestedExposure = manualState.exposure
-        val matchesRequest = exposureReadback.requestedIso == requestedExposure.requestedIso &&
-            exposureReadback.requestedExposureTimeNs == requestedExposure.requestedExposureTimeNs
-        val syncedExposure = when {
-            !matchesRequest -> requestedExposure
-            exposureReadback.status == com.spektrashoot.app.ui.state.ControlStatus.CONFIRMED ->
-                requestedExposure.copy(
-                    confirmedIso = exposureReadback.confirmedIso,
-                    confirmedExposureTimeNs = exposureReadback.confirmedExposureTimeNs,
-                    status = com.spektrashoot.app.ui.state.ControlStatus.CONFIRMED,
-                    message = null
-                )
-            exposureReadback.status == com.spektrashoot.app.ui.state.ControlStatus.FAILED ->
-                requestedExposure.copy(
-                    status = com.spektrashoot.app.ui.state.ControlStatus.FAILED,
-                    message = exposureReadback.reason
-                )
-            exposureReadback.status == com.spektrashoot.app.ui.state.ControlStatus.UNSUPPORTED ->
-                requestedExposure.copy(
-                    status = com.spektrashoot.app.ui.state.ControlStatus.UNSUPPORTED,
-                    message = exposureReadback.reason
-                )
-            else -> requestedExposure
-        }
+        val syncedExposure = com.spektrashoot.app.ui.state.ManualExposureSyncPolicy.sync(
+            current = requestedExposure,
+            readback = exposureReadback
+        )
         manualState = manualState.copy(
             previewPlan = cameraManager.previewManualPlan,
             exposure = syncedExposure
@@ -1659,12 +1643,27 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                                 filmRollRepository.commitSingleDevelopment(
                                     photoId, requireNotNull(durablePath), renderStatus
                                 )
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
                             } catch (e: Throwable) {
                                 Log.w("SpektraShotViewModel", "單張成片 Room 回寫失敗: ${e.message}")
                                 false
                             }
                         }
                     } else false
+                    // 審查 #3：DB 寫入期間 retake／切換／離開暗房可能已 invalidate token。
+                    // 舊回呼不得再改 UI 狀態或清掉新請求的 busy；已提交的列保留（檔案存在），
+                    // 未提交的孤兒檔則清掉。
+                    if (!darkroomPreviewTracker.accept(exportToken, sourceKey)) {
+                        val orphan = processedFile
+                        if (orphan != null && !committed &&
+                            orphan.absolutePath != rawFile.absolutePath
+                        ) {
+                            withContext(Dispatchers.IO) { runCatching { orphan.delete() } }
+                        }
+                        exportFile.delete()
+                        return@withContext
+                    }
                     val commitRejected = processedFile != null && !committed
                     if (commitRejected) {
                         val orphan = processedFile
@@ -2336,6 +2335,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                             "成片已存至相簿，但持久化失敗；未寫回底片卷（不偽裝成功）"
                         )
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Throwable) {
                     Log.w("SpektraShotVM", "存回原卷失敗（相簿匯出不受影響）: ${e.message}")
                 }
@@ -2399,6 +2400,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 runCatching { previousProcessedFile?.delete() }
             }
             true
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            runCatching { if (newDurable?.absolutePath != exportFile.absolutePath) newDurable?.delete() }
+            throw e
         } catch (e: Throwable) {
             runCatching { if (newDurable?.absolutePath != exportFile.absolutePath) newDurable?.delete() }
             Log.w("SpektraShotVM", "單張成片存回失敗: ${e.message}")

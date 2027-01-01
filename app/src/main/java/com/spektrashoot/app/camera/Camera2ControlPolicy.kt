@@ -19,6 +19,7 @@ object Camera2ControlPolicy {
     const val INCOMPLETE_EXPOSURE_REQUEST = "INCOMPLETE_EXPOSURE_REQUEST"
     const val EXPOSURE_REJECTED = "EXPOSURE_REJECTED"
     const val REQUEST_FAILED = "REQUEST_FAILED"
+    const val CLEAR_FAILED = "CLEAR_FAILED"
     const val READBACK_MISSING = "READBACK_MISSING"
     const val READBACK_DIVERGED = "READBACK_DIVERGED"
     const val READBACK_PENDING = "READBACK_PENDING"
@@ -155,6 +156,32 @@ object Camera2ControlPolicy {
     /** 已送到 Camera2 但 future 失敗：標成 FAILED，保留 requested，不覆寫 confirmed。 */
     fun failRequestedExposure(current: ExposureReadback, reason: String = REQUEST_FAILED): ExposureReadback =
         current.copy(status = ControlStatus.FAILED, reason = reason)
+
+    /**
+     * 清除手動曝光選項失敗：硬體可能仍停在 AE_MODE_OFF。
+     * 狀態必須留在 FAILED(CLEAR_FAILED)，不能假裝已回到自動。
+     */
+    fun clearFailedExposure(current: ExposureReadback): ExposureReadback = ExposureReadback(
+        requestedIso = current.requestedIso,
+        confirmedIso = current.confirmedIso,
+        requestedExposureTimeNs = current.requestedExposureTimeNs,
+        confirmedExposureTimeNs = current.confirmedExposureTimeNs,
+        status = ControlStatus.FAILED,
+        reason = CLEAR_FAILED
+    )
+
+    /**
+     * 手動曝光回讀是否該評估這一幀。
+     *
+     * 預覽套得下曝光時每幀都評估（不能在數值不變時跳過，否則分歧永遠累積不到
+     * 門檻、CONFIRMED 也不會穩定）；長快門預覽維持自動曝光，只接受 still
+     * capture 的結果，避免把預覽的 AE 值誤判為分歧。
+     */
+    fun shouldEvaluateManualReadback(
+        manualExposureActive: Boolean,
+        previewAppliesExposure: Boolean,
+        isStillCapture: Boolean
+    ): Boolean = manualExposureActive && (previewAppliesExposure || isStillCapture)
 
     /**
      * 用預覽 `TotalCaptureResult` 的實際值更新手動曝光狀態。

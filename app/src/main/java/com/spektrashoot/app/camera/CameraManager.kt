@@ -918,6 +918,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         manualExposureActive = false
         manualExposureAeOffActive = false
         camera2ManualOptionsApplied = false
+        lastReadbackAeMode = null
+        lastReadbackIso = null
+        lastReadbackExposureNs = null
         manualExposureReadback = Camera2ControlPolicy.ExposureReadback()
         requestedTorchOn = false
         confirmedTorchOn = false
@@ -1298,6 +1301,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         manualExposureActive = false
         manualExposureAeOffActive = false
         camera2ManualOptionsApplied = false
+        lastReadbackAeMode = null
+        lastReadbackIso = null
+        lastReadbackExposureNs = null
         manualExposureReadback = Camera2ControlPolicy.ExposureReadback()
         boundCameraFacts = BoundCameraFacts(requestedCameraId = requestedId)
         exposedIds = provider.availableCameraInfos.mapNotNull { info ->
@@ -1410,7 +1416,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     val readbackAe = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_MODE)
                     val readbackIso = result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY)
                     val readbackExp = result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME)
-                    if (physical != activePhysicalId || still || lock != aeLocked || sun != daylight ||
+                    val manualReadbackNeeded = Camera2ControlPolicy.shouldEvaluateManualReadback(
+                        manualExposureActive, previewManualPlan.applyExposure, still
+                    )
+                    if (manualReadbackNeeded || physical != activePhysicalId || still ||
+                        lock != aeLocked || sun != daylight ||
                         readbackAe != lastReadbackAeMode || readbackIso != lastReadbackIso ||
                         readbackExp != lastReadbackExposureNs
                     ) {
@@ -1427,7 +1437,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                                 lastReadbackIso = readbackIso
                                 lastReadbackExposureNs = readbackExp
                                 val readbackChanged = updateManualExposureReadback(
-                                    readbackAe, readbackIso, readbackExp
+                                    readbackAe, readbackIso, readbackExp, isStill = still
                                 )
                                 if (observation != null) lastStill = observation
                                 if (readbackChanged || observation != null) {
@@ -1709,6 +1719,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 if (epoch == bindEpoch) {
                     confirmedTorchOn = camera?.cameraInfo?.torchState?.value ==
                         androidx.camera.core.TorchState.ON
+                    if (torchFailed) {
+                        // 硬體回讀是權威：先前 future 失敗但硬體狀態已變，不能再卡 FAILED。
+                        requestedTorchOn = confirmedTorchOn
+                        torchFailed = false
+                        torchFailureReason = null
+                    }
                     syncTorchReadback()
                     onStateChanged?.invoke(currentState)
                 }
@@ -2141,7 +2157,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             return
         }
         // C2：AE_MODE_OFF（手動曝光）期間 EV 互斥；切回自動清掉手動要求後才放行。
-        Camera2ControlPolicy.evBlockedReason(manualExposureActive || previewManualPlan.applyExposure)?.let { blocked ->
+        Camera2ControlPolicy.evBlockedReason(
+            manualExposureActive || manualExposureAeOffActive || previewManualPlan.applyExposure
+        )?.let { blocked ->
             controlNote = blocked
             logState(currentState, message = blocked)
             onStateChanged?.invoke(currentState)
@@ -2285,7 +2303,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
     fun currentEvUiState(): com.spektrashoot.app.ui.state.EvState {
         val state = evState
-        val blockedByAeOff = manualExposureActive || previewManualPlan.applyExposure
+        val blockedByAeOff = manualExposureActive || manualExposureAeOffActive ||
+            previewManualPlan.applyExposure
         return CameraControlStatePolicy.evState(
             requestedIndex = requestedEvIndex,
             confirmedIndex = evIndex,
@@ -2634,37 +2653,29 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     ) {
         when (val decision = Camera2ControlPolicy.decideExposure(manualCapabilities, request)) {
             is Camera2ControlPolicy.ExposureCommand.Apply -> {
-                val same = manualExposureActive &&
-                    manualExposureReadback.requestedIso == decision.iso &&
-                    manualExposureReadback.requestedExposureTimeNs == decision.exposureTimeNs
                 manualExposureActive = true
-                if (!same) {
-                    manualExposureSerial++
-                    manualExposureDivergences = 0
-                    manualExposureReadback = Camera2ControlPolicy.pendingExposure(
-                        iso = decision.iso,
-                        exposureTimeNs = decision.exposureTimeNs,
-                        reason = if (previewPlan.applyExposure) null else Camera2ControlPolicy.PREVIEW_BUDGET_EXCEEDED
-                    )
-                } else if (!previewPlan.applyExposure &&
-                    manualExposureReadback.status != com.spektrashoot.app.ui.state.ControlStatus.CONFIRMED
-                ) {
-                    manualExposureReadback = manualExposureReadback.copy(
-                        status = com.spektrashoot.app.ui.state.ControlStatus.PENDING,
-                        reason = Camera2ControlPolicy.PREVIEW_BUDGET_EXCEEDED
-                    )
-                }
+                // 每次請求（含同值重按重試）都重新送 options、清 divergences 與
+                // 舊讀回；不能因 requested 相同就跳過，否則 FAILED 會永遠 sticky。
+                manualExposureSerial++
+                manualExposureDivergences = 0
+                lastReadbackAeMode = null
+                lastReadbackIso = null
+                lastReadbackExposureNs = null
+                manualExposureReadback = Camera2ControlPolicy.pendingExposure(
+                    iso = decision.iso,
+                    exposureTimeNs = decision.exposureTimeNs,
+                    reason = if (previewPlan.applyExposure) null
+                    else Camera2ControlPolicy.PREVIEW_BUDGET_EXCEEDED
+                )
             }
             is Camera2ControlPolicy.ExposureCommand.Clear -> {
                 manualExposureActive = false
-                if (manualExposureReadback.requestedIso != null ||
-                    manualExposureReadback.requestedExposureTimeNs != null ||
-                    manualExposureReadback.status != com.spektrashoot.app.ui.state.ControlStatus.IDLE
-                ) {
-                    manualExposureSerial++
-                    manualExposureDivergences = 0
-                    manualExposureReadback = Camera2ControlPolicy.ExposureReadback()
-                }
+                manualExposureSerial++
+                manualExposureDivergences = 0
+                lastReadbackAeMode = null
+                lastReadbackIso = null
+                lastReadbackExposureNs = null
+                manualExposureReadback = Camera2ControlPolicy.ExposureReadback()
             }
             is Camera2ControlPolicy.ExposureCommand.Unsupported -> {
                 manualExposureActive = false
@@ -2685,9 +2696,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
     }
 
-    /** 用預覽 TotalCaptureResult 的實際硬體回讀更新手動曝光狀態。 */
-    private fun updateManualExposureReadback(aeMode: Int?, iso: Int?, exposureTimeNs: Long?): Boolean {
-        if (!manualExposureActive || !previewManualPlan.applyExposure) return false
+    /** 用 TotalCaptureResult 的實際硬體回讀更新手動曝光狀態。 */
+    private fun updateManualExposureReadback(
+        aeMode: Int?,
+        iso: Int?,
+        exposureTimeNs: Long?,
+        isStill: Boolean
+    ): Boolean {
+        if (!Camera2ControlPolicy.shouldEvaluateManualReadback(
+                manualExposureActive, previewManualPlan.applyExposure, isStill
+            )
+        ) return false
         val before = manualExposureReadback
         val result = Camera2ControlPolicy.applyExposureReadback(
             current = before,
@@ -2737,6 +2756,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         apply.frameDurationNs
                     )
                     .build()
+                // 保守：送request前就記下「選項可能已在 session」，失敗時不歸零，
+                // 確保之後恢復自動一定會送 clearCaptureRequestOptions。
                 camera2ManualOptionsApplied = true
                 manualExposureAeOffActive = true
                 val future = camera2Control.setCaptureRequestOptions(options)
@@ -2745,8 +2766,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         return@addListener
                     }
                     if (runCatching { future.get() }.isFailure) {
-                        camera2ManualOptionsApplied = false
-                        manualExposureAeOffActive = false
+                        camera2ManualOptionsApplied = true
+                        manualExposureAeOffActive = true
                         manualExposureReadback = Camera2ControlPolicy.failRequestedExposure(
                             manualExposureReadback,
                             Camera2ControlPolicy.REQUEST_FAILED
@@ -2760,8 +2781,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     }
                 }, ContextCompat.getMainExecutor(context))
             } else {
-                manualExposureAeOffActive = false
                 if (camera2ManualOptionsApplied) {
+                    // 清除期間仍可能停在 AE_OFF，先維持 EV 互斥直到 clear 成功。
+                    manualExposureAeOffActive = true
                     val future = camera2Control.clearCaptureRequestOptions()
                     future.addListener({
                         if (!Camera2ControlPolicy.acceptCallback(epoch, bindEpoch, serial, manualExposureSerial)) {
@@ -2769,17 +2791,27 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         }
                         if (runCatching { future.get() }.isSuccess) {
                             camera2ManualOptionsApplied = false
+                            manualExposureAeOffActive = false
+                            controlNote = "已恢復自動曝光"
                         } else {
+                            camera2ManualOptionsApplied = true
+                            manualExposureAeOffActive = true
+                            manualExposureReadback = Camera2ControlPolicy.clearFailedExposure(
+                                manualExposureReadback
+                            )
                             controlNote = "清除手動曝光選項失敗"
+                            logState(currentState, errorCode = "MANUAL_CLEAR_FAILED", message = controlNote)
                         }
                         onStateChanged?.invoke(currentState)
                     }, ContextCompat.getMainExecutor(context))
+                } else {
+                    manualExposureAeOffActive = false
                 }
             }
         } catch (e: Throwable) {
-            manualExposureAeOffActive = false
             if (shouldApply) {
-                camera2ManualOptionsApplied = false
+                camera2ManualOptionsApplied = true
+                manualExposureAeOffActive = true
                 manualExposureReadback = Camera2ControlPolicy.failRequestedExposure(
                     manualExposureReadback,
                     Camera2ControlPolicy.REQUEST_FAILED
@@ -2788,7 +2820,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 logState(currentState, errorCode = "MANUAL_EXPOSURE_FAILED", message = controlNote)
                 onStateChanged?.invoke(currentState)
             } else {
-                Log.w(TAG, "清除手動曝光選項失敗: ${e.message}")
+                camera2ManualOptionsApplied = true
+                manualExposureAeOffActive = true
+                manualExposureReadback = Camera2ControlPolicy.clearFailedExposure(
+                    manualExposureReadback
+                )
+                controlNote = "清除手動曝光選項失敗"
+                logState(currentState, errorCode = "MANUAL_CLEAR_FAILED", message = controlNote)
+                onStateChanged?.invoke(currentState)
             }
         }
     }

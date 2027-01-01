@@ -97,6 +97,10 @@ data class FinderReadback(
     val hold: Boolean = false,
     val flash: Boolean = false,
     val torch: Boolean = false,
+    /** C2：使用者要求的補光狀態（requested）與實際回讀分開。 */
+    val torchRequested: Boolean = false,
+    val torchStatus: ControlStatus = ControlStatus.IDLE,
+    val torchReason: String? = null,
     val lockSupported: Boolean = false,
     val locked: Boolean? = null,
     val daylightSupported: Boolean = false,

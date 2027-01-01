@@ -88,7 +88,8 @@ object CameraControlStatePolicy {
         lowerIndex: Int,
         upperIndex: Int,
         supported: Boolean,
-        failed: Boolean = false
+        failed: Boolean = false,
+        reason: String? = null
     ): EvState {
         // 不支援、step 非法、或範圍退化 → UNSUPPORTED（不得顯示假滑桿）。
         if (!supported || step <= 0f || step.isNaN() || upperIndex <= lowerIndex) {
@@ -98,7 +99,8 @@ object CameraControlStatePolicy {
                 step = if (step > 0f && !step.isNaN()) step else 1.0f,
                 lowerIndex = 0,
                 upperIndex = 0,
-                status = ControlStatus.UNSUPPORTED
+                status = ControlStatus.UNSUPPORTED,
+                reason = reason
             )
         }
         val requested = requestedIndex.coerceIn(lowerIndex, upperIndex)
@@ -114,7 +116,8 @@ object CameraControlStatePolicy {
             step = step,
             lowerIndex = lowerIndex,
             upperIndex = upperIndex,
-            status = status
+            status = status,
+            reason = if (status == ControlStatus.CONFIRMED) null else reason
         )
     }
 

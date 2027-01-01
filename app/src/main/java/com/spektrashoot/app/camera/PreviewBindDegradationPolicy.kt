@@ -60,7 +60,13 @@ object PreviewBindCandidatePolicy {
     const val REASON_STANDARD_JPEG_FALLBACK = "STANDARD_JPEG:FALLBACK"
     const val REASON_OPTIONAL_FEATURES_DROPPED = "PREVIEW_BIND:OPTIONAL_DROPPED"
 
-    enum class Kind { CURRENT_CONFIG, NO_OPTIONAL, STANDARD_JPEG }
+    enum class Kind {
+        CURRENT_CONFIG,
+        NO_OPTIONAL,
+        STANDARD_FEATURES,
+        STANDARD_ANALYSIS,
+        STANDARD_JPEG
+    }
 
     data class Candidate(
         val kind: Kind,
@@ -76,53 +82,92 @@ object PreviewBindCandidatePolicy {
         val reason: String?
     )
 
+    private fun currentConfig(hasEffect: Boolean, hasAnalysis: Boolean) = Candidate(
+        kind = Kind.CURRENT_CONFIG,
+        includesEffect = hasEffect,
+        includesAnalysis = hasAnalysis,
+        usesCurrentUseCaseConfig = true,
+        standardJpeg = false,
+        usesCustomResolutionFilter = true,
+        usesForcedSizeOrAspect = true,
+        usesRawOrUltraHdr = true,
+        usesManualCamera2Interop = true,
+        reason = null
+    )
+
+    private fun noOptional(reason: String?) = Candidate(
+        kind = Kind.NO_OPTIONAL,
+        includesEffect = false,
+        includesAnalysis = false,
+        usesCurrentUseCaseConfig = true,
+        standardJpeg = false,
+        usesCustomResolutionFilter = true,
+        usesForcedSizeOrAspect = true,
+        usesRawOrUltraHdr = true,
+        usesManualCamera2Interop = true,
+        reason = reason
+    )
+
+    /**
+     * 標準 builder 協商，但保留 requested 的 analysis / GPU effect。
+     * 自訂 ResolutionFilter／手動 interop／RAW 仍全部剝除，因此不會重蹈
+     * vc90 標準 JPEG fallback 一次把即時效果與分析全丟掉的問題。
+     */
+    private fun standard(
+        kind: Kind,
+        includesEffect: Boolean,
+        includesAnalysis: Boolean,
+        reason: String?
+    ) = Candidate(
+        kind = kind,
+        includesEffect = includesEffect,
+        includesAnalysis = includesAnalysis,
+        usesCurrentUseCaseConfig = false,
+        standardJpeg = true,
+        usesCustomResolutionFilter = false,
+        usesForcedSizeOrAspect = false,
+        usesRawOrUltraHdr = false,
+        usesManualCamera2Interop = false,
+        reason = reason
+    )
+
     fun candidates(hasEffect: Boolean, hasAnalysis: Boolean): List<Candidate> {
-        val optionalReason = when {
-            // 兩個一起被拿掉時無法證明是 GPU 的錯（可能只是共用的自訂
-            // ResolutionFilter／surface combination 失敗），不可污染 GPU 狀態。
-            hasEffect && hasAnalysis -> REASON_OPTIONAL_FEATURES_DROPPED
-            hasEffect -> PreviewBindDegradationPolicy.REASON_GPU_PREVIEW_BIND_FAILED
-            hasAnalysis -> PreviewBindDegradationPolicy.REASON_LIVE_PREVIEW_BIND_FAILED
-            else -> null
-        }
-        return listOf(
-            Candidate(
-                kind = Kind.CURRENT_CONFIG,
-                includesEffect = hasEffect,
-                includesAnalysis = hasAnalysis,
-                usesCurrentUseCaseConfig = true,
-                standardJpeg = false,
-                usesCustomResolutionFilter = true,
-                usesForcedSizeOrAspect = true,
-                usesRawOrUltraHdr = true,
-                usesManualCamera2Interop = true,
-                reason = null
-            ),
-            Candidate(
-                kind = Kind.NO_OPTIONAL,
-                includesEffect = false,
-                includesAnalysis = false,
-                usesCurrentUseCaseConfig = true,
-                standardJpeg = false,
-                usesCustomResolutionFilter = true,
-                usesForcedSizeOrAspect = true,
-                usesRawOrUltraHdr = true,
-                usesManualCamera2Interop = true,
-                reason = optionalReason
-            ),
-            Candidate(
-                kind = Kind.STANDARD_JPEG,
-                includesEffect = false,
-                includesAnalysis = false,
-                usesCurrentUseCaseConfig = false,
-                standardJpeg = true,
-                usesCustomResolutionFilter = false,
-                usesForcedSizeOrAspect = false,
-                usesRawOrUltraHdr = false,
-                usesManualCamera2Interop = false,
-                reason = REASON_STANDARD_JPEG_FALLBACK
+        if (!hasEffect && !hasAnalysis) {
+            return listOf(
+                currentConfig(false, false),
+                noOptional(null),
+                standard(Kind.STANDARD_JPEG, false, false, REASON_STANDARD_JPEG_FALLBACK)
             )
-        )
+        }
+        val result = mutableListOf(currentConfig(hasEffect, hasAnalysis))
+        if (hasEffect) {
+            // 先保留兩項 requested 能力，只把自訂設定換成標準協商。
+            result += standard(
+                Kind.STANDARD_FEATURES,
+                includesEffect = true,
+                includesAnalysis = hasAnalysis,
+                reason = null
+            )
+            if (hasAnalysis) {
+                // GPU 綁定失敗時至少恢復 CPU 即時分析，不讓拍照 fallback
+                // 直接吃掉整個取景效果。
+                result += standard(
+                    Kind.STANDARD_ANALYSIS,
+                    includesEffect = false,
+                    includesAnalysis = true,
+                    reason = PreviewBindDegradationPolicy.REASON_GPU_PREVIEW_BIND_FAILED
+                )
+            }
+        } else if (hasAnalysis) {
+            result += standard(
+                Kind.STANDARD_ANALYSIS,
+                includesEffect = false,
+                includesAnalysis = true,
+                reason = null
+            )
+        }
+        result += standard(Kind.STANDARD_JPEG, false, false, REASON_STANDARD_JPEG_FALLBACK)
+        return result
     }
 }
 

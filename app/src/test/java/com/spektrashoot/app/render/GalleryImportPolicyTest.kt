@@ -201,4 +201,31 @@ class GalleryImportPolicyTest {
         assertTrue(guard.contains("exportFile.delete()"))
         assertTrue(guard.contains("return@withContext"))
     }
+
+    @Test
+    fun importOriginalMovesToDurableStorageWithRawBytesAndExif() {
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val block = vm.substringAfter("fun importPhotoFromGallery(").substringBefore("// Reprocess (darkroom parameter changes)")
+        // r9 B1：原片先 stage，再交給 DurableAssetStore 持久化，保留原始位元組與 EXIF。
+        assertTrue(block.contains("DurableAssetStore.save("))
+        assertTrue(block.contains("role = GalleryImportPolicy.DURABLE_ROLE"))
+        assertTrue(block.contains("GalleryImportPolicy.MESSAGE_ORIGINAL_PERSIST_FAILED"))
+        // r9 B4：解碼失敗不得刪除持久原片。
+        assertFalse(block.contains("original.delete()"))
+        val decodeFail = block.substringAfter("if (previewSource == null) {").substringBefore("val sourceKey")
+        assertTrue(decodeFail.contains("GalleryImportPolicy.MESSAGE_DECODE_FAILED"))
+        assertFalse(decodeFail.contains(".delete()"))
+    }
+
+    @Test
+    fun importNeverTreatsPreviewBitmapAsProcessedOutputOrDurableRecord() {
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val block = vm.substringAfter("fun importPhotoFromGallery(").substringBefore("// Reprocess (darkroom parameter changes)")
+        // r9 B2：預覽 bitmap 不壓成成片、不寫持久紀錄；processedFile 為 null、顯示原片。
+        assertTrue(block.contains("processedFile = null"))
+        assertTrue(block.contains("showOriginal = previewBmp == null"))
+        assertTrue(block.contains("recentPhotoFile = original"))
+        assertFalse(block.contains("saveLastCapturedPhoto("))
+        assertFalse(block.contains(".compress("))
+    }
 }

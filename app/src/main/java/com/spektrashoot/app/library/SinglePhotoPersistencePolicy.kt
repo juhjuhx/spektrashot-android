@@ -73,4 +73,39 @@ object SinglePhotoPersistencePolicy {
         if (row.originalAssetUri.isNullOrBlank()) return null
         return row
     }
+
+    /**
+     * H2：匯入／切換照片後，舊的暗房卷格 ref 只可用於同一個 photoId；
+     * 不符就丟棄，避免存回上一張卷格。
+     */
+    fun frameRefForPhoto(ref: FrameDarkroomPolicy.FrameRef?, photoId: String): FrameDarkroomPolicy.FrameRef? {
+        if (ref == null || photoId.isBlank()) return null
+        return ref.takeIf { it.photoId == photoId }
+    }
+
+    /**
+     * M3：成功提交新成片後可安全刪除的舊持久成片。
+     * 必須在持久根內、不是新成片本身、也不是原圖；任何不確定就保留（false）。
+     */
+    fun shouldDeleteOldProcessed(
+        oldPath: String?,
+        newPath: String,
+        originalPath: String?,
+        persistentRoots: List<String>
+    ): Boolean {
+        if (oldPath.isNullOrBlank()) return false
+        if (oldPath == newPath) return false
+        if (originalPath != null && oldPath == originalPath) return false
+        val oldCanonical = runCatching { java.io.File(oldPath).canonicalPath }.getOrNull() ?: return false
+        val newCanonical = runCatching { java.io.File(newPath).canonicalPath }.getOrNull() ?: return false
+        if (oldCanonical == newCanonical) return false
+        if (originalPath != null) {
+            val originalCanonical = runCatching { java.io.File(originalPath).canonicalPath }.getOrNull()
+            if (originalCanonical != null && oldCanonical == originalCanonical) return false
+        }
+        val root = persistentRoots.filter { it.isNotBlank() }.mapNotNull { rootPath ->
+            runCatching { java.io.File(rootPath).canonicalPath }.getOrNull()
+        }
+        return root.any { r -> oldCanonical == r || oldCanonical.startsWith(r + java.io.File.separator) }
+    }
 }

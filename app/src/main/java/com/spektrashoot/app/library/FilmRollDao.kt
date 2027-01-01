@@ -242,7 +242,7 @@ interface FilmRollDao {
      */
     @Query(
         "UPDATE photos SET renderStatus = :status, processedAssetUri = :processedUri " +
-            "WHERE photoId = :photoId"
+            "WHERE photoId = :photoId AND rollId IS NULL AND frameNumber = 0"
     )
     suspend fun updateSinglePhotoDevelopment(
         photoId: String, processedUri: String, status: String

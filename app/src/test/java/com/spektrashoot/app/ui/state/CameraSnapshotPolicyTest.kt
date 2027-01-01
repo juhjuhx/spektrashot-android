@@ -170,6 +170,57 @@ class CameraSnapshotPolicyTest {
     }
 
     @Test
+    fun controlNotePreviewStageAndEvidenceAreCarriedIntoTheSnapshot() {
+        // P0 #107：控制被拒原因、分層取景所在層、證據分級都必須進快照，UI 才顯示得到。
+        val before = CameraUiState()
+        assertEquals("", before.controlNote)
+        assertEquals("NATIVE_ONLY", before.previewStage)
+        assertEquals(com.spektrashoot.app.camera.PreviewEvidencePolicy.Evidence.NONE, before.previewEvidence)
+
+        val next = CameraSnapshotPolicy.refresh(
+            previous = before,
+            zoom = ZoomState(),
+            exposure = EvState(),
+            lens = LensState(),
+            qualityDecision = null,
+            focusStatus = CameraControlPolicy.FocusStatus.IDLE,
+            cameraState = CameraState.CAMERA_OPENED,
+            flashMode = 0,
+            captureFeedback = CaptureQueuePolicy.Feedback.IDLE,
+            selectedAspectRatio = AspectRatioPolicy.Option.STOCK,
+            activePreset = FilmPresets.all.first(),
+            captureMode = CaptureMode.SingleShot,
+            currentRoll = null,
+            controlNote = "鏡頭未切換：硬體未枚舉此鏡頭",
+            previewStage = "WITH_ANALYSIS",
+            previewEvidence = com.spektrashoot.app.camera.PreviewEvidencePolicy.Evidence.ANALYSIS_FRAME
+        )
+        assertEquals("鏡頭未切換：硬體未枚舉此鏡頭", next.controlNote)
+        assertEquals("WITH_ANALYSIS", next.previewStage)
+        assertEquals(com.spektrashoot.app.camera.PreviewEvidencePolicy.Evidence.ANALYSIS_FRAME, next.previewEvidence)
+
+        // 沒傳時沿用 previous，不會被清空。
+        val kept = CameraSnapshotPolicy.refresh(
+            previous = next,
+            zoom = ZoomState(),
+            exposure = EvState(),
+            lens = LensState(),
+            qualityDecision = null,
+            focusStatus = CameraControlPolicy.FocusStatus.IDLE,
+            cameraState = CameraState.CAMERA_OPENED,
+            flashMode = 0,
+            captureFeedback = CaptureQueuePolicy.Feedback.IDLE,
+            selectedAspectRatio = AspectRatioPolicy.Option.STOCK,
+            activePreset = FilmPresets.all.first(),
+            captureMode = CaptureMode.SingleShot,
+            currentRoll = null
+        )
+        assertEquals(next.controlNote, kept.controlNote)
+        assertEquals(next.previewStage, kept.previewStage)
+        assertEquals(next.previewEvidence, kept.previewEvidence)
+    }
+
+    @Test
     fun refreshDoesNotInventValuesForAnUnboundCamera() {
         // 尚未綁定時 cameraState 是 INITIALIZING、zoom 是不可用的預設值。
         // 這裡確認快照照實反映「還不知道」，不會自己編一個看起來正常的值。

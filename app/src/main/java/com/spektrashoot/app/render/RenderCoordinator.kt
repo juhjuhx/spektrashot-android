@@ -3,6 +3,9 @@ package com.spektrashoot.app.render
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -336,7 +339,7 @@ class RenderCoordinator(private val context: Context) {
             if (bmp == null) {
                 MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("preview decode returned null"))
             }
-            bmp
+            bmp?.let { applyExifOrientation(file, it) }
         } catch (t: OutOfMemoryError) {
             MemoryBudgetController.onOutOfMemoryError(t)
             Log.w(TAG, "T03 OOM: preview decode OOM, sample=$sample — retry with 2x downscale")
@@ -425,7 +428,7 @@ class RenderCoordinator(private val context: Context) {
             if (bmp == null) {
                 MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("export decode returned null"))
             }
-            bmp
+            bmp?.let { applyExifOrientation(file, it) }
         } catch (t: OutOfMemoryError) {
             MemoryBudgetController.onOutOfMemoryError(t)
             Log.w(TAG, "T03 OOM: export decode OOM, sample=$sample — retry with 2x downscale")
@@ -445,6 +448,84 @@ class RenderCoordinator(private val context: Context) {
         } catch (t: Throwable) {
             Log.w(TAG, "decodeForExport 失敗 (sample=$sample): ${t.message}")
             null
+        }
+    }
+
+    /**
+     * 相簿匯入的預覽解碼（#107 lane B）：一定要求軟體配置（ALLOCATOR_SOFTWARE），
+     * 由 ImageDecoder 套用 EXIF 方向並縮到 [maxLongEdge] 以內。硬體 bitmap 不可
+     * compress、不可做原生像素存取，過去匯入因此直接失敗。失敗回傳 null。
+     */
+    fun decodeImportPreview(file: File, maxLongEdge: Int): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val target = GalleryImportPolicy.previewTarget(bounds.outWidth, bounds.outHeight, maxLongEdge)
+        return try {
+            val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+                decoder.allocator = if (GalleryImportPolicy.requireSoftwareAllocator()) {
+                    ImageDecoder.ALLOCATOR_SOFTWARE
+                } else {
+                    ImageDecoder.ALLOCATOR_DEFAULT
+                }
+                if (target != null && (target.width != bounds.outWidth || target.height != bounds.outHeight)) {
+                    decoder.setTargetSize(target.width, target.height)
+                }
+            }
+            if (decoded.config == Bitmap.Config.HARDWARE) {
+                val copy = decoded.copy(Bitmap.Config.ARGB_8888, false)
+                if (copy != null) decoded.recycle()
+                copy
+            } else {
+                decoded
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "decodeImportPreview 失敗: ${t.message}")
+            null
+        }
+    }
+
+    /**
+     * 依 EXIF Orientation 把 bitmap 轉正。匯入原片不重壓 JPEG，方向只記在 EXIF；
+     * 匯出與快取未命中時的重解碼都必須套用，否則輸出會轉 90 度。
+     * 拍攝 JPEG（orientation NORMAL）直接原樣回傳，不多做一次複製。
+     */
+    private fun applyExifOrientation(file: File, bitmap: Bitmap): Bitmap {
+        val orientation = try {
+            ExifInterface(file.absolutePath).getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL
+            )
+        } catch (t: Throwable) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+        val matrix = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
+                matrix.setRotate(180f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_TRANSPOSE -> {
+                matrix.setRotate(90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+            ExifInterface.ORIENTATION_TRANSVERSE -> {
+                matrix.setRotate(-90f)
+                matrix.postScale(-1f, 1f)
+            }
+            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
+            else -> return bitmap
+        }
+        return try {
+            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+            if (rotated !== bitmap) bitmap.recycle()
+            rotated
+        } catch (t: Throwable) {
+            Log.w(TAG, "applyExifOrientation 失敗: ${t.message}")
+            bitmap
         }
     }
 

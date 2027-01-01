@@ -106,6 +106,45 @@ class GpuFirstFrameWatchdogTest {
     }
 
     @Test
+    fun foregroundResumeRearmsWithoutWaitingForGpuStreaming() {
+        val (watchdog, clock) = fixture()
+        val fired = mutableListOf<Long>()
+        watchdog.arm(4L) { fired += it }
+        watchdog.pause()
+
+        // r6：ON_START 回到前景就重新完整計時，不依賴 GPU 把串流推到 STREAMING。
+        watchdog.resumeInForeground(4L)
+        assertEquals(GpuFirstFrameWatchdog.State.ARMED, watchdog.state)
+        clock.advance(timeout - 1)
+        assertTrue(fired.isEmpty())
+        clock.advance(1)
+        assertEquals(listOf(4L), fired)
+    }
+
+    @Test
+    fun foregroundResumeWithStaleEpochDropsTheWaitAndDoesNothingWhenIdleOrArmed() {
+        val (watchdog, clock) = fixture()
+        val fired = mutableListOf<Long>()
+        watchdog.arm(2L) { fired += it }
+        watchdog.pause()
+        watchdog.resumeInForeground(1L)
+        assertEquals(GpuFirstFrameWatchdog.State.IDLE, watchdog.state)
+        clock.advance(timeout * 2)
+        assertTrue(fired.isEmpty())
+
+        // IDLE 時 resumeInForeground 不會誤開計時。
+        watchdog.resumeInForeground(1L)
+        assertEquals(GpuFirstFrameWatchdog.State.IDLE, watchdog.state)
+
+        // ARMED 時 resumeInForeground 不會重置已在跑的期限。
+        watchdog.arm(3L) { fired += it }
+        clock.advance(timeout - 5)
+        watchdog.resumeInForeground(3L)
+        clock.advance(5)
+        assertEquals(listOf(3L), fired)
+    }
+
+    @Test
     fun streamResumeRestartsTheFullTimeoutNotTheRemainder() {
         val (watchdog, clock) = fixture()
         val fired = mutableListOf<Long>()

@@ -80,8 +80,54 @@ class PreviewStagePolicyTest {
     fun streamStartEscalatesOneStageAtATime() {
         val cm = cameraManagerSource()
         assertTrue(cm.contains("val nextStage = PreviewStagePolicy.next(previewStage)"))
-        assertTrue(cm.contains("previewStage = nextStage"))
-        assertTrue(cm.contains("if (epoch == bindEpoch) bindPreviewAndCapture(lifecycleOwner)"))
+        assertTrue(cm.contains("requestStageEscalation(epoch, nextStage, lifecycleOwner)"))
+        assertTrue(cm.contains("private fun requestStageEscalation(epoch: Long, next: PreviewStagePolicy.Stage, owner: LifecycleOwner)"))
+        assertTrue(cm.contains("private fun tryApplyPendingStageEscalation()"))
+        assertTrue(cm.contains("private val stageEscalation = StageEscalationGate()"))
+        assertTrue(cm.contains("mainHandler.post { tryApplyPendingStageEscalation() }"))
+        // r6：層只能前進在真的要綁的那一刻（不是回呼當下就先進）。
+        assertTrue(cm.contains("val bindNow = stageEscalation.request(previewStage, pendingCaptures)"))
+        assertTrue(cm.contains("val next = stageEscalation.onSlotReleased(previewStage, pendingCaptures) ?: return"))
+    }
+
+    @Test
+    fun stageEscalationGateLatchesWhenCaptureBlocksTheEscalation() {
+        // 串流回呼當下沒有拍攝 → 立刻升一層。
+        val g1 = StageEscalationGate()
+        assertEquals(PreviewStagePolicy.Stage.WITH_ANALYSIS, g1.request(PreviewStagePolicy.Stage.NATIVE_ONLY, 0))
+        assertEquals(null, g1.pending)
+
+        // posted 重綁執行時有拍攝在途 → 不升、記下 latch；slot 釋放後只補綁一次。
+        val g2 = StageEscalationGate()
+        assertEquals(null, g2.request(PreviewStagePolicy.Stage.WITH_ANALYSIS, 1))
+        assertEquals(PreviewStagePolicy.Stage.WITH_GPU, g2.pending)
+        // 還在拍 → 保留 latch。
+        assertEquals(null, g2.onSlotReleased(PreviewStagePolicy.Stage.WITH_ANALYSIS, 1))
+        assertEquals(PreviewStagePolicy.Stage.WITH_GPU, g2.pending)
+        // slot 釋放 → 回傳一次要補綁的層，並清 latch。
+        assertEquals(PreviewStagePolicy.Stage.WITH_GPU, g2.onSlotReleased(PreviewStagePolicy.Stage.WITH_ANALYSIS, 0))
+        assertEquals(null, g2.pending)
+        // 已補綁 → 不會再重試。
+        assertEquals(null, g2.onSlotReleased(PreviewStagePolicy.Stage.WITH_ANALYSIS, 0))
+    }
+
+    @Test
+    fun stageEscalationGateNeverEscalatesPastTheTopAndClearsStaleLatches() {
+        val gate = StageEscalationGate()
+        assertEquals(null, gate.request(PreviewStagePolicy.Stage.WITH_GPU, 0))
+        assertEquals(null, gate.pending)
+
+        // latch 記的是 WITH_GPU；若層已被別的路径改到 WITH_GPU，就不再重綁。
+        val stale = StageEscalationGate()
+        assertEquals(null, stale.request(PreviewStagePolicy.Stage.WITH_ANALYSIS, 1))
+        assertEquals(null, stale.onSlotReleased(PreviewStagePolicy.Stage.WITH_GPU, 0))
+        assertEquals(null, stale.pending)
+
+        // clear() 失效待辦。
+        val cleared = StageEscalationGate()
+        cleared.request(PreviewStagePolicy.Stage.NATIVE_ONLY, 1)
+        cleared.clear()
+        assertEquals(null, cleared.onSlotReleased(PreviewStagePolicy.Stage.NATIVE_ONLY, 0))
     }
 
     @Test
@@ -141,7 +187,7 @@ class PreviewStagePolicyTest {
     fun cameraManagerPausesWatchdogInBackgroundAndRearmsOnlyWhenStreamResumes() {
         val cm = cameraManagerSource()
         assertTrue(cm.contains("Lifecycle.Event.ON_STOP -> gpuWatchdog.pause()"))
-        assertTrue(cm.contains("Lifecycle.Event.ON_START -> gpuWatchdog.resume(epoch, streaming = false)"))
+        assertTrue(cm.contains("Lifecycle.Event.ON_START -> gpuWatchdog.resumeInForeground(epoch)"))
         assertTrue(cm.contains("gpuWatchdog.resume(epoch, streaming = true)"))
         assertTrue(cm.contains("gpuWatchdog.disarm()"))
         assertTrue("watchdog must be armed through the pure state machine", cm.contains("gpuWatchdog.arm(epoch) { expiredEpoch -> handleGpuFirstFrameTimeout(expiredEpoch, effect) }"))

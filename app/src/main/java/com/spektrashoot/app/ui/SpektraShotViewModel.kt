@@ -1352,40 +1352,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * UI 由此取得「要求值 / 確認值 / 狀態」三件套：PENDING 顯示「套用中…」，
      * UNSUPPORTED 顯示明確停用說明，絕不把要求值當成已達成。
      */
-    /** 以安全反射讀取 A 路新增的 CameraManager 欄位；尚未合入時回傳 null，不造假值。 */
-    private fun reflectiveProperty(target: Any, name: String): Any? {
-        val suffix = name.replaceFirstChar { it.uppercaseChar() }
-        return try {
-            target.javaClass.methods.firstOrNull {
-                it.parameterCount == 0 && (it.name == "get$suffix" || it.name == "is$suffix")
-            }?.invoke(target)
-                ?: target.javaClass.fields.firstOrNull { it.name == name }?.get(target)
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    private fun readStringProperty(target: Any, name: String): String? {
-        val raw = reflectiveProperty(target, name) ?: return null
-        return when (raw) {
-            is String -> raw
-            is Enum<*> -> raw.name
-            else -> raw.toString()
-        }
-    }
-
-    private fun readIntProperty(target: Any, name: String): Int? =
-        (reflectiveProperty(target, name) as? Number)?.toInt()
-
-    private fun readControlStatusProperty(target: Any, name: String): ControlStatus? {
-        val raw = reflectiveProperty(target, name) ?: return null
-        return when (raw) {
-            is ControlStatus -> raw
-            is Enum<*> -> runCatching { ControlStatus.valueOf(raw.name) }.getOrNull()
-            is String -> runCatching { ControlStatus.valueOf(raw) }.getOrNull()
-            else -> null
-        }
-    }
 
     fun refreshCameraUiState(cameraManager: CameraManager) {
         liveBindEpoch = cameraManager.bindEpoch
@@ -1475,23 +1441,30 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         // （confirmedMode=-1、status=IDLE、reason=null），requested 不得冒充已確認。
         val finderReady = cameraManager.canCapture
         val flashMapping = Vc91ReadbackPolicy.mapFlash(
-            requestedMode = readIntProperty(cameraManager, "flashRequestedMode"),
+            requestedMode = cameraManager.flashRequestedMode,
             currentFlashMode = cameraManager.currentFlashMode,
-            confirmedMode = readIntProperty(cameraManager, "flashConfirmedMode"),
-            rawStatus = readControlStatusProperty(cameraManager, "flashStatus"),
-            reason = readStringProperty(cameraManager, "flashReason"),
+            confirmedMode = cameraManager.flashConfirmedMode,
+            rawStatus = cameraManager.flashStatus,
+            reason = cameraManager.flashFailureReason,
             finderReady = finderReady,
             bindEpoch = cameraManager.bindEpoch
         )
         val requestedFlash = flashMapping.requestedMode
         val confirmedFlash = flashMapping.confirmedMode
         val flashStatus = flashMapping.status
-        val flashReason = flashMapping.reason
+        val exifShotReason = cameraManager.flashLastShotMismatch?.let { "拍攝回讀：$it" }
+        val flashReason = listOfNotNull(flashMapping.reason, exifShotReason)
+            .distinct()
+            .joinToString(" · ")
+            .ifBlank { null }
         val previewRequestedStage = Vc91ReadbackPolicy.previewRequestedStage(
-            readStringProperty(cameraManager, "previewRequestedStage"),
+            cameraManager.previewRequestedStage.name,
             cameraUiState.previewRequestedStage
         )
-        val previewCandidate = readStringProperty(cameraManager, "boundCandidateKind")
+        val previewCandidate = cameraManager.boundCandidateKind?.name
+        val firstAppliedFrame = cameraManager.firstAppliedFrameSource?.let {
+            "$it@${cameraManager.firstAppliedFrameEpoch}"
+        }
         val exposureWithReason = if (refreshedCameraUi.exposure.reason == null && evReadback.reason != null) {
             refreshedCameraUi.exposure.copy(reason = evReadback.reason)
         } else {
@@ -1519,7 +1492,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             exposure = exposureWithReason,
             previewRequestedStage = previewRequestedStage,
             previewCandidate = previewCandidate,
-            manualExposureActive = cameraManager.manualExposureActive
+            previewFirstAppliedFrame = firstAppliedFrame,
+            previewBindAttempts = cameraManager.lastBindAttemptSummary,
+            manualExposureActive = cameraManager.manualExposureActive ||
+                cameraManager.previewManualPlan.applyExposure ||
+                cameraManager.manualExposureAeOffActive
         )
         // B03：預覽手動計畫也是 plain var，畫面的手動面板要跟著刷新，
         // 否則改完 ISO／快門後那行「預覽會怎麼呈現」停在舊值。

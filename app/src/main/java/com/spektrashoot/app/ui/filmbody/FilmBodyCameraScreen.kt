@@ -163,6 +163,15 @@ fun FilmBodyCameraScreen(
     var showConfig by rememberSaveable { mutableStateOf(false) }
     var showQuickPicker by rememberSaveable { mutableStateOf(false) } // 直出：膠卷/畫幅/鏡頭快捷小型選擇帶
     var showLivePreview by rememberSaveable { mutableStateOf(true) } // R5: preview toggle only
+    // P0 #107 lane D：取景層 + 像素證據誠實呈現（NONE / STREAM_ONLY 不得宣稱即時底片）。
+    val previewStatus = PreviewStatusPolicy.status(
+        engine = viewModel.activeEngine,
+        stageName = ui.previewStage,
+        evidence = ui.previewEvidence,
+        liveActive = ui.livePreviewActive && showLivePreview,
+        effectApplied = (viewModel.livePreviewEffectApplied || gpuPreviewActive) && showLivePreview
+    )
+    val controlNoteLine = PreviewStatusPolicy.controlNoteLine(ui.controlNote)
 
     // 系統靜音時音效層靜默（不假裝有聲音）。
     val audio = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
@@ -568,13 +577,7 @@ fun FilmBodyCameraScreen(
                             tapFocusOffset = tapFocusOffset,
                             modifier = Modifier.fillMaxSize(),
                             portrait = portrait,
-                            livePreviewLabel = LiveFilmPreview
-                                .plan(
-                                    viewModel.activeEngine,
-                                    ui.livePreviewActive && showLivePreview,
-                                    (viewModel.livePreviewEffectApplied || gpuPreviewActive) && showLivePreview
-                                )
-                                .previewLabel
+                            livePreviewLabel = previewStatus.liveLabel
                         )
                         // 不可用狀態明確寫在取景窗上，不假裝可以拍。
                         val why = when {
@@ -605,11 +608,6 @@ fun FilmBodyCameraScreen(
         var r5PanelName by rememberSaveable { mutableStateOf<String?>(null) }
         val r5Panel = r5PanelName?.let { runCatching { R5Panel.valueOf(it) }.getOrNull() }
         val me = viewModel.manualState.exposure
-        val livePlan = LiveFilmPreview.plan(
-            viewModel.activeEngine,
-            ui.livePreviewActive && showLivePreview,
-            (viewModel.livePreviewEffectApplied || gpuPreviewActive) && showLivePreview
-        )
         val streaming = ui.cameraState == CameraState.PREVIEW_STREAMING ||
             ui.cameraState == CameraState.FRAME_RECEIVED ||
             ui.cameraState == CameraState.SESSION_CONFIGURED
@@ -793,7 +791,9 @@ fun FilmBodyCameraScreen(
             hasPreviousPhoto = previous != null,
             canFlip = frontLens != null,
             hasFastPreview = ui.livePreviewActive && (viewModel.livePreviewEffectApplied || gpuPreviewActive),
-            previewLabel = livePlan.previewLabel,
+            previewLabel = previewStatus.liveLabel,
+            previewStatusLine = previewStatus.line,
+            controlNote = controlNoteLine,
             panel = r5Panel
         )
         var lastBackCameraId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -958,7 +958,7 @@ fun FilmBodyCameraScreen(
                             }
                             TextButton(
                                 onClick = { cameraManager.toggleTorch() },
-                                enabled = !busy && ui.finder.flash,
+                                enabled = PreviewStatusPolicy.torchEnabled(busy, ui.finder.flash, ui.finder.torch),
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Text(ExposureControlPolicy.torchLine(ui.finder.flash, ui.finder.torch))
@@ -1054,6 +1054,12 @@ fun FilmBodyCameraScreen(
                             }
                         }
                         R5Panel.LENS -> {
+                            Text(
+                                previewStatus.line,
+                                color = skin.primaryColor,
+                                fontFamily = FontFamily.Monospace,
+                                style = MaterialTheme.typography.labelSmall
+                            )
                             Text(
                                 "連續倍率：" + LensEnumerationPolicy.zoomRangeText(
                                     ui.zoom.minRatio, ui.zoom.maxRatio

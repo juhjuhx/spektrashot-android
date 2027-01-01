@@ -309,6 +309,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private var gpuPreviewEffect: FilmPreviewEffect? = null
     private var gpuEffectGeneration: Long = 0L
     private var gpuPendingRebindOwner: LifecycleOwner? = null
+    /** P0 #107 r6：升層被拍攝中打斷時由閘門記下要升的層；slot 釋放後只補綁一次。 */
+    private val stageEscalation = StageEscalationGate()
     private var gpuPreviewFailed = false
 
     /** P0 #107：GPU 首幀看門狗，只在「前景・串流中」計時（ON_STOP 暫停，串流恢復重新計時）。 */
@@ -532,6 +534,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuWatchdogObserver?.let { old -> gpuWatchdogObserverOwner?.lifecycle?.removeObserver(old) }
         gpuWatchdogObserver = null
         gpuWatchdogObserverOwner = null
+        stageEscalation.clear()
         // P0 STEER：先讓在途 analyzer 世代過期，再放下分析。
         analysisAttempt++
         resetPreviewGeometry()
@@ -940,6 +943,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // A02-R: apply a latched aspect ratio / deferred rotation rebind
             // once the last in-flight capture has released its slot.
             mainHandler.post { tryApplyPendingLens() }
+            mainHandler.post { tryApplyPendingStageEscalation() }
             mainHandler.post { tryApplyPendingAspectRatio() }
             mainHandler.post { maybeRunDeferredPreviewCropRebind() }
         }
@@ -1128,6 +1132,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val provider = cameraProvider ?: return
         val epoch = ++bindEpoch
         gpuPendingRebindOwner = null
+        stageEscalation.clear()
         previewCropRebindPending = false
         // P0 #107 看門狗：FIRST_FRAME_TIMEOUT 原因要跨越它自己觸發的重綁可見
         // （bind 開頭清 null 會把它吞成 PROCESSOR_FAILED）；retryPreview() 會先清掉。
@@ -1549,7 +1554,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 if (epoch != bindEpoch) return@LifecycleEventObserver
                 when (event) {
                     Lifecycle.Event.ON_STOP -> gpuWatchdog.pause()
-                    Lifecycle.Event.ON_START -> gpuWatchdog.resume(epoch, streaming = false)
+                    Lifecycle.Event.ON_START -> gpuWatchdog.resumeInForeground(epoch)
                     else -> Unit
                 }
             }
@@ -1651,11 +1656,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     // P0 #107：現場串流起來後才升下一層（分析 → GPU）。升不上去時
                     // bindDegradedGroup 會退回低層，原生 Preview 永遠可見。
                     val nextStage = PreviewStagePolicy.next(previewStage)
-                    if (nextStage != null && pendingCaptures == 0 && camera != null) {
-                        previewStage = nextStage
-                        mainHandler.post {
-                            if (epoch == bindEpoch) bindPreviewAndCapture(lifecycleOwner)
-                        }
+                    if (nextStage != null && camera != null) {
+                        requestStageEscalation(epoch, nextStage, lifecycleOwner)
                     }
                 }
             }
@@ -2903,6 +2905,32 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      * 還沒變 ACTIVE（沒有任何一次成功 eglSwapBuffers），視為靜默失敗：標示原因、
      * 關掉 effect、退到 WITH_ANALYSIS 並重綁 —— 原生預覽/分析幀繼續可見。
      */
+    /**
+     * P0 #107 r6：串流升層（NATIVE_ONLY → WITH_ANALYSIS → WITH_GPU）只在真的可以綁
+     * （pendingCaptures == 0）時才前進 previewStage；posted 的重綁執行時若剛好有
+     * 快門在途，記下 pendingStageEscalation，由 releaseCaptureSlot() 在 slot
+     * 釋放後只補綁一次——不會停在「層已前進但沒有真的綁」。
+     */
+    private fun requestStageEscalation(epoch: Long, next: PreviewStagePolicy.Stage, owner: LifecycleOwner) {
+        mainHandler.post {
+            if (epoch != bindEpoch || boundOwner !== owner) return@post
+            if (PreviewStagePolicy.next(previewStage) != next) return@post
+            val bindNow = stageEscalation.request(previewStage, pendingCaptures)
+            if (bindNow != null) {
+                previewStage = bindNow
+                bindPreviewAndCapture(owner)
+            }
+        }
+    }
+
+    /** P0 #107 r6：釋放 capture slot 後補做被延後的升層重綁（只做一次）。 */
+    private fun tryApplyPendingStageEscalation() {
+        val owner = boundOwner ?: return
+        val next = stageEscalation.onSlotReleased(previewStage, pendingCaptures) ?: return
+        previewStage = next
+        bindPreviewAndCapture(owner)
+    }
+
     private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect) {
         gpuWatchdog.arm(epoch) { expiredEpoch -> handleGpuFirstFrameTimeout(expiredEpoch, effect) }
     }

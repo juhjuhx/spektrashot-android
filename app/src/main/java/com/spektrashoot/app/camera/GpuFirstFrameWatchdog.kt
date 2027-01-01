@@ -58,6 +58,20 @@ class GpuFirstFrameWatchdog(
         if (streaming) startTimer()
     }
 
+    /**
+     * P0 #107 r6：ON_START 回到前景就重新完整計時——不依賴 GPU 已串流。
+     * 靜默停住的 GPU processor 不會把影像推到 STREAMING；等它就等於永遠等不到。
+     * 只有「同一 epoch、正在等首幀（PAUSED）」才重新計時；epoch 已換 → 丟棄。
+     */
+    fun resumeInForeground(epoch: Long) {
+        if (state != State.PAUSED) return
+        if (epoch != armedEpoch) {
+            reset()
+            return
+        }
+        startTimer()
+    }
+
     /** 重綁 / 釋放：取消計時並清狀態（含 PAUSED）。 */
     fun disarm() = reset()
 

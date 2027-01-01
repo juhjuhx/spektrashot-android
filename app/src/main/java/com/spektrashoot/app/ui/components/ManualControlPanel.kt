@@ -61,6 +61,11 @@ fun ManualControlPanel(
 
     val previewNotice = ManualControlDisplay.previewNotice(previewPlan)
 
+    // P1-3：ISO／快門不支援時整個面板停用（含「手動」切換），並顯示原因。
+    // 過去只藏滑桿，切換仍可按下去，使用者切到 MANUAL 只看到一片失敗。
+    val panelEnabled = ManualControlPanelPolicy.isEnabled(state)
+    val panelDisabledReason = ManualControlPanelPolicy.disabledReason(state)
+
     // R9.8-C3-04b：起點是量出來的還是我們挑的，使用者有權知道。
     // 放在預覽說明下面、模式切換上面 —— 它解釋的是「這些數字哪來的」，
     // 屬於整體語境而不是某個滑桿的細節。
@@ -95,7 +100,7 @@ fun ManualControlPanel(
 
         // 模式切換：只有在硬體真的有手動能力時才顯示 MANUAL 選項。
         // 沒能力時連切換都不給，避免使用者切過去只看到一片失敗。
-        if (state.hasAnyManualControl) {
+        if (state.hasAnyManualControl && panelEnabled) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -109,12 +114,14 @@ fun ManualControlPanel(
                 )
                 FilterChip(
                     selected = state.mode == ManualMode.AUTO,
-                    onClick = { onModeChange(ManualMode.AUTO) },
+                    enabled = panelEnabled,
+                    onClick = { if (panelEnabled) onModeChange(ManualMode.AUTO) },
                     label = { Text("自動") }
                 )
                 FilterChip(
                     selected = state.mode == ManualMode.MANUAL,
-                    onClick = { onModeChange(ManualMode.MANUAL) },
+                    enabled = panelEnabled,
+                    onClick = { if (panelEnabled) onModeChange(ManualMode.MANUAL) },
                     label = { Text("手動") }
                 )
             }
@@ -126,6 +133,19 @@ fun ManualControlPanel(
                 color = skin.secondaryTextColor,
                 style = MaterialTheme.typography.labelSmall
             )
+            return@Column
+        }
+
+        // P1-3：曝光能力不完整時，整片停用並說清楚原因。
+        // 滑桿、切換、手動模式全部不可操作；不顯示一個按下去只會失敗的面板。
+        if (!panelEnabled) {
+            if (panelDisabledReason != null) {
+                Text(
+                    text = panelDisabledReason,
+                    color = skin.secondaryTextColor,
+                    style = MaterialTheme.typography.labelSmall
+                )
+            }
             return@Column
         }
 
@@ -171,7 +191,7 @@ fun ManualControlPanel(
 
             val focusAvailability = state.focusAvailability
             val maxDiopters = caps.minFocusDistanceDiopters
-            if (focusAvailability == ManualExposurePolicy.Availability.AVAILABLE && maxDiopters != null) {
+            if (ManualControlPanelPolicy.isFocusEnabled(state) && maxDiopters != null) {
                 LabeledValueSlider(
                     label = "對焦 (最近 ${"%.2f".format(1f / maxDiopters)}m)",
                     value = state.focus.requestedDiopters ?: 0f,
@@ -182,7 +202,8 @@ fun ManualControlPanel(
                 )
             } else {
                 Text(
-                    text = "手動對焦：${availabilityExplanation(focusAvailability)}",
+                    text = ManualControlPanelPolicy.focusDisabledReason(state)
+                        ?: "手動對焦：${availabilityExplanation(focusAvailability)}",
                     color = skin.secondaryTextColor,
                     style = MaterialTheme.typography.labelSmall
                 )

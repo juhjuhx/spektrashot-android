@@ -4,13 +4,14 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
-import android.graphics.Matrix
 import android.media.ExifInterface
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import com.spektrashoot.app.diagnostics.DeviceCapabilityProfile
 import com.spektrashoot.app.diagnostics.RenderBackendPolicy
+import com.spektrashoot.app.imaging.ExifBitmapOrientation
+import com.spektrashoot.app.imaging.ImageDecodePolicy
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmRecipe
@@ -529,25 +530,68 @@ class RenderCoordinator(private val context: Context) {
      * [applyExifOrientation]。sample 只做 2 的冪等比取樣，不改變長寬比。
      */
     private fun decodeWithImageDecoder(file: File, sample: Int): Bitmap? {
-        return try {
-            val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
-                decoder.allocator = if (GalleryImportPolicy.requireSoftwareAllocator()) {
-                    ImageDecoder.ALLOCATOR_SOFTWARE
-                } else {
-                    ImageDecoder.ALLOCATOR_DEFAULT
+        var currentSample = sample
+        while (true) {
+            try {
+                val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
+                    decoder.allocator = if (GalleryImportPolicy.requireSoftwareAllocator()) {
+                        ImageDecoder.ALLOCATOR_SOFTWARE
+                    } else {
+                        ImageDecoder.ALLOCATOR_DEFAULT
+                    }
+                    if (currentSample > 1) decoder.setTargetSampleSize(currentSample)
                 }
-                if (sample > 1) decoder.setTargetSampleSize(sample)
+                val config = when (decoded.config) {
+                    Bitmap.Config.ARGB_8888 -> ImageDecodePolicy.DecodedConfig.ARGB_8888
+                    Bitmap.Config.RGB_565 -> ImageDecodePolicy.DecodedConfig.RGB_565
+                    Bitmap.Config.RGBA_F16 -> ImageDecodePolicy.DecodedConfig.RGBA_F16
+                    Bitmap.Config.HARDWARE -> ImageDecodePolicy.DecodedConfig.HARDWARE
+                    else -> ImageDecodePolicy.DecodedConfig.OTHER
+                }
+                val admission = ImageDecodePolicy.admit(
+                    config = config,
+                    width = decoded.width,
+                    height = decoded.height,
+                    sample = currentSample,
+                    canAllocate = MemoryBudgetController::canAllocateBitmap
+                )
+                when (admission) {
+                    is ImageDecodePolicy.Admission.Accept -> {
+                        val plan = ImageDecodePolicy.planFor(config)
+                        if (!plan.needsConversion) return decoded
+                        val copy = decoded.copy(Bitmap.Config.ARGB_8888, false)
+                        if (copy != null) {
+                            decoded.recycle()
+                            return copy
+                        }
+                        decoded.recycle()
+                        Log.w(TAG, "decodeWithImageDecoder 轉 ARGB_8888 失敗: config=$config")
+                        return null
+                    }
+                    is ImageDecodePolicy.Admission.Retry -> {
+                        decoded.recycle()
+                        Log.w(TAG, "decodeWithImageDecoder 記憶體准入重試: ${admission.reason}")
+                        currentSample = admission.sample
+                    }
+                    is ImageDecodePolicy.Admission.GiveUp -> {
+                        decoded.recycle()
+                        Log.w(TAG, "decodeWithImageDecoder 放棄解碼: ${admission.reason}")
+                        return null
+                    }
+                }
+            } catch (oome: OutOfMemoryError) {
+                ImageDecodePolicy.reportOutOfMemory({ MemoryBudgetController.onOutOfMemoryError(oome) }, oome)
+                val next = ImageDecodePolicy.nextSample(currentSample)
+                if (next == 0) {
+                    Log.w(TAG, "decodeWithImageDecoder OOM，已達取樣上限 sample=$currentSample")
+                    return null
+                }
+                Log.w(TAG, "decodeWithImageDecoder OOM，sample=$currentSample → $next")
+                currentSample = next
+            } catch (t: Throwable) {
+                Log.w(TAG, "decodeWithImageDecoder 失敗: ${t.message}")
+                return null
             }
-            if (decoded.config == Bitmap.Config.HARDWARE) {
-                val copy = decoded.copy(Bitmap.Config.ARGB_8888, false)
-                if (copy != null) decoded.recycle()
-                copy
-            } else {
-                decoded
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "decodeWithImageDecoder 失敗: ${t.message}")
-            null
         }
     }
 
@@ -582,44 +626,8 @@ class RenderCoordinator(private val context: Context) {
         }
     }
 
-    private fun applyExifOrientation(file: File, bitmap: Bitmap): Bitmap {
-        val orientation = try {
-            ExifInterface(file.absolutePath).getAttributeInt(
-                ExifInterface.TAG_ORIENTATION,
-                ExifInterface.ORIENTATION_NORMAL
-            )
-        } catch (t: Throwable) {
-            ExifInterface.ORIENTATION_NORMAL
-        }
-        val matrix = Matrix()
-        when (orientation) {
-            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-            ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-            ExifInterface.ORIENTATION_FLIP_VERTICAL -> {
-                matrix.setRotate(180f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_TRANSPOSE -> {
-                matrix.setRotate(90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-            ExifInterface.ORIENTATION_TRANSVERSE -> {
-                matrix.setRotate(-90f)
-                matrix.postScale(-1f, 1f)
-            }
-            ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(-90f)
-            else -> return bitmap
-        }
-        return try {
-            val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-            if (rotated !== bitmap) bitmap.recycle()
-            rotated
-        } catch (t: Throwable) {
-            Log.w(TAG, "applyExifOrientation 失敗: ${t.message}")
-            bitmap
-        }
-    }
+    private fun applyExifOrientation(file: File, bitmap: Bitmap): Bitmap =
+        ExifBitmapOrientation.apply(file, bitmap)
 
     /** 回傳輸出用 bitmap 實際會用到的像素預算描述，供診斷與 UI 顯示。 */
     fun exportBudgetDescription(): String {

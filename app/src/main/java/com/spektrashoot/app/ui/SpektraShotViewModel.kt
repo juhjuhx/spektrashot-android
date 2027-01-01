@@ -25,6 +25,7 @@ import com.spektrashoot.app.camera.CameraManager
 import com.spektrashoot.app.camera.CameraState
 import com.spektrashoot.app.camera.CaptureContext
 import com.spektrashoot.app.camera.CaptureQueuePolicy
+import com.spektrashoot.app.imaging.ExifBitmapOrientation
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.model.FilmPresets
@@ -2247,9 +2248,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         while (bounds.outHeight / sample > maxDim || bounds.outWidth / sample > maxDim) {
             sample *= 2
         }
-        BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
+        val decoded = BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply {
             inSampleSize = sample
         })
+        decoded?.let { ExifBitmapOrientation.apply(file, it) }
     } catch (e: Throwable) {
         Log.w("SpektraShotVM", "暗房預覽解碼失敗: ${e.message}")
         null

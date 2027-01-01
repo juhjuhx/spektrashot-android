@@ -379,7 +379,9 @@ class PreviewLifecycleP0Test {
     fun blockedZoomAndEvRequestsExplainWhyInsteadOfSilentlyReturning() {
         val cm = source(cameraManagerPath)
         assertTrue(cm.contains("controlNote = \"變焦未套用：拍攝寫入中\""))
-        assertTrue(cm.contains("controlNote = \"變焦未套用：RAW/DNG 路徑\""))
+        // R11 A：RAW/DNG 的 zoom/EV 改依實際 camera ID 規劃，失敗時明示原因。
+        assertTrue(cm.contains("controlNote = \"RAW/DNG 變焦未套用："))
+        assertTrue(cm.contains("controlNote = \"RAW/DNG EV 未套用："))
         assertTrue(cm.contains("controlNote = \"EV 未支援：裝置回報不支援曝光補償\""))
         assertTrue(cm.contains("controlNote = \"EV 失敗\""))
     }

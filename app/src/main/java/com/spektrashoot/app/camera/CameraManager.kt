@@ -195,7 +195,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     var rawCapabilityDiagnostic: String = "UNPROBED"
         private set
 
-    private var rawProbedFacing: Int? = null
+    /** R11 A：最近一次 RAW 能力探測所綁定的 camera ID（不再用 facing 去重）。 */
+    private var rawProbedCameraId: String? = null
+
+    /** R11 A：RAW/DNG zoom/crop 與 EV 控制狀態（epoch 守門、requested/confirmed 分開）。 */
+    private val dngControlState = RawDngControlState()
 
     private var lastLifecycleOwner: LifecycleOwner? = null
     /** R06-R99-01: owner the current preview/capture session is bound to.
@@ -681,16 +685,34 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     }
 
     /**
-     * M4：探測指定朝向鏡頭的 RAW_SENSOR 能力。純讀 CameraCharacteristics、
-     * 不開相機，必須在背景執行緒呼叫。以 rawProbedFacing 避免重複探測。
+     * M4 / R11 A：探測「實際綁定／選定 camera ID」的 RAW_SENSOR 能力。
+     * 純讀 CameraCharacteristics、不開相機，必須在背景執行緒呼叫。
+     * 以 rawProbedCameraId 避免重複探測；不再用 facing 取同朝向第一顆。
+     * 跨 rebind epoch 的舊回讀一律丟棄，不寫入新 session 狀態。
      */
     private fun probeRawCapabilities() {
-        val facing = currentLensFacing
-        if (rawProbedFacing == facing) return
-        val caps = RawCaptureCapabilities.probe(context, facing)
-        rawProbedFacing = facing
+        val targetId = boundCameraFacts.boundCameraId
+            ?: selected?.requestedLens?.cameraId
+            ?: activeLens?.cameraId
+        val epoch = bindEpoch
+        if (targetId == null) {
+            rawCapabilityDiagnostic = "CAMERA_ID_UNRESOLVED"
+            return
+        }
+        if (rawProbedCameraId == targetId) return
+        val caps = RawCaptureCapabilities.probe(context, targetId)
+        if (epoch != bindEpoch) {
+            Log.i(
+                TAG,
+                "RAW 能力探測結果丟棄：rebind epoch 已變 ($epoch -> $bindEpoch, camera=$targetId)"
+            )
+            return
+        }
+        if (rawProbedCameraId == targetId) return
+        rawProbedCameraId = targetId
         rawCapabilityDiagnostic = caps.diagnostic
         mainHandler.post {
+            if (epoch != bindEpoch) return@post
             logState(
                 currentState,
                 message = "RAW 能力：${caps.diagnostic}" +
@@ -930,6 +952,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         torchSerial++
         syncTorchReadback()
         previewManualPlan = PreviewManualPolicy.plan(null)
+        dngControlState.reset()
+        rawProbedCameraId = null
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -1760,6 +1784,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 selectionFellBack = failedId != null || (requestedId != null && actualId != requestedId),
                 cameraState = currentState.name
             )
+            // R11 A：DNG 控制狀態綁定到這個 rebind epoch + 實際 camera ID；
+            // 換 epoch 或換 ID 會清掉舊 pending/confirmed，舊回讀被丟棄。
+            dngControlState.bind(epoch, actualId, null)
+            // R11 A：以實際 bound camera ID 探測 RAW 能力（非 facing 第一顆）。
+            executor.execute { probeRawCapabilities() }
             refreshCameraControls()
             applyManualExposureToCamera(epoch)
             if (decision.downgradeReason != null) {
@@ -2081,8 +2110,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
         val requiresDng = qualityDecision?.requiresDngPath == true
         if (requiresDng) {
-            controlNote = "變焦未套用：RAW/DNG 路徑"
-            logState(currentState, message = controlNote)
+            // R11 A：RAW/DNG 路徑不再阻擋 zoom；依實際 camera ID 的
+            // Camera2 range 規劃並帶入下次 DNG 快門，CaptureResult 回讀才算確認。
+            requestDngZoom(requested)
             return
         }
         val serial = ++zoomSerial
@@ -2134,10 +2164,54 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     }
 
     /**
+     * R11 A：RAW/DNG 路徑的 zoom 要求。只使用實際 bound camera ID 的
+     * Camera2 characteristics；缺能力/範圍外/無法讀取都明示未套用，
+     * 不把要求值寫成 confirmed。
+     */
+    private fun requestDngZoom(requested: Float) {
+        val cameraId = boundCameraFacts.boundCameraId
+        val facts = cameraId?.let { RawCameraControlReader.read(context, it) }
+        if (cameraId == null || facts == null) {
+            zoomRequestFailed = true
+            requestedZoomRatio = confirmedZoomRatio
+            controlNote = "RAW/DNG 變焦未套用：camera facts unavailable (camera=$cameraId) / DEVICE_PENDING"
+            logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
+            return
+        }
+        facts.observableZoomRange?.let { range ->
+            zoomMin = range.start
+            zoomMax = range.endInclusive
+        }
+        dngControlState.bind(bindEpoch, cameraId, facts)
+        val result = dngControlState.requestZoom(requested)
+        if (!result.accepted) {
+            zoomRequestFailed = true
+            requestedZoomRatio = confirmedZoomRatio
+            controlNote = "RAW/DNG 變焦未套用：${result.reason ?: RawDngControlPolicy.ZOOM_UNSUPPORTED}"
+            logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
+            return
+        }
+        zoomRequestFailed = false
+        requestedZoomRatio = result.appliedValue ?: requested
+        controlNote = "RAW/DNG 變焦已排入下次快門（待 CaptureResult 回讀" +
+            (if (result.note.isNotBlank()) ": ${result.note}" else "") + "）"
+        logState(currentState, message = controlNote)
+        onStateChanged?.invoke(currentState)
+    }
+
+    /**
      * R9.1 / P1-03（上游 B1 CameraXExposureController.kt）：
      * EV offset（例如 +1.5）→ 相機 index（套用真實 step）→ setExposureCompensationIndex。
      */
     fun setEvOffset(offsetEv: Float) {
+        // R11 A：RAW/DNG 路徑改走實際 camera ID 的 Camera2 EV range；
+        // AE_MODE_OFF（手動曝光）期間仍與 EV 互斥並明示阻擋。
+        if (qualityDecision?.requiresDngPath == true) {
+            requestDngEv(offsetEv)
+            return
+        }
         val state = evState
         if (state == null) {
             controlNote = "EV 未套用：尚未讀到曝光能力"
@@ -2146,13 +2220,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
         if (!CameraControlPolicy.isEvUsable(state)) {
             controlNote = "EV 未支援：裝置回報不支援曝光補償"
-            logState(currentState, message = controlNote)
-            return
-        }
-        // P0 #107 C：RAW/DNG 路徑不吃 CameraX 曝光補償 —— 明示不假裝已套用。
-        val requiresDng = qualityDecision?.requiresDngPath == true
-        if (requiresDng) {
-            controlNote = "EV 未套用：RAW/DNG 路徑"
             logState(currentState, message = controlNote)
             return
         }
@@ -2204,6 +2271,61 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             logState(currentState, message = controlNote)
             onStateChanged?.invoke(currentState)
         }
+    }
+
+    /**
+     * R11 A：RAW/DNG 路徑的 EV 要求。依實際 bound camera ID 的
+     * CONTROL_AE_COMPENSATION_RANGE/STEP 換算 index；手動曝光
+     * （AE_MODE_OFF）期間明示阻擋，不假裝套用。
+     */
+    private fun requestDngEv(offsetEv: Float) {
+        val manualExposure = manualCaptureRequest.wantsManualExposure ||
+            manualExposureActive || manualExposureAeOffActive || previewManualPlan.applyExposure
+        if (manualExposure) {
+            val blocked = dngControlState.requestEv(offsetEv, manualExposureActive = true)
+            val reason = blocked.reason ?: Camera2ControlPolicy.evBlockedReason(true)
+            evRequestFailed = true
+            requestedEvIndex = evIndex
+            controlNote = "RAW/DNG EV 未套用：$reason"
+            logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
+            return
+        }
+        val cameraId = boundCameraFacts.boundCameraId
+        val facts = cameraId?.let { RawCameraControlReader.read(context, it) }
+        if (cameraId == null || facts == null) {
+            evRequestFailed = true
+            requestedEvIndex = evIndex
+            controlNote = "RAW/DNG EV 未套用：camera facts unavailable (camera=$cameraId) / DEVICE_PENDING"
+            logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
+            return
+        }
+        dngControlState.bind(bindEpoch, cameraId, facts)
+        val result = dngControlState.requestEv(offsetEv, manualExposureActive = false)
+        if (!result.accepted) {
+            evRequestFailed = true
+            requestedEvIndex = evIndex
+            controlNote = "RAW/DNG EV 未套用：${result.reason ?: RawDngControlPolicy.EV_UNSUPPORTED}"
+            logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
+            return
+        }
+        val plan = dngControlState.plannedEv
+        evRequestFailed = false
+        if (plan != null) {
+            requestedEvIndex = plan.index
+            // 顯示用 range/step 來自同一個 camera ID；confirmed 仍等 CaptureResult。
+            evState = CameraControlPolicy.EvState(
+                lower = plan.lower,
+                upper = plan.upper,
+                step = plan.step,
+                supported = true
+            )
+        }
+        controlNote = "RAW/DNG EV 已排入下次快門（待 CaptureResult 回讀）"
+        logState(currentState, message = controlNote)
+        onStateChanged?.invoke(currentState)
     }
 
     /** 綁定完成後，從真實 CameraInfo 讀取 zoom / EV 能力（不捏造）。 */
@@ -2837,6 +2959,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         manualCaptureRequest = request
         Log.i(TAG, "手動擷取要求已設定: iso=${request.iso} exp=${request.exposureTimeNs}ns " +
             "focus=${request.focusDiopters}")
+        // R11 A：手動曝光 AE_MODE_OFF 與 EV 互斥；RAW/DNG 的待套用 EV
+        // 必須清掉（明示），否則快門會同時聲稱 AE_OFF 與 EV。
+        if (qualityDecision?.requiresDngPath == true &&
+            request.wantsManualExposure && dngControlState.plannedEv != null
+        ) {
+            val cleared = dngControlState.requestEv(0f, manualExposureActive = true)
+            evRequestFailed = true
+            requestedEvIndex = evIndex
+            controlNote = "RAW/DNG EV 互斥：${cleared.reason ?: RawDngControlPolicy.EV_BLOCKED_BY_AE_OFF}"
+            logState(currentState, message = controlNote)
+        }
 
         // 手動鍵只能掛在 ImageCapture.Builder 上（CameraX 1.6.2 的 takePicture
         // 沒有 CaptureRequestOptions 重載），所以要求真的變了就得重綁。
@@ -3118,12 +3251,27 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val owner = lastLifecycleOwner
         val facing = currentLensFacing
         val preferredId = boundCameraFacts.boundCameraId
+        // R11 A：凍結本張的 rebind epoch 與待套用控制；讀回只認這個 epoch。
+        val captureEpoch = bindEpoch
+        val controlRequest = dngControlState.currentRequest()
 
         executor.execute {
-            // ── 1. 能力閘門（權威，純讀 characteristics）──
-            val caps = RawCaptureCapabilities.probe(context, facing)
+            // ── 0. R11 A：必須有實際 bound camera ID；不退回 facing 第一顆 ──
+            val cameraId = preferredId?.takeIf { it.isNotBlank() }
+            if (cameraId == null) {
+                val msg = "RAW_CAMERA_ID_UNRESOLVED: 尚未取得實際綁定 camera ID（不默換鏡頭） / DEVICE_PENDING"
+                Log.w(TAG, msg)
+                mainHandler.post {
+                    logState(CameraState.ERROR, errorCode = "RAW_CAMERA_ID_UNRESOLVED", message = msg)
+                    onError(msg)
+                }
+                return@execute
+            }
+
+            // ── 1. 能力閘門（權威，純讀 characteristics，exact camera ID）──
+            val caps = RawCaptureCapabilities.probe(context, cameraId)
             if (!caps.supportsRawSensor) {
-                val msg = "RAW_SENSOR_UNSUPPORTED: ${caps.diagnostic} / DEVICE_PENDING"
+                val msg = "RAW_SENSOR_UNSUPPORTED(camera=$cameraId): ${caps.diagnostic} / DEVICE_PENDING"
                 Log.w(TAG, msg)
                 mainHandler.post {
                     logState(CameraState.ERROR, errorCode = "RAW_CAPABILITY_UNSUPPORTED", message = msg)
@@ -3175,23 +3323,21 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             val plan = if (request.isEmpty) {
                 null
             } else {
-                val liveCaps = manualCapabilities ?: try {
+                // R11 A：一律以同一個 camera ID 重讀 live capabilities，
+                // 不信任可能屬於舊鏡頭的 manualCapabilities 快取。
+                val liveCaps = try {
                     val manager = context.getSystemService(Context.CAMERA_SERVICE)
                         as? android.hardware.camera2.CameraManager
-                    val id = preferredId ?: manager?.cameraIdList?.firstOrNull { candidate ->
-                        try {
-                            manager.getCameraCharacteristics(candidate).get(
-                                android.hardware.camera2.CameraCharacteristics.LENS_FACING
-                            ) == facing
-                        } catch (_: Throwable) {
-                            false
-                        }
-                    }
-                    if (manager != null && id != null) {
-                        ManualCameraCapabilityReader.read(id, manager.getCameraCharacteristics(id))
+                    if (manager != null) {
+                        ManualCameraCapabilityReader.read(
+                            cameraId, manager.getCameraCharacteristics(cameraId)
+                        )
                     } else null
                 } catch (_: Throwable) {
                     null
+                }
+                if (liveCaps == null) {
+                    Log.w(TAG, "手動能力讀取失敗（camera=$cameraId）；手動要求將降級")
                 }
                 ManualCapturePlanner.plan(liveCaps, request).also { p ->
                     p.downgradeReason?.let { Log.w(TAG, "手動要求降級: $it") }
@@ -3200,11 +3346,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
             val outcome = try {
                 DngCaptureSession(context).capture(
-                    outFile, facing, preferredId,
+                    outFile, facing, cameraId,
                     requestMaximumResolution = qualityDecision?.requiresMaxResolution == true,
                     maxResRawSize = qualityDecision?.maxResRawSize,
                     manualPlan = plan,
-                    deviceRotation = rotationRef.get()
+                    deviceRotation = rotationRef.get(),
+                    controlRequest = controlRequest
                 )
             } catch (e: Throwable) {
                 DngCaptureOutcome.Failure("RAW_CAPTURE_EXCEPTION: ${e.message}")
@@ -3268,6 +3415,62 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
             // ── 6. 一律還原預覽，然後回報結果（callback 在主執行緒）──
             mainHandler.post {
+                // R11 A：先以「拍攝當時的 rebind epoch」處理控制回讀，再 rebind。
+                // epoch 已變（切鏡/重綁）時直接丟棄舊回讀，不寫入新 session。
+                if (captureEpoch != bindEpoch) {
+                    Log.i(
+                        TAG,
+                        "DNG 控制回讀丟棄：rebind epoch 已變 " +
+                            "(capture=$captureEpoch, active=$bindEpoch)"
+                    )
+                } else if (successOutcome != null) {
+                    val observed = RawDngControlPolicy.Observed(
+                        zoomRatio = successOutcome.observedZoomRatio,
+                        cropRect = successOutcome.observedCropRect,
+                        evIndex = successOutcome.observedEvIndex,
+                        aeMode = successOutcome.observedAeMode
+                    )
+                    when (val rb = dngControlState.applyReadback(captureEpoch, observed, plan)) {
+                        is RawDngControlState.ReadbackOutcome.Stale -> {
+                            Log.i(
+                                TAG,
+                                "DNG 控制回讀丟棄：rebind epoch 已變 " +
+                                    "(capture=$captureEpoch, active=$bindEpoch)"
+                            )
+                        }
+                        is RawDngControlState.ReadbackOutcome.NothingRequested -> Unit
+                        is RawDngControlState.ReadbackOutcome.Evaluated -> {
+                            rb.zoomConfirmed?.let {
+                                confirmedZoomRatio = it
+                                requestedZoomRatio = it
+                                zoomRequestFailed = false
+                            }
+                            rb.evConfirmedIndex?.let {
+                                evIndex = it
+                                requestedEvIndex = it
+                                evRequestFailed = false
+                            }
+                            if (rb.failureReason != null) {
+                                controlNote = "RAW/DNG 控制回讀失敗：${rb.failureReason}"
+                                logState(currentState, errorCode = "RAW_CONTROL_READBACK_FAILED", message = controlNote)
+                            } else if (rb.note.isNotBlank()) {
+                                controlNote = "RAW/DNG 控制已回讀：${rb.note}"
+                            }
+                        }
+                    }
+                } else if (errorMessage != null) {
+                    // 擷取失敗（含 timeout/rejected）時，待驗控制不得冒充已套用。
+                    if (dngControlState.applyCaptureFailure(captureEpoch, errorMessage)) {
+                        if (dngControlState.zoomStatus == com.spektrashoot.app.ui.state.ControlStatus.FAILED) {
+                            zoomRequestFailed = true
+                            requestedZoomRatio = confirmedZoomRatio
+                        }
+                        if (dngControlState.evStatus == com.spektrashoot.app.ui.state.ControlStatus.FAILED) {
+                            evRequestFailed = true
+                            requestedEvIndex = evIndex
+                        }
+                    }
+                }
                 if (owner != null) {
                     try {
                         bindPreviewAndCapture(owner)
@@ -3293,8 +3496,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                             ", SENSOR_PIXEL_MODE=MAXIMUM_RESOLUTION(verified)" else ""
                     logState(
                         CameraState.CAPTURE_SUCCEEDED,
-                        cameraId = preferredId,
+                        cameraId = cameraId,
                         message = "RAW_SENSOR → DNG 成功: ${deliverFile.name} (${deliverFile.length()} bytes, " +
+                            "control=${successOutcome?.controlNote ?: "controls=auto"}, " +
                             "線性 RAW ISP 為 DEVICE_PENDING$maxResNote)"
                     )
                     onSuccess(deliverFile)

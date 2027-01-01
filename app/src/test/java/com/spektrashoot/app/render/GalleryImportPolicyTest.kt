@@ -94,7 +94,7 @@ class GalleryImportPolicyTest {
         assertTrue(exif.contains("ORIENTATION_ROTATE_270"))
         val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
         assertTrue(decodePreview.contains("applyExifOrientation(file, it)"))
-        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("private fun applyExifOrientation(")
+        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
         assertTrue(decodeExport.contains("applyExifOrientation(file, it)"))
     }
 
@@ -157,7 +157,7 @@ class GalleryImportPolicyTest {
         val rc = source("render/RenderCoordinator.kt")
         val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
         assertTrue(decodePreview.contains("decodeWithImageDecoder(file, sample)"))
-        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("private fun applyExifOrientation(")
+        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
         assertTrue(decodeExport.contains("decodeWithImageDecoder(file, sample)"))
         assertTrue(rc.contains("private fun decodeWithImageDecoder(file: File, sample: Int): Bitmap?"))
         assertTrue(rc.contains("decoder.setTargetSampleSize(sample)"))
@@ -176,5 +176,56 @@ class GalleryImportPolicyTest {
         assertTrue(export.contains("GalleryImportPolicy.PROCESSED_ROLE"))
         assertTrue(export.contains("DurableAssetStore.save("))
         assertTrue(export.contains("showOriginal = processedFile == null"))
+    }
+
+    @Test
+    fun boundsUnreadableHeaderStillFallsBackToImageDecoder() {
+        val rc = source("render/RenderCoordinator.kt")
+        val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
+        assertTrue(decodePreview.contains("return decodeWithImageDecoder(file, 1)?.let { scaleBitmapToPreviewLimit(it, maxLongEdge) }"))
+        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
+        assertTrue(decodeExport.contains("return decodeWithImageDecoder(file, 1)"))
+        val imp = rc.substringAfter("fun decodeImportPreview(").substringBefore("private fun scaleBitmapToPreviewLimit(")
+        assertTrue(imp.contains("return decodeWithImageDecoder(file, 1)?.let { software ->"))
+        // 三個 decoder 都不得在 bounds 無效時直接 return null 而繞過 fallback。
+        assertFalse(rc.contains("if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null"))
+    }
+
+    @Test
+    fun singleExportCallbackIsGenerationGuardedAgainstStaleWrites() {
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val export = vm.substringAfter("private fun finishSingleWithExport(")
+        assertTrue(export.contains("val exportToken = darkroomPreviewTracker.request(sourceKey)"))
+        assertTrue(export.contains("if (!darkroomPreviewTracker.accept(exportToken, sourceKey)) {"))
+        val guard = export.substringAfter("if (!darkroomPreviewTracker.accept(exportToken, sourceKey)) {").substringBefore("}")
+        assertTrue(guard.contains("exportFile.delete()"))
+        assertTrue(guard.contains("return@withContext"))
+    }
+
+    @Test
+    fun importOriginalMovesToDurableStorageWithRawBytesAndExif() {
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val block = vm.substringAfter("fun importPhotoFromGallery(").substringBefore("// Reprocess (darkroom parameter changes)")
+        // r9 B1：原片先 stage，再交給 DurableAssetStore 持久化，保留原始位元組與 EXIF。
+        assertTrue(block.contains("DurableAssetStore.save("))
+        assertTrue(block.contains("role = GalleryImportPolicy.DURABLE_ROLE"))
+        assertTrue(block.contains("GalleryImportPolicy.MESSAGE_ORIGINAL_PERSIST_FAILED"))
+        // r9 B4：解碼失敗不得刪除持久原片。
+        assertFalse(block.contains("original.delete()"))
+        val decodeFail = block.substringAfter("if (previewSource == null) {").substringBefore("val sourceKey")
+        assertTrue(decodeFail.contains("GalleryImportPolicy.MESSAGE_DECODE_FAILED"))
+        assertFalse(decodeFail.contains(".delete()"))
+    }
+
+    @Test
+    fun importNeverTreatsPreviewBitmapAsProcessedOutputOrDurableRecord() {
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val block = vm.substringAfter("fun importPhotoFromGallery(").substringBefore("// Reprocess (darkroom parameter changes)")
+        // r9 B2：預覽 bitmap 不壓成成片、不寫持久紀錄；processedFile 為 null、顯示原片。
+        assertTrue(block.contains("processedFile = null"))
+        assertTrue(block.contains("showOriginal = previewBmp == null"))
+        assertTrue(block.contains("recentPhotoFile = original"))
+        assertFalse(block.contains("saveLastCapturedPhoto("))
+        assertFalse(block.contains(".compress("))
     }
 }

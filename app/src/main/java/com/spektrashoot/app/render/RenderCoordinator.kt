@@ -314,7 +314,10 @@ class RenderCoordinator(private val context: Context) {
     private fun decodePreview(file: File, maxLongEdge: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            // B5 殘留：BitmapFactory 連 header 都讀不到（部分 AVIF/HEIF）→ 直接走 ImageDecoder。
+            return decodeWithImageDecoder(file, 1)?.let { scaleBitmapToPreviewLimit(it, maxLongEdge) }
+        }
         var sample = 1
         var longEdge = maxOf(bounds.outWidth, bounds.outHeight)
         while (longEdge / 2 >= maxLongEdge) {
@@ -391,7 +394,10 @@ class RenderCoordinator(private val context: Context) {
     private fun decodeForExport(file: File): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            // B5 殘留：BitmapFactory 讀不到 header → ImageDecoder 全尺寸軟體解碼。
+            return decodeWithImageDecoder(file, 1)
+        }
 
         val policy = policy()
         val budgetPixels = if (policy.exportMaxPixels > 0) policy.exportMaxPixels.toLong() else Long.MAX_VALUE
@@ -424,8 +430,10 @@ class RenderCoordinator(private val context: Context) {
 
         // T03: Memory budget admission gate — if heap headroom is too low,
         // increase inSampleSize to stay within budget.
+        // r10 B-1：匯出不得被預覽上限截斷；OOM gate 以原始長邊為上限（仍保留 heap headroom
+        // 與 exportMaxPixels 檢查）。
         val safeSample = MemoryBudgetController.computeSafeInSampleSize(
-            bounds.outWidth, bounds.outHeight, policy.previewMaxLongEdge
+            bounds.outWidth, bounds.outHeight, maxOf(bounds.outWidth, bounds.outHeight)
         )
         if (safeSample > sample) {
             Log.i(TAG, "T03 OOM gate: export sample $sample → $safeSample (heap pressure)")
@@ -489,7 +497,12 @@ class RenderCoordinator(private val context: Context) {
     fun decodeImportPreview(file: File, maxLongEdge: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            // B5 殘留：BitmapFactory 讀不到 header → 直接 ImageDecoder（已套 EXIF）再縮到預覽上限。
+            return decodeWithImageDecoder(file, 1)?.let { software ->
+                scaleBitmapToPreviewLimit(software, maxLongEdge)
+            }
+        }
         val sample = GalleryImportPolicy.decodeSampleSize(bounds.outWidth, bounds.outHeight, maxLongEdge)
         return decodeWithImageDecoder(file, sample)?.let { software ->
             scaleBitmapToPreviewLimit(software, maxLongEdge)
@@ -543,6 +556,32 @@ class RenderCoordinator(private val context: Context) {
      * 匯出與快取未命中時的重解碼都必須套用，否則輸出會轉 90 度。
      * 拍攝 JPEG（orientation NORMAL）直接原樣回傳，不多做一次複製。
      */
+    /**
+     * r10 B-3：匯出 JPEG（SPECTRAL exportJpeg 或 FAST compress）本身不帶 EXIF；
+     * 由原始檔複製白名單欄位（拍攝時間、機型、曝光/ISO/焦距），方向固定為 1
+     * （像素已由 applyExifOrientation / 原生管線轉正，複製原方向會二次旋轉）。
+     */
+    private fun attachExportExif(sourceFile: File, outputFile: File) {
+        val tags = arrayOf(
+            "DateTimeOriginal", "DateTimeDigitized", "DateTime", "Make", "Model",
+            "FNumber", "ExposureTime", "ISOSpeedRatings", "PhotographicSensitivity",
+            "FocalLength", "FocalLengthIn35mmFilm", "Flash", "WhiteBalance",
+            "ExposureBiasValue", "ApertureValue", "ExposureProgram"
+        )
+        try {
+            val src = ExifInterface(sourceFile.absolutePath)
+            val dst = ExifInterface(outputFile.absolutePath)
+            for (tag in tags) {
+                val value = src.getAttribute(tag)
+                if (!value.isNullOrBlank()) dst.setAttribute(tag, value)
+            }
+            dst.setAttribute(ExifInterface.TAG_ORIENTATION, "1")
+            dst.saveAttributes()
+        } catch (t: Throwable) {
+            Log.w(TAG, "匯出 EXIF 寫入失敗: ${t.message}")
+        }
+    }
+
     private fun applyExifOrientation(file: File, bitmap: Bitmap): Bitmap {
         val orientation = try {
             ExifInterface(file.absolutePath).getAttributeInt(
@@ -1433,6 +1472,9 @@ class RenderCoordinator(private val context: Context) {
             }
             rawExportRetained?.let { RawLinearInput.releaseAll(it) }
             rawExportRetained = null
+
+            // r10 B-3：匯出成片補回 EXIF 白名單（方向固定 1，像素已轉正）。
+            if (success) attachExportExif(sourceFile, outputFile)
 
             // R9.8-C4-01: 匯出結束後把用不到的裝置記憶體還回去。
             //

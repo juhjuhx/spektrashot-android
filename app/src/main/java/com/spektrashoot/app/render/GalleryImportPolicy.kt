@@ -19,6 +19,12 @@ object GalleryImportPolicy {
 
     const val IMPORT_DIR = "imported"
 
+    /** 原片交 DurableAssetStore 持久化時使用的 role（原片，不是成片）。 */
+    const val DURABLE_ROLE = "orig"
+
+    /** 原片持久化失敗（不可把 cacheDir 的暫存檔當成已保存）。 */
+    const val MESSAGE_ORIGINAL_PERSIST_FAILED = "相簿匯入失敗：無法把原片持久化"
+
     /** 解碼器一律要求軟體配置：硬體 bitmap 不可壓縮、不可給原生像素入口。 */
     fun requireSoftwareAllocator(): Boolean = true
 

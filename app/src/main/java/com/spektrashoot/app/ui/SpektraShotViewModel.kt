@@ -1671,18 +1671,40 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 } catch (_: Throwable) {
                     null
                 }
-                val original = File(dir, GalleryImportPolicy.originalFileName(photoId, mimeType))
+                val staged = File(dir, GalleryImportPolicy.originalFileName(photoId, mimeType))
                 val copiedBytes = context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(original).use { out -> input.copyTo(out) }
+                    FileOutputStream(staged).use { out -> input.copyTo(out) }
                 } ?: 0L
                 if (copiedBytes <= 0L) {
-                    original.delete()
+                    staged.delete()
                     mainHandler.post {
                         isProcessing = false
                         errorMessage = GalleryImportPolicy.MESSAGE_ORIGINAL_READ_FAILED
                     }
                     return@execute
                 }
+                // #107 r9 B2：原片不得只留在 cacheDir（會被系統清掉）。先寫入 stage，再交給
+                // 既有的 DurableAssetStore 持久化（外部 Pictures / filesDir/originals），
+                // 原始位元組與 EXIF 完整保留；持久化失敗就明示，不把 cache 檔當成已保存。
+                val durableOriginal = when (val saved = DurableAssetStore.save(
+                    source = staged,
+                    cacheRoot = context.cacheDir,
+                    externalPicturesRoot = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                    role = GalleryImportPolicy.DURABLE_ROLE,
+                    appFilesRoot = context.filesDir,
+                )) {
+                    is DurableSaveResult.Success -> saved.file
+                    is DurableSaveResult.Failure -> {
+                        staged.delete()
+                        mainHandler.post {
+                            isProcessing = false
+                            errorMessage = GalleryImportPolicy.MESSAGE_ORIGINAL_PERSIST_FAILED
+                        }
+                        return@execute
+                    }
+                }
+                if (durableOriginal.absolutePath != staged.absolutePath) staged.delete()
+                val original = durableOriginal
 
                 // #107 lane B：預覽一律解成軟體 bitmap（HARDWARE 不可 compress、不可做原生
                 // 像素存取，過去匯入因此失敗、沒有畫面）；ImageDecoder 套用 EXIF 方向並縮到
@@ -1692,7 +1714,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     renderCoordinator.policy().previewMaxLongEdge
                 )
                 if (previewSource == null) {
-                    original.delete()
+                    // r9 B2：解碼失敗保留持久原片（不刪除、不假成功），只明示失敗。
                     mainHandler.post {
                         isProcessing = false
                         errorMessage = GalleryImportPolicy.MESSAGE_DECODE_FAILED
@@ -1731,20 +1753,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         lastRenderErrorMsg = errorMsg
                         lastRenderRoute = route
 
-                        var procFile: File? = null
-                        if (previewBmp != null) {
-                            try {
-                                val f = File(dir, "import_proc_$photoId.jpg")
-                                val wrote = FileOutputStream(f).use { out ->
-                                    previewBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                                }
-                                if (wrote && f.length() > 0L) procFile = f
-                            } catch (_: Throwable) {
-                            }
-                        }
-                        // A1: 匯入成片失敗同樣不得以原片冒充成片。
-                        if (procFile == null) {
-                            val reason = errorMsg ?: GalleryImportPolicy.MESSAGE_PROCESSED_WRITE_FAILED
+                        // #107 r9 B2：previewBmp 只是暗房預覽，不再壓成 import_proc_*.jpg 冒充
+                        // 成片；真正的成片只在明確儲存時由 renderExport 從持久原片完整輸出。
+                        if (previewBmp == null) {
+                            val reason = errorMsg ?: GalleryImportPolicy.MESSAGE_PREVIEW_RENDER_FAILED
                             errorMessage = reason
                             lastRenderErrorMsg = reason
                         }
@@ -1755,17 +1767,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                             originalUri = uri,
                             originalFile = original,
                             processedUri = null,
-                            processedFile = procFile,
+                            processedFile = null,
                             filmPresetId = recipe.filmProfileId,
                             timestampMs = System.currentTimeMillis(),
                             recipe = recipe,
                             engineUsed = usedEngine,
                             renderMs = elapsedMs
                         )
-                        showOriginal = procFile == null
+                        showOriginal = previewBmp == null
                         resultRoute = ResultRoute.Darkroom
-                        recentPhotoFile = procFile ?: original
-                        saveLastCapturedPhoto((procFile ?: original).absolutePath)
+                        recentPhotoFile = original
+                        // r9 B2：持久紀錄只在成片成功匯出後指向成片；匯入當下不寫「最後拍攝」
+                        // 紀錄（否則重開後會指向已不存在的預覽檔或尚未匯出的預覽）。
                         // External images remain a preview until explicitly saved. Never infer a roll.
                     } catch (t: Throwable) {
                         // #107 lane B：失敗或取消都要結束 busy 並回報原因，不可卡在處理中。

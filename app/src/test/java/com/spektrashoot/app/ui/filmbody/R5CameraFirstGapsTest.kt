@@ -189,7 +189,7 @@ class R5CameraFirstGapsTest {
     @Test
     fun darkroomHeaderIsTheR5HeaderAndTabsDoNotOverlap() {
         assertTrue(darkroom.contains("R5DarkroomHeader("))
-        assertTrue(darkroom.contains("engineLabel = if (viewModel.activeEngine == EngineType.SPECTRAL) \"完整光譜\" else \"FAST 快顯\""))
+        assertTrue(darkroom.contains("engineLabel = EngineDisplayPolicy.darkroomEngineLabel(viewModel.lastRenderEngine)"))
         assertTrue(darkroom.contains("back = { if (!viewModel.exportInProgress) onRetake() }"))
         assertFalse("舊 ScrollableTabRow 長標題會與標題列重疊", darkroom.contains("ScrollableTabRow("))
         assertTrue(darkroom.contains("TabRow("))

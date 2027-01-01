@@ -2460,34 +2460,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         // R9.1 / P0-03：只把「提交時凍結」的卷格成片存回原卷。
                         val frameRef = request.frameRef
                         if (saved && frameRef == null) {
-                            // B-2 #107：單張（未歸卷）成片也要持久化並按 photoId 回寫 Room，
-                            // 重啟後才讀得回；成功寫回前不宣稱成功。
-                            rollScope.launch {
-                                val persisted = persistSingleSaveBack(
-                                    exportFile = request.outputFile,
-                                    photoId = request.photoId,
-                                    recipe = request.recipe,
-                                    usedEngine = usedEngine,
-                                    tier = tier
-                                )
-                                withContext(Dispatchers.Main) {
-                                    if (persisted) {
-                                        cameraManager.logState(
-                                            CameraState.SAVE_SUCCEEDED,
-                                            message = "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}"
-                                        )
-                                        onDone(true)
-                                    } else {
-                                        errorMessage = "成片已存相簿，但未寫回單張紀錄"
-                                        cameraManager.logState(
-                                            CameraState.ERROR,
-                                            errorCode = "SINGLE_COMMIT_FAILED",
-                                            message = "單張成片紀錄更新失敗"
-                                        )
-                                        onDone(false)
-                                    }
-                                }
-                            }
+                            persistSingleAndReport(cameraManager, request, usedEngine, elapsedMs, tier, onDone)
                         } else {
                             if (saved && frameRef != null) {
                                 persistFrameSaveBack(request.outputFile, frameRef)
@@ -2525,6 +2498,46 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * 4. 失敗時清理未完成的 MediaStore Entry，避免相簿殘留無效項目。
      * 5. 回傳真實的儲存結果，讓 UI 向使用者正確反饋。
      */
+    /**
+     * B-2 #107：單張（未歸卷）成片持久化並按 photoId 回寫 Room，
+     * 重啟後才讀得回；成功寫回前不宣稱成功。
+     */
+    private fun persistSingleAndReport(
+        cameraManager: CameraManager,
+        request: com.spektrashoot.app.finish.ExportRequest,
+        usedEngine: EngineType,
+        elapsedMs: Long,
+        tier: RenderCoordinator.RenderTier,
+        onDone: (Boolean) -> Unit
+    ) {
+        rollScope.launch {
+            val persisted = persistSingleSaveBack(
+                exportFile = request.outputFile,
+                photoId = request.photoId,
+                recipe = request.recipe,
+                usedEngine = usedEngine,
+                tier = tier
+            )
+            withContext(Dispatchers.Main) {
+                if (persisted) {
+                    cameraManager.logState(
+                        CameraState.SAVE_SUCCEEDED,
+                        message = "成片已儲存 ($usedEngine, ${elapsedMs}ms): ${request.displayName}"
+                    )
+                    onDone(true)
+                } else {
+                    errorMessage = "成片已存相簿，但未寫回單張紀錄"
+                    cameraManager.logState(
+                        CameraState.ERROR,
+                        errorCode = "SINGLE_COMMIT_FAILED",
+                        message = "單張成片紀錄更新失敗"
+                    )
+                    onDone(false)
+                }
+            }
+        }
+    }
+
     /**
      * 合成後的 JPEG 僅寫入一次、不可見到截斷檔：
      * 1. 先寫同目錄的 `.tmp_<uuid>` 檔案（與目標在同一個檔案系統，後續 rename 原子）。

@@ -1950,8 +1950,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             }
             Log.i(
                 TAG,
-                "候選綁定成功: kind=${selectedCandidate.kind} attempts=$attemptCount " +
-                    "degraded=${previewDegradedReason ?: "none"} stage=$previewStage"
+                "候選綁定成功: requested=$requestedStage actual=$previewStage " +
+                    "candidate=${selectedCandidate.kind} attempts=$attemptCount " +
+                    "degraded=${previewDegradedReason ?: "none"} " +
+                    "bind=${boundRound.attempts.joinToString("|") { "${it.kind}:${if (it.succeeded) "ok" else "fail"}" }}"
             )
 
             // A02-R: the bound stream's own public rotation (resolutionInfo)
@@ -3976,6 +3978,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (bindEpoch == effectEpoch && firstAppliedFrameSource != "gpu") {
                         firstAppliedFrameEpoch = effectEpoch
                         firstAppliedFrameSource = "gpu"
+                        Log.i(TAG, "首幀套用: source=gpu epoch=$effectEpoch stage=$previewStage")
                     }
                     if (gpuPreviewStatus != GpuPreviewStatus.ACTIVE) {
                         gpuPreviewStatus = GpuPreviewStatus.ACTIVE

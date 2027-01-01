@@ -169,6 +169,9 @@ data class CameraUiState(
     /** vc91：本次綁定要求的 stage 與實際成功候選（diagnostics / UI 短狀態）。 */
     val previewRequestedStage: String = "NATIVE_ONLY",
     val previewCandidate: String? = null,
+    /** vc91：首幀實際套用來源（analysis / gpu）與本輪候選嘗試摘要。 */
+    val previewFirstAppliedFrame: String? = null,
+    val previewBindAttempts: String = "",
     /** vc91：手動曝光（AE_MODE_OFF）是否生效中；EV / 閃燈與其互斥。 */
     val manualExposureActive: Boolean = false
 )

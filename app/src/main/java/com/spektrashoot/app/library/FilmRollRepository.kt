@@ -335,6 +335,25 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     }
 
     /**
+     * B-2 #107：單張成片按 photoId 回寫 Room（單張不養 roll_frames）。
+     *
+     * 只接受已存在、未歸卷的列與非空持久路徑；renderStatus 必須是終態已顯影，
+     * 以免失敗／取消被寫成成功。呼叫端必須先確認 DurableAssetStore 真的把成片
+     * 放進持久區，不可傳 cacheDir 或 MediaStore content URI。
+     */
+    suspend fun commitSingleDevelopment(
+        photoId: String,
+        processedUri: String,
+        renderStatus: String
+    ): Boolean {
+        if (photoId.isBlank() || processedUri.isBlank()) return false
+        if (!DevelopmentStatusPolicy.isTerminalDeveloped(renderStatus)) return false
+        val current = dao.getPhoto(photoId) ?: return false
+        if (current.rollId != null) return false
+        return dao.updateSinglePhotoDevelopment(photoId, processedUri, renderStatus) > 0
+    }
+
+    /**
      * R5/B01 — 單張歸卷：DAO current row 是唯一 authority。
      *
      * caller 傳入的 [PhotoEntity] 只當作「要搬哪個 photoId」的線索；進入後一律以

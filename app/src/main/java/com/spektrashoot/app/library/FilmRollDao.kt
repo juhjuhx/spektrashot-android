@@ -235,6 +235,19 @@ interface FilmRollDao {
         rollId: String, frameNumber: Int, processedUri: String, status: String
     )
 
+    /**
+     * B-2 #107：單張成片（rollId IS NULL）按 photoId 回寫。
+     * 只動 processedAssetUri / renderStatus，原圖欄位與其他列永不改動；
+     * 回傳受影響列數，讓呼叫端確認真的有寫到目標列。
+     */
+    @Query(
+        "UPDATE photos SET renderStatus = :status, processedAssetUri = :processedUri " +
+            "WHERE photoId = :photoId"
+    )
+    suspend fun updateSinglePhotoDevelopment(
+        photoId: String, processedUri: String, status: String
+    ): Int
+
     @Query(
         "UPDATE roll_frames SET renderStatus = :status, processedAssetReference = :processedUri " +
             "WHERE rollId = :rollId AND frameNumber = :frameNumber"

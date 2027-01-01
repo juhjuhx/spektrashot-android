@@ -1566,6 +1566,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     ) {
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val exportFile = File(exportDir, "single_${photoId}.jpg")
+        val exportToken = darkroomPreviewTracker.request(sourceKey)
         isProcessing = true
         renderCoordinator.renderExport(rawFile, recipe, exportFile) { success, exportEngine, exportElapsedMs, exportError, _ ->
             rollScope.launch {
@@ -1597,6 +1598,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     Log.w("SpektraShotViewModel", "單張成片匯出失敗: $exportError")
                 }
                 withContext(Dispatchers.Main) {
+                    // r9 審查殘留 A：匯出回呼必須仍是最新請求；離開／重拍／新拍攝後的過期回呼
+                    // 只清掉快取檔，不得覆寫新狀態或清掉新請求的 busy。
+                    if (!darkroomPreviewTracker.accept(exportToken, sourceKey)) {
+                        exportFile.delete()
+                        return@withContext
+                    }
                     isProcessing = false
                     if (processedFile != null) {
                         cameraManager.logState(

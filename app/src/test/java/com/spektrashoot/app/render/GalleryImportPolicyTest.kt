@@ -94,7 +94,7 @@ class GalleryImportPolicyTest {
         assertTrue(exif.contains("ORIENTATION_ROTATE_270"))
         val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
         assertTrue(decodePreview.contains("applyExifOrientation(file, it)"))
-        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("private fun applyExifOrientation(")
+        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
         assertTrue(decodeExport.contains("applyExifOrientation(file, it)"))
     }
 
@@ -157,7 +157,7 @@ class GalleryImportPolicyTest {
         val rc = source("render/RenderCoordinator.kt")
         val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
         assertTrue(decodePreview.contains("decodeWithImageDecoder(file, sample)"))
-        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("private fun applyExifOrientation(")
+        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
         assertTrue(decodeExport.contains("decodeWithImageDecoder(file, sample)"))
         assertTrue(rc.contains("private fun decodeWithImageDecoder(file: File, sample: Int): Bitmap?"))
         assertTrue(rc.contains("decoder.setTargetSampleSize(sample)"))
@@ -176,5 +176,29 @@ class GalleryImportPolicyTest {
         assertTrue(export.contains("GalleryImportPolicy.PROCESSED_ROLE"))
         assertTrue(export.contains("DurableAssetStore.save("))
         assertTrue(export.contains("showOriginal = processedFile == null"))
+    }
+
+    @Test
+    fun boundsUnreadableHeaderStillFallsBackToImageDecoder() {
+        val rc = source("render/RenderCoordinator.kt")
+        val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
+        assertTrue(decodePreview.contains("return decodeWithImageDecoder(file, 1)?.let { scaleBitmapToPreviewLimit(it, maxLongEdge) }"))
+        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
+        assertTrue(decodeExport.contains("return decodeWithImageDecoder(file, 1)"))
+        val imp = rc.substringAfter("fun decodeImportPreview(").substringBefore("private fun scaleBitmapToPreviewLimit(")
+        assertTrue(imp.contains("return decodeWithImageDecoder(file, 1)?.let { software ->"))
+        // 三個 decoder 都不得在 bounds 無效時直接 return null 而繞過 fallback。
+        assertFalse(rc.contains("if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null"))
+    }
+
+    @Test
+    fun singleExportCallbackIsGenerationGuardedAgainstStaleWrites() {
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val export = vm.substringAfter("private fun finishSingleWithExport(")
+        assertTrue(export.contains("val exportToken = darkroomPreviewTracker.request(sourceKey)"))
+        assertTrue(export.contains("if (!darkroomPreviewTracker.accept(exportToken, sourceKey)) {"))
+        val guard = export.substringAfter("if (!darkroomPreviewTracker.accept(exportToken, sourceKey)) {").substringBefore("}")
+        assertTrue(guard.contains("exportFile.delete()"))
+        assertTrue(guard.contains("return@withContext"))
     }
 }

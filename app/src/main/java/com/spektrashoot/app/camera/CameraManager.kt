@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.exifinterface.media.ExifInterface
 import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.Camera
@@ -42,7 +43,6 @@ import com.spektrashoot.app.render.FilmPreviewEffect
 import com.spektrashoot.app.render.GpuPreviewPolicy
 import com.spektrashoot.app.render.GpuPreviewStatus
 import com.spektrashoot.app.ui.state.ControlStatus
-import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -1064,6 +1064,19 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
     @Volatile
     var flashFeedbackEpoch: Long = -1L
+        private set
+
+    /** vc91：最近一張 JPEG 的 EXIF FLASH 實拍回讀（真機欄位可能缺失，如實記 -1）。 */
+    @Volatile
+    var flashLastShotMode: Int = -1
+        private set
+
+    @Volatile
+    var flashLastShotExif: Int = -1
+        private set
+
+    @Volatile
+    var flashLastShotMismatch: String? = null
         private set
 
     var currentState: CameraState = CameraState.INITIALIZING
@@ -2963,15 +2976,18 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // CameraX 1.6.2 的 takePicture 沒有 CaptureRequestOptions 重載（四參數
         // 版本是兩個 OutputFileOptions）。手動鍵在 bind 時就已掛在
         // ImageCapture.Builder 上，這裡只負責記錄實際生效的是哪一組。
+        val flashRequestedAtShot = currentFlashMode
         try {
             capture.takePicture(
             outputOptions,
             executor,
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    recordJpegFlashExif(outputFile, flashRequestedAtShot)
                     mainHandler.post {
                         setCaptureFeedback(CaptureQueuePolicy.Feedback.SAVING)
                         releaseCaptureSlot()
+                        onStateChanged?.invoke(currentState)
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
                             message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)" +
@@ -3016,6 +3032,34 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             return null
         }
         return frozenContext
+    }
+
+    /**
+     * vc91：以拍攝結果（JPEG EXIF FLASH）核對 requested 閃燈；只記錄真實欄位，
+     * 缺失或不相符時明示，不以 UI 文字假裝已觸發。
+     */
+    private fun recordJpegFlashExif(file: File, requestedMode: Int) {
+        val tag = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_FLASH, -1)
+        }.getOrElse { -1 }
+        val fired: Boolean? = if (tag >= 0) (tag and 0x1) != 0 else null
+        val mismatch = when {
+            fired == null && requestedMode == ImageCapture.FLASH_MODE_ON -> "FLASH:EXIF_MISSING"
+            fired != null && requestedMode == ImageCapture.FLASH_MODE_ON && !fired -> "FLASH:EXIF_NOT_FIRED"
+            fired != null && requestedMode == ImageCapture.FLASH_MODE_OFF && fired -> "FLASH:EXIF_FIRED_WHEN_OFF"
+            else -> null
+        }
+        flashLastShotMode = requestedMode
+        flashLastShotExif = tag
+        flashLastShotMismatch = mismatch
+        if (mismatch != null) {
+            flashStatus = ControlStatus.FAILED
+            flashFailureReason = mismatch
+        }
+        Log.i(
+            TAG,
+            "閃燈拍攝回讀: requested=$requestedMode exifFlash=$tag fired=$fired mismatch=${mismatch ?: "none"}"
+        )
     }
 
     /**

@@ -67,7 +67,11 @@ data class R5ChromeState(
     val previewLabel: String, // confirmed FAST / 原始 / 預覽不可用; do not infer from export mode
     val panel: R5Panel? = null,
     val shootEnabled: Boolean = cameraReady,
-    val shootReason: String? = null
+    val shootReason: String? = null,
+    // P0 #107 lane D：取景層 + 像素證據（誠實狀態，不是像素保證）。
+    val previewStatusLine: String? = null,
+    // P0 #107 C/D：控制被拒／未支援的明示原因（ui.controlNote，非空時顯示）。
+    val controlNote: String? = null
 )
 data class R5ChromeActions(
     val openPanel: (R5Panel) -> Unit,
@@ -207,6 +211,15 @@ private fun panelTitle(p: R5Panel) = when (p) {
         HorizontalDivider(color = R5Line)
         if (s.shootReason != null) {
             Text(s.shootReason, color = R5Muted, fontSize = 10.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis)
+        }
+        if (s.controlNote != null) {
+            Text(s.controlNote, color = R5Amber, fontSize = 10.sp, maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.semantics { contentDescription = "控制未套用：${s.controlNote}" })
+        }
+        if (s.previewStatusLine != null) {
+            Text(s.previewStatusLine, color = R5Muted, fontSize = 10.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {

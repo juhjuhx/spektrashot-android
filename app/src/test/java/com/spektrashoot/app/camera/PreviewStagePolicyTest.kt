@@ -66,12 +66,12 @@ class PreviewStagePolicyTest {
     fun cameraManagerStartsWithNativeOnlyStage() {
         val cm = cameraManagerSource()
         assertTrue(cm.contains("var previewStage: PreviewStagePolicy.Stage = PreviewStagePolicy.Stage.NATIVE_ONLY"))
-        assertTrue(cm.contains("PreviewStagePolicy.includesAnalysis(previewStage)"))
-        val gate = cm.indexOf("PreviewStagePolicy.includesAnalysis(previewStage)")
+        assertTrue(cm.contains("PreviewStagePolicy.includesAnalysis(requestedStage)"))
+        val gate = cm.indexOf("PreviewStagePolicy.includesAnalysis(requestedStage)")
         val builder = cm.indexOf("ImageAnalysis.Builder()")
         assertTrue("analysis gate must precede ImageAnalysis.Builder()", gate in 0 until builder)
-        assertTrue(cm.contains("!PreviewStagePolicy.includesGpu(previewStage)"))
-        val gpuGate = cm.indexOf("!PreviewStagePolicy.includesGpu(previewStage)")
+        assertTrue(cm.contains("PreviewStagePolicy.includesGpu(requestedStage) && !gpuPreviewFailed"))
+        val gpuGate = cm.indexOf("PreviewStagePolicy.includesGpu(requestedStage) && !gpuPreviewFailed")
         val shouldAttach = cm.indexOf("GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)")
         assertTrue("gpu stage gate must precede shouldAttach", gpuGate in 0 until shouldAttach)
     }
@@ -133,7 +133,7 @@ class PreviewStagePolicyTest {
     @Test
     fun gpuFirstFrameWatchdogDowngradesSilentBlackScreen() {
         val cm = cameraManagerSource()
-        assertTrue(cm.contains("gpuEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }"))
+        assertTrue(cm.contains("gpuPreviewEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }"))
         assertTrue(cm.contains("private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect)"))
         assertTrue(cm.contains("val action = PreviewStagePolicy.watchdogAction("))
         assertTrue(cm.contains("if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return"))

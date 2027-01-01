@@ -226,7 +226,7 @@ class RawJpegRoutePolicyTest {
     fun cameraManagerWiresCameraXRawRouteAndHonestFallback() {
         val cam = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
         assertTrue(cam.contains("RawJpegRoutePolicy.decide("))
-        assertTrue(cam.contains("lastRawJpegPlan = rawJpegPlan"))
+        assertTrue(cam.contains("lastRawJpegPlan = chosenRawJpegPlan"))
         assertTrue(cam.contains("rawJpegPlan.outputFormat ?: ofResolution.builderOutputFormat"))
         assertTrue(cam.contains("RawJpegRoutePolicy.isCameraXRaw(it)"))
         assertTrue(cam.contains("captureRawViaCameraX("))

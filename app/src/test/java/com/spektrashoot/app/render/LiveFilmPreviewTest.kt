@@ -247,8 +247,10 @@ class LiveFilmPreviewTest {
         assertTrue("analyzer registered", cam.contains("setAnalyzer("))
         assertTrue("proxy always closed", cam.contains("proxy.close()"))
         assertTrue(
-            "analysis joined into the single bind",
-            cam.contains("listOfNotNull(preview, imageCapture, analysis)")
+            "analysis joined into the single bind group",
+            cam.contains("addUseCase(builtPreview)") &&
+                cam.contains("addUseCase(builtImageCapture)") &&
+                cam.contains("if (builtAnalysis != null) addUseCase(builtAnalysis)")
         )
         assertEquals(
             "there must be exactly one CameraX bind per session",

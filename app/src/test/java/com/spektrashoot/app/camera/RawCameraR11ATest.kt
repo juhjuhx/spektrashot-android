@@ -706,8 +706,9 @@ class RawCameraR11ATest {
         // 原始碼仍保留 native-only 分層與降級呼叫，不由 R11 A 移除。
         val src = source("CameraManager.kt")
         assertTrue(src.contains("PreviewStagePolicy.Stage.NATIVE_ONLY"))
-        assertTrue(src.contains("PreviewStagePolicy.includesAnalysis(previewStage)"))
-        assertTrue(src.contains("PreviewBindDegradationPolicy.steps(gpuEffect != null, analysis != null)"))
+        assertTrue(src.contains("PreviewStagePolicy.includesAnalysis(requestedStage)"))
+        assertTrue(src.contains("PreviewBindCandidatePolicy.candidates(wantsEffect, wantsAnalysis)"))
+        assertTrue(src.contains("PreviewBindCandidatePolicy.Kind.STANDARD_JPEG"))
     }
 
     // ---------------------------------------------------------------

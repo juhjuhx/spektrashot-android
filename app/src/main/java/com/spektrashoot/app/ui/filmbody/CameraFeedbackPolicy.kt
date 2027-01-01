@@ -15,6 +15,9 @@ object CameraFeedbackPolicy {
 
     const val DEGRADED_GPU_PREVIEW = "GPU_PREVIEW:BIND_FAILED"
     const val DEGRADED_LIVE_PREVIEW = "LIVE_PREVIEW:BIND_FAILED"
+    const val DEGRADED_STANDARD_JPEG = "STANDARD_JPEG:FALLBACK"
+    const val DEGRADED_GPU_FIRST_FRAME_TIMEOUT = "GPU_PREVIEW:FIRST_FRAME_TIMEOUT"
+    const val DEGRADED_OPTIONAL_DROPPED = "PREVIEW_BIND:OPTIONAL_DROPPED"
 
     /** 降級原因的人話；未知代碼也要說清楚，不能吞掉。 */
     fun degradedLabel(reason: String?): String? {
@@ -22,8 +25,30 @@ object CameraFeedbackPolicy {
         return when (reason) {
             DEGRADED_GPU_PREVIEW -> "GPU 底片預覽不可用 · 已降級（CPU 即時預覽）"
             DEGRADED_LIVE_PREVIEW -> "即時分析不可用 · 已降級（原生預覽）"
+            DEGRADED_STANDARD_JPEG -> "已降級為標準 JPEG 取景（相機可拍，重試可恢復完整設定）"
+            DEGRADED_GPU_FIRST_FRAME_TIMEOUT -> "GPU 預覽首幀逾時 · 已降級（CPU 即時預覽）"
+            DEGRADED_OPTIONAL_DROPPED -> "已降級：移除非必要預覽功能（相機可拍，重試可恢復）"
             else -> "預覽降級：$reason"
         }
+    }
+
+    /**
+     * 綁定例外只留第一行、去掉類名與堆疊、壓成單行並限長。
+     * 完整堆疊只進 logcat 診斷，不覆蓋取景窗。
+     */
+    fun sanitizeBindError(bindError: String?): String? {
+        val raw = bindError?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val firstLine = raw.lineSequence().map { it.trim() }.firstOrNull { it.isNotEmpty() } ?: return null
+        val singleLine = firstLine.replace(Regex("\\s+"), " ")
+        val colon = singleLine.indexOf(": ")
+        val head = if (colon > 0) singleLine.substring(0, colon) else ""
+        val withoutClass = if (head.matches(Regex("[A-Za-z_$][A-Za-z0-9_$.]*"))) {
+            singleLine.substring(colon + 2).trim()
+        } else {
+            singleLine
+        }
+        val safe = withoutClass.ifEmpty { singleLine }
+        return if (safe.length <= 80) safe else safe.take(79) + "…"
     }
 
     /**
@@ -32,7 +57,7 @@ object CameraFeedbackPolicy {
      */
     fun bannerText(degradedReason: String?, bindError: String?): String? {
         degradedLabel(degradedReason)?.let { return it }
-        return bindError?.takeIf { it.isNotBlank() }?.let { "取景綁定失敗：$it" }
+        return sanitizeBindError(bindError)?.let { "相機尚未就緒／重試：$it" }
     }
 
     /**
@@ -52,7 +77,7 @@ object CameraFeedbackPolicy {
      */
     fun geometryBannerText(geometryReady: Boolean, bindError: String?, degradedReason: String?): String? {
         if (geometryReady) return null
-        if (!bindError.isNullOrBlank()) return "取景綁定失敗 · 按重試"
+        if (sanitizeBindError(bindError) != null) return "相機尚未就緒／重試"
         return "取景幾何確認中（畫面可見，先不拍攝）"
     }
 
@@ -61,7 +86,7 @@ object CameraFeedbackPolicy {
      * 幾何未確認時禁止拍攝，並回傳原因——不靠遮罩假裝擋住。
      */
     fun shootBlockReason(cameraReady: Boolean, finderReady: Boolean): String? = when {
-        !cameraReady -> "相機尚未就緒"
+        !cameraReady -> "相機尚未就緒／重試"
         !finderReady -> "取景幾何未確認（可看不可拍）"
         else -> null
     }
@@ -76,7 +101,7 @@ object CameraFeedbackPolicy {
         bindError: String?
     ): String? {
         if (cameraStateName == "CAMERA_PERMISSION_REQUESTED") return null
-        if (!bindError.isNullOrBlank()) return "取景綁定失敗 · 按重試"
+        if (sanitizeBindError(bindError) != null) return "相機尚未就緒／重試"
         if (!geometryReady) return "取景幾何確認中…"
         if (!degradedReason.isNullOrBlank()) return degradedLabel(degradedReason)
         return null

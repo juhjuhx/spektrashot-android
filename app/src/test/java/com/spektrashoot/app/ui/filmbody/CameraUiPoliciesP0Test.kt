@@ -45,9 +45,32 @@ class CameraUiPoliciesP0Test {
             "GPU 底片預覽不可用 · 已降級（CPU 即時預覽）",
             CameraFeedbackPolicy.bannerText("GPU_PREVIEW:BIND_FAILED", "boom")
         )
-        assertEquals("取景綁定失敗：boom", CameraFeedbackPolicy.bannerText(null, "boom"))
+        assertEquals("相機尚未就緒／重試：boom", CameraFeedbackPolicy.bannerText(null, "boom"))
         assertNull(CameraFeedbackPolicy.bannerText(null, null))
         assertNull(CameraFeedbackPolicy.bannerText(null, "   "))
+    }
+
+    @Test
+    fun bindErrorIsSanitizedSoExceptionStacksNeverCoverViewfinder() {
+        val raw = "java.lang.IllegalArgumentException: No supported surface combination\n" +
+            "\tat androidx.camera.core.internal.SupportedSurfaceCombination.getSurfaceCombination(SupportedSurfaceCombination.java:42)"
+        val safe = CameraFeedbackPolicy.sanitizeBindError(raw)
+        assertEquals("No supported surface combination", safe)
+        assertFalse(safe!!.contains("\n"))
+        assertFalse(safe.contains("androidx.camera"))
+        assertTrue(CameraFeedbackPolicy.sanitizeBindError(null) == null)
+        assertTrue(CameraFeedbackPolicy.sanitizeBindError("  \n ") == null)
+        val long = CameraFeedbackPolicy.sanitizeBindError("x".repeat(200))!!
+        assertTrue(long.length <= 80)
+        assertEquals("相機尚未就緒／重試：No supported surface combination", CameraFeedbackPolicy.bannerText(null, raw))
+    }
+
+    @Test
+    fun standardJpegFallbackHasHonestDegradedLabel() {
+        assertEquals(
+            "已降級為標準 JPEG 取景（相機可拍，重試可恢復完整設定）",
+            CameraFeedbackPolicy.degradedLabel(CameraFeedbackPolicy.DEGRADED_STANDARD_JPEG)
+        )
     }
 
     @Test
@@ -66,8 +89,12 @@ class CameraUiPoliciesP0Test {
             )
         )
         assertEquals(
-            "取景綁定失敗 · 按重試",
+            "相機尚未就緒／重試",
             CameraFeedbackPolicy.finderStatusText("ERROR", false, null, "boom")
+        )
+        assertEquals(
+            "相機尚未就緒／重試",
+            CameraFeedbackPolicy.finderStatusText("ERROR", false, null, "java.lang.IllegalStateException: x\n\tat a.b(c:1)")
         )
         assertEquals(
             "取景幾何確認中…",
@@ -338,7 +365,8 @@ class CameraUiPoliciesP0Test {
     @Test
     fun geometryBannerPrefersBindErrorOverPendingGeometry() {
         val text = CameraFeedbackPolicy.geometryBannerText(false, "BIND_FAIL", null)
-        assertTrue(text!!.contains("綁定失敗"))
+        assertTrue(text!!.contains("相機尚未就緒"))
+        assertFalse(text.contains("\n"))
     }
 
     @Test
@@ -350,7 +378,7 @@ class CameraUiPoliciesP0Test {
 
     @Test
     fun shootBlockedWhenCameraNotReady() {
-        assertNotNull(CameraFeedbackPolicy.shootBlockReason(false, true))
+        assertEquals("相機尚未就緒／重試", CameraFeedbackPolicy.shootBlockReason(false, true))
         assertFalse(CameraFeedbackPolicy.shootEnabled(false, true))
     }
 

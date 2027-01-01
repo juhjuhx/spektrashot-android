@@ -60,6 +60,6 @@ class PostPrintToneRecipeTest {
 
     @Test
     fun schemaVersionIsSix() {
-        assertEquals(6, FilmRecipe.SCHEMA_VERSION)
+        assertEquals(7, FilmRecipe.SCHEMA_VERSION)
     }
 }

@@ -874,17 +874,15 @@ class RenderCoordinator(private val context: Context) {
                             admission?.let { "raw_admission" } ?: "raw_decode_failed"
                         )
                     }
+                    val admissionError = if (admission != null) {
+                        "RAW 解碼前准入拒絕（保留原檔）: $admission"
+                    } else {
+                        "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}"
+                    }
                     mainHandler.post {
-                        onComplete(
-                            null, recipe.engineType, 0L,
-                            if (admission != null) {
-                                "RAW 解碼前准入拒絕（保留原檔）: $admission"
-                            } else {
-                                "RAW 解碼失敗（LibRaw 原生入口不可用或檔案損毀）: ${sourceFile.name}"
-                            },
-                            requestedTier,
-                            RenderRoute.FAST
-                        )
+                        if (requestId == requestCounter.get()) {
+                            onComplete(null, recipe.engineType, 0L, admissionError, requestedTier, RenderRoute.FAST)
+                        }
                     }
                     return@submit
                 }
@@ -909,7 +907,9 @@ class RenderCoordinator(private val context: Context) {
                     )
                 }
                 mainHandler.post {
-                    onComplete(null, EngineType.FAST, 0L, "無法解碼來源檔案: ${sourceFile.name}", RenderTier.FAST, RenderRoute.FAST)
+                    if (requestId == requestCounter.get()) {
+                        onComplete(null, EngineType.FAST, 0L, "無法解碼來源檔案: ${sourceFile.name}", RenderTier.FAST, RenderRoute.FAST)
+                    }
                 }
                 return@submit
             }
@@ -1057,23 +1057,26 @@ class RenderCoordinator(private val context: Context) {
                 if (preset == null) {
                     applyStatus = FilmApplyStatus.FAILED
                     applyReason = resolution.failureReason ?: "UNKNOWN_FILM_PRESET"
-                    outBitmap = fallbackBitmap
+                    // 未套用效果：回傳 null，絕不把原圖/副本當成預覽成功。
+                    outBitmap = null
                     errorMsg = (errorMsg?.let { "$it; " } ?: "") + "ORIGINAL:$applyReason"
                     fallbackReason = "FILM_PRESET_UNAVAILABLE:$applyReason"
                 } else {
-                    val outcome = GlesFilmRenderer.applyFilmOutcome(fallbackBitmap, preset, 1.0f)
+                    val outcome = GlesFilmRenderer.applyFilmOutcome(fallbackBitmap, preset, recipe.filmStrength)
                     applyStatus = outcome.status
                     applyReason = outcome.reason
                     when (outcome.status) {
                         FilmApplyStatus.APPLIED -> outBitmap = outcome.bitmap
                         FilmApplyStatus.IDENTITY -> {
-                            outBitmap = outcome.bitmap ?: fallbackBitmap
+                            if (outcome.bitmap != null && outcome.bitmap !== fallbackBitmap) outcome.bitmap.recycle()
+                            outBitmap = null
                             errorMsg = (errorMsg?.let { "$it; " } ?: "") +
                                 "IDENTITY:${outcome.reason ?: "IDENTITY"}"
                             fallbackReason = "FILM_IDENTITY:${outcome.reason ?: "IDENTITY"}"
                         }
                         FilmApplyStatus.FAILED -> {
-                            outBitmap = outcome.bitmap ?: fallbackBitmap
+                            if (outcome.bitmap != null && outcome.bitmap !== fallbackBitmap) outcome.bitmap.recycle()
+                            outBitmap = null
                             errorMsg = (errorMsg?.let { "$it; " } ?: "") +
                                 "ORIGINAL:${outcome.reason ?: "RENDER_FAILED"}"
                             fallbackReason = "FILM_RENDER_FAILED:${outcome.reason ?: "UNKNOWN"}"
@@ -1112,8 +1115,18 @@ class RenderCoordinator(private val context: Context) {
         }
 
         if (requestId == requestCounter.get()) {
+            val resultBitmap = outBitmap
+            val resultEngine = usedEngine
+            val resultTier = usedTier
+            val resultRoute = route
+            val resultError = errorMsg
             mainHandler.post {
-                onComplete(outBitmap, usedEngine, elapsed, errorMsg, usedTier, route)
+                // 取消/切換後才排到主執行緒的舊回呼也不得交付。
+                if (requestId == requestCounter.get()) {
+                    onComplete(resultBitmap, resultEngine, elapsed, resultError, resultTier, resultRoute)
+                } else {
+                    resultBitmap?.recycle()
+                }
             }
         }
     }
@@ -1316,7 +1329,11 @@ class RenderCoordinator(private val context: Context) {
                 PerfLog.markStage("queue_wait", exportCtx(), (System.nanoTime() - submitNanos) / 1_000_000L)
             }
             if (isCancelled()) {
-                mainHandler.post { onComplete(false, usedEngine, 0L, "CANCELLED", usedTier) }
+                mainHandler.post {
+                    if (requestId == requestCounter.get()) {
+                        onComplete(false, usedEngine, 0L, "CANCELLED", usedTier)
+                    }
+                }
                 return@task
             }
 
@@ -1701,7 +1718,7 @@ class RenderCoordinator(private val context: Context) {
                         width = sourceWidth,
                         height = sourceHeight,
                         preset = preset,
-                        customStrength = 1.0f
+                        customStrength = recipe.filmStrength
                     )
                     stats.lastApplyStatus = processedResult.status
                     stats.lastApplyReason = processedResult.reason
@@ -1833,7 +1850,11 @@ class RenderCoordinator(private val context: Context) {
                 )
             }
             mainHandler.post {
-                onComplete(success, usedEngine, elapsed, errorMsg, usedTier)
+                // 已取消或被新請求取代時不得回呼：否則舊回呼會清掉新請求的 busy/
+                // 狀態，讓較新的匯出被舊結果覆寫。
+                if (requestId == requestCounter.get()) {
+                    onComplete(success, usedEngine, elapsed, errorMsg, usedTier)
+                }
             }
         }
         currentTask = task

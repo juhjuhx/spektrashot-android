@@ -62,6 +62,7 @@ import com.spektrashoot.app.render.LiveFrameVerdict
 import com.spektrashoot.app.render.PreviewFrameKey
 import com.spektrashoot.app.render.RenderCoordinator
 import com.spektrashoot.app.render.SpectralEngine
+import com.spektrashoot.app.render.Vc91ReadbackPolicy
 import com.spektrashoot.app.ui.state.CameraSnapshotPolicy
 import com.spektrashoot.app.ui.state.CameraUiState
 import com.spektrashoot.app.ui.state.ControlStatus
@@ -107,6 +108,12 @@ import kotlinx.coroutines.withContext
  */
 enum class CaptureMode { SingleShot, FilmRoll }
 
+/** 即時取景選項：FAST ColorMatrix 或原生（不做即時套片）。 */
+enum class LiveViewfinderOption { FAST_MATRIX, NATIVE_ONLY }
+
+/** 成片選項：FAST 或 FULL；FULL 是否真的執行由 RenderCoordinator 依能力/資源決定。 */
+enum class OutputRenderOption { FAST, FULL }
+
 class SpektraShotViewModel(application: Application) : AndroidViewModel(application) {
 
     val ioExecutor: ExecutorService = Executors.newFixedThreadPool(4)
@@ -136,6 +143,39 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var livePreviewActive: Boolean by mutableStateOf(false)
         private set
 
+    /** 最新已交付的 Applied 影格世代鍵；NativeOnly/Failed/取消後為 null。 */
+    var livePreviewFrameKey: PreviewFrameKey? by mutableStateOf(null)
+        private set
+
+    /** 最近一次已接受預覽影格的實際管線耗時（ms）。 */
+    var livePreviewElapsedMs: Long by mutableStateOf(0L)
+        private set
+
+    /** 最近一次已接受預覽的 fallback/未套用原因（Applied 時為 null）。 */
+    var livePreviewFallbackReason: String? by mutableStateOf(null)
+        private set
+
+    /** 即時取景選項（與成片輸出選項分離）。 */
+    val liveViewfinderOption: LiveViewfinderOption
+        get() = if (previewEnabled) LiveViewfinderOption.FAST_MATRIX else LiveViewfinderOption.NATIVE_ONLY
+
+    /** 成片輸出選項（實際引擎/層級見 lastRenderEngine/lastRenderTier/route）。 */
+    val outputRenderOption: OutputRenderOption
+        get() = if (activeEngine == EngineType.SPECTRAL) OutputRenderOption.FULL else OutputRenderOption.FAST
+
+    fun setLiveViewfinderOption(option: LiveViewfinderOption, cameraManager: CameraManager? = null) {
+        setPreviewEnabled(option == LiveViewfinderOption.FAST_MATRIX, cameraManager)
+    }
+
+    fun setOutputRenderOption(option: OutputRenderOption) {
+        val target = if (option == OutputRenderOption.FULL) EngineType.SPECTRAL else EngineType.FAST
+        if (activeEngine == target) return
+        activeEngine = target
+        currentRecipe = currentRecipe.copy(engineType = target)
+        if (resultPhoto != null) reprocessCurrentPhoto()
+        darkroomUiState = darkroomUiState.copy(activeEngine = target)
+    }
+
     /** DOTS-02：GPU PREVIEW（CameraX PREVIEW-only CameraEffect）狀態。 */
     var gpuPreviewStatus: GpuPreviewStatus by mutableStateOf(GpuPreviewStatus.IDLE)
         private set
@@ -147,9 +187,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var previewEnabled: Boolean by mutableStateOf(true)
         private set
 
-    /** 使用者要求的引擎（可能是 FULL/SPECTRAL）；實際預覽效果只會是 FAST。 */
+    /** 即時取景要求的引擎：永遠是 FAST（FULL/SPECTRAL 只屬於成片輸出選項）。 */
     val previewRequestedEngine: EngineType
-        get() = activeEngine
+        get() = EngineType.FAST
 
     /**
      * R11 C：由真 callback（GPU ACTIVE 或已交付的 Applied 影格）確認的預覽效果引擎。
@@ -160,7 +200,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     private data class LivePreviewDelivery(
         val verdict: LiveFrameVerdict,
-        val key: PreviewFrameKey
+        val key: PreviewFrameKey,
+        val elapsedMs: Long
     )
 
     /** 有界 UI 交付：待交付最多 1 格、排程中的主執行緒 post 最多 1 個。 */
@@ -180,10 +221,17 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     @Volatile
     private var liveBindEpoch: Long = -1L
 
+    /** 選中配方的身份（canonical digest）；配方變更即換 generation，舊回呼不得覆蓋。 */
+    @Volatile
+    private var livePreviewRecipeToken: String = ""
+
     private fun previewKeyFor(rotationDegrees: Int, epoch: Long): PreviewFrameKey = PreviewFrameKey(
         filmGeneration = LiveFilmPreview.filmGeneration(
-            currentPreset, customStrength, activeEngine,
-            currentRoll?.rollId ?: captureMode.name
+            // 即時預覽一律是 FAST 矩陣；toggleEngineType 只影響最終輸出，
+            // 不可讓切換 SPECTRAL/FAST 使同一底片/強度的預覽影格失效。
+            currentPreset, customStrength, EngineType.FAST,
+            currentRoll?.rollId ?: captureMode.name,
+            currentRecipe.recipeId + ":" + livePreviewRecipeToken
         ),
         bindEpoch = epoch,
         rotationDegrees = rotationDegrees,
@@ -214,7 +262,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         return LiveFilmPreviewPipeline(
             maxLongEdge = LiveFilmPreview.PREVIEW_MAX_LONG_EDGE,
             onFrame = { verdict, key ->
-                val delivery = LivePreviewDelivery(verdict, key)
+                val delivery = LivePreviewDelivery(verdict, key, livePreviewPipeline?.lastRenderMs ?: 0L)
                 val replaced = liveDeliveryGate.offer(delivery)
                 if (replaced != null) recycleVerdict(replaced.verdict)
                 // 只有唯一一個排程中的 post：慢 UI 時中間影格在閘門被取代回收，佇列不成長。
@@ -248,17 +296,27 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     private fun publishLivePreviewDelivery(delivery: LivePreviewDelivery) {
         val expected = previewKeyFor(delivery.key.rotationDegrees, delivery.key.bindEpoch)
-        val stale = livePreviewCleared || !previewEnabled || delivery.key != expected ||
-            delivery.key.bindEpoch != liveBindEpoch
-        if (stale) {
+        val decision = LiveFilmPreview.deliveryDecision(
+            deliveredKey = delivery.key,
+            expectedKey = expected,
+            currentBindEpoch = liveBindEpoch,
+            cleared = livePreviewCleared,
+            previewEnabled = previewEnabled
+        )
+        if (decision != LiveFilmPreview.DeliveryDecision.ACCEPT) {
+            // 取消/停用/rebind/翻底片或換配方後的舊回呼：直接丟棄，不改任何 UI 狀態。
             recycleVerdict(delivery.verdict)
             return
         }
+        val elapsedMs = delivery.elapsedMs
         when (val verdict = delivery.verdict) {
             is LiveFrameVerdict.Applied -> {
                 val old = livePreviewBitmap
                 livePreviewBitmap = verdict.bitmap
                 livePreviewEffectApplied = true
+                livePreviewFrameKey = delivery.key
+                livePreviewElapsedMs = elapsedMs
+                livePreviewFallbackReason = null
                 syncPreviewEffectiveEngine()
                 retireLivePreview(old)
             }
@@ -267,6 +325,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             is LiveFrameVerdict.NativeOnly, is LiveFrameVerdict.Failed -> {
                 recycleVerdict(verdict)
                 clearLivePreviewOverlay()
+                livePreviewElapsedMs = elapsedMs
+                livePreviewFallbackReason = when (verdict) {
+                    is LiveFrameVerdict.NativeOnly -> verdict.reason
+                    is LiveFrameVerdict.Failed -> verdict.reason
+                    else -> null
+                }
             }
         }
     }
@@ -284,6 +348,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val old = livePreviewBitmap
         livePreviewBitmap = null
         livePreviewEffectApplied = false
+        livePreviewFrameKey = null
         syncPreviewEffectiveEngine()
         retireLivePreview(old)
     }
@@ -330,6 +395,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     private fun invalidateLivePreviewFrames() {
         livePreviewPipeline?.invalidate(null)
         liveDeliveryGate.clear()?.let { recycleVerdict(it.verdict) }
+        livePreviewFallbackReason = null
         clearLivePreviewOverlay()
     }
     val renderCoordinator = RenderCoordinator(application)
@@ -360,9 +426,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var currentRecipe: FilmRecipe
         get() = currentRecipeState
         set(value) {
-            val digestChanged = canonicalRecipeDigest(currentRecipeState) != canonicalRecipeDigest(value)
+            val nextDigest = canonicalRecipeDigest(value)
+            val digestChanged = canonicalRecipeDigest(currentRecipeState) != nextDigest
             val baseChanged = baseRecipeDigest(currentRecipeState) != baseRecipeDigest(value)
+            // toggleEngineType 只影響最終輸出；引擎欄位不進即時預覽世代鍵。
+            val nextPreviewToken = canonicalRecipeDigest(value.copy(engineType = EngineType.FAST))
             currentRecipeState = value
+            if (baseChanged) {
+                // B02b review2 A-B1: 非 tone 配方變更 → 舊 native base 立即失效；
+                // 重新渲染完成前，tone callback 不得以新 digest 發布舊 base。
+                previewProvenance.invalidateBase()
+                previewIdentity = null
+                previewGeneration++
+            }
+            if (livePreviewRecipeToken != nextPreviewToken) {
+                // 配方身份進即時預覽世代鍵：舊世代在途回呼不得覆蓋新配方影格。
+                livePreviewRecipeToken = nextPreviewToken
+                invalidateLivePreviewFrames()
+            }
             if (digestChanged) {
                 // B02 rework: 光學身份變更時，任何先前的匯出 ref 與飛行中匯出
                 // 都不再代表當前畫面；明確失效，完整 gate 亦會判為不符。
@@ -372,13 +453,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 // 讓 GPU 底片矩陣（setGpuPreviewFilm）與 CropSpec（syncPreviewCrop）
                 // 立即跟上，不再只靠 cameraRevision。
                 requestCameraSnapshotRefresh()
-            }
-            if (baseChanged) {
-                // B02b review2 A-B1: 非 tone 配方變更 → 舊 native base 立即失效；
-                // 重新渲染完成前，tone callback 不得以新 digest 發布舊 base。
-                previewProvenance.invalidateBase()
-                previewIdentity = null
-                previewGeneration++
             }
         }
     private var activeEngineState: EngineType by mutableStateOf(
@@ -396,14 +470,20 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     var currentPreset: FilmPreset
         get() = currentPresetState
         set(value) {
+            val changed = currentPresetState.id != value.id ||
+                !currentPresetState.matrix.contentEquals(value.matrix) ||
+                currentPresetState.strength != value.strength
             currentPresetState = value
+            if (changed) invalidateLivePreviewFrames()
             requestCameraSnapshotRefresh()
         }
     private var customStrengthState: Float by mutableFloatStateOf(currentPresetState.strength)
     var customStrength: Float
         get() = customStrengthState
         set(value) {
+            val changed = customStrengthState != value
             customStrengthState = value
+            if (changed) invalidateLivePreviewFrames()
             requestCameraSnapshotRefresh()
         }
 
@@ -796,10 +876,65 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     // R6/R7: 最後一次渲染追蹤
     var lastRenderTier: RenderCoordinator.RenderTier by mutableStateOf(RenderCoordinator.RenderTier.FAST)
-    var lastRenderEngine: EngineType by mutableStateOf(activeEngine)
+    // 尚未實際渲染前不得以 requested engine / Vulkan probe 冒充最終渲染引擎。
+    var lastRenderEngine: EngineType by mutableStateOf(EngineType.FAST)
     var lastRenderElapsedMs: Long by mutableStateOf(0L)
     var lastRenderErrorMsg: String? by mutableStateOf(null)
     var lastRenderRoute: RenderCoordinator.RenderRoute by mutableStateOf(RenderCoordinator.RenderRoute.FAST)
+    /** 最後一次渲染所要求的引擎（未渲染前 null）。 */
+    var lastRenderRequestedEngine: EngineType? by mutableStateOf(null)
+        private set
+    /** 最後一次渲染的實際 fallback 原因（null = 未退回）。 */
+    var lastRenderFallbackReason: String? by mutableStateOf(null)
+        private set
+    /** 最後一次渲染的實際 FAST 套用狀態/原因與輸出尺寸規劃。 */
+    var lastRenderApplyStatus: String? by mutableStateOf(null)
+        private set
+    var lastRenderApplyReason: String? by mutableStateOf(null)
+        private set
+    var lastRenderExportSizeStatus: String? by mutableStateOf(null)
+        private set
+    var lastRenderExportSize: String? by mutableStateOf(null)
+        private set
+    val lastRenderIsFallback: Boolean
+        get() = lastRenderRequestedEngine != null && lastRenderEngine != lastRenderRequestedEngine
+
+    /** 成片 callback 的實際路線：FAST tier 只能是 FAST route。 */
+    private fun renderRouteFor(tier: RenderCoordinator.RenderTier): RenderCoordinator.RenderRoute =
+        if (tier == RenderCoordinator.RenderTier.FAST) RenderCoordinator.RenderRoute.FAST else RenderCoordinator.RenderRoute.FULL_FILM_RENDER
+
+    /** 以 RenderCoordinator.stats 的真實結果更新最後一次渲染狀態（不得由 requested 推測）。 */
+    private fun recordRenderOutcome(
+        requestedEngine: EngineType,
+        usedEngine: EngineType,
+        elapsedMs: Long,
+        errorMsg: String?,
+        tier: RenderCoordinator.RenderTier,
+        route: RenderCoordinator.RenderRoute,
+        stats: RenderCoordinator.RenderStats = renderCoordinator.stats,
+        isExport: Boolean = false
+    ) {
+        lastRenderRequestedEngine = requestedEngine
+        lastRenderTier = tier
+        lastRenderEngine = usedEngine
+        lastRenderElapsedMs = elapsedMs
+        lastRenderErrorMsg = errorMsg
+        lastRenderRoute = route
+        lastRenderFallbackReason = stats.lastFallbackReason
+        lastRenderApplyStatus = stats.lastApplyStatus?.name
+        lastRenderApplyReason = stats.lastApplyReason
+        lastRenderExportSizeStatus = if (isExport) stats.lastExportSizeStatus?.name else null
+        lastRenderExportSize = if (isExport) stats.lastExportSize else null
+    }
+
+    private fun recordExportOutcome(
+        recipe: FilmRecipe,
+        engine: EngineType,
+        elapsedMs: Long,
+        err: String?,
+        tier: RenderCoordinator.RenderTier,
+        stats: RenderCoordinator.RenderStats
+    ) = recordRenderOutcome(recipe.engineType, engine, elapsedMs, err, tier, renderRouteFor(tier), stats, isExport = true)
 
     // R9.7 TASK 06 — Material 3 UI Runtime Integration: observable UI state
     // R97-07: 這個 state 過去從未被賦值、也沒有讀取者（死狀態）。
@@ -1019,8 +1154,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         if (loadedPreset != null) {
             currentPreset = loadedPreset
             customStrength = loadedPreset.strength
+            if (recipe.filmStrength >= 0f) {
+                customStrength = recipe.filmStrength
+            }
             saveLastPreset(loadedPreset.id)
         }
+        invalidateLivePreviewFrames()
         clearPreview()
         postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
             recipe.postPrintToneJson
@@ -1054,11 +1193,22 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     fun resetRecipeToFilmDefaults() {
         val stock = currentStock
-        currentRecipe = FilmRecipe.defaultFor(stock).copy(
+        val defaults = FilmRecipe.defaultFor(stock)
+        currentRecipe = defaults.copy(
             engineType = activeEngine,
             recipeId = currentRecipe.recipeId,
             recipeName = currentRecipe.recipeName
         )
+        val preset = FilmPresets.byId(stock.id) ?: FilmPreset(
+            id = stock.id,
+            name = stock.displayName,
+            matrix = stock.fastMatrix,
+            strength = 1.0f,
+            iso = stock.boxIso
+        )
+        currentPreset = preset
+        customStrength = defaults.filmStrength
+        invalidateLivePreviewFrames()
         postPrintTone = com.spektrashoot.app.finish.PostPrintTone()
         if (resultPhoto != null) reprocessCurrentPhoto()
         recipeToast = "已回復底片預設"
@@ -1074,6 +1224,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         currentStock = stock
         saveLastStock(stock.id)
 
+        val preset = FilmPresets.byId(stock.id) ?: FilmPreset(
+            id = stock.id,
+            name = stock.displayName,
+            matrix = stock.fastMatrix,
+            strength = 1.0f,
+            iso = stock.boxIso
+        )
         currentRecipe = currentRecipe.copy(
             filmProfileId = stock.id,
             // P0 STEER：換底片只改底片與其預設，不覆蓋已選機身片幅（獨立覆寫保留）；
@@ -1089,18 +1246,14 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 FilmRecipe.filmFormats.firstOrNull { it.first == stock.defaultFilmFormat }?.second ?: 35.0f
             },
             paperProfileId = stock.defaultPrintMedium,
-            engineType = activeEngine
+            engineType = activeEngine,
+            filmStrength = preset.strength
         )
 
-        val preset = FilmPresets.byId(stock.id) ?: FilmPreset(
-            id = stock.id,
-            name = stock.displayName,
-            matrix = stock.fastMatrix,
-            strength = 1.0f,
-            iso = stock.boxIso
-        )
         currentPreset = preset
+        customStrength = preset.strength
         saveLastPreset(preset.id)
+        invalidateLivePreviewFrames()
 
         if (resultPhoto != null) {
             reprocessCurrentPhoto()
@@ -1119,7 +1272,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         } else {
             currentPreset = preset
             customStrength = preset.strength
+            currentRecipe = currentRecipe.copy(
+                filmProfileId = preset.id,
+                filmStrength = preset.strength
+            )
             saveLastPreset(preset.id)
+            invalidateLivePreviewFrames()
             if (resultPhoto != null) reprocessCurrentPhoto()
         }
         darkroomUiState = darkroomUiState.copy(
@@ -1153,7 +1311,10 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateStrength(strength: Float) {
-        customStrength = strength.coerceIn(0f, 1f)
+        val clamped = strength.coerceIn(0f, 1f)
+        customStrength = clamped
+        currentRecipe = currentRecipe.copy(filmStrength = clamped)
+        invalidateLivePreviewFrames()
         if (resultPhoto != null) reprocessCurrentPhoto()
     }
 
@@ -1171,10 +1332,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
         currentRecipe = currentRecipe.copy(engineType = activeEngine)
         if (resultPhoto != null) reprocessCurrentPhoto()
-        darkroomUiState = darkroomUiState.copy(
-            activeEngine = activeEngine,
-            lastRenderEngine = activeEngine
-        )
+        darkroomUiState = darkroomUiState.copy(activeEngine = activeEngine)
     }
 
     fun cancelCurrentRender() {
@@ -1185,7 +1343,6 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             isProcessing = false
         }
         errorMessage = "渲染已取消"
-        darkroomUiState = darkroomUiState.copy(lastRenderEngine = activeEngine)
     }
 
     /** 更新配方並觸發重新渲染（80ms debounce，拖動 slider 時只渲染最後值）。 */
@@ -1195,6 +1352,41 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      * UI 由此取得「要求值 / 確認值 / 狀態」三件套：PENDING 顯示「套用中…」，
      * UNSUPPORTED 顯示明確停用說明，絕不把要求值當成已達成。
      */
+    /** 以安全反射讀取 A 路新增的 CameraManager 欄位；尚未合入時回傳 null，不造假值。 */
+    private fun reflectiveProperty(target: Any, name: String): Any? {
+        val suffix = name.replaceFirstChar { it.uppercaseChar() }
+        return try {
+            target.javaClass.methods.firstOrNull {
+                it.parameterCount == 0 && (it.name == "get$suffix" || it.name == "is$suffix")
+            }?.invoke(target)
+                ?: target.javaClass.fields.firstOrNull { it.name == name }?.get(target)
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun readStringProperty(target: Any, name: String): String? {
+        val raw = reflectiveProperty(target, name) ?: return null
+        return when (raw) {
+            is String -> raw
+            is Enum<*> -> raw.name
+            else -> raw.toString()
+        }
+    }
+
+    private fun readIntProperty(target: Any, name: String): Int? =
+        (reflectiveProperty(target, name) as? Number)?.toInt()
+
+    private fun readControlStatusProperty(target: Any, name: String): ControlStatus? {
+        val raw = reflectiveProperty(target, name) ?: return null
+        return when (raw) {
+            is ControlStatus -> raw
+            is Enum<*> -> runCatching { ControlStatus.valueOf(raw.name) }.getOrNull()
+            is String -> runCatching { ControlStatus.valueOf(raw) }.getOrNull()
+            else -> null
+        }
+    }
+
     fun refreshCameraUiState(cameraManager: CameraManager) {
         liveBindEpoch = cameraManager.bindEpoch
         val catalog = cameraManager.catalog
@@ -1241,10 +1433,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val filmAspectW = if (filmFormatPreset == com.spektrashoot.app.finish.OutputComposition.FilmFormatPreset.STOCK) 0f else filmFormatPreset.aspectW
         val filmAspectH = if (filmFormatPreset == com.spektrashoot.app.finish.OutputComposition.FilmFormatPreset.STOCK) 0f else filmFormatPreset.aspectH
         cameraManager.syncPreviewCrop(cropSpec, filmAspectW, filmAspectH)
-        cameraUiState = CameraSnapshotPolicy.refresh(
+        val evReadback = cameraManager.currentEvUiState()
+        val refreshedCameraUi = CameraSnapshotPolicy.refresh(
             previous = cameraUiState,
             zoom = cameraManager.currentZoomState(),
-            exposure = cameraManager.currentEvUiState(),
+            exposure = evReadback,
             lens = com.spektrashoot.app.ui.state.LensState(
                 requestedCameraId = bound.requestedCameraId,
                 // F-06：確認鏡頭只認「實際回讀的 boundCameraId」，不是要求值。
@@ -1277,20 +1470,57 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             previewStage = cameraManager.previewStage.name,
             previewEvidence = cameraManager.previewEvidence(),
             bindError = cameraManager.lastBindError
-        ).copy(finder = com.spektrashoot.app.ui.state.FinderReadback(
-            epoch = cameraManager.bindEpoch, ready = cameraManager.canCapture,
-            facts = bound, logical = cameraManager.activeLens?.isLogicalCamera,
-            physical = cameraManager.activePhysicalId, cameraX = cameraManager.exposedIds,
-            camera2 = catalog?.lenses.orEmpty().joinToString { it.cameraId + it.physicalCameraIds },
-            still = cameraManager.lastStill, hold = cameraManager.holdingMeter,
-            flash = cameraManager.hasFlash, torch = cameraManager.isTorchOn,
-            torchRequested = cameraManager.torchReadback.requestedOn,
-            torchStatus = cameraManager.torchStatus,
-            torchReason = cameraManager.torchReadback.reason,
-            locked = cameraManager.aeLocked, lockSupported = cameraManager.supportsAeLock,
-            daylight = cameraManager.daylight, daylightSupported = cameraManager.supportsDaylight,
-            note = cameraManager.controlNote
-        ))
+        )
+        // A 路 vc91 欄位：有提供就照實際 readback 映射；未提供時保持安全預設
+        // （confirmedMode=-1、status=IDLE、reason=null），requested 不得冒充已確認。
+        val finderReady = cameraManager.canCapture
+        val flashMapping = Vc91ReadbackPolicy.mapFlash(
+            requestedMode = readIntProperty(cameraManager, "flashRequestedMode"),
+            currentFlashMode = cameraManager.currentFlashMode,
+            confirmedMode = readIntProperty(cameraManager, "flashConfirmedMode"),
+            rawStatus = readControlStatusProperty(cameraManager, "flashStatus"),
+            reason = readStringProperty(cameraManager, "flashReason"),
+            finderReady = finderReady,
+            bindEpoch = cameraManager.bindEpoch
+        )
+        val requestedFlash = flashMapping.requestedMode
+        val confirmedFlash = flashMapping.confirmedMode
+        val flashStatus = flashMapping.status
+        val flashReason = flashMapping.reason
+        val previewRequestedStage = Vc91ReadbackPolicy.previewRequestedStage(
+            readStringProperty(cameraManager, "previewRequestedStage"),
+            cameraUiState.previewRequestedStage
+        )
+        val previewCandidate = readStringProperty(cameraManager, "boundCandidateKind")
+        val exposureWithReason = if (refreshedCameraUi.exposure.reason == null && evReadback.reason != null) {
+            refreshedCameraUi.exposure.copy(reason = evReadback.reason)
+        } else {
+            refreshedCameraUi.exposure
+        }
+        cameraUiState = refreshedCameraUi.copy(
+            finder = com.spektrashoot.app.ui.state.FinderReadback(
+                epoch = cameraManager.bindEpoch, ready = cameraManager.canCapture,
+                facts = bound, logical = cameraManager.activeLens?.isLogicalCamera,
+                physical = cameraManager.activePhysicalId, cameraX = cameraManager.exposedIds,
+                camera2 = catalog?.lenses.orEmpty().joinToString { it.cameraId + it.physicalCameraIds },
+                still = cameraManager.lastStill, hold = cameraManager.holdingMeter,
+                flash = cameraManager.hasFlash, torch = cameraManager.isTorchOn,
+                torchRequested = cameraManager.torchReadback.requestedOn,
+                torchStatus = cameraManager.torchStatus,
+                torchReason = cameraManager.torchReadback.reason,
+                locked = cameraManager.aeLocked, lockSupported = cameraManager.supportsAeLock,
+                daylight = cameraManager.daylight, daylightSupported = cameraManager.supportsDaylight,
+                flashRequestedMode = requestedFlash,
+                flashConfirmedMode = confirmedFlash,
+                flashStatus = flashStatus,
+                flashReason = flashReason,
+                note = cameraManager.controlNote
+            ),
+            exposure = exposureWithReason,
+            previewRequestedStage = previewRequestedStage,
+            previewCandidate = previewCandidate,
+            manualExposureActive = cameraManager.manualExposureActive
+        )
         // B03：預覽手動計畫也是 plain var，畫面的手動面板要跟著刷新，
         // 否則改完 ISO／快門後那行「預覽會怎麼呈現」停在舊值。
         // C2：把 CameraManager 從預覽 TotalCaptureResult 讀回的手動曝光確認狀態
@@ -1318,6 +1548,24 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     fun updateRecipe(recipe: FilmRecipe) {
         invalidateSavedExport()
         detachActiveExport()
+        val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
+        if (stock != null) {
+            currentStock = stock
+            saveLastStock(stock.id)
+            darkroomUiState = darkroomUiState.copy(currentStock = stock)
+        }
+        val resolvedPreset = FilmPresets.byId(recipe.filmProfileId) ?: stock?.let {
+            FilmPreset(id = it.id, name = it.displayName, matrix = it.fastMatrix, strength = 1.0f, iso = it.boxIso)
+        }
+        if (resolvedPreset != null) {
+            currentPreset = resolvedPreset
+            saveLastPreset(resolvedPreset.id)
+        }
+        customStrength = recipe.filmStrength.coerceIn(0f, 1f)
+        if (SpectralEngine.isVulkanAvailable && activeEngine != recipe.engineType) {
+            activeEngine = recipe.engineType
+            darkroomUiState = darkroomUiState.copy(activeEngine = activeEngine)
+        }
         currentRecipe = recipe
         if (resultPhoto != null) {
             scheduleReprocess()
@@ -1550,7 +1798,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         // T-01：SingleShot 顯影也必須用快門當下凍結的完整配方，
         // 不讀 live currentRecipe。fromJsonString 由不可變 JSON 還原獨立的 DTO。
-        val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
+        // 要求引擎保留在 recipe；FULL 不可用時由 RenderCoordinator 依能力誠實退回 FAST 並回報原因。
+        val targetEngine = activeEngine
         val recipe = FilmRecipe.fromJsonString(frozen.recipeSnapshotJson)
             .copy(engineType = targetEngine)
 
@@ -1573,11 +1822,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             }
             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
-            lastRenderTier = tier
-            lastRenderEngine = usedEngine
-            lastRenderElapsedMs = elapsedMs
-            lastRenderErrorMsg = errorMsg
-            lastRenderRoute = route
+            recordRenderOutcome(recipe.engineType, usedEngine, elapsedMs, errorMsg, tier, route)
             OperationTrace.mark(
                 "render", "preview",
                 if (previewBmp != null) "success" else "failure",
@@ -1659,6 +1904,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val exportToken = darkroomPreviewTracker.request(sourceKey)
         isProcessing = true
         renderCoordinator.renderExport(rawFile, recipe, exportFile) { success, exportEngine, exportElapsedMs, exportError, exportTier ->
+            val exportStats = renderCoordinator.stats.copy()
             rollScope.launch {
                 var processedFile: File? = null
                 var durablePath: String? = null
@@ -1700,6 +1946,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     }
                     // B-2 #107：先把持久成片按 photoId 寫回 Room，重啟才讀得回。
                     // 失敗、取消、過期回呼都不得提交成功狀態。
+                    recordExportOutcome(recipe, exportEngine, exportElapsedMs, exportError, exportTier, exportStats)
                     val renderStatus = SinglePhotoPersistencePolicy.successRenderStatus(
                         spectralRequested = recipe.engineType == EngineType.SPECTRAL,
                         actuallySpectralFull = exportEngine == EngineType.SPECTRAL &&
@@ -1977,7 +2224,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 }
                 renderCoordinator.putCachedSource(sourceKey, previewSource)
 
-                val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
+                val targetEngine = activeEngine
                 val recipe = currentRecipe.copy(engineType = targetEngine)
 
                 // H1：匯入照片必須有自己的單張 Room 列（raw_only），否則之後儲存到相簿時
@@ -2055,11 +2302,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                             }
                             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
-                            lastRenderTier = tier
-                            lastRenderEngine = usedEngine
-                            lastRenderElapsedMs = elapsedMs
-                            lastRenderErrorMsg = errorMsg
-                            lastRenderRoute = route
+                            recordRenderOutcome(recipe.engineType, usedEngine, elapsedMs, errorMsg, tier, route)
 
                             // #107 r9 B2：previewBmp 只是暗房預覽，不再壓成 import_proc_*.jpg 冒充
                             // 成片；真正的成片只在明確儲存時由 renderExport 從持久原片完整輸出。
@@ -2132,7 +2375,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         invalidateSavedExport()
         detachActiveExport()
 
-        val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
+        val targetEngine = activeEngine
         val recipe = currentRecipe.copy(engineType = targetEngine)
         currentRecipe = recipe
         isProcessing = true
@@ -2154,11 +2397,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     baseDigest = baseRecipeDigest(recipe),
                 )
             }
-            lastRenderTier = tier
-            lastRenderEngine = usedEngine
-            lastRenderElapsedMs = elapsedMs
-            lastRenderErrorMsg = errorMsg
-            lastRenderRoute = route
+            recordRenderOutcome(recipe.engineType, usedEngine, elapsedMs, errorMsg, tier, route)
 
             if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) {
                 errorMessage = errorMsg
@@ -2654,6 +2893,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             recipe = request.recipe,
             outputFile = request.outputFile
         ) { success, usedEngine, elapsedMs, err, tier ->
+            val exportStats = renderCoordinator.stats.copy()
             // 這個回呼在 main thread（RenderCoordinator 用 mainHandler post）。
             // 合成是解碼+重編碼，絕不能在這裡做；交給 saveFileToMediaStore
             // 的 transform 在同一條背景任務內、複製之前完成。
@@ -2691,10 +2931,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                         } else {
                             lastSavedExportRef = null
                         }
-                        lastRenderTier = tier
-                        lastRenderEngine = usedEngine
-                        lastRenderElapsedMs = elapsedMs
-                        lastRenderErrorMsg = err
+                        recordExportOutcome(request.recipe, usedEngine, elapsedMs, err, tier, exportStats)
                         OperationTrace.mark("export", "save", if (saved) "success" else "failure", usedEngine.name)
                         // R9.1 / P0-03：只把「提交時凍結」的卷格成片存回原卷。
                         val frameRef = request.frameRef
@@ -2719,6 +2956,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 val stillActive = isExportSnapshotStillActive(snapshot)
                 clearExportBusy(exportId)
                 if (stillActive) {
+                    recordExportOutcome(request.recipe, usedEngine, elapsedMs, err, tier, exportStats)
                     errorMessage = "成片導出失敗: ${err ?: "未知原因"}"
                     onDone(false)
                 }

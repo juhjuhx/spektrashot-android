@@ -1,6 +1,7 @@
 package com.spektrashoot.app.render
 
 import com.spektrashoot.app.model.FilmPreset
+import com.spektrashoot.app.ui.state.ControlStatus
 
 /**
  * DOTS-02 GPU PREVIEW 的型別化契約（vc41）。
@@ -54,4 +55,50 @@ object GpuPreviewPolicy {
     /** 與 GlesFilmRenderer 相同的混色公式輸入：回傳 (GLSL 欄主序矩陣, 夾住的強度)。 */
     fun blendInputs(preset: FilmPreset, strength: Float?): Pair<FloatArray, Float> =
         matrixColumns(preset.matrix) to clampStrength(strength ?: preset.strength)
+}
+
+data class FlashReadbackMapping(
+    val requestedMode: Int,
+    val confirmedMode: Int,
+    val status: ControlStatus,
+    val reason: String?
+)
+
+/**
+ * vc91：A 路 readback → UI 的誠實映射。
+ * 未提供的欄位只能用安全預設；requested 永不冒充 confirmed。
+ */
+object Vc91ReadbackPolicy {
+    const val UNKNOWN_CONFIRMED_MODE = -1
+    const val DEFAULT_PREVIEW_STAGE = "NATIVE_ONLY"
+
+    fun mapFlash(
+        requestedMode: Int?,
+        currentFlashMode: Int,
+        confirmedMode: Int?,
+        rawStatus: ControlStatus?,
+        reason: String?,
+        finderReady: Boolean,
+        bindEpoch: Long
+    ): FlashReadbackMapping {
+        var status = rawStatus ?: ControlStatus.IDLE
+        var confirmed = confirmedMode ?: UNKNOWN_CONFIRMED_MODE
+        // finder/readback 不在可用 epoch：不可把預設值或舊回讀當成確認。
+        if (!finderReady || bindEpoch < 0L) {
+            confirmed = UNKNOWN_CONFIRMED_MODE
+            if (status == ControlStatus.CONFIRMED) status = ControlStatus.INCONCLUSIVE
+        }
+        if (status == ControlStatus.CONFIRMED && confirmed < 0) {
+            status = ControlStatus.INCONCLUSIVE
+        }
+        return FlashReadbackMapping(
+            requestedMode = requestedMode ?: currentFlashMode,
+            confirmedMode = confirmed,
+            status = status,
+            reason = reason
+        )
+    }
+
+    fun previewRequestedStage(raw: String?, fallback: String = DEFAULT_PREVIEW_STAGE): String =
+        raw?.takeIf { it.isNotBlank() } ?: fallback.ifBlank { DEFAULT_PREVIEW_STAGE }
 }

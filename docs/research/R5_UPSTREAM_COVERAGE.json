@@ -110,8 +110,8 @@
     },
     "at_this_pin": {
       "native_schema_rows": 99,
-      "recipe_dto_fields": 38,
-      "recipe_json_keys": 39,
+      "recipe_dto_fields": 39,
+      "recipe_json_keys": 40,
       "app_mapped_native_keys": 26,
       "film_stocks_in_app_catalogue": 12,
       "papers_in_app_catalogue": 10,
@@ -2417,6 +2417,19 @@
       "native_targets": [],
       "effect": "display_tone",
       "notes": "R9.2 display-domain tone; excluded from native render and from base recipe digest (SavedExportRef/PreviewProvenance)."
+    },
+    {
+      "key": "filmStrength",
+      "order": 40,
+      "put_order": 40,
+      "field": "filmStrength",
+      "type": "float",
+      "default": "1.0",
+      "ui_exposed": true,
+      "ui_surface": "indirect: camera strength slider -> SpektraShotViewModel.updateStrength",
+      "native_targets": [],
+      "effect": "fast_matrix_strength",
+      "notes": "vc91-C FAST matrix strength; excluded from native params and imaging/film fingerprints."
     }
   ],
   "recipe_json_keys_serialization_note": "order/put_order = declaration order of obj.put(...) calls in FilmRecipe.toJsonString (source order). org.json JSONObject serializes keys in HashMap order, so the persisted text key order is not stable; the round-trip contract is the 39-key set, verified by R5UpstreamCoverageTest.",
@@ -2445,7 +2458,8 @@
       "dirCouplersActive",
       "dirCouplersAmount",
       "outputAspectRatio",
-      "postPrintToneJson"
+      "postPrintToneJson",
+      "filmStrength"
     ],
     "not_exposed": [
       "recipeId",
@@ -2463,7 +2477,7 @@
       "iso",
       "shutterSpeed"
     ],
-    "exposed_count": 24,
+    "exposed_count": 25,
     "not_exposed_count": 14
   },
   "catalogue": {
@@ -2850,15 +2864,18 @@
     "native_schema_rows": 99,
     "app_mapped_native_keys": 26,
     "native_only_keys": 73,
-    "recipe_json_keys": 39,
-    "recipe_dto_fields": 38,
-    "recipe_ui_exposed": 24,
+    "recipe_json_keys": 40,
+    "recipe_dto_fields": 39,
+    "recipe_ui_exposed": 25,
     "recipe_ui_hidden": 14,
-    "recipe_ui_hidden_note": "counts the 38 DTO fields only; schemaVersion is not a DTO field and is excluded from the hidden count",
+    "recipe_ui_hidden_note": "counts the 39 DTO fields only; schemaVersion is not a DTO field and is excluded from the hidden count",
     "film_stocks": 12,
     "papers": 10,
     "bundled_profiles": 34,
     "lmc_schema_fields_documented": "see lmc_profile_schema",
-    "prior_175_121_reproducible": false
+    "prior_175_121_reproducible": false,
+    "recipe_json_keys_including_schema_version": 40,
+    "recipe_ui_exposed_fields": 25,
+    "recipe_ui_hidden_fields": 14
   }
 }

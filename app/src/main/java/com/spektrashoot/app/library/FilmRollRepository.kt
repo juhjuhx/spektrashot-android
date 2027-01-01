@@ -348,8 +348,7 @@ class FilmRollRepository(private val database: FilmRollDatabase, private val con
     ): Boolean {
         if (photoId.isBlank() || processedUri.isBlank()) return false
         if (!DevelopmentStatusPolicy.isTerminalDeveloped(renderStatus)) return false
-        val current = dao.getPhoto(photoId) ?: return false
-        if (current.rollId != null) return false
+        // L1：單一原子 UPDATE 限定 rollId IS NULL / frameNumber = 0，避免先讀後寫被歸卷插隊。
         return dao.updateSinglePhotoDevelopment(photoId, processedUri, renderStatus) > 0
     }
 

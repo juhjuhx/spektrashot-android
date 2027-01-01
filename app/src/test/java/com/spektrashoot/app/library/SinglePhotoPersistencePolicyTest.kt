@@ -141,14 +141,16 @@ class SinglePhotoPersistencePolicyTest {
     fun productionUsesPhotoIdQueryAndGatedCommit() {
         val dao = repoFile("app/src/main/java/com/spektrashoot/app/library/FilmRollDao.kt")
         assertTrue(dao.contains("suspend fun updateSinglePhotoDevelopment"))
-        assertTrue(dao.contains("WHERE photoId = :photoId"))
+        assertTrue(dao.contains("WHERE photoId = :photoId AND rollId IS NULL AND frameNumber = 0"))
         assertTrue(dao.contains("SET renderStatus = :status, processedAssetUri = :processedUri"))
 
         val repo = repoFile("app/src/main/java/com/spektrashoot/app/library/FilmRollRepository.kt")
-        assertTrue(repo.contains("suspend fun commitSingleDevelopment("))
-        assertTrue(repo.contains("DevelopmentStatusPolicy.isTerminalDeveloped(renderStatus)"))
-        assertTrue(repo.contains("current.rollId != null"))
-        assertTrue(repo.contains("dao.updateSinglePhotoDevelopment(photoId, processedUri, renderStatus) > 0"))
+        val commitStart = repo.indexOf("suspend fun commitSingleDevelopment(")
+        assertTrue(commitStart > 0)
+        val commitBody = repo.substring(commitStart, minOf(repo.length, commitStart + 900))
+        assertTrue(commitBody.contains("DevelopmentStatusPolicy.isTerminalDeveloped(renderStatus)"))
+        assertFalse(commitBody.contains("current.rollId != null"))
+        assertTrue(commitBody.contains("dao.updateSinglePhotoDevelopment(photoId, processedUri, renderStatus) > 0"))
 
         val vm = repoFile("app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt")
         val finishStart = vm.indexOf("private fun finishSingleWithExport(")
@@ -157,6 +159,8 @@ class SinglePhotoPersistencePolicyTest {
         val finish = vm.substring(finishStart, finishEnd)
         assertTrue(finish.contains("SinglePhotoPersistencePolicy.canCommit("))
         assertTrue(finish.contains("filmRollRepository.commitSingleDevelopment("))
+        // M2：過期回呼與提交被拒都要刪掉已持久化但未提交的成片，不留孤兒。
+        assertTrue(finish.contains("orphan.delete()"))
         // 過期回呼必須在提交 Room 前被擋掉，且不再用記憶體當成功依據。
         val acceptIdx = finish.indexOf("darkroomPreviewTracker.accept(exportToken, sourceKey)")
         val commitIdx = finish.indexOf("filmRollRepository.commitSingleDevelopment(")
@@ -171,13 +175,101 @@ class SinglePhotoPersistencePolicyTest {
         assertTrue(helper.contains("DurableAssetStore.canCommit(durable, app.cacheDir)"))
         assertTrue(helper.contains("appFilesRoot = app.filesDir"))
         assertTrue(helper.contains("filmRollRepository.commitSingleDevelopment(photoId, path, status)"))
+        assertTrue(helper.contains("SinglePhotoPersistencePolicy.shouldDeleteOldProcessed("))
+        assertTrue(helper.contains("previousProcessedFile?.delete()"))
         assertTrue(vm.contains("if (saved && frameRef == null)"))
         assertTrue(vm.contains("val persisted = persistSingleSaveBack("))
+
+        // H1：匯入照片必須先建立自己的單張 Room 列（raw_only），之後儲存才找得到。
+        val importStart = vm.indexOf("fun importPhotoFromGallery(")
+        val importEnd = vm.indexOf("private fun persistFrameSaveBack(")
+        assertTrue(importStart > 0 && importEnd > importStart)
+        val importBlock = vm.substring(importStart, importEnd)
+        val insertIdx = importBlock.indexOf("filmRollRepository.insertSingle(importRow)")
+        val renderIdx = importBlock.indexOf("renderCoordinator.renderPreviewFromFile(")
+        assertTrue(insertIdx > 0 && renderIdx > insertIdx)
+        assertTrue(importBlock.contains("renderStatus = SinglePhotoPersistencePolicy.RAW_ONLY_STATUS"))
+        assertTrue(importBlock.contains("darkroomFrameRef = null"))
+
+        // H2：儲存時只能使用與目前 photoId 相符的卷格 ref。
+        assertTrue(vm.contains("frameRef = SinglePhotoPersistencePolicy.frameRefForPhoto(darkroomFrameRef, photo.id)"))
+        // M1：單張非同步提交完成前不得提前清 busy，完成時要重驗 snapshot。
+        val reportStart = vm.indexOf("private fun persistSingleAndReport(")
+        assertTrue(reportStart > 0)
+        val report = vm.substring(reportStart, vm.length)
+        assertTrue(report.contains("val stillActive = isExportSnapshotStillActive(snapshot)"))
+        assertTrue(report.contains("clearExportBusy(exportId)"))
+        assertTrue(report.contains("if (!stillActive) return@withContext"))
 
         // 暗房卷格存回補上漏傳的 appFilesRoot。
         val frameStart = vm.indexOf("private fun persistFrameSaveBack(")
         val frame = vm.substring(frameStart, helperStart)
         assertTrue(frame.contains("appFilesRoot = app.filesDir"))
         assertTrue(frame.contains("filmRollRepository.commitDevelopedFrame("))
+    }
+
+    @Test
+    fun importedRowThenSaveBackBehavesLikeRestartReadback() {
+        val imported = SinglePhotoPersistencePolicy.Row(
+            photoId = "import-1",
+            rollId = null,
+            originalAssetUri = "/files/originals/import-1.jpg",
+            processedAssetUri = null,
+            renderStatus = SinglePhotoPersistencePolicy.RAW_ONLY_STATUS
+        )
+        val rows = mapOf("import-1" to imported)
+        assertNull(SinglePhotoPersistencePolicy.readBack(rows["import-1"]))
+        val committed = SinglePhotoPersistencePolicy.commit(
+            rows, "import-1", "/files/processed/import-1_proc.jpg",
+            DevelopmentStatusPolicy.FRAME_DEVELOPED
+        )
+        assertNotNull(committed)
+        val read = SinglePhotoPersistencePolicy.readBack(committed!!["import-1"])
+        assertNotNull(read)
+        assertEquals("/files/originals/import-1.jpg", read!!.originalAssetUri)
+        assertEquals("/files/processed/import-1_proc.jpg", read.processedAssetUri)
+    }
+
+    @Test
+    fun staleDarkroomFrameRefIsDroppedForDifferentPhoto() {
+        val ref = FrameDarkroomPolicy.FrameRef(
+            photoId = "photo-a", rollId = "roll-1", frameNumber = 3,
+            originalPath = "/orig/a", processedPath = null, recipeSnapshotJson = null
+        )
+        assertNull(SinglePhotoPersistencePolicy.frameRefForPhoto(ref, "photo-b"))
+        assertNull(SinglePhotoPersistencePolicy.frameRefForPhoto(ref, ""))
+        assertEquals(ref, SinglePhotoPersistencePolicy.frameRefForPhoto(ref, "photo-a"))
+    }
+
+    @Test
+    fun oldProcessedCleanupOnlyTouchesPersistedNonOriginalFiles() {
+        val roots = listOf("/data/user/0/app/files", "/storage/emulated/0/Android/data/app/files/Pictures")
+        assertTrue(SinglePhotoPersistencePolicy.shouldDeleteOldProcessed(
+            "/data/user/0/app/files/processed/old_proc.jpg",
+            "/data/user/0/app/files/processed/new_proc.jpg",
+            "/data/user/0/app/files/originals/orig.dng",
+            roots
+        ))
+        assertFalse(SinglePhotoPersistencePolicy.shouldDeleteOldProcessed(
+            "/data/user/0/app/cache/old_proc.jpg",
+            "/data/user/0/app/files/processed/new_proc.jpg",
+            "/data/user/0/app/files/originals/orig.dng",
+            roots
+        ))
+        assertFalse(SinglePhotoPersistencePolicy.shouldDeleteOldProcessed(
+            "/data/user/0/app/files/originals/orig.dng",
+            "/data/user/0/app/files/processed/new_proc.jpg",
+            "/data/user/0/app/files/originals/orig.dng",
+            roots
+        ))
+        assertFalse(SinglePhotoPersistencePolicy.shouldDeleteOldProcessed(
+            "/data/user/0/app/files/processed/new_proc.jpg",
+            "/data/user/0/app/files/processed/new_proc.jpg",
+            "/data/user/0/app/files/originals/orig.dng",
+            roots
+        ))
+        assertFalse(SinglePhotoPersistencePolicy.shouldDeleteOldProcessed(
+            null, "/data/user/0/app/files/processed/new_proc.jpg", null, roots
+        ))
     }
 }

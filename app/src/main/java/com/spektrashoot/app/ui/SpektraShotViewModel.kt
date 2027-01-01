@@ -1505,27 +1505,18 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 integrityOk = previewBmp != null
             )
 
-            // A1: durable original 與 render/export output 分離。
-            // null / encode false / IOException 都不得標成成功；原片仍保存。
-            val processedFile = previewBmp?.let { bmp ->
-                try {
-                    val dir = File(context.cacheDir, "rendered_photos").apply { mkdirs() }
-                    val f = File(dir, "spektra_${recipe.filmProfileId}_${System.currentTimeMillis()}.jpg")
-                    val wrote = FileOutputStream(f).use { out ->
-                        bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                    }
-                    val decodable = wrote && f.length() > 0L &&
-                        BitmapFactory.decodeFile(f.absolutePath) != null
-                    if (decodable) f else null
-                } catch (_: Throwable) {
-                    null
-                }
-            }
-
-            if (processedFile != null) {
-                cameraManager.logState(
-                    CameraState.RENDER_SUCCEEDED,
-                    message = "底片模擬渲染成功 ($usedEngine, ${elapsedMs}ms)"
+            // r9-B3：成片必須是原片經 renderExport 的完整輸出，不可把預覽 bitmap 當成片。
+            // 預覽成功才觸發匯出；匯出成功並持久化後才讓 processedFile 指向成片。
+            if (previewBmp != null) {
+                finishSingleWithExport(
+                    rawFile = rawFile,
+                    context = context,
+                    cameraManager = cameraManager,
+                    photoId = photoId,
+                    sourceKey = sourceKey,
+                    recipe = recipe,
+                    previewUsedEngine = usedEngine,
+                    previewElapsedMs = elapsedMs
                 )
             } else {
                 errorMessage = "原片已存，成片未成功"
@@ -1534,27 +1525,110 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     errorCode = "RENDER_OUTPUT_FAILED",
                     message = "成片輸出失敗 ($usedEngine, ${elapsedMs}ms)"
                 )
+                resultPhoto = PhotoResult(
+                    id = photoId,
+                    sourceKey = sourceKey,
+                    originalUri = null,
+                    originalFile = rawFile,
+                    processedUri = null,
+                    processedFile = null,
+                    filmPresetId = recipe.filmProfileId,
+                    timestampMs = System.currentTimeMillis(),
+                    recipe = recipe,
+                    engineUsed = usedEngine,
+                    renderMs = elapsedMs
+                )
+                val processedFile: File? = null
+                showOriginal = processedFile == null
+                resultRoute = ResultRoute.Finder
+                recentPhotoFile = rawFile
             }
-
-            // A1: 成片失敗不得以原片冒充成片；原片仍可回看，processedFile 誠實為 null。
-            resultPhoto = PhotoResult(
-                id = photoId,
-                sourceKey = sourceKey,
-                originalUri = null,
-                originalFile = rawFile,
-                processedUri = null,
-                processedFile = processedFile,
-                filmPresetId = recipe.filmProfileId,
-                timestampMs = System.currentTimeMillis(),
-                recipe = recipe,
-                engineUsed = usedEngine,
-                renderMs = elapsedMs
-            )
-            showOriginal = processedFile == null
-            resultRoute = ResultRoute.Finder
-            recentPhotoFile = rawFile
             // B-04：用凍結的 mode / rollId 決定是否與加入哪一卷，不重讀 live 狀態。
             // The durable, unassigned Room row was committed before rendering.
+        }
+    }
+
+    /**
+     * r9-B3：單張成片走真正的完整匯出（原片 → RenderCoordinator.renderExport →
+     * 編碼），再持久化到 durable storage；成功才讓 processedFile 指向成片。
+     * 預覽 bitmap 只供取景/暗房快覽，不得當成成片。失敗或取消時保留原片，
+     * processedFile 為 null、showOriginal 為 true，不偽裝成功。
+     */
+    private fun finishSingleWithExport(
+        rawFile: File,
+        context: Context,
+        cameraManager: CameraManager,
+        photoId: String,
+        sourceKey: String,
+        recipe: FilmRecipe,
+        previewUsedEngine: EngineType,
+        previewElapsedMs: Long
+    ) {
+        val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val exportFile = File(exportDir, "single_${photoId}.jpg")
+        isProcessing = true
+        renderCoordinator.renderExport(rawFile, recipe, exportFile) { success, exportEngine, exportElapsedMs, exportError, _ ->
+            rollScope.launch {
+                var processedFile: File? = null
+                if (success && exportFile.exists() && exportFile.length() > 0L) {
+                    val durable = withContext(Dispatchers.IO) {
+                        try {
+                            DurableAssetStore.save(
+                                source = exportFile,
+                                cacheRoot = context.cacheDir,
+                                externalPicturesRoot = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                                role = GalleryImportPolicy.PROCESSED_ROLE,
+                                appFilesRoot = context.filesDir
+                            )
+                        } catch (t: Throwable) {
+                            DurableSaveResult.Failure(t.message ?: "DURABLE_SAVE_FAILED")
+                        }
+                    }
+                    if (durable is DurableSaveResult.Success) {
+                        processedFile = durable.file
+                    } else {
+                        Log.w(
+                            "SpektraShotViewModel",
+                            "單張成片持久化失敗: ${(durable as? DurableSaveResult.Failure)?.reason}"
+                        )
+                    }
+                    exportFile.delete()
+                } else if (exportError != null) {
+                    Log.w("SpektraShotViewModel", "單張成片匯出失敗: $exportError")
+                }
+                withContext(Dispatchers.Main) {
+                    isProcessing = false
+                    if (processedFile != null) {
+                        cameraManager.logState(
+                            CameraState.RENDER_SUCCEEDED,
+                            message = "底片模擬渲染成功 ($exportEngine, ${exportElapsedMs}ms)"
+                        )
+                    } else {
+                        errorMessage = "原片已存，成片未成功"
+                        cameraManager.logState(
+                            CameraState.ERROR,
+                            errorCode = "RENDER_OUTPUT_FAILED",
+                            message = "成片輸出失敗 ($exportEngine, ${exportElapsedMs}ms)"
+                        )
+                    }
+                    resultPhoto = PhotoResult(
+                        id = photoId,
+                        sourceKey = sourceKey,
+                        originalUri = null,
+                        originalFile = rawFile,
+                        processedUri = null,
+                        processedFile = processedFile,
+                        filmPresetId = recipe.filmProfileId,
+                        timestampMs = System.currentTimeMillis(),
+                        recipe = recipe,
+                        engineUsed = exportEngine,
+                        renderMs = exportElapsedMs
+                    )
+                    showOriginal = processedFile == null
+                    resultRoute = ResultRoute.Finder
+                    recentPhotoFile = rawFile
+                }
+            }
         }
     }
 

@@ -25,6 +25,9 @@ object GalleryImportPolicy {
     /** 原片持久化失敗（不可把 cacheDir 的暫存檔當成已保存）。 */
     const val MESSAGE_ORIGINAL_PERSIST_FAILED = "相簿匯入失敗：無法把原片持久化"
 
+    /** 成片（原片經 renderExport 匯出）交 DurableAssetStore 持久化時使用的 role。 */
+    const val PROCESSED_ROLE = "proc"
+
     /** 解碼器一律要求軟體配置：硬體 bitmap 不可壓縮、不可給原生像素入口。 */
     fun requireSoftwareAllocator(): Boolean = true
 
@@ -45,6 +48,19 @@ object GalleryImportPolicy {
     /** 原片檔名：`import_orig_<photoId>.<ext>`。 */
     fun originalFileName(photoId: String, mimeType: String?): String =
         "import_orig_$photoId.${originalExtension(mimeType)}"
+
+    /**
+     * B6：ImageDecoder 取樣倍率（2 的冪）。只做與方向無關的等比縮小（2 的冪對寬高
+     * 同步取樣，EXIF 90/270 也不影響比例）；精確的長邊縮放要等解碼（方向已套用）
+     * 後依實際寬高再做。回傳 >= 1，確保解碼後長邊 < 2 * maxLongEdge。
+     */
+    fun decodeSampleSize(width: Int, height: Int, maxLongEdge: Int): Int {
+        if (width <= 0 || height <= 0 || maxLongEdge <= 0) return 1
+        val longEdge = maxOf(width, height)
+        var sample = 1
+        while (longEdge / (sample * 2) >= maxLongEdge) sample *= 2
+        return sample
+    }
 
     /** 預覽目標尺寸：長邊超過 [maxLongEdge] 才縮小，維持比例且至少 1px。 */
     data class PreviewTarget(val width: Int, val height: Int)

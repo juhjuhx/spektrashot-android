@@ -85,7 +85,7 @@ class GalleryImportPolicyTest {
         val imp = rc.substringAfter("fun decodeImportPreview(").substringBefore("private fun applyExifOrientation(")
         assertTrue(imp.contains("ImageDecoder.ALLOCATOR_SOFTWARE"))
         assertTrue(imp.contains("GalleryImportPolicy.previewTarget("))
-        assertTrue(imp.contains("decoder.setTargetSize("))
+        assertFalse(imp.contains("decoder.setTargetSize("))
         assertTrue(imp.contains("Bitmap.Config.HARDWARE"))
         // 匯入原片的 EXIF 方向要在快取未命中的重解碼與匯出時都套用。
         val exif = rc.substringAfter("private fun applyExifOrientation(").substringBefore("fun exportBudgetDescription(")
@@ -120,5 +120,61 @@ class GalleryImportPolicyTest {
         assertTrue(block.contains("clearPreviewBusy()"))
         // 既有契約保留。
         assertTrue(block.contains("resultRoute = ResultRoute.Darkroom"))
+    }
+
+    @Test
+    fun decodeSampleSizeIsPowerOfTwoAndOrientationIndependent() {
+        // 4000x3000 → 2（解碼 2000x1500 後再精確縮到 1920）。
+        assertEquals(2, GalleryImportPolicy.decodeSampleSize(4000, 3000, 1920))
+        // 同一張圖以 EXIF 90 度呈現（3000x4000）時取樣倍率相同 → 比例不受方向影響。
+        assertEquals(
+            GalleryImportPolicy.decodeSampleSize(4000, 3000, 1920),
+            GalleryImportPolicy.decodeSampleSize(3000, 4000, 1920)
+        )
+        assertEquals(1, GalleryImportPolicy.decodeSampleSize(800, 600, 1920))
+        assertEquals(1, GalleryImportPolicy.decodeSampleSize(0, 600, 1920))
+        assertEquals(1, GalleryImportPolicy.decodeSampleSize(800, 600, 0))
+        val sample = GalleryImportPolicy.decodeSampleSize(8165, 6120, 1920)
+        assertTrue("sampled long edge stays >= maxLongEdge", 8165 / sample >= 1920)
+        assertTrue("sampled long edge stays below 2x maxLongEdge", 8165 / sample < 2 * 1920)
+    }
+
+    @Test
+    fun importPreviewNeverScalesByUnrotatedBoundsAndDecodesAtSoftwareOnly() {
+        val rc = source("render/RenderCoordinator.kt")
+        val imp = rc.substringAfter("fun decodeImportPreview(").substringBefore("private fun applyExifOrientation(")
+        // B6：未旋轉 bounds 的 setTargetSize 會把 EXIF 90/270 的圖拉壞 → 必須不存在。
+        assertFalse(imp.contains("decoder.setTargetSize("))
+        assertTrue(imp.contains("GalleryImportPolicy.decodeSampleSize("))
+        assertTrue(imp.contains("decoder.setTargetSampleSize("))
+        assertTrue(imp.contains("scaleBitmapToPreviewLimit("))
+        // 方向套用後才依實際（已轉正）邊長縮放。
+        assertTrue(imp.contains("GalleryImportPolicy.previewTarget(bitmap.width, bitmap.height, maxLongEdge)"))
+    }
+
+    @Test
+    fun unsupportedByBitmapFactoryFormatsFallBackToImageDecoderInPreviewAndExport() {
+        val rc = source("render/RenderCoordinator.kt")
+        val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
+        assertTrue(decodePreview.contains("decodeWithImageDecoder(file, sample)"))
+        val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("private fun applyExifOrientation(")
+        assertTrue(decodeExport.contains("decodeWithImageDecoder(file, sample)"))
+        assertTrue(rc.contains("private fun decodeWithImageDecoder(file: File, sample: Int): Bitmap?"))
+        assertTrue(rc.contains("decoder.setTargetSampleSize(sample)"))
+    }
+
+    @Test
+    fun singleShotProcessedOutputComesFromFullExportNotPreviewBitmap() {
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val render = vm.substringAfter("private fun renderSingle(").substringBefore("private fun captureWithFilmRollMode(")
+        // B3：預覽 bitmap 不可被壓成 JPEG 當成片。
+        assertFalse(render.contains("rendered_photos"))
+        assertFalse(render.contains("bmp.compress(Bitmap.CompressFormat.JPEG, 95, out)"))
+        assertTrue(render.contains("finishSingleWithExport("))
+        val export = vm.substringAfter("private fun finishSingleWithExport(")
+        assertTrue(export.contains("renderCoordinator.renderExport(rawFile, recipe, exportFile)"))
+        assertTrue(export.contains("GalleryImportPolicy.PROCESSED_ROLE"))
+        assertTrue(export.contains("DurableAssetStore.save("))
+        assertTrue(export.contains("showOriginal = processedFile == null"))
     }
 }

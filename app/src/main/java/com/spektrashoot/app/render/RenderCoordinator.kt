@@ -336,10 +336,18 @@ class RenderCoordinator(private val context: Context) {
         }
         return try {
             val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
-            if (bmp == null) {
-                MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("preview decode returned null"))
+            val oriented = bmp?.let { applyExifOrientation(file, it) }
+            if (oriented != null) {
+                oriented
+            } else {
+                // B5：BitmapFactory 失敗（HEIC/HEIF 舊機、AVIF）→ ImageDecoder 軟體路徑。
+                decodeWithImageDecoder(file, sample)?.let { software ->
+                    scaleBitmapToPreviewLimit(software, maxLongEdge)
+                } ?: run {
+                    MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("preview decode returned null"))
+                    null
+                }
             }
-            bmp?.let { applyExifOrientation(file, it) }
         } catch (t: OutOfMemoryError) {
             MemoryBudgetController.onOutOfMemoryError(t)
             Log.w(TAG, "T03 OOM: preview decode OOM, sample=$sample — retry with 2x downscale")
@@ -349,8 +357,13 @@ class RenderCoordinator(private val context: Context) {
             }
             try {
                 val retry = BitmapFactory.decodeFile(file.absolutePath, retryOpts)
-                if (retry != null) MemoryBudgetController.resetOomTightening()
-                retry
+                val retried = retry?.let { applyExifOrientation(file, it) }
+                if (retried != null) {
+                    MemoryBudgetController.resetOomTightening()
+                    retried
+                } else {
+                    decodeWithImageDecoder(file, sample * 2)?.let { scaleBitmapToPreviewLimit(it, maxLongEdge) }
+                }
             } catch (t2: OutOfMemoryError) {
                 MemoryBudgetController.onOutOfMemoryError(t2)
                 Log.w(TAG, "T03 OOM: retry also OOM, sample=${sample * 2} → give up")
@@ -425,10 +438,17 @@ class RenderCoordinator(private val context: Context) {
         }
         return try {
             val bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
-            if (bmp == null) {
-                MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("export decode returned null"))
+            val oriented = bmp?.let { applyExifOrientation(file, it) }
+            if (oriented != null) {
+                oriented
+            } else {
+                // B5：BitmapFactory 失敗（HEIC/HEIF 舊機、AVIF）→ ImageDecoder 軟體路徑重試；
+                // ImageDecoder 已套 EXIF 方向，不再重複 applyExifOrientation。
+                decodeWithImageDecoder(file, sample) ?: run {
+                    MemoryBudgetController.onOutOfMemoryError(OutOfMemoryError("export decode returned null"))
+                    null
+                }
             }
-            bmp?.let { applyExifOrientation(file, it) }
         } catch (t: OutOfMemoryError) {
             MemoryBudgetController.onOutOfMemoryError(t)
             Log.w(TAG, "T03 OOM: export decode OOM, sample=$sample — retry with 2x downscale")
@@ -438,8 +458,13 @@ class RenderCoordinator(private val context: Context) {
             }
             try {
                 val retry = BitmapFactory.decodeFile(file.absolutePath, retryOpts)
-                if (retry != null) MemoryBudgetController.resetOomTightening()
-                retry
+                val retried = retry?.let { applyExifOrientation(file, it) }
+                if (retried != null) {
+                    MemoryBudgetController.resetOomTightening()
+                    retried
+                } else {
+                    decodeWithImageDecoder(file, sample * 2)
+                }
             } catch (t2: OutOfMemoryError) {
                 MemoryBudgetController.onOutOfMemoryError(t2)
                 Log.w(TAG, "T03 OOM: export retry also OOM, sample=${sample * 2} → give up")
@@ -455,12 +480,42 @@ class RenderCoordinator(private val context: Context) {
      * 相簿匯入的預覽解碼（#107 lane B）：一定要求軟體配置（ALLOCATOR_SOFTWARE），
      * 由 ImageDecoder 套用 EXIF 方向並縮到 [maxLongEdge] 以內。硬體 bitmap 不可
      * compress、不可做原生像素存取，過去匯入因此直接失敗。失敗回傳 null。
+     *
+     * B6：不可把「未旋轉 bounds」算出的 targetSize 交給 ImageDecoder.setTargetSize——
+     * EXIF Orientation 90/270 的圖片會被拉成錯誤長寬比。改用與方向無關的
+     * [GalleryImportPolicy.decodeSampleSize] 先降記憶體，解碼後（ImageDecoder 已
+     * 轉正）再依實際邊長精確縮到上限。
      */
     fun decodeImportPreview(file: File, maxLongEdge: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val target = GalleryImportPolicy.previewTarget(bounds.outWidth, bounds.outHeight, maxLongEdge)
+        val sample = GalleryImportPolicy.decodeSampleSize(bounds.outWidth, bounds.outHeight, maxLongEdge)
+        return decodeWithImageDecoder(file, sample)?.let { software ->
+            scaleBitmapToPreviewLimit(software, maxLongEdge)
+        }
+    }
+
+    /** B6：依解碼後（已轉正）的實際邊長等比縮到 [maxLongEdge] 以內；不需縮時原樣回傳。 */
+    private fun scaleBitmapToPreviewLimit(bitmap: Bitmap, maxLongEdge: Int): Bitmap {
+        val target = GalleryImportPolicy.previewTarget(bitmap.width, bitmap.height, maxLongEdge) ?: return bitmap
+        if (target.width == bitmap.width && target.height == bitmap.height) return bitmap
+        return try {
+            val scaled = Bitmap.createScaledBitmap(bitmap, target.width, target.height, true)
+            if (scaled !== bitmap) bitmap.recycle()
+            scaled
+        } catch (t: Throwable) {
+            Log.w(TAG, "scaleBitmapToPreviewLimit 失敗: ${t.message}")
+            bitmap
+        }
+    }
+
+    /**
+     * B5：BitmapFactory 對 HEIC/HEIF（舊機）與 AVIF（API < 31）可能回 null。
+     * 以 ImageDecoder（軟體配置）重試；它預設已套用 EXIF 方向，呼叫端不得再套
+     * [applyExifOrientation]。sample 只做 2 的冪等比取樣，不改變長寬比。
+     */
+    private fun decodeWithImageDecoder(file: File, sample: Int): Bitmap? {
         return try {
             val decoded = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ ->
                 decoder.allocator = if (GalleryImportPolicy.requireSoftwareAllocator()) {
@@ -468,9 +523,7 @@ class RenderCoordinator(private val context: Context) {
                 } else {
                     ImageDecoder.ALLOCATOR_DEFAULT
                 }
-                if (target != null && (target.width != bounds.outWidth || target.height != bounds.outHeight)) {
-                    decoder.setTargetSize(target.width, target.height)
-                }
+                if (sample > 1) decoder.setTargetSampleSize(sample)
             }
             if (decoded.config == Bitmap.Config.HARDWARE) {
                 val copy = decoded.copy(Bitmap.Config.ARGB_8888, false)
@@ -480,7 +533,7 @@ class RenderCoordinator(private val context: Context) {
                 decoded
             }
         } catch (t: Throwable) {
-            Log.w(TAG, "decodeImportPreview 失敗: ${t.message}")
+            Log.w(TAG, "decodeWithImageDecoder 失敗: ${t.message}")
             null
         }
     }

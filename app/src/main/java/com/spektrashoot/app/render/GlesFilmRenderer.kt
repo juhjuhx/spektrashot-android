@@ -19,15 +19,39 @@ object GlesFilmRenderer {
      * 強度 0 或任何渲染失敗都回傳 null（呼叫端據此標示 NativeOnly，不宣稱已套用效果）。
      */
     fun applyFilmOrNull(bitmap: Bitmap, preset: FilmPreset, customStrength: Float? = null): Bitmap? {
-        val strength = (customStrength ?: preset.strength).coerceIn(0f, 1f)
-        if (strength <= 0.001f) return null
+        val outcome = applyFilmOutcome(bitmap, preset, customStrength)
+        return if (outcome.status == FilmApplyStatus.APPLIED) outcome.bitmap else null
+    }
+
+    /**
+     * R11 B-1：回傳可區分 APPLIED / IDENTITY / FAILED 的結果。
+     * 只有分類為 APPLIED 才建立新 bitmap 並以 Canvas 套用色彩矩陣；
+     * IDENTITY 與 FAILED 不宣稱已渲染，呼叫端須標示 ORIGINAL 且不得提交成片。
+     */
+    fun applyFilmOutcome(
+        bitmap: Bitmap,
+        preset: FilmPreset,
+        customStrength: Float? = null
+    ): FilmApplyOutcome {
+        val strength = customStrength ?: preset.strength
+        val decision = FilmMatrixMath.classify(preset.matrix, strength)
+        if (decision.status != FilmApplyStatus.APPLIED) {
+            return FilmApplyOutcome(
+                status = decision.status,
+                bitmap = safeCopy(bitmap) ?: bitmap,
+                reason = decision.reason
+            )
+        }
         return try {
+            if (bitmap.width <= 0 || bitmap.height <= 0) {
+                return FilmApplyOutcome(FilmApplyStatus.FAILED, safeCopy(bitmap) ?: bitmap, "INVALID_BITMAP_SIZE")
+            }
             val output = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(output)
             val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
             val m = preset.matrix
-            val s = strength
+            val s = strength.coerceIn(0f, 1f)
             val invS = 1f - s
 
             // 4x5 ColorMatrix 色彩矩陣，線性插值原色與風格矩陣
@@ -41,14 +65,27 @@ object GlesFilmRenderer {
             val colorMatrix = ColorMatrix(cmArray)
             paint.colorFilter = ColorMatrixColorFilter(colorMatrix)
             canvas.drawBitmap(bitmap, 0f, 0f, paint)
-            output
-        } catch (_: Throwable) {
-            null
+            FilmApplyOutcome(FilmApplyStatus.APPLIED, output, null)
+        } catch (_: OutOfMemoryError) {
+            FilmApplyOutcome(FilmApplyStatus.FAILED, safeCopy(bitmap) ?: bitmap, "OOM")
+        } catch (t: Throwable) {
+            FilmApplyOutcome(
+                FilmApplyStatus.FAILED,
+                safeCopy(bitmap) ?: bitmap,
+                "RENDER_FAILED:" + (t.javaClass.simpleName)
+            )
         }
     }
 
+    private fun safeCopy(bitmap: Bitmap): Bitmap? = try {
+        bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, true)
+    } catch (_: Throwable) {
+        null
+    }
+
     fun applyFilm(bitmap: Bitmap, preset: FilmPreset, customStrength: Float? = null): Bitmap {
-        applyFilmOrNull(bitmap, preset, customStrength)?.let { return it }
+        val outcome = applyFilmOutcome(bitmap, preset, customStrength)
+        outcome.bitmap?.let { return it }
         // 安全退回：保證回傳原始影像（絕不崩潰或產生全黑畫面）
         return try {
             bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, true)

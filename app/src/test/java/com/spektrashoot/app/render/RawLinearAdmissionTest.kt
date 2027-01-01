@@ -236,8 +236,10 @@ class RawLinearAdmissionTest {
         // export：有一次載入保留供 FAST 重用
         assertTrue(rc.contains("rawExportRetained"))
         assertTrue(rc.contains("匯出 RAW 解碼前准入拒絕"))
-        // FAST 退路是有界轉換（不重載全尺寸 IntArray），且拒絕後明確失敗
-        assertTrue(rc.contains("raw.toFastFallbackBitmap(policy().previewMaxLongEdge)"))
+        // R11 B-2：FAST 退路用原始尺寸＋匯出預算＋RAW lease，不再用預覽長邊上限冒充 FULL
+        assertTrue(rc.contains("raw.planFastExport("))
+        assertTrue(rc.contains("raw.toFastFallbackPixelsForExport("))
+        assertFalse(rc.contains("raw.toFastFallbackBitmap(policy().previewMaxLongEdge)"))
         assertTrue(rc.contains("RAW 記憶體准入拒絕（保留原檔，不重載）"))
         // 不可再無條件自己 loadNative（FAST 區塊只能經 rawExportRetained 或准入後 lazy load）
         val fastIdx = rc.indexOf("FAST 模式或 SPECTRAL 退回路徑")

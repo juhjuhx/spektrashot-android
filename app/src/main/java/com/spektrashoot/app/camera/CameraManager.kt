@@ -768,7 +768,32 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         lastBindError = null
         if (cameraProvider == null) startCamera(owner) else bindPreviewAndCapture(owner)
     }
-    val isTorchOn get() = camera?.cameraInfo?.torchState?.value == androidx.camera.core.TorchState.ON
+    /** 實際硬體回讀（torchState LiveData），不是使用者要求的 [requestedTorchOn]。 */
+    val isTorchOn
+        get() = camera?.cameraInfo?.torchState?.value == androidx.camera.core.TorchState.ON ||
+            confirmedTorchOn
+
+    /** C2：使用者要求開補光（requested），與實際回讀分開。 */
+    @Volatile var requestedTorchOn: Boolean = false
+        private set
+
+    /** C2：硬體回讀的補光狀態，只在 torchState observer／refresh 時更新。 */
+    @Volatile var confirmedTorchOn: Boolean = false
+        private set
+
+    @Volatile var torchReadback: Camera2ControlPolicy.TorchReadback =
+        Camera2ControlPolicy.TorchReadback()
+        private set
+
+    @Volatile var torchStatus: com.spektrashoot.app.ui.state.ControlStatus =
+        com.spektrashoot.app.ui.state.ControlStatus.IDLE
+        private set
+
+    private var torchRequestPending = false
+    private var torchFailed = false
+    private var torchFailureReason: String? = null
+    private var torchSerial = 0L
+
     private var meterRevision = 0L
     var holdingMeter = false
         private set
@@ -777,18 +802,72 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val blocked = ControlRequestPolicy.torchBlockedReason(hasFlash, pendingCaptures)
         if (blocked != null) {
             controlNote = blocked
+            if (!hasFlash) {
+                torchSerial++
+                requestedTorchOn = false
+                torchRequestPending = false
+                torchFailed = false
+                torchFailureReason = null
+                syncTorchReadback()
+            }
             logState(currentState, message = blocked)
+            onStateChanged?.invoke(currentState)
             return
         }
         val cam = camera ?: return
         val epoch = bindEpoch
-        val request = cam.cameraControl.enableTorch(!isTorchOn)
-        request.addListener({
-            if (epoch == bindEpoch) {
+        val target = !requestedTorchOn
+        val serial = ++torchSerial
+        requestedTorchOn = target
+        torchRequestPending = true
+        torchFailed = false
+        torchFailureReason = null
+        syncTorchReadback()
+        controlNote = "補光請求中"
+        onStateChanged?.invoke(currentState)
+        try {
+            val request = cam.cameraControl.enableTorch(target)
+            request.addListener({
+                if (!Camera2ControlPolicy.acceptCallback(epoch, bindEpoch, serial, torchSerial)) {
+                    return@addListener
+                }
+                torchRequestPending = false
                 val ok = runCatching { request.get() }.isSuccess
-                logState(currentState, message = if (ok) "補光更新" else "補光不可用")
-            }
-        }, ContextCompat.getMainExecutor(context))
+                if (!ok) {
+                    torchFailed = true
+                    torchFailureReason = Camera2ControlPolicy.TORCH_FAILED
+                    requestedTorchOn = confirmedTorchOn
+                    controlNote = "補光不可用"
+                } else {
+                    controlNote = "補光更新"
+                }
+                syncTorchReadback()
+                logState(currentState, message = controlNote)
+                onStateChanged?.invoke(currentState)
+            }, ContextCompat.getMainExecutor(context))
+        } catch (_: Throwable) {
+            torchRequestPending = false
+            torchFailed = true
+            torchFailureReason = Camera2ControlPolicy.TORCH_FAILED
+            requestedTorchOn = confirmedTorchOn
+            controlNote = "補光不可用"
+            syncTorchReadback()
+            logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
+        }
+    }
+
+    private fun syncTorchReadback() {
+        val rb = Camera2ControlPolicy.torchReadback(
+            hasFlash = hasFlash,
+            requestedOn = requestedTorchOn,
+            confirmedOn = confirmedTorchOn,
+            inFlight = torchRequestPending,
+            failed = torchFailed,
+            reason = torchFailureReason
+        )
+        torchReadback = rb
+        torchStatus = rb.status
     }
 
     var supportsAeLock = false
@@ -834,6 +913,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         manualCapabilities = null
         currentFlashMode = ImageCapture.FLASH_MODE_OFF
         previewCropRebindPending = false
+        manualExposureSerial++
+        manualExposureDivergences = 0
+        manualExposureActive = false
+        manualExposureAeOffActive = false
+        camera2ManualOptionsApplied = false
+        manualExposureReadback = Camera2ControlPolicy.ExposureReadback()
+        requestedTorchOn = false
+        confirmedTorchOn = false
+        torchRequestPending = false
+        torchFailed = false
+        torchFailureReason = null
+        torchSerial++
+        syncTorchReadback()
+        previewManualPlan = PreviewManualPolicy.plan(null)
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -968,18 +1061,23 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         private set
 
     /**
-     * R97-07：**硬體確認**的變焦倍率，只由 `CameraInfo.zoomState` 回寫。
-     *
-     * 過去這裡是 `zoomRatio = clamped`（要求值），於是 UI 顯示的倍率
-     * 不代表硬體真的套用了。現在要求值另存 [requestedZoomRatio]，
-     * 這個欄位只信硬體回報。
+     * C2：**硬體回讀**的變焦倍率，只由 `CameraInfo.zoomState` 或請求完成後
+     * 的硬體回讀更新；requested 值另存 [requestedZoomRatio]。
      */
-    @Volatile var zoomRatio: Float = 1.0f
+    @Volatile var confirmedZoomRatio: Float = 1.0f
         private set
+
+    /** 相容舊名稱：只讀硬體確認值。 */
+    val zoomRatio: Float
+        get() = confirmedZoomRatio
 
     /** R97-07：使用者要求的變焦倍率（已夾在真實 min/max），不是確認值。 */
     @Volatile var requestedZoomRatio: Float = 1.0f
         private set
+
+    @Volatile var zoomRequestFailed: Boolean = false
+        private set
+
     @Volatile var evState: CameraControlPolicy.EvState? = null
         private set
 
@@ -993,6 +1091,30 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     /** R97-07：使用者要求的曝光補償 index，不是確認值。 */
     @Volatile var requestedEvIndex: Int = 0
         private set
+
+    @Volatile var evRequestFailed: Boolean = false
+        private set
+    private var evSerial = 0L
+
+    // C2：手動曝光（ISO／曝光時間／AE_MODE_OFF）的 requested/confirmed 分開狀態。
+    @Volatile var manualExposureReadback: Camera2ControlPolicy.ExposureReadback =
+        Camera2ControlPolicy.ExposureReadback()
+        private set
+
+    /** 目前有效的手動曝光要求（AE 關閉），供 EV 互斥判斷。 */
+    @Volatile var manualExposureActive: Boolean = false
+        private set
+
+    /** 預覽 session 真的送出了 AE_MODE_OFF 的 Camera2 選項。 */
+    @Volatile var manualExposureAeOffActive: Boolean = false
+        private set
+
+    private var manualExposureSerial = 0L
+    private var manualExposureDivergences = 0
+    private var camera2ManualOptionsApplied = false
+    private var lastReadbackAeMode: Int? = null
+    private var lastReadbackIso: Int? = null
+    private var lastReadbackExposureNs: Long? = null
 
     init {
         logState(CameraState.INITIALIZING, message = "CameraManager 初始化")
@@ -1163,8 +1285,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         lastStill = null
         holdingMeter = false
         focusStatus = CameraControlPolicy.FocusStatus.IDLE
-        zoomMin = 1f; zoomMax = 1f; zoomRatio = 1f; requestedZoomRatio = 1f
-        evState = null
+        zoomMin = 1f; zoomMax = 1f; confirmedZoomRatio = 1f; requestedZoomRatio = 1f
+        zoomRequestFailed = false; zoomSerial++
+        evState = null; evRequestFailed = false; evSerial++
+        controlSerial++
+        requestedTorchOn = false; confirmedTorchOn = false
+        torchRequestPending = false; torchFailed = false; torchFailureReason = null
+        torchSerial++; torchReadback = Camera2ControlPolicy.TorchReadback()
+        torchStatus = com.spektrashoot.app.ui.state.ControlStatus.IDLE
+        manualExposureSerial++
+        manualExposureDivergences = 0
+        manualExposureActive = false
+        manualExposureAeOffActive = false
+        camera2ManualOptionsApplied = false
+        manualExposureReadback = Camera2ControlPolicy.ExposureReadback()
         boundCameraFacts = BoundCameraFacts(requestedCameraId = requestedId)
         exposedIds = provider.availableCameraInfos.mapNotNull { info ->
             runCatching { Camera2CameraInfo.from(info).cameraId }.getOrNull()
@@ -1259,6 +1393,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 )
             )
             previewManualPlan = previewPlan
+            refreshManualExposureState(manualCaptureRequest, previewPlan)
             try {
                 @Suppress("UNCHECKED_CAST")
                 val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
@@ -1272,7 +1407,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     val sun = result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_MODE)?.let {
                         it == android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
                     }
-                    if (physical != activePhysicalId || still || lock != aeLocked || sun != daylight) {
+                    val readbackAe = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_MODE)
+                    val readbackIso = result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY)
+                    val readbackExp = result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME)
+                    if (physical != activePhysicalId || still || lock != aeLocked || sun != daylight ||
+                        readbackAe != lastReadbackAeMode || readbackIso != lastReadbackIso ||
+                        readbackExp != lastReadbackExposureNs
+                    ) {
                         val observation = if (still) {
                             val crop = result.get(android.hardware.camera2.CaptureResult.SCALER_CROP_REGION)
                             val focal = result.get(android.hardware.camera2.CaptureResult.LENS_FOCAL_LENGTH)
@@ -1282,31 +1423,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                             if (epoch == bindEpoch) {
                                 activePhysicalId = physical
                                 aeLocked = lock; daylight = sun
+                                lastReadbackAeMode = readbackAe
+                                lastReadbackIso = readbackIso
+                                lastReadbackExposureNs = readbackExp
+                                val readbackChanged = updateManualExposureReadback(
+                                    readbackAe, readbackIso, readbackExp
+                                )
                                 if (observation != null) lastStill = observation
-                                onStateChanged?.invoke(currentState)
+                                if (readbackChanged || observation != null) {
+                                    onStateChanged?.invoke(currentState)
+                                }
                             }
                         }
                     }
                 })
-                if (previewPlan.applyExposure) {
-                    previewPlan.iso?.let {
-                        extender.setCaptureRequestOption(
-                            android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY, it
-                        )
-                    }
-                    previewPlan.exposureTimeNs?.let {
-                        extender.setCaptureRequestOption(
-                            android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME, it
-                        )
-                        extender.setCaptureRequestOption(
-                            android.hardware.camera2.CaptureRequest.SENSOR_FRAME_DURATION, it
-                        )
-                    }
-                    extender.setCaptureRequestOption(
-                        android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE,
-                        ManualCapturePlanner.AE_MODE_OFF
-                    )
-                }
                 if (previewPlan.applyFocus) {
                     previewPlan.focusDiopters?.let {
                         extender.setCaptureRequestOption(
@@ -1576,7 +1706,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 imageCapture?.flashMode = currentFlashMode
             }
             camera?.cameraInfo?.torchState?.observe(lifecycleOwner) {
-                if (epoch == bindEpoch) onStateChanged?.invoke(currentState)
+                if (epoch == bindEpoch) {
+                    confirmedTorchOn = camera?.cameraInfo?.torchState?.value ==
+                        androidx.camera.core.TorchState.ON
+                    syncTorchReadback()
+                    onStateChanged?.invoke(currentState)
+                }
             }
             // 換鏡頭後舊鏡頭的曝光值不代表新鏡頭；留著只會讓手動起始值
             // 來自一顆根本沒在拍的鏡頭。
@@ -1610,6 +1745,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 cameraState = currentState.name
             )
             refreshCameraControls()
+            applyManualExposureToCamera(epoch)
             if (decision.downgradeReason != null) {
                 logState(
                     CameraState.SESSION_CONFIGURED,
@@ -1919,21 +2055,39 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val clamped = CameraControlPolicy.clampZoom(requested, zoomMin, zoomMax)
         // R97-07：只記錄要求值；確認值等 CameraInfo.zoomState 回寫。
         requestedZoomRatio = clamped
+        zoomRequestFailed = false
         try {
             val future = cam.cameraControl.setZoomRatio(clamped)
             future.addListener({
-                if (epoch != bindEpoch || serial != zoomSerial) return@addListener
+                if (!Camera2ControlPolicy.acceptCallback(epoch, bindEpoch, serial, zoomSerial)) {
+                    return@addListener
+                }
                 if (runCatching { future.get() }.isFailure) {
-                    requestedZoomRatio = zoomRatio
+                    zoomRequestFailed = true
+                    requestedZoomRatio = confirmedZoomRatio
                     controlNote = "變焦未套用"
                     logState(currentState, message = controlNote)
+                } else {
+                    // 只接受硬體回讀；future 成功不代表倍率已達成。
+                    val zs = camera?.cameraInfo?.zoomState?.value
+                    if (zs != null) {
+                        zoomMin = zs.minZoomRatio
+                        zoomMax = zs.maxZoomRatio
+                    }
+                    Camera2ControlPolicy.confirmZoom(zs?.zoomRatio, zoomMin, zoomMax)?.let {
+                        confirmedZoomRatio = it
+                    }
+                    controlNote = "以硬體回讀為準"
                 }
+                onStateChanged?.invoke(currentState)
             }, ContextCompat.getMainExecutor(context))
             logState(currentState, message = "要求變焦 ${CameraControlPolicy.zoomLabel(clamped)}")
         } catch (e: Throwable) {
-            requestedZoomRatio = zoomRatio
+            zoomRequestFailed = true
+            requestedZoomRatio = confirmedZoomRatio
             controlNote = "變焦失敗"
             logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
         }
     }
 
@@ -1967,9 +2121,18 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             logState(currentState, message = controlNote)
             return
         }
+        // C2：AE_MODE_OFF（手動曝光）期間 EV 互斥；切回自動清掉手動要求後才放行。
+        Camera2ControlPolicy.evBlockedReason(manualExposureActive || previewManualPlan.applyExposure)?.let { blocked ->
+            controlNote = blocked
+            logState(currentState, message = blocked)
+            onStateChanged?.invoke(currentState)
+            return
+        }
         val idx = CameraControlPolicy.offsetToEvIndex(offsetEv, state.step, state.lower, state.upper)
         // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
         requestedEvIndex = idx
+        evRequestFailed = false
+        val serial = ++evSerial
         try {
             val epoch = bindEpoch
             val future = camera?.cameraControl?.setExposureCompensationIndex(idx)
@@ -1979,12 +2142,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // exposureCompensationIndex back from hardware (never trust the
             // requested idx) and notify so the label reaches CONFIRMED/FAILED.
             future?.addListener({
-                if (epoch != bindEpoch || requestedEvIndex != idx) return@addListener
+                if (!Camera2ControlPolicy.acceptCallback(epoch, bindEpoch, serial, evSerial)) {
+                    return@addListener
+                }
                 val confirmed = try {
                     future.get()
                     camera?.cameraInfo?.exposureState?.exposureCompensationIndex
                 } catch (_: Throwable) { null }
-                if (confirmed != null) evIndex = confirmed else {
+                if (confirmed != null) {
+                    evIndex = confirmed
+                } else {
+                    evRequestFailed = true
                     requestedEvIndex = evIndex
                     controlNote = "EV 未套用"
                 }
@@ -1993,9 +2161,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             logState(currentState, message = "要求曝光補償 ${CameraControlPolicy.evLabel(idx, state.step)}")
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
+            evRequestFailed = true
             requestedEvIndex = evIndex
             controlNote = "EV 失敗"
             logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
         }
     }
 
@@ -2007,8 +2177,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             if (zs != null) {
                 zoomMin = zs.minZoomRatio
                 zoomMax = zs.maxZoomRatio
-                zoomRatio = zs.zoomRatio
+                Camera2ControlPolicy.confirmZoom(zs.zoomRatio, zoomMin, zoomMax)?.let {
+                    confirmedZoomRatio = it
+                }
                 requestedZoomRatio = zs.zoomRatio
+                zoomRequestFailed = false
             }
         } catch (e: Throwable) {
             Log.w(TAG, "ZoomState 讀取失敗: ${e.message}")
@@ -2025,9 +2198,16 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             )
             evIndex = es.exposureCompensationIndex
             requestedEvIndex = es.exposureCompensationIndex
+            evRequestFailed = false
         } catch (e: Throwable) {
             evState = null
             Log.w(TAG, "ExposureState 讀取失敗: ${e.message}")
+        }
+        try {
+            confirmedTorchOn = info.torchState.value == androidx.camera.core.TorchState.ON
+            syncTorchReadback()
+        } catch (e: Throwable) {
+            Log.w(TAG, "TorchState 讀取失敗: ${e.message}")
         }
         observeConfirmedControls(info)
     }
@@ -2045,18 +2225,19 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
      */
     private fun observeConfirmedControls(info: CameraInfo) {
         val owner = lastLifecycleOwner ?: return
+        val epoch = bindEpoch
         try {
             info.zoomState.observe(owner) { zs ->
-                if (zs != null) {
+                if (epoch == bindEpoch && zs != null) {
                     zoomMin = zs.minZoomRatio
                     zoomMax = zs.maxZoomRatio
-                    zoomRatio = zs.zoomRatio
+                    // C2：只有在硬體回讀有效時才更新 confirmed，絕不拿 requested 補。
+                    Camera2ControlPolicy.confirmZoom(zs.zoomRatio, zoomMin, zoomMax)?.let {
+                        confirmedZoomRatio = it
+                    }
                     // RG-R99: confirmed zoom is a plain @Volatile field, not a
                     // Compose observable. Without this notification the UI keeps
-                    // showing PENDING ("套用中…") forever after a drag: setZoomRatio
-                    // posts the request (PENDING), but the hardware confirmation
-                    // arriving here never bumps cameraRevision, so no recomposition
-                    // happens and the label never reaches CONFIRMED.
+                    // showing PENDING ("套用中…") forever after a drag.
                     mainHandler.post { onStateChanged?.invoke(currentState) }
                 }
             }
@@ -2077,20 +2258,23 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     fun currentZoomState(): com.spektrashoot.app.ui.state.ZoomState =
         CameraControlStatePolicy.zoomState(
             requestedRatio = requestedZoomRatio,
-            confirmedRatio = zoomRatio,
+            confirmedRatio = confirmedZoomRatio,
             minRatio = zoomMin,
-            maxRatio = zoomMax
+            maxRatio = zoomMax,
+            failed = zoomRequestFailed
         )
 
     fun currentEvUiState(): com.spektrashoot.app.ui.state.EvState {
         val state = evState
+        val blockedByAeOff = manualExposureActive || previewManualPlan.applyExposure
         return CameraControlStatePolicy.evState(
             requestedIndex = requestedEvIndex,
             confirmedIndex = evIndex,
             step = state?.step ?: 0f,
             lowerIndex = state?.lower ?: 0,
             upperIndex = state?.upper ?: 0,
-            supported = state?.supported ?: false
+            supported = (state?.supported ?: false) && !blockedByAeOff,
+            failed = evRequestFailed
         )
     }
 
@@ -2421,6 +2605,175 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
     }
 
+    /**
+     * C2：把目前手動要求翻成 requested/confirmed/unsupported/failed 分開的狀態。
+     * 每次請求變更或重綁都重置確認值，不沿用舊 session 的讀回。
+     */
+    private fun refreshManualExposureState(
+        request: ManualCaptureRequest,
+        previewPlan: PreviewManualPolicy.Plan
+    ) {
+        when (val decision = Camera2ControlPolicy.decideExposure(manualCapabilities, request)) {
+            is Camera2ControlPolicy.ExposureCommand.Apply -> {
+                val same = manualExposureActive &&
+                    manualExposureReadback.requestedIso == decision.iso &&
+                    manualExposureReadback.requestedExposureTimeNs == decision.exposureTimeNs
+                manualExposureActive = true
+                if (!same) {
+                    manualExposureSerial++
+                    manualExposureDivergences = 0
+                    manualExposureReadback = Camera2ControlPolicy.pendingExposure(
+                        iso = decision.iso,
+                        exposureTimeNs = decision.exposureTimeNs,
+                        reason = if (previewPlan.applyExposure) null else Camera2ControlPolicy.PREVIEW_BUDGET_EXCEEDED
+                    )
+                } else if (!previewPlan.applyExposure &&
+                    manualExposureReadback.status != com.spektrashoot.app.ui.state.ControlStatus.CONFIRMED
+                ) {
+                    manualExposureReadback = manualExposureReadback.copy(
+                        status = com.spektrashoot.app.ui.state.ControlStatus.PENDING,
+                        reason = Camera2ControlPolicy.PREVIEW_BUDGET_EXCEEDED
+                    )
+                }
+            }
+            is Camera2ControlPolicy.ExposureCommand.Clear -> {
+                manualExposureActive = false
+                if (manualExposureReadback.requestedIso != null ||
+                    manualExposureReadback.requestedExposureTimeNs != null ||
+                    manualExposureReadback.status != com.spektrashoot.app.ui.state.ControlStatus.IDLE
+                ) {
+                    manualExposureSerial++
+                    manualExposureDivergences = 0
+                    manualExposureReadback = Camera2ControlPolicy.ExposureReadback()
+                }
+            }
+            is Camera2ControlPolicy.ExposureCommand.Unsupported -> {
+                manualExposureActive = false
+                manualExposureSerial++
+                manualExposureDivergences = 0
+                manualExposureReadback = Camera2ControlPolicy.unsupportedExposure(
+                    request.iso, request.exposureTimeNs, decision.reason
+                )
+            }
+            is Camera2ControlPolicy.ExposureCommand.Rejected -> {
+                manualExposureActive = false
+                manualExposureSerial++
+                manualExposureDivergences = 0
+                manualExposureReadback = Camera2ControlPolicy.failedExposure(
+                    request.iso, request.exposureTimeNs, null, null, decision.reason
+                )
+            }
+        }
+    }
+
+    /** 用預覽 TotalCaptureResult 的實際硬體回讀更新手動曝光狀態。 */
+    private fun updateManualExposureReadback(aeMode: Int?, iso: Int?, exposureTimeNs: Long?): Boolean {
+        if (!manualExposureActive || !previewManualPlan.applyExposure) return false
+        val before = manualExposureReadback
+        val result = Camera2ControlPolicy.applyExposureReadback(
+            current = before,
+            observedAeMode = aeMode,
+            observedIso = iso,
+            observedExposureTimeNs = exposureTimeNs,
+            divergences = manualExposureDivergences
+        )
+        manualExposureDivergences = result.divergences
+        manualExposureReadback = result.state
+        return result.state != before
+    }
+
+    /**
+     * C2：用 Camera2CameraControl.setCaptureRequestOptions 把 ISO／快門／
+     * AE_MODE_OFF 真正套到目前的 CameraX session；恢復自動時 clear 手動 request。
+     * 只套預覽吃得下的曝光（[PreviewManualPolicy] 的 33ms 預算），長曝光仍由
+     * ImageCapture 的 manual options 處理。
+     */
+    @SuppressLint("UnsafeOptInUsageError")
+    private fun applyManualExposureToCamera(epoch: Long) {
+        val cam = camera ?: return
+        val decision = Camera2ControlPolicy.decideExposure(manualCapabilities, manualCaptureRequest)
+        val shouldApply = decision is Camera2ControlPolicy.ExposureCommand.Apply &&
+            previewManualPlan.applyExposure
+        val serial = manualExposureSerial
+        try {
+            val camera2Control =
+                androidx.camera.camera2.interop.Camera2CameraControl.from(cam.cameraControl)
+            if (shouldApply) {
+                val apply = decision as Camera2ControlPolicy.ExposureCommand.Apply
+                val options = androidx.camera.camera2.interop.CaptureRequestOptions.Builder()
+                    .setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.CONTROL_AE_MODE,
+                        ManualCapturePlanner.AE_MODE_OFF
+                    )
+                    .setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.SENSOR_SENSITIVITY,
+                        apply.iso
+                    )
+                    .setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.SENSOR_EXPOSURE_TIME,
+                        apply.exposureTimeNs
+                    )
+                    .setCaptureRequestOption(
+                        android.hardware.camera2.CaptureRequest.SENSOR_FRAME_DURATION,
+                        apply.frameDurationNs
+                    )
+                    .build()
+                camera2ManualOptionsApplied = true
+                manualExposureAeOffActive = true
+                val future = camera2Control.setCaptureRequestOptions(options)
+                future.addListener({
+                    if (!Camera2ControlPolicy.acceptCallback(epoch, bindEpoch, serial, manualExposureSerial)) {
+                        return@addListener
+                    }
+                    if (runCatching { future.get() }.isFailure) {
+                        camera2ManualOptionsApplied = false
+                        manualExposureAeOffActive = false
+                        manualExposureReadback = Camera2ControlPolicy.failRequestedExposure(
+                            manualExposureReadback,
+                            Camera2ControlPolicy.REQUEST_FAILED
+                        )
+                        controlNote = "手動曝光未套用"
+                        logState(currentState, errorCode = "MANUAL_EXPOSURE_FAILED", message = controlNote)
+                        onStateChanged?.invoke(currentState)
+                    } else {
+                        // request options 已收下不等於硬體確認；確認仍等 CaptureResult 回讀。
+                        onStateChanged?.invoke(currentState)
+                    }
+                }, ContextCompat.getMainExecutor(context))
+            } else {
+                manualExposureAeOffActive = false
+                if (camera2ManualOptionsApplied) {
+                    val future = camera2Control.clearCaptureRequestOptions()
+                    future.addListener({
+                        if (!Camera2ControlPolicy.acceptCallback(epoch, bindEpoch, serial, manualExposureSerial)) {
+                            return@addListener
+                        }
+                        if (runCatching { future.get() }.isSuccess) {
+                            camera2ManualOptionsApplied = false
+                        } else {
+                            controlNote = "清除手動曝光選項失敗"
+                        }
+                        onStateChanged?.invoke(currentState)
+                    }, ContextCompat.getMainExecutor(context))
+                }
+            }
+        } catch (e: Throwable) {
+            manualExposureAeOffActive = false
+            if (shouldApply) {
+                camera2ManualOptionsApplied = false
+                manualExposureReadback = Camera2ControlPolicy.failRequestedExposure(
+                    manualExposureReadback,
+                    Camera2ControlPolicy.REQUEST_FAILED
+                )
+                controlNote = "手動曝光失敗"
+                logState(currentState, errorCode = "MANUAL_EXPOSURE_FAILED", message = controlNote)
+                onStateChanged?.invoke(currentState)
+            } else {
+                Log.w(TAG, "清除手動曝光選項失敗: ${e.message}")
+            }
+        }
+    }
+
     override fun setManualCaptureRequest(request: ManualCaptureRequest) {
         if (pendingCaptures != 0) return
         manualCaptureRequest = request
@@ -2433,6 +2786,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             manualCapabilities, request, requestedFrameDurationNs = null
         )
         val nextOptions = ManualJpegRequestPolicy.options(nextPlan, request)
+        // R9.8-C3-05 (V13)：預覽也要跟著改。若只有拍照的鍵變了但預覽
+        // 沒變，使用者看到的畫面就與成片不一致。
+        val nextPreviewPlan = PreviewManualPolicy.plan(nextPlan)
+        previewManualPlan = nextPreviewPlan
+        refreshManualExposureState(request, nextPreviewPlan)
+        // C2：先讓 Camera2CameraControl 套用/清除目前 session 的手動選項；
+        // 重綁完成後 bindPreviewAndCapture 會再套一次（Camera2Control 跟著新相機）。
+        applyManualExposureToCamera(bindEpoch)
         // 拖滑杆時值一直在動，夾限之後卻可能完全相同 —— 那種情況重綁只是
         // 讓預覽閃一下，不需要做。
         if (nextOptions == appliedManualOptions &&
@@ -2441,10 +2802,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             return
         }
         if (qualityDecision?.requiresDngPath == true) return  // RAW 路徑自行處理
-
-        // R9.8-C3-05 (V13)：預覽也要跟著改。若只有拍照的鍵變了但預覽
-        // 沒變，使用者看到的畫面就與成片不一致。
-        val nextPreviewPlan = PreviewManualPolicy.plan(nextPlan)
 
         val owner = lastLifecycleOwner ?: return
 
@@ -2895,12 +3252,40 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         streaming = false
         meterRevision++
         holdingMeter = false
+        cancelPendingControlRequests()
         focusStatus = CameraControlPolicy.FocusStatus.IDLE
         aeLocked = null
         daylight = null
         activePhysicalId = null
         controlNote = ""
         onStateChanged?.invoke(currentState)
+    }
+
+    /**
+     * C2：取消在途控制回呼。epoch/serial 一改，舊 future 的 listener 就被
+     * [Camera2ControlPolicy.acceptCallback] 擋掉，不能把舊結果寫進新狀態。
+     */
+    private fun cancelPendingControlRequests() {
+        zoomSerial++
+        evSerial++
+        torchSerial++
+        controlSerial++
+        manualExposureSerial++
+        zoomRequestFailed = false
+        evRequestFailed = false
+        if (!Camera2ControlPolicy.zoomMatches(requestedZoomRatio, confirmedZoomRatio)) {
+            requestedZoomRatio = confirmedZoomRatio
+        }
+        if (requestedEvIndex != evIndex) {
+            requestedEvIndex = evIndex
+        }
+        if (torchRequestPending || requestedTorchOn != confirmedTorchOn) {
+            torchRequestPending = false
+            requestedTorchOn = confirmedTorchOn
+            torchFailed = false
+            torchFailureReason = null
+            syncTorchReadback()
+        }
     }
 
     /**

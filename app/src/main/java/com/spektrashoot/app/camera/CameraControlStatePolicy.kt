@@ -39,7 +39,8 @@ object CameraControlStatePolicy {
         requestedRatio: Float,
         confirmedRatio: Float,
         minRatio: Float,
-        maxRatio: Float
+        maxRatio: Float,
+        failed: Boolean = false
     ): ZoomState {
         // 退化或非法範圍 → UNSUPPORTED，不捏造可用性。
         if (!(maxRatio > minRatio) || minRatio <= 0f || minRatio.isNaN() || maxRatio.isNaN()) {
@@ -54,10 +55,10 @@ object CameraControlStatePolicy {
         // 要求值與確認值都夾在真實範圍：不留下 99x 這種不可能的數字。
         val requested = requestedRatio.coerceIn(minRatio, maxRatio)
         val confirmed = confirmedRatio.coerceIn(minRatio, maxRatio)
-        val status = if (kotlin.math.abs(requested - confirmed) <= ZOOM_EPSILON) {
-            ControlStatus.CONFIRMED
-        } else {
-            ControlStatus.PENDING
+        val status = when {
+            failed -> ControlStatus.FAILED
+            kotlin.math.abs(requested - confirmed) <= ZOOM_EPSILON -> ControlStatus.CONFIRMED
+            else -> ControlStatus.PENDING
         }
         return ZoomState(
             requestedRatio = requested,
@@ -86,7 +87,8 @@ object CameraControlStatePolicy {
         step: Float,
         lowerIndex: Int,
         upperIndex: Int,
-        supported: Boolean
+        supported: Boolean,
+        failed: Boolean = false
     ): EvState {
         // 不支援、step 非法、或範圍退化 → UNSUPPORTED（不得顯示假滑桿）。
         if (!supported || step <= 0f || step.isNaN() || upperIndex <= lowerIndex) {
@@ -101,7 +103,11 @@ object CameraControlStatePolicy {
         }
         val requested = requestedIndex.coerceIn(lowerIndex, upperIndex)
         val confirmed = confirmedIndex.coerceIn(lowerIndex, upperIndex)
-        val status = if (requested == confirmed) ControlStatus.CONFIRMED else ControlStatus.PENDING
+        val status = when {
+            failed -> ControlStatus.FAILED
+            requested == confirmed -> ControlStatus.CONFIRMED
+            else -> ControlStatus.PENDING
+        }
         return EvState(
             requestedIndex = requested,
             confirmedIndex = confirmed,

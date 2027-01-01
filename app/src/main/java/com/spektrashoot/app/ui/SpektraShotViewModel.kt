@@ -1217,7 +1217,37 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         ))
         // B03：預覽手動計畫也是 plain var，畫面的手動面板要跟著刷新，
         // 否則改完 ISO／快門後那行「預覽會怎麼呈現」停在舊值。
-        manualState = manualState.copy(previewPlan = cameraManager.previewManualPlan)
+        // C2：把 CameraManager 從預覽 TotalCaptureResult 讀回的手動曝光確認狀態
+        // 同步到面板（CONFIRMED / FAILED / UNSUPPORTED 分開，不把 requested 當確認）。
+        val exposureReadback = cameraManager.manualExposureReadback
+        val requestedExposure = manualState.exposure
+        val matchesRequest = exposureReadback.requestedIso == requestedExposure.requestedIso &&
+            exposureReadback.requestedExposureTimeNs == requestedExposure.requestedExposureTimeNs
+        val syncedExposure = when {
+            !matchesRequest -> requestedExposure
+            exposureReadback.status == com.spektrashoot.app.ui.state.ControlStatus.CONFIRMED ->
+                requestedExposure.copy(
+                    confirmedIso = exposureReadback.confirmedIso,
+                    confirmedExposureTimeNs = exposureReadback.confirmedExposureTimeNs,
+                    status = com.spektrashoot.app.ui.state.ControlStatus.CONFIRMED,
+                    message = null
+                )
+            exposureReadback.status == com.spektrashoot.app.ui.state.ControlStatus.FAILED ->
+                requestedExposure.copy(
+                    status = com.spektrashoot.app.ui.state.ControlStatus.FAILED,
+                    message = exposureReadback.reason
+                )
+            exposureReadback.status == com.spektrashoot.app.ui.state.ControlStatus.UNSUPPORTED ->
+                requestedExposure.copy(
+                    status = com.spektrashoot.app.ui.state.ControlStatus.UNSUPPORTED,
+                    message = exposureReadback.reason
+                )
+            else -> requestedExposure
+        }
+        manualState = manualState.copy(
+            previewPlan = cameraManager.previewManualPlan,
+            exposure = syncedExposure
+        )
     }
 
     /** R9.1：切換輸出畫幅比例；寫入配方（含 Snapshot）並持久化偏好。 */

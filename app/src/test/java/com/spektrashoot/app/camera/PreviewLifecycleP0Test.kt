@@ -213,19 +213,21 @@ class PreviewLifecycleP0Test {
     @Test
     fun cameraManagerBindDegradesOptionalFeaturesInsteadOfFailingWholeSession() {
         val cm = source(cameraManagerPath)
-        assertTrue(cm.contains("bindDegradedGroup("))
-        assertTrue(cm.contains("PreviewBindDegradationPolicy.steps(gpuEffect != null, analysis != null)"))
-        assertTrue(cm.contains("previewDegradedReason = PreviewBindDegradationPolicy.reasonFor(step)"))
-        assertTrue(cm.contains("PreviewBindDegradationPolicy.Step.DROP_EFFECT"))
-        assertTrue(cm.contains("PreviewBindDegradationPolicy.Step.DROP_ANALYSIS"))
+        assertTrue("#43: finite candidate list drives bind", cm.contains("PreviewBindCandidatePolicy.candidates(wantsEffect, wantsAnalysis)"))
+        assertTrue(cm.contains("PreviewBindCandidatePolicy.Kind.STANDARD_JPEG"))
+        assertTrue(cm.contains("previewDegradedReason = PreviewBindCandidatePolicy.REASON_STANDARD_JPEG_FALLBACK"))
         assertTrue(cm.contains("gpuPreviewStatus = GpuPreviewStatus.FAILED"))
         assertTrue(cm.contains("onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)"))
-        assertTrue(cm.contains("liveAnalysis?.clearAnalyzer()"))
-        assertTrue(cm.contains("liveAnalysisExecutor?.shutdownNow()"))
-        assertTrue(cm.contains("boundProvider.bindToLifecycle(lifecycleOwner, cameraSelector, degraded)"))
+        assertTrue(cm.contains("runCatching { builtAnalysis?.clearAnalyzer() }"))
+        assertTrue(cm.contains("builtExecutor?.shutdownNow()"))
+        assertTrue(cm.contains("val bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)"))
         assertTrue(
-            "degraded groups always contain Preview + ImageCapture",
-            Regex("addUseCase\\(preview\\)\\s*\\n\\s*imageCapture\\?\\.let \\{ addUseCase\\(it\\) \\}").containsMatchIn(cm)
+            "every candidate group contains Preview + ImageCapture",
+            Regex("addUseCase\\(builtPreview\\)\\s*\\n\\s*addUseCase\\(builtImageCapture\\)").containsMatchIn(cm)
+        )
+        assertTrue(
+            "failed candidate cleans its resources before next attempt",
+            cm.contains("runCatching { provider.unbindAll() }")
         )
         assertEquals(
             "there must be exactly one primary CameraX bind in CameraManager",
@@ -329,9 +331,10 @@ class PreviewLifecycleP0Test {
         val stopIdx = cm.indexOf("fun stopLivePreview()")
         val stopBody = cm.substring(stopIdx, cm.indexOf("\n    }", stopIdx))
         assertTrue("dropping analysis must expire in-flight frames", stopBody.contains("analysisAttempt++"))
-        val dropIdx = cm.indexOf("PreviewBindDegradationPolicy.Step.DROP_ANALYSIS ->")
-        val dropBody = cm.substring(dropIdx, dropIdx + 400)
-        assertTrue("DROP_ANALYSIS must expire in-flight frames", dropBody.contains("analysisAttempt++"))
+        val dropIdx = cm.indexOf("} catch (bindError: Throwable) {")
+        assertTrue("candidate failure must expire in-flight frames", dropIdx >= 0)
+        val dropBody = cm.substring(dropIdx, dropIdx + 700)
+        assertTrue("failed candidate cleanup must expire in-flight frames", dropBody.contains("analysisAttempt++"))
     }
 
     @Test
@@ -371,7 +374,7 @@ class PreviewLifecycleP0Test {
         assertTrue("processor failure path and deferred-null path both set the reason (found $processor)", processor >= 2)
         assertTrue(
             "a later bind must keep the reason when the GPU effect is skipped as failed",
-            cm.contains("if (gpuEffect == null && gpuPreviewFailed && previewDegradedReason == null) {")
+            cm.contains("if (builtGpuEffect == null && gpuPreviewFailed && previewDegradedReason == null) {")
         )
     }
 

@@ -114,10 +114,13 @@ class GpuPreviewPolicyTest {
     fun cameraManagerBindsGpuEffectInSameUseCaseGroupAndFallsBackToCpu() {
         val cm = readRepoFile("java/com/spektrashoot/app/camera/CameraManager.kt")
         assertTrue(cm.contains("UseCaseGroup.Builder()"))
-        assertTrue(cm.contains("addEffect(gpuEffect)"))
+        assertTrue(cm.contains("addEffect(builtGpuEffect)"))
         assertTrue(cm.contains("bindToLifecycle(lifecycleOwner, cameraSelector, group)"))
-        assertTrue(cm.contains("val gpuEffect = createGpuPreviewEffect(lifecycleOwner)"))
-        assertTrue(cm.contains("private fun createGpuPreviewEffect(lifecycleOwner: LifecycleOwner): FilmPreviewEffect?"))
+        assertTrue(cm.contains("builtGpuEffect = createGpuPreviewEffect(lifecycleOwner, requestedStage)"))
+        assertTrue(
+            "P0 #43: effect creation is scoped to the candidate's requested stage",
+            cm.contains("stage: PreviewStagePolicy.Stage = previewStage")
+        )
         assertTrue(cm.contains("gpuPreviewFailed"))
         assertTrue(cm.contains("bindPreviewAndCapture(ownerRef)"))
         assertTrue(cm.contains("onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)"))

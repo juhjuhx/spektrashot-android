@@ -316,6 +316,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     /** P0 #107 r6：升層被拍攝中打斷時由閘門記下要升的層；slot 釋放後只補綁一次。 */
     private val stageEscalation = StageEscalationGate()
     private var gpuPreviewFailed = false
+    /** P0 #43：升層（WITH_ANALYSIS / WITH_GPU）失敗過的層，本 epoch 不再自動重試，避免無限重綁。 */
+    private var analysisEscalationFailed = false
+    private var gpuEscalationFailed = false
 
     /** P0 #107：GPU 首幀看門狗，只在「前景・串流中」計時（ON_STOP 暫停，串流恢復重新計時）。 */
     private val gpuWatchdog: GpuFirstFrameWatchdog by lazy {
@@ -786,6 +789,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val owner = lastLifecycleOwner ?: return
         // P0 急修：重試要真的重新嘗試可選功能（GPU 底片預覽／分析幀），先清除上次的降級與失敗標記。
         gpuPreviewFailed = false
+        analysisEscalationFailed = false
+        gpuEscalationFailed = false
+        if (gpuPreviewStatus == GpuPreviewStatus.FAILED) gpuPreviewStatus = GpuPreviewStatus.IDLE
         previewDegradedReason = null
         lastBindError = null
         if (cameraProvider == null) startCamera(owner) else bindPreviewAndCapture(owner)
@@ -952,6 +958,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         torchSerial++
         syncTorchReadback()
         previewManualPlan = PreviewManualPolicy.plan(null)
+        analysisEscalationFailed = false
+        gpuEscalationFailed = false
+        previewStage = PreviewStagePolicy.Stage.NATIVE_ONLY
         dngControlState.reset()
         rawProbedCameraId = null
     }
@@ -1275,9 +1284,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     // androidx lint 的 UnsafeOptInUsageError 不認 Kotlin 的 @OptIn
     // （同 buildCameraSelector 已記錄過同樣現象），必須用 @SuppressLint。
     @android.annotation.SuppressLint("UnsafeOptInUsageError")
-    private fun bindPreviewAndCapture(lifecycleOwner: LifecycleOwner, retryAfterFallback: Boolean = true,
-                                      failedId: String? = null) {
-        if (pendingCaptures > 0 && qualityDecision?.requiresDngPath != true) return
+    private fun bindPreviewAndCapture(
+        lifecycleOwner: LifecycleOwner,
+        retryAfterFallback: Boolean = true,
+        failedId: String? = null,
+        requestedStage: PreviewStagePolicy.Stage = previewStage
+    ) {
+        // 拍攝中不重綁：任何快門在途都不重新協商綁定，避免打斷寫入或丟失結果。
+        if (pendingCaptures > 0) return
         val provider = cameraProvider ?: return
         val epoch = ++bindEpoch
         gpuPendingRebindOwner = null
@@ -1291,8 +1305,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // 由 ViewModel 重算並 syncPreviewCrop 才 commit。
         lastPreviewCropSpec = null
         stopLivePreview()
+        // 新一輪綁定先讓舊 GPU effect 失效；候選 1 會重新建立一個全新 effect。
+        gpuPreviewEffect?.let { runCatching { it.close() } }
+        gpuPreviewEffect = null
+        gpuEffectGeneration++
         // P0 STEER：分析 attempt 世代——舊 analyzer 在途的影格一律丟棄。
-        val attempt = ++analysisAttempt
         gpuPreviewStatus = GpuPreviewStatus.IDLE
         streaming = false
         frameReceivedEmitted = false
@@ -1304,6 +1321,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             previewView.previewStreamState.removeObservers(owner)
         }
         camera = null
+        preview = null
         imageCapture = null
         activeLens = null
         activePhysicalId = null
@@ -1351,12 +1369,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // R9.8-C3-04 (V13)：把每一幀預覽的 TotalCaptureResult 接進
             // AeObservationRecorder，手動模式的起始值才有真實來源。
             //
-            // 掛在 Preview 而不是 ImageCapture：預覽是持續的，AE 會一直在
-            // 收斂；ImageCapture 只在按快門時才有一幀，那時才記就來不及了。
             // R9.1 / C1：CameraX 原生只支援 4:3 / 16:9；3:2 / 1:1 / stock
             // 交給共用 CropSpec 的可重現輸出裁切（不假裝原生支援）。
-            // 預覽、ImageAnalysis 與 ImageCapture 用同一個原生比例，三者的
-            // 來源尺寸才一致，取景器 overlay 與輸出裁切才是同一份 CropSpec。
             val nativeAspect = com.spektrashoot.app.finish.AspectRatioPolicy.cameraXAspectRatio(
                 com.spektrashoot.app.finish.AspectRatioPolicy.fromId(outputAspectRatioId)
             )
@@ -1384,37 +1398,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     .orEmpty()
             }.getOrDefault(emptyList())
             val previewTargetSize = choosePreviewSize(supportedPreviewSizes, nativeAspect)
-            val previewBuilder = Preview.Builder()
-                .setTargetRotation(displayRotation)
-            if (previewTargetSize != null) {
-                val aspectStrategy = if (nativeAspect == 1) {
-                    AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-                } else {
-                    AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
-                }
-                previewBuilder.setResolutionSelector(
-                    ResolutionSelector.Builder()
-                        .setAspectRatioStrategy(aspectStrategy)
-                        .setResolutionStrategy(
-                            ResolutionStrategy(
-                                previewTargetSize,
-                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                            )
-                        )
-                        .setResolutionFilter { sizes, _ ->
-                            if (sizes.contains(previewTargetSize)) listOf(previewTargetSize)
-                            else sizes
-                        }
-                        .build()
-                )
-            } else if (nativeAspect != null) {
-                previewBuilder.setTargetAspectRatio(nativeAspect)
-            }
+
             // R9.8-C3-05 (V13)：預覽要不要跟著手動值走。
-            //
-            // 到 C3-04 為止手動只影響下一次拍照 —— 使用者看的是自動曝光
-            // 的預覽，按快門卻得到手動曝光的成片。這裡把可套用的鍵掛上
-            // 預覽，並記下「哪一項沒套、為什麼」，讓 UI 能誠實說明。
+            // 實際掛上的 plan 會在候選成功後才寫入狀態（候選 3 標準 JPEG 不掛手動）。
             val previewPlan = PreviewManualPolicy.plan(
                 ManualCapturePlanner.plan(
                     manualCapabilities,
@@ -1422,179 +1408,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     requestedFrameDurationNs = null
                 )
             )
-            previewManualPlan = previewPlan
-            refreshManualExposureState(manualCaptureRequest, previewPlan)
-            try {
-                @Suppress("UNCHECKED_CAST")
-                val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
-                    as androidx.camera.camera2.interop.Camera2Interop.Extender<Preview>
-                extender.setSessionCaptureCallback(aeRecorder.previewCallback({ epoch == bindEpoch }) { result ->
-                    val physical = if (android.os.Build.VERSION.SDK_INT >= 28)
-                        result.get(android.hardware.camera2.CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) else null
-                    val still = result.request.get(android.hardware.camera2.CaptureRequest.CONTROL_CAPTURE_INTENT) ==
-                        android.hardware.camera2.CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
-                    val lock = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_LOCK)
-                    val sun = result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_MODE)?.let {
-                        it == android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
-                    }
-                    val readbackAe = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_MODE)
-                    val readbackIso = result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY)
-                    val readbackExp = result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME)
-                    val manualReadbackNeeded = Camera2ControlPolicy.shouldEvaluateManualReadback(
-                        manualExposureActive, previewManualPlan.applyExposure, still
-                    )
-                    if (manualReadbackNeeded || physical != activePhysicalId || still ||
-                        lock != aeLocked || sun != daylight ||
-                        readbackAe != lastReadbackAeMode || readbackIso != lastReadbackIso ||
-                        readbackExp != lastReadbackExposureNs
-                    ) {
-                        val observation = if (still) {
-                            val crop = result.get(android.hardware.camera2.CaptureResult.SCALER_CROP_REGION)
-                            val focal = result.get(android.hardware.camera2.CaptureResult.LENS_FOCAL_LENGTH)
-                            "Still request · ID ${physical ?: "?"} · ${focal ?: "?"} mm · crop ${crop?.toShortString() ?: "?"}"
-                        } else null
-                        mainHandler.post {
-                            if (epoch == bindEpoch) {
-                                activePhysicalId = physical
-                                aeLocked = lock; daylight = sun
-                                lastReadbackAeMode = readbackAe
-                                lastReadbackIso = readbackIso
-                                lastReadbackExposureNs = readbackExp
-                                val readbackChanged = updateManualExposureReadback(
-                                    readbackAe, readbackIso, readbackExp, isStill = still
-                                )
-                                if (observation != null) lastStill = observation
-                                if (readbackChanged || observation != null) {
-                                    onStateChanged?.invoke(currentState)
-                                }
-                            }
-                        }
-                    }
-                })
-                if (previewPlan.applyFocus) {
-                    previewPlan.focusDiopters?.let {
-                        extender.setCaptureRequestOption(
-                            android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE, it
-                        )
-                    }
-                    extender.setCaptureRequestOption(
-                        android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE,
-                        ManualCapturePlanner.AF_MODE_OFF
-                    )
-                }
-                Log.i(
-                    TAG,
-                    "預覽手動: exposure=${previewPlan.applyExposure} focus=${previewPlan.applyFocus} " +
-                        "reason=${previewPlan.reason ?: "none"}"
-                )
-            } catch (e: Exception) {
-                // 預覽掛不上只會讓畫面維持自動 —— 相機本身仍要能用。
-                previewManualPlan = PreviewManualPolicy.plan(null)
-                Log.w(TAG, "無法掛上預覽手動鍵: ${e.message}")
-            }
-            preview = previewBuilder.build().also {
-                it.setSurfaceProvider(previewView.surfaceProvider)
-            }
-            // A02-R: Preview stays full-frame — no CameraX ViewPort crop and no
-            // RestrictedApi. FilmPreviewEffect applies the CropSpec ROI in its
-            // transform matrix (single preview crop authority).
-
-            // C1-LIVE-PREVIEW：在同一個 bindToLifecycle 掛低解析度 ImageAnalysis。
-            // KEEP_ONLY_LATEST + 每幀 finally close()，不無界堆積；失敗只降級為
-            // 原生預覽（livePreviewActive=false），不影響拍照。
-            val analysis = if (!PreviewStagePolicy.includesAnalysis(previewStage)) {
-                null
-            } else try {
-                val aspectStrategy = if (nativeAspect == 1) {
-                    AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-                } else {
-                    AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
-                }
-                ImageAnalysis.Builder()
-                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
-                    .setTargetRotation(displayRotation)
-                    .setResolutionSelector(
-                        ResolutionSelector.Builder()
-                            .setAspectRatioStrategy(aspectStrategy)
-                            .setResolutionStrategy(
-                                ResolutionStrategy(
-                                    if (nativeAspect == 1) Size(640, 360) else Size(640, 480),
-                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
-                                )
-                            )
-                            .build()
-                    )
-                    .build()
-            } catch (e: Exception) {
-                Log.w(TAG, "即時預覽 ImageAnalysis 建立失敗，降級原生預覽: ${e.message}")
-                null
-            }
-            if (analysis != null) {
-                val exec = Executors.newSingleThreadExecutor { r ->
-                    Thread(r, "spk-live-preview-frames").apply { isDaemon = true }
-                }
-                liveAnalysisExecutor = exec
-                analysis.setAnalyzer(exec) { proxy ->
-                    var frame: Bitmap? = null
-                    var degrees = 0
-                    var width = 0
-                    var height = 0
-                    try {
-                        degrees = proxy.imageInfo.rotationDegrees
-                        width = proxy.width
-                        height = proxy.height
-                        frame = proxy.toBitmap()
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "即時預覽影格轉換失敗: ${e.message}")
-                    } finally {
-                        proxy.close()
-                    }
-                    val bmp = frame ?: return@setAnalyzer
-                    // P0 STEER：舊 bind 或已被放下／降級的那個 analyzer 的在途影格一律丟棄。
-                    if (epoch != bindEpoch || attempt != analysisAttempt) {
-                        if (!bmp.isRecycled) bmp.recycle()
-                        return@setAnalyzer
-                    }
-                    markPreviewGeometry(width, height, PreviewGeometryPolicy.Source.ANALYSIS_FRAME, epoch)
-                    // P0 #107 lane A 第 2 項：分析幀是 CPU 即時預覽的真實像素證據；
-                    // 只有這裡（或 GPU 首幀）才可宣稱「首幀已收到」——串流狀態不算。
-                    if (analysisFirstFrameEpoch != epoch) {
-                        analysisFirstFrameEpoch = epoch
-                        if (!frameReceivedEmitted) {
-                            frameReceivedEmitted = true
-                            mainHandler.post {
-                                if (epoch == bindEpoch) {
-                                    logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收（分析影格證據）")
-                                }
-                            }
-                        }
-                    }
-                    if (!livePreviewActive) {
-                        livePreviewActive = true
-                        mainHandler.post {
-                            if (epoch == bindEpoch && attempt == analysisAttempt) {
-                                onStateChanged?.invoke(currentState)
-                            }
-                        }
-                    }
-                    val sink = onLivePreviewFrame
-                    if (sink == null || epoch != bindEpoch || attempt != analysisAttempt) {
-                        if (!bmp.isRecycled) bmp.recycle()
-                    } else {
-                        // 直接在分析執行緒交給有界管線（不經主執行緒佇列），
-                        // 主執行緒阻塞時才不會累積 bitmap。sink 抛出時回收影格，
-                        // 不讓例外逃出 analyzer 造成後續影格停止。
-                        try {
-                            sink.invoke(bmp, degrees, epoch)
-                        } catch (e: Throwable) {
-                            Log.w(TAG, "即時預覽 sink 失敗，回收影格: ${e.message}")
-                            if (!bmp.isRecycled) bmp.recycle()
-                        }
-                    }
-                }
-                this.liveAnalysis = analysis
-            }
 
             val requestedDecision = qualityPolicy.decide(lens, qualityMode)
 
@@ -1614,7 +1427,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     ofResolution.label else requestedDecision.outputFormatLabel,
                 downgradeReason = requestedDecision.downgradeReason ?: ofResolution.reason
             )
-            qualityDecision = decision
             // R5 / B3(i)：CameraX 公開 RAW / RAW+JPEG 路由（只在能力真的廣告時設定 outputFormat）。
             val rawJpegPlan = RawJpegRoutePolicy.decide(
                 mode = decision.mode,
@@ -1622,21 +1434,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 advertisedFormats = advertisedFormats,
                 queryFailed = advertisedFormats == null
             )
-            lastRawJpegPlan = rawJpegPlan
             if (ofResolution.reason != null && ofResolution.status != OutputFormatPolicy.Status.NOT_REQUESTED) {
                 logState(CameraState.SESSION_CONFIGURED,
                     message = "Ultra HDR: ${ofResolution.status.name} — ${ofResolution.reason}")
             }
 
-            val captureBuilder = ImageCapture.Builder()
-                .setCaptureMode(decision.captureMode)
-                .setFlashMode(currentFlashMode)
-            // Only setOutputFormat when the capability REALLY advertised it.
-            val builderOutputFormat = rawJpegPlan.outputFormat ?: ofResolution.builderOutputFormat
-            builderOutputFormat?.let { captureBuilder.setOutputFormat(it) }
-            if (nativeAspect != null) {
-                captureBuilder.setTargetAspectRatio(nativeAspect)
-            }
             // R9.8-C3-05：把目前的手動要求掛到 ImageCapture.Builder 上。
             // 這是 CameraX 唯一支援的途徑 —— ImageCapture 沒有 per-shot 的
             // CaptureRequestOptions 重載。因此手動值變更時必須重新綁定。
@@ -1647,42 +1449,383 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             )
             val boundManualOptions = ManualJpegRequestPolicy.options(boundManualPlan, manualCaptureRequest)
             val boundRevision = boundManualState.requestedRevision
-            if (ManualJpegRequestPolicy.requiresCamera2Interop(boundManualOptions)) {
-                applyManualOptionsToCaptureBuilder(captureBuilder, boundManualOptions)
-                Log.i(TAG, "手動鍵已掛上 ImageCapture.Builder: ${boundManualOptions.note}")
-            }
-            imageCapture = captureBuilder.build()
 
-            // DOTS-02 GPU PREVIEW：FAST 引擎且 GL 可用時，PREVIEW-only
-            // CameraEffect（SurfaceProcessor/EGL）掛在同一 UseCaseGroup；
-            // 其餘情況（SPECTRAL、GL 失敗）退回既有的 ImageAnalysis CPU 路徑。
-            val gpuEffect = createGpuPreviewEffect(lifecycleOwner)
-            if (gpuEffect == null && gpuPreviewFailed && previewDegradedReason == null) {
-                // P0 STEER：GPU 效果曾在綁定後才失敗（processor error）→ 這次不掛 effect
-                // 是預期降級；原因要留下給 UI，綁定開頭的清 null 不能把它吞掉。
-                previewDegradedReason = GpuPreviewPolicy.REASON_PROCESSOR_FAILED
+            val wantsAnalysis = PreviewStagePolicy.includesAnalysis(requestedStage)
+            val wantsEffect = PreviewStagePolicy.includesGpu(requestedStage) && !gpuPreviewFailed &&
+                GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)
+            val candidates = PreviewBindCandidatePolicy.candidates(wantsEffect, wantsAnalysis)
+
+            var boundCamera: Camera? = null
+            var chosen: PreviewBindCandidatePolicy.Candidate? = null
+            var chosenPreviewPlan: PreviewManualPolicy.Plan = previewPlan
+            var chosenManualOptions: ManualJpegRequestPolicy.RequestOptions =
+                ManualJpegRequestPolicy.RequestOptions()
+            var chosenAppliedRevision: Long = 0L
+            var chosenDecision: CaptureQualityDecision = decision
+            var chosenRawJpegPlan: RawJpegRoutePolicy.Plan = rawJpegPlan
+            var attemptCount = 0
+            var lastBindAttemptError: Throwable? = null
+
+            for (candidate in candidates) {
+                if (epoch != bindEpoch) return
+                attemptCount++
+                var builtPreview: Preview? = null
+                var builtImageCapture: ImageCapture? = null
+                var builtAnalysis: ImageAnalysis? = null
+                var builtExecutor: java.util.concurrent.ExecutorService? = null
+                var builtGpuEffect: FilmPreviewEffect? = null
+                val attempt = ++analysisAttempt
+                val candidatePreviewPlan =
+                    if (candidate.standardJpeg) PreviewManualPolicy.plan(null) else previewPlan
+                try {
+                    val previewBuilder: Preview.Builder
+                    if (candidate.standardJpeg) {
+                        // 候選 3：全新 Preview.Builder()，不套自訂 ResolutionSelector /
+                        // filter / 比例 / 旋轉，讓 CameraX 自己協商可用 surface combination。
+                        previewBuilder = Preview.Builder()
+                    } else {
+                        previewBuilder = Preview.Builder()
+                            .setTargetRotation(displayRotation)
+                        if (previewTargetSize != null) {
+                            val aspectStrategy = if (nativeAspect == 1) {
+                                AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                            } else {
+                                AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                            }
+                            previewBuilder.setResolutionSelector(
+                                ResolutionSelector.Builder()
+                                    .setAspectRatioStrategy(aspectStrategy)
+                                    .setResolutionStrategy(
+                                        ResolutionStrategy(
+                                            previewTargetSize,
+                                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                        )
+                                    )
+                                    .setResolutionFilter { sizes, _ ->
+                                        if (sizes.contains(previewTargetSize)) listOf(previewTargetSize)
+                                        else sizes
+                                    }
+                                    .build()
+                            )
+                        } else if (nativeAspect != null) {
+                            previewBuilder.setTargetAspectRatio(nativeAspect)
+                        }
+                        try {
+                            @Suppress("UNCHECKED_CAST")
+                            val extender = androidx.camera.camera2.interop.Camera2Interop.Extender(previewBuilder)
+                                as androidx.camera.camera2.interop.Camera2Interop.Extender<Preview>
+                            extender.setSessionCaptureCallback(aeRecorder.previewCallback({
+                                epoch == bindEpoch && attempt == analysisAttempt
+                            }) { result ->
+                                val physical = if (android.os.Build.VERSION.SDK_INT >= 28)
+                                    result.get(android.hardware.camera2.CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID) else null
+                                val still = result.request.get(android.hardware.camera2.CaptureRequest.CONTROL_CAPTURE_INTENT) ==
+                                    android.hardware.camera2.CaptureRequest.CONTROL_CAPTURE_INTENT_STILL_CAPTURE
+                                val lock = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_LOCK)
+                                val sun = result.get(android.hardware.camera2.CaptureResult.CONTROL_AWB_MODE)?.let {
+                                    it == android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT
+                                }
+                                val readbackAe = result.get(android.hardware.camera2.CaptureResult.CONTROL_AE_MODE)
+                                val readbackIso = result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY)
+                                val readbackExp = result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME)
+                                val manualReadbackNeeded = Camera2ControlPolicy.shouldEvaluateManualReadback(
+                                    manualExposureActive, candidatePreviewPlan.applyExposure, still
+                                )
+                                if (manualReadbackNeeded || physical != activePhysicalId || still ||
+                                    lock != aeLocked || sun != daylight ||
+                                    readbackAe != lastReadbackAeMode || readbackIso != lastReadbackIso ||
+                                    readbackExp != lastReadbackExposureNs
+                                ) {
+                                    val observation = if (still) {
+                                        val crop = result.get(android.hardware.camera2.CaptureResult.SCALER_CROP_REGION)
+                                        val focal = result.get(android.hardware.camera2.CaptureResult.LENS_FOCAL_LENGTH)
+                                        "Still request · ID ${physical ?: "?"} · ${focal ?: "?"} mm · crop ${crop?.toShortString() ?: "?"}"
+                                    } else null
+                                    mainHandler.post {
+                                        if (epoch == bindEpoch && attempt == analysisAttempt) {
+                                            activePhysicalId = physical
+                                            aeLocked = lock; daylight = sun
+                                            lastReadbackAeMode = readbackAe
+                                            lastReadbackIso = readbackIso
+                                            lastReadbackExposureNs = readbackExp
+                                            val readbackChanged = updateManualExposureReadback(
+                                                readbackAe, readbackIso, readbackExp, isStill = still
+                                            )
+                                            if (observation != null) lastStill = observation
+                                            if (readbackChanged || observation != null) {
+                                                onStateChanged?.invoke(currentState)
+                                            }
+                                        }
+                                    }
+                                }
+                            })
+                            if (candidatePreviewPlan.applyFocus) {
+                                candidatePreviewPlan.focusDiopters?.let {
+                                    extender.setCaptureRequestOption(
+                                        android.hardware.camera2.CaptureRequest.LENS_FOCUS_DISTANCE, it
+                                    )
+                                }
+                                extender.setCaptureRequestOption(
+                                    android.hardware.camera2.CaptureRequest.CONTROL_AF_MODE,
+                                    ManualCapturePlanner.AF_MODE_OFF
+                                )
+                            }
+                            Log.i(
+                                TAG,
+                                "預覽手動: exposure=${candidatePreviewPlan.applyExposure} focus=${candidatePreviewPlan.applyFocus} " +
+                                    "reason=${candidatePreviewPlan.reason ?: "none"}"
+                            )
+                        } catch (e: Exception) {
+                            // 預覽掛不上只會讓畫面維持自動 —— 相機本身仍要能用。
+                            Log.w(TAG, "無法掛上預覽手動鍵: ${e.message}")
+                        }
+                    }
+                    builtPreview = previewBuilder.build().also {
+                        it.setSurfaceProvider(previewView.surfaceProvider)
+                    }
+
+                    // C1-LIVE-PREVIEW：同一個 bindToLifecycle 掛低解析度 ImageAnalysis。
+                    if (candidate.includesAnalysis) {
+                        val analysis = try {
+                            val aspectStrategy = if (nativeAspect == 1) {
+                                AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                            } else {
+                                AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                            }
+                            ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                                .setTargetRotation(displayRotation)
+                                .setResolutionSelector(
+                                    ResolutionSelector.Builder()
+                                        .setAspectRatioStrategy(aspectStrategy)
+                                        .setResolutionStrategy(
+                                            ResolutionStrategy(
+                                                if (nativeAspect == 1) Size(640, 360) else Size(640, 480),
+                                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                            )
+                                        )
+                                        .build()
+                                )
+                                .build()
+                        } catch (e: Exception) {
+                            Log.w(TAG, "即時預覽 ImageAnalysis 建立失敗，降級原生預覽: ${e.message}")
+                            null
+                        }
+                        if (analysis != null) {
+                            val exec = Executors.newSingleThreadExecutor { r ->
+                                Thread(r, "spk-live-preview-frames").apply { isDaemon = true }
+                            }
+                            builtExecutor = exec
+                            analysis.setAnalyzer(exec) { proxy ->
+                                var frame: Bitmap? = null
+                                var degrees = 0
+                                var width = 0
+                                var height = 0
+                                try {
+                                    degrees = proxy.imageInfo.rotationDegrees
+                                    width = proxy.width
+                                    height = proxy.height
+                                    frame = proxy.toBitmap()
+                                } catch (e: Throwable) {
+                                    Log.w(TAG, "即時預覽影格轉換失敗: ${e.message}")
+                                } finally {
+                                    proxy.close()
+                                }
+                                val bmp = frame ?: return@setAnalyzer
+                                // 舊 bind 或已被放下／降級的那個 analyzer 的在途影格一律丟棄。
+                                if (epoch != bindEpoch || attempt != analysisAttempt) {
+                                    if (!bmp.isRecycled) bmp.recycle()
+                                    return@setAnalyzer
+                                }
+                                markPreviewGeometry(width, height, PreviewGeometryPolicy.Source.ANALYSIS_FRAME, epoch)
+                                // 分析幀是 CPU 即時預覽的真實像素證據；串流狀態不算。
+                                if (analysisFirstFrameEpoch != epoch) {
+                                    analysisFirstFrameEpoch = epoch
+                                    if (!frameReceivedEmitted) {
+                                        frameReceivedEmitted = true
+                                        mainHandler.post {
+                                            if (epoch == bindEpoch && attempt == analysisAttempt) {
+                                                logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收（分析影格證據）")
+                                            }
+                                        }
+                                    }
+                                }
+                                if (!livePreviewActive) {
+                                    livePreviewActive = true
+                                    mainHandler.post {
+                                        if (epoch == bindEpoch && attempt == analysisAttempt) {
+                                            onStateChanged?.invoke(currentState)
+                                        }
+                                    }
+                                }
+                                val sink = onLivePreviewFrame
+                                if (sink == null || epoch != bindEpoch || attempt != analysisAttempt) {
+                                    if (!bmp.isRecycled) bmp.recycle()
+                                } else {
+                                    try {
+                                        sink.invoke(bmp, degrees, epoch)
+                                    } catch (e: Throwable) {
+                                        Log.w(TAG, "即時預覽 sink 失敗，回收影格: ${e.message}")
+                                        if (!bmp.isRecycled) bmp.recycle()
+                                    }
+                                }
+                            }
+                            builtAnalysis = analysis
+                        }
+                    }
+
+                    val captureBuilder: ImageCapture
+                    if (candidate.standardJpeg) {
+                        // 候選 3：全新 ImageCapture.Builder() 的標準 JPEG；不套 RAW / Ultra HDR /
+                        // 強制比例 / 手動 Camera2 interop。
+                        captureBuilder = ImageCapture.Builder().build()
+                    } else {
+                        val builder = ImageCapture.Builder()
+                            .setCaptureMode(decision.captureMode)
+                            .setFlashMode(currentFlashMode)
+                        val builderOutputFormat = rawJpegPlan.outputFormat ?: ofResolution.builderOutputFormat
+                        builderOutputFormat?.let { builder.setOutputFormat(it) }
+                        if (nativeAspect != null) {
+                            builder.setTargetAspectRatio(nativeAspect)
+                        }
+                        if (ManualJpegRequestPolicy.requiresCamera2Interop(boundManualOptions)) {
+                            applyManualOptionsToCaptureBuilder(builder, boundManualOptions)
+                            Log.i(TAG, "手動鍵已掛上 ImageCapture.Builder: ${boundManualOptions.note}")
+                        }
+                        captureBuilder = builder.build()
+                    }
+                    builtImageCapture = captureBuilder
+
+                    // DOTS-02 GPU PREVIEW：只有候選包含 effect 時才建立；
+                    // 失敗候選的 effect 會立刻關閉，不影響下一個候選。
+                    if (candidate.includesEffect) {
+                        builtGpuEffect = createGpuPreviewEffect(lifecycleOwner, requestedStage)
+                    }
+
+                    val group = androidx.camera.core.UseCaseGroup.Builder().apply {
+                        addUseCase(builtPreview)
+                        addUseCase(builtImageCapture)
+                        if (builtAnalysis != null) addUseCase(builtAnalysis)
+                        if (builtGpuEffect != null) addEffect(builtGpuEffect)
+                    }.build()
+
+                    val bound = provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
+                    if (epoch != bindEpoch) {
+                        // 切鏡／取消已把 epoch 換掉：這次結果丟棄，不再碰新 session 狀態。
+                        runCatching { builtAnalysis?.clearAnalyzer() }
+                        builtExecutor?.shutdownNow()
+                        analysisAttempt++
+                        runCatching { builtGpuEffect?.close() }
+                        if (builtGpuEffect != null) gpuEffectGeneration++
+                        runCatching { builtPreview?.setSurfaceProvider(null) }
+                        return
+                    }
+
+                    boundCamera = bound
+                    chosen = candidate
+                    preview = builtPreview
+                    imageCapture = builtImageCapture
+                    if (builtAnalysis != null) {
+                        liveAnalysis = builtAnalysis
+                        liveAnalysisExecutor = builtExecutor
+                    } else {
+                        builtExecutor?.shutdownNow()
+                        liveAnalysis = null
+                        liveAnalysisExecutor = null
+                    }
+                    gpuPreviewEffect = builtGpuEffect
+                    previewManualPlan = candidatePreviewPlan
+                    chosenPreviewPlan = candidatePreviewPlan
+                    chosenManualOptions = if (candidate.usesCurrentUseCaseConfig) {
+                        boundManualOptions
+                    } else {
+                        ManualJpegRequestPolicy.RequestOptions()
+                    }
+                    chosenAppliedRevision = if (candidate.usesCurrentUseCaseConfig) boundRevision else 0L
+                    if (candidate.standardJpeg) {
+                        // 候選 3 真的只輸出標準 JPEG：拍照路徑必須看到 jpeg 決策，
+                        // 不能沿用 RAW / Ultra HDR / DNG 的要求。
+                        chosenDecision = CaptureQualityDecision(
+                            mode = QualityMode.AUTO,
+                            captureMode = ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+                            outputFormatLabel = "jpeg",
+                            downgradeReason = PreviewBindCandidatePolicy.REASON_STANDARD_JPEG_FALLBACK
+                        )
+                        chosenRawJpegPlan = RawJpegRoutePolicy.decide(
+                            mode = QualityMode.AUTO,
+                            supportsRawSensor = false,
+                            advertisedFormats = advertisedFormats,
+                            queryFailed = advertisedFormats == null
+                        )
+                    } else {
+                        chosenDecision = decision
+                        chosenRawJpegPlan = rawJpegPlan
+                    }
+                    val actualHasAnalysis = candidate.includesAnalysis && builtAnalysis != null
+                    val actualHasGpu = candidate.includesEffect && builtGpuEffect != null
+                    val actualStage = PreviewStagePolicy.from(actualHasAnalysis, actualHasGpu)
+                    previewStage = actualStage
+                    // 升層失敗要記住，避免串流 observer /watchdog 無限重綁同一層。
+                    if (requestedStage == PreviewStagePolicy.Stage.WITH_ANALYSIS &&
+                        actualStage == PreviewStagePolicy.Stage.NATIVE_ONLY
+                    ) {
+                        analysisEscalationFailed = true
+                    }
+                    if (requestedStage == PreviewStagePolicy.Stage.WITH_GPU &&
+                        actualStage != PreviewStagePolicy.Stage.WITH_GPU
+                    ) {
+                        gpuEscalationFailed = true
+                    }
+                    if (candidate.kind == PreviewBindCandidatePolicy.Kind.STANDARD_JPEG) {
+                        previewDegradedReason = PreviewBindCandidatePolicy.REASON_STANDARD_JPEG_FALLBACK
+                    } else if (candidate.reason != null) {
+                        previewDegradedReason = candidate.reason
+                    } else if (builtGpuEffect == null && gpuPreviewFailed && previewDegradedReason == null) {
+                        // GPU 效果曾在綁定後才失敗（processor error）→ 這次不掛 effect
+                        // 是預期降級；原因要留下給 UI。
+                        previewDegradedReason = GpuPreviewPolicy.REASON_PROCESSOR_FAILED
+                    }
+                    break
+                } catch (bindError: Throwable) {
+                    lastBindAttemptError = bindError
+                    Log.w(TAG, "綁定候選 ${candidate.kind} 失敗: ${bindError.message}", bindError)
+                    // 只清掉這一次候選建立的資源；下一個候選一定要全新的 use cases。
+                    runCatching { builtAnalysis?.clearAnalyzer() }
+                    runCatching { builtPreview?.setSurfaceProvider(null) }
+                    builtExecutor?.shutdownNow()
+                    analysisAttempt++
+                    runCatching { builtGpuEffect?.close() }
+                    if (builtGpuEffect != null || candidate.includesEffect) {
+                        gpuEffectGeneration++
+                        gpuPreviewFailed = true
+                        gpuPreviewStatus = GpuPreviewStatus.FAILED
+                        onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+                        if (previewDegradedReason == null) {
+                            previewDegradedReason = PreviewBindDegradationPolicy.REASON_GPU_PREVIEW_BIND_FAILED
+                        }
+                    }
+                    runCatching { provider.unbindAll() }
+                }
             }
-            val useCases = listOfNotNull(preview, imageCapture, analysis)
-            val group = androidx.camera.core.UseCaseGroup.Builder().apply {
-                useCases.forEach { addUseCase(it) }
-                if (gpuEffect != null) addEffect(gpuEffect)
-            }.build()
-            camera = try {
-                provider.bindToLifecycle(lifecycleOwner, cameraSelector, group)
-            } catch (bindError: Throwable) {
-                // P0 急修：整組（含可選的 GPU 效果／即時分析）綁不起來時，
-                // 只降級可選功能，保留 Preview + ImageCapture 的原生預覽。
-                bindDegradedGroup(
-                    boundProvider = provider,
-                    lifecycleOwner = lifecycleOwner,
-                    cameraSelector = cameraSelector,
-                    preview = preview,
-                    imageCapture = imageCapture,
-                    analysis = analysis,
-                    gpuEffect = gpuEffect,
-                    primaryError = bindError
-                )
+
+            val bound = boundCamera
+            val selectedCandidate = chosen
+            if (bound == null || selectedCandidate == null) {
+                throw lastBindAttemptError ?: IllegalStateException("BIND_EXHAUSTED")
             }
+            camera = bound
+            lastBindError = null
+            qualityDecision = chosenDecision
+            lastRawJpegPlan = chosenRawJpegPlan
+            previewManualPlan = chosenPreviewPlan
+            refreshManualExposureState(manualCaptureRequest, chosenPreviewPlan)
+            Log.i(
+                TAG,
+                "候選綁定成功: kind=${selectedCandidate.kind} attempts=$attemptCount " +
+                    "degraded=${previewDegradedReason ?: "none"} stage=$previewStage"
+            )
+
             // A02-R: the bound stream's own public rotation (resolutionInfo)
             // is authoritative for image rotation; the requested preview size
             // is a bounded-cost preference — a different bound size is harmless
@@ -1695,10 +1838,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             )
             // P0 急修：幾何直接取自公開 API 的已綁定尺寸，不再等 ImageAnalysis
             // 第一幀（分析沒建成／沒綁上／toBitmap 失敗都不該讓取景窗變黑）。
-            resolutionInfo?.resolution?.let { bound ->
+            resolutionInfo?.resolution?.let { boundSize ->
                 markPreviewGeometry(
-                    bound.width,
-                    bound.height,
+                    boundSize.width,
+                    boundSize.height,
                     PreviewGeometryPolicy.Source.BOUND_PREVIEW,
                     epoch
                 )
@@ -1711,7 +1854,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             commitPreviewCropIfPossible()
             // P0 #107：GPU effect 已掛上但沒有真的 swap 出畫面（靜默黑屏）時，
             // 由看門狗降回 WITH_ANALYSIS 並重綁，不讓預覽永远停在黑。
-            gpuEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }
+            gpuPreviewEffect?.let { scheduleGpuFirstFrameWatchdog(epoch, it) }
             // P0 #107：背景（ON_STOP）時暫停首幀期限；回到前景且串流恢復才重新完整計時。
             gpuWatchdogObserver?.let { old -> gpuWatchdogObserverOwner?.lifecycle?.removeObserver(old) }
             val watchdogObserver = LifecycleEventObserver { _, event ->
@@ -1735,7 +1878,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 supportsDaylight = wb != null && android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT in wb &&
                     android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_AUTO in wb
             }
-            if (!hasFlash || previewPlan.applyExposure) {
+            if (!hasFlash || chosenPreviewPlan.applyExposure) {
                 currentFlashMode = ImageCapture.FLASH_MODE_OFF
                 imageCapture?.flashMode = currentFlashMode
             }
@@ -1765,14 +1908,22 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // 快門之後就靠這份狀態判斷能不能拍、拍的時候用哪組鍵。
             boundManualState = BoundManualRequestPolicy.markBindCompleted(
                 boundManualState,
-                appliedRevision = boundRevision,
-                options = boundManualOptions,
+                appliedRevision = chosenAppliedRevision,
+                options = chosenManualOptions,
                 cameraId = actualId
             )
+            if (selectedCandidate.kind == PreviewBindCandidatePolicy.Kind.STANDARD_JPEG &&
+                boundManualState.requestedRevision > boundManualState.appliedRevision
+            ) {
+                // 標準 JPEG 候選沒有掛手動 Camera2 interop：不能讓手動要求停在
+                // PENDING 一直排隊，否則快門永遠按不下去。明確標成 FAILED，
+                // 讓快門照拍（相機自動曝光）並在回報裡說實話。
+                boundManualState = BoundManualRequestPolicy.markBindFailed(boundManualState)
+            }
             Log.i(
                 TAG,
-                "手動綁定完成: revision=$boundRevision camera=${boundManualState.boundCameraId} " +
-                    "note=${boundManualOptions.note}"
+                "手動綁定完成: revision=$chosenAppliedRevision camera=${boundManualState.boundCameraId} " +
+                    "note=${chosenManualOptions.note} bindStatus=${boundManualState.bindStatus}"
             )
             // R9.4-B：讀回真正綁到的 Camera ID（不是使用者按的那顆）。
             // 退階時 selectionFellBack=true，UI 就不會保留錯誤鏡頭名稱。
@@ -1784,6 +1935,12 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 selectionFellBack = failedId != null || (requestedId != null && actualId != requestedId),
                 cameraState = currentState.name
             )
+            Log.i(
+                TAG,
+                "候選綁定結果: kind=${selectedCandidate.kind} attempts=$attemptCount " +
+                    "boundId=${actualId ?: "null"} size=${resolutionInfo?.resolution} " +
+                    "degraded=${previewDegradedReason ?: "none"}"
+            )
             // R11 A：DNG 控制狀態綁定到這個 rebind epoch + 實際 camera ID；
             // 換 epoch 或換 ID 會清掉舊 pending/confirmed，舊回讀被丟棄。
             dngControlState.bind(epoch, actualId, null)
@@ -1791,17 +1948,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             executor.execute { probeRawCapabilities() }
             refreshCameraControls()
             applyManualExposureToCamera(epoch)
-            if (decision.downgradeReason != null) {
+            if (chosenDecision.downgradeReason != null) {
                 logState(
                     CameraState.SESSION_CONFIGURED,
-                    message = "品質降級：${decision.downgradeReason}"
+                    message = "品質降級：${chosenDecision.downgradeReason}"
                 )
             }
             logState(
                 CameraState.SESSION_CONFIGURED,
                 cameraId = actualId,
                 message = "預覽與捕獲會話已綁定（ID=${actualId ?: "unknown"} " +
-                    "格式=${decision.outputFormatLabel}）"
+                    "格式=${chosenDecision.outputFormatLabel}）"
             )
 
             // 監聽預覽畫面實時狀態
@@ -1835,9 +1992,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     // P0 #107 lane A 第 2 項：串流狀態 ≠ 可見像素。FRAME_RECEIVED 只在
                     // 真影格證據（分析幀或 GPU 首幀）到達時發出，不在串流狀態時假裝收到。
                     // P0 #107：現場串流起來後才升下一層（分析 → GPU）。升不上去時
-                    // bindDegradedGroup 會退回低層，原生 Preview 永遠可見。
+                    // 候選降級會退回低層，原生 Preview 永遠可見；失敗過的層不再重試。
                     val nextStage = PreviewStagePolicy.next(previewStage)
-                    if (nextStage != null && camera != null) {
+                    val escalationBlocked = when (nextStage) {
+                        PreviewStagePolicy.Stage.WITH_ANALYSIS -> analysisEscalationFailed
+                        PreviewStagePolicy.Stage.WITH_GPU -> gpuEscalationFailed || gpuPreviewFailed
+                        else -> true
+                    }
+                    if (nextStage != null && !escalationBlocked && camera != null) {
                         requestStageEscalation(epoch, nextStage, lifecycleOwner)
                     }
                 }
@@ -1856,6 +2018,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // 綁定失敗 → 清掉鏡頭選擇，退回纯 facing selector。
             // 絕不讓預覽停在黑畫面（任務規格硬性要求）。
             camera = null
+            preview = null
             imageCapture = null
             if (retryAfterFallback && selected != null) {
                 selected = null
@@ -1865,73 +2028,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 bindPreviewAndCapture(lifecycleOwner, retryAfterFallback = false, failedId = requestedId)
             }
         }
-    }
-
-    /**
-     * P0 急修：可選功能（GPU 預覽效果、即時分析）不支援時，只降級可選功能，
-     * 保留 Preview + ImageCapture 的原生預覽；可選功能失敗不得拖垮整個 session。
-     *
-     * 主綁定（effect + analysis 全上）失敗時依 [PreviewBindDegradationPolicy.steps]
-     * 依序重試：先丟掉 GPU 效果（保留即時分析 → CPU 即時底片預覽），再丟掉即時
-     * 分析（只留 Preview + ImageCapture → 原生預覽）。全部失敗才把最後的例外往外
-     * 拋，交給既有 ERROR／鏡頭退回路徑。
-     *
-     * 注意：provider 參數命名為 boundProvider，讓本檔內「provider 的 bindToLifecycle」
-     * 只出現一次（主綁定）——既有測試以它定位主綁定。
-     */
-    @android.annotation.SuppressLint("UnsafeOptInUsageError")
-    private fun bindDegradedGroup(
-        boundProvider: ProcessCameraProvider,
-        lifecycleOwner: LifecycleOwner,
-        cameraSelector: CameraSelector,
-        preview: Preview?,
-        imageCapture: ImageCapture?,
-        analysis: ImageAnalysis?,
-        gpuEffect: FilmPreviewEffect?,
-        primaryError: Throwable
-    ): Camera {
-        if (preview == null) throw primaryError
-        var lastError: Throwable = primaryError
-        var keepAnalysis = analysis != null
-        for (step in PreviewBindDegradationPolicy.steps(gpuEffect != null, analysis != null)) {
-            when (step) {
-                PreviewBindDegradationPolicy.Step.DROP_EFFECT -> {
-                    gpuEffect?.let { runCatching { it.close() } }
-                    if (gpuPreviewEffect === gpuEffect) gpuPreviewEffect = null
-                    gpuEffectGeneration++
-                    gpuPreviewFailed = true
-                    gpuPreviewStatus = GpuPreviewStatus.FAILED
-                    onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
-                }
-                PreviewBindDegradationPolicy.Step.DROP_ANALYSIS -> {
-                    keepAnalysis = false
-                    // P0 STEER：放下分析前讓 attempt 過期，在途 analyzer 的影格不得再交出去。
-                    analysisAttempt++
-                    liveAnalysis?.clearAnalyzer()
-                    liveAnalysis = null
-                    liveAnalysisExecutor?.shutdownNow()
-                    liveAnalysisExecutor = null
-                    livePreviewActive = false
-                }
-            }
-            previewDegradedReason = PreviewBindDegradationPolicy.reasonFor(step)
-            Log.w(
-                TAG,
-                "可選功能無法與本次綁定相容（${previewDegradedReason}），降級重試: ${lastError.message}"
-            )
-            val attempt = runCatching {
-                boundProvider.unbindAll()
-                val degraded = androidx.camera.core.UseCaseGroup.Builder().apply {
-                    addUseCase(preview)
-                    imageCapture?.let { addUseCase(it) }
-                    if (keepAnalysis && analysis != null) addUseCase(analysis)
-                }.build()
-                boundProvider.bindToLifecycle(lifecycleOwner, cameraSelector, degraded)
-            }
-            attempt.getOrNull()?.let { return it }
-            lastError = attempt.exceptionOrNull() ?: lastError
-        }
-        throw lastError
     }
 
     fun switchCamera(lifecycleOwner: LifecycleOwner) {
@@ -3571,8 +3667,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             if (PreviewStagePolicy.next(previewStage) != next) return@post
             val bindNow = stageEscalation.request(previewStage, pendingCaptures)
             if (bindNow != null) {
-                previewStage = bindNow
-                bindPreviewAndCapture(owner)
+                bindPreviewAndCapture(owner, requestedStage = bindNow)
             }
         }
     }
@@ -3581,8 +3676,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private fun tryApplyPendingStageEscalation() {
         val owner = boundOwner ?: return
         val next = stageEscalation.onSlotReleased(previewStage, pendingCaptures) ?: return
-        previewStage = next
-        bindPreviewAndCapture(owner)
+        bindPreviewAndCapture(owner, requestedStage = next)
     }
 
     private fun scheduleGpuFirstFrameWatchdog(epoch: Long, effect: FilmPreviewEffect) {
@@ -3598,6 +3692,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         )
         if (action == PreviewStagePolicy.WatchdogAction.IGNORE) return
         gpuPreviewFailed = true
+        gpuEscalationFailed = true
         previewStage = PreviewStagePolicy.afterGpuTimeout()
         gpuPreviewStatus = GpuPreviewStatus.FAILED
         previewDegradedReason = PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT
@@ -3614,15 +3709,16 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
     }
 
-    private fun createGpuPreviewEffect(lifecycleOwner: LifecycleOwner): FilmPreviewEffect? {
-        gpuPreviewEffect?.close()
-        gpuPreviewEffect = null
+    private fun createGpuPreviewEffect(
+        lifecycleOwner: LifecycleOwner,
+        stage: PreviewStagePolicy.Stage = previewStage
+    ): FilmPreviewEffect? {
         // vc47 P0 (owner 8190437089): bump the generation on every attempt so any
         // queued ACTIVE/UNAVAILABLE/ERROR callback from a previous bind/session is
         // rejected on the main thread and cannot overwrite or close the new effect.
         val effectToken = ++gpuEffectGeneration
         // P0 #107：只有升到 WITH_GPU 這一層才掛 effect；之前只走原生預覽（＋分析幀）。
-        if (!PreviewStagePolicy.includesGpu(previewStage)) {
+        if (!PreviewStagePolicy.includesGpu(stage)) {
             return null
         }
         if (gpuPreviewFailed || !GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)) {
@@ -3681,7 +3777,6 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 }
             }
         })
-        gpuPreviewEffect = effect
         if (effect != null) {
             effect.setFilm(preset, gpuPreviewStrength)
             // Geometry is pushed by commitPreviewCropIfPossible() after bind so

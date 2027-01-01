@@ -3,7 +3,6 @@ package com.spektrashoot.app.camera
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.PointF
 import android.graphics.Rect
 import android.os.Environment
 import android.os.Handler
@@ -19,7 +18,6 @@ import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.FocusMeteringResult
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.MeteringPointFactory
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
@@ -48,11 +46,6 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
-
-/** 已轉成感測器 full-frame 正規化座標的測光點；不經 PreviewView 螢幕座標反向推導。 */
-private object SensorNormalizedMeteringPointFactory : MeteringPointFactory() {
-    override fun convertPoint(x: Float, y: Float): PointF = PointF(x, y)
-}
 
 enum class CameraState {
     INITIALIZING,
@@ -1990,13 +1983,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 logState(currentState, message = MeteringCoordinatePolicy.UNREADY_MESSAGE)
                 return
             }
-            val sensor = MeteringCoordinatePolicy.sensorPoint(spec, normX, normY, rotation, mirrored)
-            if (sensor == null) {
+            val viewWidth = previewView.width
+            val viewHeight = previewView.height
+            val gpuActive = gpuPreviewStatus == GpuPreviewStatus.ACTIVE
+            val viewPoint = MeteringCoordinatePolicy.viewNormalized(
+                spec, normX, normY, rotation, mirrored, gpuActive
+            )
+            if (viewPoint == null || viewWidth <= 0 || viewHeight <= 0) {
                 focusStatus = CameraControlPolicy.FocusStatus.FAILURE
                 logState(currentState, message = MeteringCoordinatePolicy.UNREADY_MESSAGE)
                 return
             }
-            val point = SensorNormalizedMeteringPointFactory.createPoint(sensor.x, sensor.y)
+            val point = previewView.meteringPointFactory.createPoint(
+                viewPoint.x * viewWidth, viewPoint.y * viewHeight
+            )
             val action = FocusMeteringAction.Builder(
                 point, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE
             ).apply {

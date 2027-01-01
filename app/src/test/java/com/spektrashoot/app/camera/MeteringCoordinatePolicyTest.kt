@@ -12,102 +12,115 @@ import java.io.File
 
 /**
  * #107 C2 後續：觸控測光座標經裁切／旋轉／鏡像轉換。
- * 非對稱點測試（x != y）確保不是把原始螢幕座標直接當感測器座標。
+ * 非對稱點測試（x != y）確保不是把原始取景框座標直接當 PreviewView 座標。
  */
 class MeteringCoordinatePolicyTest {
 
     private val square = CropSpec.calculate(4000, 3000, AspectRatioPolicy.Option.SQUARE)
+    private val offCenter = square.copy(
+        normalizedCropRect = CropSpec.NormalizedRect(0.1f, 0.2f, 0.5f, 0.4f)
+    )
 
-    private fun expected(
-        spec: CropSpec,
-        x: Float,
-        y: Float,
-        rot: Int,
-        mirror: Boolean
-    ): Pair<Float, Float> {
+    private fun expectedDisplay(spec: CropSpec, x: Float, y: Float, rot: Int, mirror: Boolean): Pair<Float, Float> {
         val display = spec.displayNormalizedRect(rot, mirror)
-        val dx = display.left + x * display.width
-        val dy = display.top + y * display.height
-        val ux = if (mirror) 1f - dx else dx
-        return when (((rot % 360) + 360) % 360) {
-            90 -> dy to (1f - ux)
-            180 -> (1f - ux) to (1f - dy)
-            270 -> (1f - dy) to ux
-            else -> ux to dy
-        }
+        return (display.left + x * display.width) to (display.top + y * display.height)
     }
 
     @Test
-    fun cropMapsDisplayPointInsideRoiToSensorFullFrame() {
-        val origin = MeteringCoordinatePolicy.sensorPoint(square, 0f, 0f, 0, false)
+    fun nativeCropMapsFinderPointInsideRoiToPreviewViewCoords() {
+        val origin = MeteringCoordinatePolicy.viewNormalized(square, 0f, 0f, 0, false, false)
         assertNotNull(origin)
         assertEquals(0.125f, origin!!.x, 0.0002f)
         assertEquals(0f, origin.y, 0.0002f)
 
-        // 非對稱點：x != y，確認 x/y 各自被映射，而不是原封不動傳出。
-        val p = MeteringCoordinatePolicy.sensorPoint(square, 0.25f, 0.6f, 0, false)!!
+        // 非對稱點：x != y，確認 x/y 各自被裁切轉換，而不是原封不動傳出。
+        val p = MeteringCoordinatePolicy.viewNormalized(square, 0.25f, 0.6f, 0, false, false)!!
         assertEquals(0.125f + 0.25f * 0.75f, p.x, 0.0002f)
         assertEquals(0.6f, p.y, 0.0002f)
         assertTrue("必須真的有裁切轉換", p.x != 0.25f || p.y != 0.6f)
 
-        val corner = MeteringCoordinatePolicy.sensorPoint(square, 1f, 1f, 0, false)!!
+        val corner = MeteringCoordinatePolicy.viewNormalized(square, 1f, 1f, 0, false, false)!!
         assertEquals(0.875f, corner.x, 0.0002f)
         assertEquals(1f, corner.y, 0.0002f)
     }
 
     @Test
-    fun allRotationsAndMirrorUseTheSharedGeometryContractForAsymmetricPoints() {
+    fun allRotationsUseTheSharedDisplayGeometryContractForAsymmetricPoints() {
         val point = 0.23f to 0.71f
         for (rot in listOf(0, 90, 180, 270)) {
-            for (mirror in listOf(false, true)) {
-                val got = MeteringCoordinatePolicy.sensorPoint(square, point.first, point.second, rot, mirror)
-                assertNotNull("rot=$rot mirror=$mirror", got)
-                val exp = expected(square, point.first, point.second, rot, mirror)
-                assertEquals("rot=$rot mirror=$mirror sensor X", exp.first, got!!.x, 0.0002f)
-                assertEquals("rot=$rot mirror=$mirror sensor Y", exp.second, got.y, 0.0002f)
-            }
+            val got = MeteringCoordinatePolicy.viewNormalized(
+                square, point.first, point.second, rot, false, false
+            )
+            assertNotNull("rot=$rot", got)
+            val exp = expectedDisplay(square, point.first, point.second, rot, false)
+            assertEquals("rot=$rot view X", exp.first, got!!.x, 0.0002f)
+            assertEquals("rot=$rot view Y", exp.second, got.y, 0.0002f)
         }
     }
 
     @Test
+    fun mirrorFlipsXOnOffCenterGeometryAndNeverLeavesYUnchanged() {
+        val x = 0.3f
+        val y = 0.65f
+        val normal = MeteringCoordinatePolicy.viewNormalized(offCenter, x, y, 0, false, false)!!
+        val mirrored = MeteringCoordinatePolicy.viewNormalized(offCenter, x, y, 0, true, false)!!
+        assertFalse("鏡像後 X 必須不同", normal.x == mirrored.x)
+        assertEquals("鏡像只翻 X，不應改變 Y", normal.y, mirrored.y, 0.0002f)
+
+        val expMirrored = expectedDisplay(offCenter, x, y, 0, true)
+        assertEquals(expMirrored.first, mirrored.x, 0.0002f)
+        assertEquals(expMirrored.second, mirrored.y, 0.0002f)
+    }
+
+    @Test
     fun rotationAndMirrorProduceDistinctCoordinatesForTheSameTap() {
-        val rot0 = MeteringCoordinatePolicy.sensorPoint(square, 0.2f, 0.35f, 0, false)!!
-        val rot90 = MeteringCoordinatePolicy.sensorPoint(square, 0.2f, 0.35f, 90, false)!!
-        val rot180 = MeteringCoordinatePolicy.sensorPoint(square, 0.2f, 0.35f, 180, false)!!
-        val rot270 = MeteringCoordinatePolicy.sensorPoint(square, 0.2f, 0.35f, 270, false)!!
-        val mirrored = MeteringCoordinatePolicy.sensorPoint(square, 0.2f, 0.35f, 0, true)!!
+        val rot0 = MeteringCoordinatePolicy.viewNormalized(offCenter, 0.2f, 0.35f, 0, false, false)!!
+        val rot90 = MeteringCoordinatePolicy.viewNormalized(offCenter, 0.2f, 0.35f, 90, false, false)!!
+        val rot180 = MeteringCoordinatePolicy.viewNormalized(offCenter, 0.2f, 0.35f, 180, false, false)!!
+        val rot270 = MeteringCoordinatePolicy.viewNormalized(offCenter, 0.2f, 0.35f, 270, false, false)!!
+        val mirrored = MeteringCoordinatePolicy.viewNormalized(offCenter, 0.2f, 0.35f, 0, true, false)!!
 
         assertFalse(rot0 == rot90)
         assertFalse(rot0 == rot180)
         assertFalse(rot0 == rot270)
         assertFalse(rot0 == mirrored)
-        // 鏡像只翻 X，不應改變 Y。
-        assertEquals(rot0.y, mirrored.y, 0.0002f)
-        assertFalse(rot0.x == mirrored.x)
-        // 90 與 270 互為相反方向，非對稱點座標不同。
         assertFalse(rot90 == rot270)
     }
 
     @Test
-    fun missingGeometryNeverReturnsRawUntransformedCoordinates() {
-        assertNull(MeteringCoordinatePolicy.sensorPoint(null, 0.3f, 0.4f, 0, false))
+    fun gpuPreviewUsesRoiLocalViewCoordsInsideItsCenteredViewport() {
+        // GPU 模式：PreviewView 以 FILL_CENTER 貼滿 ROI 比例框，視圖座標就是 ROI 局部座標；
+        // 由 PreviewView 的 MeteringPointFactory 完成剩下的旋轉／鏡像映射。
+        val p = MeteringCoordinatePolicy.viewNormalized(square, 0.25f, 0.6f, 90, true, true)!!
+        assertEquals(0.25f, p.x, 0.0002f)
+        assertEquals(0.6f, p.y, 0.0002f)
 
-        val zero = CropSpec.calculate(0, 0, AspectRatioPolicy.Option.STOCK)
-        assertNull(MeteringCoordinatePolicy.sensorPoint(zero, 0.3f, 0.4f, 0, false))
-
-        assertNull(MeteringCoordinatePolicy.sensorPoint(square, Float.NaN, 0.4f, 0, false))
-        assertNull(MeteringCoordinatePolicy.sensorPoint(square, 0.3f, Float.POSITIVE_INFINITY, 0, false))
+        val clamped = MeteringCoordinatePolicy.viewNormalized(square, -1f, 2f, 90, true, true)!!
+        assertEquals(0f, clamped.x, 0.0002f)
+        assertEquals(1f, clamped.y, 0.0002f)
     }
 
     @Test
-    fun outOfBoundsDisplayInputClampsThenTransformsThroughRoi() {
-        val clampedLow = MeteringCoordinatePolicy.sensorPoint(square, -0.5f, 0f, 0, false)!!
-        val origin = MeteringCoordinatePolicy.sensorPoint(square, 0f, 0f, 0, false)!!
+    fun missingGeometryNeverReturnsRawUntransformedCoordinates() {
+        assertNull(MeteringCoordinatePolicy.viewNormalized(null, 0.3f, 0.4f, 0, false, false))
+        assertNull(MeteringCoordinatePolicy.viewNormalized(null, 0.3f, 0.4f, 0, false, true))
+
+        val zero = CropSpec.calculate(0, 0, AspectRatioPolicy.Option.STOCK)
+        assertNull(MeteringCoordinatePolicy.viewNormalized(zero, 0.3f, 0.4f, 0, false, false))
+
+        assertNull(MeteringCoordinatePolicy.viewNormalized(square, Float.NaN, 0.4f, 0, false, false))
+        assertNull(MeteringCoordinatePolicy.viewNormalized(square, 0.3f, Float.POSITIVE_INFINITY, 0, false, false))
+    }
+
+    @Test
+    fun outOfBoundsFinderInputClampsThenTransformsThroughRoi() {
+        val clampedLow = MeteringCoordinatePolicy.viewNormalized(square, -0.5f, 0f, 0, false, false)!!
+        val origin = MeteringCoordinatePolicy.viewNormalized(square, 0f, 0f, 0, false, false)!!
         assertEquals(origin.x, clampedLow.x, 0.0002f)
         assertEquals(origin.y, clampedLow.y, 0.0002f)
 
-        val clampedHigh = MeteringCoordinatePolicy.sensorPoint(square, 1.7f, 1.2f, 0, false)!!
-        val corner = MeteringCoordinatePolicy.sensorPoint(square, 1f, 1f, 0, false)!!
+        val clampedHigh = MeteringCoordinatePolicy.viewNormalized(square, 1.7f, 1.2f, 0, false, false)!!
+        val corner = MeteringCoordinatePolicy.viewNormalized(square, 1f, 1f, 0, false, false)!!
         assertEquals(corner.x, clampedHigh.x, 0.0002f)
         assertEquals(corner.y, clampedHigh.y, 0.0002f)
     }
@@ -118,15 +131,18 @@ class MeteringCoordinatePolicyTest {
             "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
             "src/main/java/com/spektrashoot/app/camera/CameraManager.kt"
         ).first { File(it).isFile }
+
         val cm = File(path).readText().replace("\r\n", "\n")
         val start = cm.indexOf("fun focusAndMeter(")
         val end = cm.indexOf("private var zoomSerial", start)
         val body = cm.substring(start, end)
 
         assertTrue(
-            "必須用 MeteringCoordinatePolicy.sensorPoint + 已套用幾何",
-            body.contains("MeteringCoordinatePolicy.sensorPoint(spec, normX, normY, rotation, mirrored)") &&
-                body.contains("previewGeometryConfirmed")
+            "必須走 MeteringCoordinatePolicy.viewNormalized + 已確認幾何",
+            body.contains("MeteringCoordinatePolicy.viewNormalized(") &&
+                body.contains("previewGeometryConfirmed") &&
+                body.contains("gpuPreviewStatus == GpuPreviewStatus.ACTIVE") &&
+                body.contains("spec, normX, normY, rotation, mirrored, gpuActive")
         )
         assertTrue(
             "必要時拒絕送出，不可把未轉換座標送進去",
@@ -134,15 +150,23 @@ class MeteringCoordinatePolicyTest {
                 body.indexOf("UNREADY_MESSAGE") < body.indexOf("startFocusAndMetering(action)")
         )
         assertTrue(
-            "MeteringPoint 必須由感測器正規化座標建立",
-            body.contains("SensorNormalizedMeteringPointFactory.createPoint(sensor.x, sensor.y)") &&
-                body.contains("SensorNormalizedMeteringPointFactory")
+            "MeteringPoint 必須由轉換後的 PreviewView 視圖座標建立",
+            body.contains("previewView.meteringPointFactory.createPoint(") &&
+                body.contains("viewPoint.x * viewWidth") &&
+                body.contains("viewPoint.y * viewHeight")
         )
         assertFalse(
-            "不得再用 PreviewView 螢幕座標直接建立測光點",
-            body.contains("previewView.meteringPointFactory") ||
-                body.contains("normX * width") ||
-                body.contains("normY * height")
+            "不得用 raw finder 座標直接建立測光點",
+            body.contains("normX * width") ||
+                body.contains("normY * height") ||
+                body.contains("normX * viewWidth") ||
+                body.contains("normY * viewHeight")
+        )
+        assertFalse(
+            "不得再自訂 RestrictedApi MeteringPointFactory 子類",
+            body.contains("SensorNormalizedMeteringPointFactory") ||
+                body.contains(": MeteringPointFactory()") ||
+                body.contains("sensorPoint(")
         )
     }
 }

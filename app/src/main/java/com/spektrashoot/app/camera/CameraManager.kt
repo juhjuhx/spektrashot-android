@@ -583,7 +583,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             logState(CameraState.ERROR, errorCode = "LENS_UNAVAILABLE", message = "無可綁定鏡頭")
             return
         }
-        if (pendingCaptures != 0 || cameraId !in exposedIds || result.fellBack) return
+        if (pendingCaptures != 0) {
+            // P0 #107 C：拍攝寫入中先記下鏡頭要求，slot 釋放後再套用（不靜默丟掉）。
+            if (cameraId != null) pendingLensId = cameraId
+            controlNote = ControlRequestPolicy.LENS_BUSY_LATCHED
+            logState(currentState, message = controlNote)
+            return
+        }
+        val blocked = ControlRequestPolicy.lensBlockedReason(cameraId in exposedIds, result.fellBack)
+        if (blocked != null) {
+            controlNote = blocked
+            logState(currentState, message = blocked)
+            return
+        }
+        pendingLensId = null
         resetForLensChange()
         currentLensFacing = result.boundLens.lensFacing
         selected = result
@@ -625,6 +638,14 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         previewCropDirty = true
         val owner = lastLifecycleOwner
         if (owner != null) bindPreviewAndCapture(owner)
+    }
+
+    /** P0 #107 C: applies the lens switch that was requested while captures were pending. */
+    private fun tryApplyPendingLens() {
+        val id = pendingLensId ?: return
+        if (pendingCaptures != 0) return
+        pendingLensId = null
+        selectLens(id)
     }
 
     /** 套用品質模式並重新綁定（captureMode 需在 build 時指定）。 */
@@ -676,6 +697,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     }
 
     private var pendingLensSelection: CameraSelectionPolicy.SelectionResult? = null
+    /** P0 #107 C：拍攝寫入中收到的鏡頭切換要求，releaseCaptureSlot 後補套用。 */
+    private var pendingLensId: String? = null
     private var selected: CameraSelectionPolicy.SelectionResult? = null
     @Volatile var bindEpoch = 0L
         private set
@@ -748,8 +771,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         private set
 
     fun toggleTorch() {
+        val blocked = ControlRequestPolicy.torchBlockedReason(hasFlash, pendingCaptures)
+        if (blocked != null) {
+            controlNote = blocked
+            logState(currentState, message = blocked)
+            return
+        }
         val cam = camera ?: return
-        if (!hasFlash || pendingCaptures != 0) return
         val epoch = bindEpoch
         val request = cam.cameraControl.enableTorch(!isTorchOn)
         request.addListener({
@@ -911,6 +939,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             }
             // A02-R: apply a latched aspect ratio / deferred rotation rebind
             // once the last in-flight capture has released its slot.
+            mainHandler.post { tryApplyPendingLens() }
             mainHandler.post { tryApplyPendingAspectRatio() }
             mainHandler.post { maybeRunDeferredPreviewCropRebind() }
         }
@@ -1750,7 +1779,16 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // R99 Feature State: the cycle order now has a single tested authority
         // (FlashModePolicy) shared with the UI icon/tint mapping, instead of a
         // duplicated when-branch that could drift from what CameraScreen shows.
-        if (!hasFlash || isTorchOn || previewManualPlan.applyExposure) return currentFlashMode
+        val blocked = ControlRequestPolicy.flashBlockedReason(
+            hasFlash = hasFlash,
+            torchOn = isTorchOn,
+            manualExposure = previewManualPlan.applyExposure
+        )
+        if (blocked != null) {
+            controlNote = blocked
+            logState(currentState, message = blocked)
+            return currentFlashMode
+        }
         currentFlashMode = FlashModePolicy.nextCameraXValue(currentFlashMode)
         imageCapture?.flashMode = currentFlashMode
         onStateChanged?.invoke(currentState)

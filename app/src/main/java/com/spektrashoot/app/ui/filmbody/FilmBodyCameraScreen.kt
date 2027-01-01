@@ -162,14 +162,17 @@ fun FilmBodyCameraScreen(
 
     var showConfig by rememberSaveable { mutableStateOf(false) }
     var showQuickPicker by rememberSaveable { mutableStateOf(false) } // 直出：膠卷/畫幅/鏡頭快捷小型選擇帶
-    var showLivePreview by rememberSaveable { mutableStateOf(true) } // R5: preview toggle only
-    // P0 #107 lane D：取景層 + 像素證據誠實呈現（NONE / STREAM_ONLY 不得宣稱即時底片）。
+    // R11 C：預覽開關由 ViewModel 單一持有；不在此存第二份本地狀態。
+    val showLivePreview = viewModel.previewEnabled
+    // P0 #107 lane D / R11 C：取景層 + 像素證據誠實呈現（NONE / STREAM_ONLY 不得宣稱即時底片；
+    // FULL 但只有 FAST 預覽效果時以實際回報的 FAST 顯示，不假稱光譜）。
     val previewStatus = PreviewStatusPolicy.status(
-        engine = viewModel.activeEngine,
+        engine = viewModel.previewEffectiveEngine ?: viewModel.previewRequestedEngine,
         stageName = ui.previewStage,
         evidence = ui.previewEvidence,
         liveActive = ui.livePreviewActive && showLivePreview,
-        effectApplied = (viewModel.livePreviewEffectApplied || gpuPreviewActive) && showLivePreview
+        effectApplied = (viewModel.livePreviewEffectApplied || gpuPreviewActive) && showLivePreview,
+        previewEnabled = showLivePreview
     )
     val controlNoteLine = PreviewStatusPolicy.controlNoteLine(ui.controlNote)
 
@@ -817,11 +820,9 @@ fun FilmBodyCameraScreen(
             },
             selectLens = selectLens,
             togglePreview = {
-                showLivePreview = !showLivePreview
-                // 切換即時 FAST：關閉時送 identity（清掉 GPU surface 上的舊底片），
-                // 不重新綁定相機；VM 下次快照刷新時仍會以 currentPreset 寫回。
-                if (!showLivePreview) cameraManager.setGpuPreviewFilm(null, 0f)
-                else cameraManager.setGpuPreviewFilm(viewModel.currentPreset, viewModel.customStrength)
+                // R11 C：切換走 VM 單一狀態；VM 會依 previewEnabled 送 preset 或 identity，
+                // 並在之後的 refresh／rebind／切鏡／換卷維持同一狀態。
+                viewModel.setPreviewEnabled(!viewModel.previewEnabled, cameraManager)
             },
             shoot = { pressShutter() },
             review = {

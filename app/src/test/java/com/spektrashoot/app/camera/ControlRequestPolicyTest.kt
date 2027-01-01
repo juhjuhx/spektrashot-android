@@ -67,6 +67,16 @@ class ControlRequestPolicyTest {
     }
 
     @Test
+    fun evRequestOnDngPathIsBlockedWithExplicitNote() {
+        val cm = cameraManagerSource()
+        assertTrue(cm.contains("controlNote = \"EV 未套用：RAW/DNG 路徑\""))
+        val ev = cm.indexOf("fun setEvOffset(")
+        val dng = cm.indexOf("val requiresDng = qualityDecision?.requiresDngPath == true", ev)
+        val applied = cm.indexOf("requestedEvIndex = idx", ev)
+        assertTrue("EV DNG guard must precede the request", ev >= 0 && dng > ev && dng < applied)
+    }
+
+    @Test
     fun cameraManagerRoutesBlockedControlsThroughThePolicy() {
         val cm = cameraManagerSource()
         assertTrue(cm.contains("ControlRequestPolicy.lensBlockedReason(cameraId in exposedIds, result.fellBack)"))

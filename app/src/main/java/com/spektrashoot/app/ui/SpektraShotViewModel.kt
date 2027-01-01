@@ -50,6 +50,7 @@ import com.spektrashoot.app.library.DurableSaveResult
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.diagnostics.OperationTrace
 import com.spektrashoot.app.perf.PerfLog
+import com.spektrashoot.app.render.GalleryImportPolicy
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.GpuPreviewStatus
 import com.spektrashoot.app.render.LiveDeliveryGate
@@ -1662,20 +1663,44 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         isProcessing = true
         ioExecutor.execute {
             try {
-                val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri))
-                } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context.contentResolver, uri)
-                }
-                val dir = File(context.cacheDir, "imported").apply { mkdirs() }
+                // #107 lane B：原片逐位元組保留（不重壓 JPEG、不丟 EXIF），副檔名依 MIME。
+                val dir = File(context.cacheDir, GalleryImportPolicy.IMPORT_DIR).apply { mkdirs() }
                 val photoId = "import_${java.util.UUID.randomUUID()}"
-                val origFile = File(dir, "import_orig_$photoId.jpg")
-                FileOutputStream(origFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                val mimeType = try {
+                    context.contentResolver.getType(uri)
+                } catch (_: Throwable) {
+                    null
                 }
-                val sourceKey = PhotoResult.sourceKeyFor(photoId, origFile)
-                renderCoordinator.putCachedSource(sourceKey, bitmap)
+                val original = File(dir, GalleryImportPolicy.originalFileName(photoId, mimeType))
+                val copiedBytes = context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(original).use { out -> input.copyTo(out) }
+                } ?: 0L
+                if (copiedBytes <= 0L) {
+                    original.delete()
+                    mainHandler.post {
+                        isProcessing = false
+                        errorMessage = GalleryImportPolicy.MESSAGE_ORIGINAL_READ_FAILED
+                    }
+                    return@execute
+                }
+
+                // #107 lane B：預覽一律解成軟體 bitmap（HARDWARE 不可 compress、不可做原生
+                // 像素存取，過去匯入因此失敗、沒有畫面）；ImageDecoder 套用 EXIF 方向並縮到
+                // 預覽上限。原片檔案不動。
+                val previewSource = renderCoordinator.decodeImportPreview(
+                    original,
+                    renderCoordinator.policy().previewMaxLongEdge
+                )
+                if (previewSource == null) {
+                    original.delete()
+                    mainHandler.post {
+                        isProcessing = false
+                        errorMessage = GalleryImportPolicy.MESSAGE_DECODE_FAILED
+                    }
+                    return@execute
+                }
+                val sourceKey = PhotoResult.sourceKeyFor(photoId, original)
+                renderCoordinator.putCachedSource(sourceKey, previewSource)
 
                 val targetEngine = if (SpectralEngine.isVulkanAvailable) activeEngine else EngineType.FAST
                 val recipe = currentRecipe.copy(engineType = targetEngine)
@@ -1684,59 +1709,69 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 // RG-R99-02: 執行期來源/generation 驗證；import 期間若離開/
                 // 重拍，舊回呼不得覆蓋新狀態。
                 val importToken = darkroomPreviewTracker.request(sourceKey)
-                renderCoordinator.renderPreviewFromFile(origFile, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
+                renderCoordinator.renderPreviewFromFile(original, sourceKey, recipe) { previewBmp, usedEngine, elapsedMs, errorMsg, tier, route ->
                     if (!darkroomPreviewTracker.accept(importToken, sourceKey)) return@renderPreviewFromFile
-                    clearPreviewBusy()
-                    // B02b/B3: 換照片時先清除舊 preview 身分，避免 A 的 preview 被當成 B。
-                    clearPreview()
-                    if (previewBmp != null) {
-                        setNativePreview(
-                            previewBmp,
-                            photoId = photoId,
-                            sourceKey = sourceKey,
-                            baseDigest = baseRecipeDigest(recipe),
-                        )
-                    }
-                    if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
-
-                    lastRenderTier = tier
-                    lastRenderEngine = usedEngine
-                    lastRenderElapsedMs = elapsedMs
-                    lastRenderErrorMsg = errorMsg
-                    lastRenderRoute = route
-
-                    var procFile: File? = null
-                    if (previewBmp != null) {
-                        try {
-                            val f = File(dir, "import_proc_$photoId.jpg")
-                            val wrote = FileOutputStream(f).use { out ->
-                                previewBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                            }
-                            if (wrote && f.length() > 0L) procFile = f
-                        } catch (_: Throwable) {
+                    try {
+                        clearPreviewBusy()
+                        // B02b/B3: 換照片時先清除舊 preview 身分，避免 A 的 preview 被當成 B。
+                        clearPreview()
+                        if (previewBmp != null) {
+                            setNativePreview(
+                                previewBmp,
+                                photoId = photoId,
+                                sourceKey = sourceKey,
+                                baseDigest = baseRecipeDigest(recipe),
+                            )
                         }
-                    }
-                    // A1: 匯入成片失敗同樣不得以原片冒充成片。
-                    if (procFile == null) errorMessage = "匯入成片失敗，已保留原片"
+                        if (errorMsg != null && recipe.engineType == EngineType.SPECTRAL) errorMessage = errorMsg
 
-                    resultPhoto = PhotoResult(
-                        id = photoId,
-                        sourceKey = sourceKey,
-                        originalUri = uri,
-                        originalFile = origFile,
-                        processedUri = null,
-                        processedFile = procFile,
-                        filmPresetId = recipe.filmProfileId,
-                        timestampMs = System.currentTimeMillis(),
-                        recipe = recipe,
-                        engineUsed = usedEngine,
-                        renderMs = elapsedMs
-                    )
-                    showOriginal = procFile == null
-                    resultRoute = ResultRoute.Darkroom
-                    recentPhotoFile = procFile ?: origFile
-                    saveLastCapturedPhoto((procFile ?: origFile).absolutePath)
-                    // External images remain a preview until explicitly saved. Never infer a roll.
+                        lastRenderTier = tier
+                        lastRenderEngine = usedEngine
+                        lastRenderElapsedMs = elapsedMs
+                        lastRenderErrorMsg = errorMsg
+                        lastRenderRoute = route
+
+                        var procFile: File? = null
+                        if (previewBmp != null) {
+                            try {
+                                val f = File(dir, "import_proc_$photoId.jpg")
+                                val wrote = FileOutputStream(f).use { out ->
+                                    previewBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                                }
+                                if (wrote && f.length() > 0L) procFile = f
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        // A1: 匯入成片失敗同樣不得以原片冒充成片。
+                        if (procFile == null) {
+                            val reason = errorMsg ?: GalleryImportPolicy.MESSAGE_PROCESSED_WRITE_FAILED
+                            errorMessage = reason
+                            lastRenderErrorMsg = reason
+                        }
+
+                        resultPhoto = PhotoResult(
+                            id = photoId,
+                            sourceKey = sourceKey,
+                            originalUri = uri,
+                            originalFile = original,
+                            processedUri = null,
+                            processedFile = procFile,
+                            filmPresetId = recipe.filmProfileId,
+                            timestampMs = System.currentTimeMillis(),
+                            recipe = recipe,
+                            engineUsed = usedEngine,
+                            renderMs = elapsedMs
+                        )
+                        showOriginal = procFile == null
+                        resultRoute = ResultRoute.Darkroom
+                        recentPhotoFile = procFile ?: original
+                        saveLastCapturedPhoto((procFile ?: original).absolutePath)
+                        // External images remain a preview until explicitly saved. Never infer a roll.
+                    } catch (t: Throwable) {
+                        // #107 lane B：失敗或取消都要結束 busy 並回報原因，不可卡在處理中。
+                        clearPreviewBusy()
+                        errorMessage = "匯入處理失敗：${t.message ?: t.javaClass.simpleName}"
+                    }
                 }
             } catch (e: Exception) {
                 mainHandler.post {

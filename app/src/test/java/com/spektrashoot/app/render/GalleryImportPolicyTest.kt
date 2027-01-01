@@ -89,9 +89,16 @@ class GalleryImportPolicyTest {
         assertTrue(imp.contains("Bitmap.Config.HARDWARE"))
         // 匯入原片的 EXIF 方向要在快取未命中的重解碼與匯出時都套用。
         val exif = rc.substringAfter("private fun applyExifOrientation(").substringBefore("fun exportBudgetDescription(")
-        assertTrue(exif.contains("ExifInterface.TAG_ORIENTATION"))
-        assertTrue(exif.contains("ORIENTATION_ROTATE_90"))
-        assertTrue(exif.contains("ORIENTATION_ROTATE_270"))
+        assertTrue(exif.contains("ExifBitmapOrientation.apply(file, bitmap)"))
+        val orientationHelper = source("imaging/ExifBitmapOrientation.kt")
+        assertTrue(orientationHelper.contains("ExifInterface.TAG_ORIENTATION"))
+        assertTrue(orientationHelper.contains("ExifOrientationPolicy.transformOf(orientation)"))
+        for (transform in listOf(
+            "FLIP_HORIZONTAL", "ROTATE_180", "FLIP_VERTICAL", "TRANSPOSE",
+            "ROTATE_90", "TRANSVERSE", "ROTATE_270"
+        )) {
+            assertTrue("missing Transform.$transform", orientationHelper.contains("Transform.$transform"))
+        }
         val decodePreview = rc.substringAfter("private fun decodePreview(").substringBefore("private fun decodeForExport(")
         assertTrue(decodePreview.contains("applyExifOrientation(file, it)"))
         val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
@@ -160,7 +167,25 @@ class GalleryImportPolicyTest {
         val decodeExport = rc.substringAfter("private fun decodeForExport(").substringBefore("fun decodeImportPreview(")
         assertTrue(decodeExport.contains("decodeWithImageDecoder(file, sample)"))
         assertTrue(rc.contains("private fun decodeWithImageDecoder(file: File, sample: Int): Bitmap?"))
-        assertTrue(rc.contains("decoder.setTargetSampleSize(sample)"))
+        assertTrue(rc.contains("decoder.setTargetSampleSize("))
+        val imageDecoder = rc.substringAfter("private fun decodeWithImageDecoder(")
+            .substringBefore("private fun attachExportExif(")
+        assertTrue(imageDecoder.contains("ImageDecodePolicy.admit("))
+        assertTrue(imageDecoder.contains("MemoryBudgetController::canAllocateBitmap"))
+        assertTrue(imageDecoder.contains("ImageDecodePolicy.planFor(config)"))
+        assertTrue(imageDecoder.contains("ImageDecodePolicy.Admission.Accept"))
+        assertTrue(imageDecoder.contains("ImageDecodePolicy.Admission.Retry"))
+        assertTrue(imageDecoder.contains("ImageDecodePolicy.Admission.GiveUp"))
+        assertTrue(imageDecoder.contains("ImageDecodePolicy.reportOutOfMemory"))
+        assertTrue(imageDecoder.contains("MemoryBudgetController.onOutOfMemoryError(oome)"))
+        assertTrue(imageDecoder.contains("Bitmap.Config.RGB_565"))
+        assertTrue(imageDecoder.contains("Bitmap.Config.RGBA_F16"))
+        assertTrue(imageDecoder.contains("Bitmap.Config.HARDWARE"))
+        assertFalse("all non-ARGB configs must convert", imageDecoder.contains("if (decoded.config == Bitmap.Config.HARDWARE)"))
+        val vm = source("ui/SpektraShotViewModel.kt")
+        val darkroom = vm.substringAfter("private fun decodePreviewForDarkroom(")
+            .substringBefore("fun clearFrameEdit(")
+        assertTrue(darkroom.contains("ExifBitmapOrientation.apply(file, it)"))
     }
 
     @Test

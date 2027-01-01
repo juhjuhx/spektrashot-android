@@ -64,7 +64,13 @@ object CameraSnapshotPolicy {
         /** P0 急修：可選功能降級原因（null = 完整綁定）；UI 必須明示降級。 */
         previewDegradedReason: String? = previous.previewDegradedReason,
         /** P0 急修：最近一次綁定失敗訊息（null = 沒有失敗）；UI 據此顯示錯誤與重試。 */
-        bindError: String? = previous.bindError
+        bindError: String? = previous.bindError,
+        /** P0 #107 C：控制被拒／未支援的明示原因（空字串 = 無）。 */
+        controlNote: String = previous.controlNote,
+        /** P0 #107 A：分層取景所在層。 */
+        previewStage: String = previous.previewStage,
+        /** P0 #107 A：取景證據分級（串流／分析幀／GPU 首幀）。 */
+        previewEvidence: com.spektrashoot.app.camera.PreviewEvidencePolicy.Evidence = previous.previewEvidence
     ): CameraUiState = previous.copy(
         zoom = zoom,
         exposure = exposure,
@@ -81,6 +87,9 @@ object CameraSnapshotPolicy {
         cropSpec = cropSpec,
         livePreviewActive = livePreviewActive,
         previewDegradedReason = previewDegradedReason,
-        bindError = bindError
+        bindError = bindError,
+        controlNote = controlNote,
+        previewStage = previewStage,
+        previewEvidence = previewEvidence
     )
 }

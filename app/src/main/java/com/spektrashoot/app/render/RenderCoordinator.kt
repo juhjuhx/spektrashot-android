@@ -314,7 +314,10 @@ class RenderCoordinator(private val context: Context) {
     private fun decodePreview(file: File, maxLongEdge: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            // B5 殘留：BitmapFactory 連 header 都讀不到（部分 AVIF/HEIF）→ 直接走 ImageDecoder。
+            return decodeWithImageDecoder(file, 1)?.let { scaleBitmapToPreviewLimit(it, maxLongEdge) }
+        }
         var sample = 1
         var longEdge = maxOf(bounds.outWidth, bounds.outHeight)
         while (longEdge / 2 >= maxLongEdge) {
@@ -391,7 +394,10 @@ class RenderCoordinator(private val context: Context) {
     private fun decodeForExport(file: File): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            // B5 殘留：BitmapFactory 讀不到 header → ImageDecoder 全尺寸軟體解碼。
+            return decodeWithImageDecoder(file, 1)
+        }
 
         val policy = policy()
         val budgetPixels = if (policy.exportMaxPixels > 0) policy.exportMaxPixels.toLong() else Long.MAX_VALUE
@@ -489,7 +495,12 @@ class RenderCoordinator(private val context: Context) {
     fun decodeImportPreview(file: File, maxLongEdge: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            // B5 殘留：BitmapFactory 讀不到 header → 直接 ImageDecoder（已套 EXIF）再縮到預覽上限。
+            return decodeWithImageDecoder(file, 1)?.let { software ->
+                scaleBitmapToPreviewLimit(software, maxLongEdge)
+            }
+        }
         val sample = GalleryImportPolicy.decodeSampleSize(bounds.outWidth, bounds.outHeight, maxLongEdge)
         return decodeWithImageDecoder(file, sample)?.let { software ->
             scaleBitmapToPreviewLimit(software, maxLongEdge)

@@ -2972,7 +2972,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val exportFile = File(exportDir, "export_${exportId}.jpg")
         activeExportOutputFile = exportFile
-        val request = com.spektrashoot.app.finish.ExportRequest.freeze(photo.id, photo.sourceKey, original, currentRecipe, SinglePhotoPersistencePolicy.frameRefForPhoto(darkroomFrameRef, photo.id), frozenFrameNo, exportFile, exportId)
+        val request = com.spektrashoot.app.finish.ExportRequest.freeze(photo.id, photo.sourceKey, original, currentRecipe, frameRef = SinglePhotoPersistencePolicy.frameRefForPhoto(darkroomFrameRef, photo.id), frameNo = frozenFrameNo, outputFile = exportFile, outputId = exportId)
         val previousProcessedFile = photo.processedFile
 
         renderCoordinator.renderExport(request.originalFile, request.recipe, request.outputFile) { success, usedEngine, elapsedMs, err, tier ->

@@ -29,22 +29,56 @@ class FilmExportPreflightTest {
         assertTrue("kodak_portra_800 must be accepted as native profile", "kodak_portra_800" in ids)
         assertTrue("kodak_vision3_500t must be accepted as native profile", "kodak_vision3_500t" in ids)
 
-        for (entry in ProfileManifestCatalogue.auditedFilms) {
+        val loadedValid = ProfileManifestCatalogue.auditedFilms.filter { it.loadStatus == "LOADED_VALID" }
+        assertTrue("expected LOADED_VALID films in manifest", loadedValid.isNotEmpty())
+        for (entry in loadedValid) {
             val asset = repoFile("app/src/main/assets/${entry.assetPath}")
             assertTrue("manifest asset must exist: ${entry.assetPath}", asset.isFile)
             val decision = FilmExportPreflight.evaluateForEngine(
                 EngineType.SPECTRAL, entry.profileId, 1f
             )
             assertTrue(
-                "SPECTRAL must accept manifest native profile ${entry.profileId}: ${decision.failureReason}",
+                "SPECTRAL must accept LOADED_VALID native profile ${entry.profileId}: ${decision.failureReason}",
                 decision.allowed
             )
             assertEquals(entry.profileId, decision.canonicalProfileId)
             assertEquals(entry.profileId, decision.nativeProfileId)
         }
-        for (id in listOf("kodak_portra_800", "kodak_vision3_500t")) {
+        for (id in listOf(
+            "kodak_portra_800", "kodak_vision3_500t",
+            "kodak_ultramax_400", "kodak_kodachrome_64",
+        )) {
             val decision = FilmExportPreflight.evaluateForEngine(EngineType.SPECTRAL, id, 0f)
             assertTrue("SPECTRAL must accept $id: ${decision.failureReason}", decision.allowed)
+        }
+    }
+
+    @Test
+    fun excludedLicensePendingNativeProfilesAreRejectedWithClearReason() {
+        val excluded = ProfileManifestCatalogue.auditedFilms.filter {
+            it.loadStatus == "EXCLUDED_LICENSE_PENDING"
+        }
+        assertTrue("expected EXCLUDED_LICENSE_PENDING films in manifest", excluded.size >= 2)
+        val names = excluded.map { it.name }.toSet()
+        assertTrue("CineStill 800T must be covered as excluded", names.any { it.contains("CineStill 800T") })
+        assertTrue("Neopan Acros II must be covered as excluded", names.any { it.contains("Neopan") })
+
+        for (entry in excluded) {
+            val decision = FilmExportPreflight.evaluateForEngine(
+                EngineType.SPECTRAL, entry.profileId, 1f
+            )
+            assertFalse(
+                "excluded ${entry.profileId} must not be allowed",
+                decision.allowed
+            )
+            assertEquals(
+                "NATIVE_PROFILE_EXCLUDED:${entry.profileId}:${entry.loadStatus}",
+                decision.failureReason
+            )
+            assertEquals(entry.profileId, decision.canonicalProfileId)
+            assertEquals(null, decision.nativeProfileId)
+            assertEquals(EngineType.SPECTRAL, decision.requestedEngine)
+            assertEquals(FilmApplyStatus.FAILED, decision.applyStatus)
         }
     }
 

@@ -94,8 +94,20 @@ class DOTS14ExportShareContractTest {
         // None -> toast, no share.
         assertTrue(route.contains("沒有可分享的影像"))
         assertTrue(route.contains("ShareSourceType.NONE"))
-        // Temp file lifecycle: own temp only, named by opId.
-        assertTrue(route.contains("share_"))
+        // G0: share no longer re-encodes preview into a cache temp (share_<opId>);
+        // both renditions share the published SavedExportRef content URI/MIME.
+        assertFalse(
+            "share must not re-encode preview via cache temp",
+            route.contains("share_")
+        )
+        assertFalse(
+            "share must not derive source from live preview bitmap",
+            route.contains("previewBitmap")
+        )
+        assertTrue(
+            "SAVED_EXPORT branch must share frozen ref URI + MIME",
+            route.contains("shareMediaUri(context, uri, ref.mime)")
+        )
         // shareMediaUri uses frozen ref.mime, not hardcoded JPEG.
         assertTrue(route.contains("private fun shareMediaUri("))
         assertTrue(route.contains("type = mime"))

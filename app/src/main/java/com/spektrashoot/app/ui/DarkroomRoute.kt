@@ -86,7 +86,7 @@ private fun shareCurrentPhoto(context: android.content.Context, viewModel: Spekt
             }
         }
         ShareSourceType.PREVIEW_BITMAP -> {
-            // R9.9-G0：分享不再由 live preview 重新編碼（share_<opId>.jpg 舊路徑已移除）。
+            // R9.9-G0：分享不再由 live preview 重新編碼；只分享 published SavedExportRef。
             Toast.makeText(context, "沒有可分享的影像", Toast.LENGTH_SHORT).show()
         }
         ShareSourceType.ORIGINAL_FILE -> {

@@ -65,6 +65,13 @@ object FilmExportPreflight {
                 assetPath = null,
                 failureReason = "NATIVE_PROFILE_UNAVAILABLE:$canonical"
             )
+        if (entry.loadStatus != "LOADED_VALID") {
+            return NativeProfileResolution(
+                canonicalId = canonical,
+                assetPath = null,
+                failureReason = "NATIVE_PROFILE_EXCLUDED:$canonical:${entry.loadStatus}"
+            )
+        }
         if (!supportsSpectral(entry.nativeCompatibility)) {
             return NativeProfileResolution(
                 canonicalId = canonical,

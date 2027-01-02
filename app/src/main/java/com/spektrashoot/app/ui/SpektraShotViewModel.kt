@@ -34,6 +34,7 @@ import com.spektrashoot.app.model.FilmStock
 import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.PhotoResult
 import com.spektrashoot.app.model.RecipeRepository
+import com.spektrashoot.app.model.StoredFilmIdStatus
 import com.spektrashoot.app.library.ActiveRollPolicy
 import com.spektrashoot.app.library.BatchDevelopmentCoordinator
 import com.spektrashoot.app.library.BatchProgressState
@@ -52,6 +53,7 @@ import com.spektrashoot.app.library.DurableSaveResult
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.diagnostics.OperationTrace
 import com.spektrashoot.app.perf.PerfLog
+import com.spektrashoot.app.render.FilmPresetResolver
 import com.spektrashoot.app.render.GalleryImportPolicy
 import com.spektrashoot.app.render.GlesFilmRenderer
 import com.spektrashoot.app.render.GpuPreviewStatus
@@ -176,6 +178,13 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setOutputRenderOption(option: OutputRenderOption) {
         val target = if (option == OutputRenderOption.FULL) EngineType.SPECTRAL else EngineType.FAST
+        if (target == EngineType.SPECTRAL) {
+            val resolution = FilmPresetResolver.resolveCanonical(currentRecipe.filmProfileId)
+            if (!resolution.supportsFull) {
+                errorMessage = "底片不支援 FULL 光譜渲染：${resolution.reason ?: currentRecipe.filmProfileId}"
+                return
+            }
+        }
         if (activeEngine == target) return
         activeEngine = target
         currentRecipe = currentRecipe.copy(engineType = target)
@@ -428,6 +437,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     // 底片風格與配方狀態
+    /** R9.9-G1：stored stock/preset 無法還原時的明確原因；不可靜默換成預設卷。 */
+    var storedFilmRestoreError: String? by mutableStateOf(null)
+        private set
     var currentStock: FilmStock by mutableStateOf(loadLastStock())
     private var currentRecipeState: FilmRecipe by mutableStateOf(FilmRecipe.defaultFor(currentStock))
     var currentRecipe: FilmRecipe
@@ -873,6 +885,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // RG-R99-01: 單調匯出序號，讓每個非同步匯出請求有穩定的 outputId。
     private val exportIdSequence = java.util.concurrent.atomic.AtomicLong(0L)
     var errorMessage: String? by mutableStateOf(null)
+    init {
+        storedFilmRestoreError?.let { errorMessage = it }
+    }
     var vulkanWarningDialog: String? by mutableStateOf(null)
     private var showOriginalState: Boolean by mutableStateOf(false)
     var showOriginal: Boolean
@@ -1072,8 +1087,25 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun loadLastStock(): FilmStock {
-        val id = prefs().getString("last_stock_id", "kodak_portra_400")
-        return FilmStockCatalogue.byId(id ?: "kodak_portra_400") ?: FilmStockCatalogue.all.first()
+        val raw = prefs().getString("last_stock_id", null)
+        val resolved = FilmPresetResolver.resolveStoredFilmId(raw, "kodak_portra_400")
+        val canonical = resolved.canonicalId
+        if (resolved.status == StoredFilmIdStatus.UNAVAILABLE || canonical == null) {
+            val keptId = (canonical ?: raw ?: "unknown_film").trim().ifEmpty { "unknown_film" }
+            val reason = "無法還原已儲存底片（$keptId）：${resolved.reason ?: "UNAVAILABLE"}"
+            storedFilmRestoreError = reason
+            return FilmStockCatalogue.unavailableFilmPlaceholder(keptId, resolved.reason)
+        }
+        if (resolved.status == StoredFilmIdStatus.MIGRATED) {
+            saveLastStock(canonical)
+        }
+        val stock = FilmStockCatalogue.byId(canonical)
+        if (stock == null) {
+            val reason = "無法還原已儲存底片（$canonical）：NO_STOCK_METADATA"
+            storedFilmRestoreError = reason
+            return FilmStockCatalogue.unavailableFilmPlaceholder(canonical, "NO_STOCK_METADATA")
+        }
+        return stock
     }
 
     private fun saveLastStock(id: String) {
@@ -1081,8 +1113,31 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     private fun loadLastPreset(): FilmPreset {
-        val id = prefs().getString("last_preset_id", "kodak_portra_400")
-        return FilmPresets.byId(id ?: "kodak_portra_400") ?: FilmPresets.all.first()
+        val raw = prefs().getString("last_preset_id", null)
+        val resolved = FilmPresetResolver.resolveStoredFilmId(raw, "kodak_portra_400")
+        val canonical = resolved.canonicalId
+        if (resolved.status == StoredFilmIdStatus.UNAVAILABLE || canonical == null) {
+            val keptId = (canonical ?: raw ?: "unknown_film").trim().ifEmpty { "unknown_film" }
+            val reason = "無法還原已儲存底片預設（$keptId）：${resolved.reason ?: "UNAVAILABLE"}"
+            if (storedFilmRestoreError == null) storedFilmRestoreError = reason
+            return FilmPreset(
+                id = keptId,
+                name = "$keptId（不可用）",
+                strength = 0f,
+                iso = 0
+            )
+        }
+        if (resolved.status == StoredFilmIdStatus.MIGRATED) {
+            saveLastPreset(canonical)
+        }
+        val preset = FilmPresets.byId(canonical)
+        if (preset == null) {
+            if (storedFilmRestoreError == null) {
+                storedFilmRestoreError = "無法還原已儲存底片預設（$canonical）：NO_PRESET_METADATA"
+            }
+            return FilmPreset(id = canonical, name = "$canonical（不可用）", strength = 0f, iso = 0)
+        }
+        return preset
     }
 
     private fun saveLastPreset(id: String) {
@@ -1196,42 +1251,55 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun loadRecipe(recipe: FilmRecipe) {
-        currentRecipe = recipe
-        FilmStockCatalogue.byId(recipe.filmProfileId)?.let { stock ->
+        val stored = FilmPresetResolver.resolveStoredFilmId(recipe.filmProfileId, recipe.filmProfileId)
+        if (!stored.isAvailable) {
+            errorMessage = "底片不可用：${stored.reason ?: recipe.filmProfileId}"
+            return
+        }
+        val canonicalId = stored.canonicalId ?: recipe.filmProfileId
+        val resolution = FilmPresetResolver.resolveCanonical(canonicalId)
+        val fallbackToFast = recipe.engineType == EngineType.SPECTRAL && !resolution.supportsFull
+        val canonicalRecipe = recipe.copy(
+            filmProfileId = canonicalId,
+            engineType = if (fallbackToFast) EngineType.FAST else recipe.engineType
+        )
+        if (fallbackToFast) {
+            val reason = "FAST_ONLY_FALLBACK:$canonicalId 無 native profile，SPECTRAL 不可用，已改用 FAST（${resolution.reason ?: "FAST_ONLY"}）"
+            errorMessage = reason
+            recipeToast = reason
+        }
+        invalidateSavedExport()
+        detachActiveExport()
+        currentRecipe = canonicalRecipe
+        FilmStockCatalogue.byId(canonicalId)?.let { stock ->
             currentStock = stock
             saveLastStock(stock.id)
+            darkroomUiState = darkroomUiState.copy(currentStock = stock)
         }
-        activeEngine = recipe.engineType
+        activeEngine = canonicalRecipe.engineType
         // P0 STEER：GPU 即時預覽（FAST matrix + 強度）要和載入的配方同一顆底片；
         // 之前只改 recipe，currentPreset 還是上一顆 → 首幀會先顯示舊底片。
-        val loadedPreset = FilmPresets.byId(recipe.filmProfileId)
-            ?: FilmStockCatalogue.byId(recipe.filmProfileId)?.let { stock ->
-                FilmPreset(
-                    id = stock.id,
-                    name = stock.displayName,
-                    matrix = stock.fastMatrix,
-                    strength = 1.0f,
-                    iso = stock.boxIso
-                )
-            }
+        val loadedPreset = FilmPresetResolver.resolve(canonicalId).preset
         if (loadedPreset != null) {
             currentPreset = loadedPreset
             customStrength = loadedPreset.strength
-            if (recipe.filmStrength >= 0f) {
-                customStrength = recipe.filmStrength
+            if (canonicalRecipe.filmStrength >= 0f) {
+                customStrength = canonicalRecipe.filmStrength
             }
             saveLastPreset(loadedPreset.id)
+        } else {
+            customStrength = canonicalRecipe.filmStrength.coerceIn(0f, 1f)
         }
         invalidateLivePreviewFrames()
         clearPreview()
         postPrintTone = com.spektrashoot.app.finish.PostPrintTone.fromJsonString(
-            recipe.postPrintToneJson
+            canonicalRecipe.postPrintToneJson
         )
         if (resultPhoto != null) {
             // 新配方可能換底片/相紙，Native 負片失效 → 由 coordinator 重新渲染
             reprocessCurrentPhoto()
         }
-        recipeToast = "已套用配方：${recipe.recipeName}"
+        recipeToast = "已套用配方：${canonicalRecipe.recipeName}"
     }
 
     fun renameRecipe(id: String, newName: String) {
@@ -1282,40 +1350,52 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     // -----------------------------------------------------------------------
 
     fun selectFilmStock(stock: FilmStock) {
+        val selection = FilmPresetResolver.planStockSelection(
+            requestedId = stock.id,
+            currentRecipe = currentRecipe,
+            activeEngine = activeEngine,
+            currentStock = currentStock
+        )
+        if (!selection.accepted) {
+            errorMessage = "底片不可用：${selection.reason ?: stock.id}"
+            return
+        }
+        val canonicalStock = selection.stock ?: stock
         invalidateSavedExport()
         detachActiveExport()
-        currentStock = stock
-        saveLastStock(stock.id)
+        currentStock = canonicalStock
+        saveLastStock(canonicalStock.id)
 
-        val preset = FilmPresets.byId(stock.id) ?: FilmPreset(
-            id = stock.id,
-            name = stock.displayName,
-            matrix = stock.fastMatrix,
-            strength = 1.0f,
-            iso = stock.boxIso
+        val preset = selection.preset ?: FilmPreset(
+            id = canonicalStock.id,
+            name = canonicalStock.displayName,
+            matrix = canonicalStock.fastMatrix,
+            strength = canonicalStock.fastStrength,
+            iso = canonicalStock.boxIso
         )
         currentRecipe = currentRecipe.copy(
-            filmProfileId = stock.id,
+            filmProfileId = selection.resolution.canonicalId,
             // P0 STEER：換底片只改底片與其預設，不覆蓋已選機身片幅（獨立覆寫保留）；
-            // 只有目前片幅不在合法清單時才退回底片預設。
-            filmFormat = if (FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }) {
-                currentRecipe.filmFormat
-            } else {
-                stock.defaultFilmFormat
-            },
-            filmFormatMm = if (FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }) {
-                currentRecipe.filmFormatMm
-            } else {
-                FilmRecipe.filmFormats.firstOrNull { it.first == stock.defaultFilmFormat }?.second ?: 35.0f
-            },
-            paperProfileId = stock.defaultPrintMedium,
-            engineType = activeEngine,
-            filmStrength = preset.strength
+            // 只有目前片幅不在合法清單時才退回底片預設（由 planStockSelection 決定）。
+            filmFormat = selection.recipe.filmFormat,
+            filmFormatMm = selection.recipe.filmFormatMm,
+            outputAspectRatio = selection.recipe.outputAspectRatio,
+            paperProfileId = selection.recipe.paperProfileId,
+            engineType = selection.recipe.engineType,
+            filmStrength = selection.recipe.filmStrength
         )
 
         currentPreset = preset
         customStrength = preset.strength
         saveLastPreset(preset.id)
+        if (activeEngine != selection.recipe.engineType) {
+            activeEngine = selection.recipe.engineType
+        }
+        if (selection.fallbackReason != null) {
+            // SPECTRAL 選 FAST_ONLY 卷：不靜默降 FAST，明示實際引擎與原因。
+            errorMessage = selection.fallbackReason
+            recipeToast = selection.fallbackReason
+        }
         invalidateLivePreviewFrames()
 
         if (resultPhoto != null) {
@@ -1323,23 +1403,37 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
 
         // R9.7 TASK 06 — wire CameraUiState darkroom stock
-        darkroomUiState = darkroomUiState.copy(currentStock = stock)
+        darkroomUiState = darkroomUiState.copy(
+            currentStock = canonicalStock,
+            activeEngine = activeEngine
+        )
     }
 
     fun selectPreset(preset: FilmPreset) {
-        invalidateSavedExport()
-        detachActiveExport()
-        val stock = FilmStockCatalogue.byId(preset.id)
+        val resolution = FilmPresetResolver.resolveCanonical(preset.id)
+        if (!resolution.isAvailable) {
+            errorMessage = "底片不可用：${resolution.reason ?: preset.id}"
+            return
+        }
+        val canonicalPreset = resolution.preset
+        if (canonicalPreset == null) {
+            errorMessage = "底片不可用：NO_PRESET_METADATA:${resolution.canonicalId}"
+            return
+        }
+        val stock = FilmStockCatalogue.byId(resolution.canonicalId)
         if (stock != null) {
             selectFilmStock(stock)
         } else {
-            currentPreset = preset
-            customStrength = preset.strength
+            // 只寫入 resolver 已驗證的 canonical preset，不再接受未驗證 ID。
+            invalidateSavedExport()
+            detachActiveExport()
+            currentPreset = canonicalPreset
+            customStrength = canonicalPreset.strength
             currentRecipe = currentRecipe.copy(
-                filmProfileId = preset.id,
-                filmStrength = preset.strength
+                filmProfileId = resolution.canonicalId,
+                filmStrength = canonicalPreset.strength
             )
-            saveLastPreset(preset.id)
+            saveLastPreset(canonicalPreset.id)
             invalidateLivePreviewFrames()
             if (resultPhoto != null) reprocessCurrentPhoto()
         }
@@ -1383,6 +1477,11 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
     fun toggleEngineType() {
         if (activeEngine == EngineType.FAST) {
+            val resolution = FilmPresetResolver.resolveCanonical(currentRecipe.filmProfileId)
+            if (!resolution.supportsFull) {
+                errorMessage = "底片不支援 FULL 光譜渲染：${resolution.reason ?: currentRecipe.filmProfileId}"
+                return
+            }
             if (SpectralEngine.isVulkanAvailable) {
                 activeEngine = EngineType.SPECTRAL
             } else {
@@ -1588,27 +1687,43 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun updateRecipe(recipe: FilmRecipe) {
+        val canonicalId = FilmPresetResolver.canonicalRecipeFilmId(recipe.filmProfileId)
+        val resolution = FilmPresetResolver.resolveCanonical(canonicalId)
+        if (!resolution.isAvailable) {
+            errorMessage = "底片不可用：${resolution.reason ?: canonicalId}"
+            return
+        }
+        val fallbackToFast = recipe.engineType == EngineType.SPECTRAL && !resolution.supportsFull
+        val constrainedRecipe = recipe.copy(
+            filmProfileId = resolution.canonicalId,
+            engineType = if (fallbackToFast) EngineType.FAST else recipe.engineType
+        )
+        if (fallbackToFast) {
+            val reason = "FAST_ONLY_FALLBACK:${resolution.canonicalId} 無 native profile，SPECTRAL 不可用，已改用 FAST（${resolution.reason ?: "FAST_ONLY"}）"
+            errorMessage = reason
+            recipeToast = reason
+        }
         invalidateSavedExport()
         detachActiveExport()
-        val stock = FilmStockCatalogue.byId(recipe.filmProfileId)
+        val stock = resolution.stock
         if (stock != null) {
             currentStock = stock
             saveLastStock(stock.id)
             darkroomUiState = darkroomUiState.copy(currentStock = stock)
         }
-        val resolvedPreset = FilmPresets.byId(recipe.filmProfileId) ?: stock?.let {
-            FilmPreset(id = it.id, name = it.displayName, matrix = it.fastMatrix, strength = 1.0f, iso = it.boxIso)
-        }
+        val resolvedPreset = resolution.preset
         if (resolvedPreset != null) {
             currentPreset = resolvedPreset
             saveLastPreset(resolvedPreset.id)
         }
-        customStrength = recipe.filmStrength.coerceIn(0f, 1f)
-        if (SpectralEngine.isVulkanAvailable && activeEngine != recipe.engineType) {
-            activeEngine = recipe.engineType
+        customStrength = constrainedRecipe.filmStrength.coerceIn(0f, 1f)
+        if (activeEngine != constrainedRecipe.engineType &&
+            (constrainedRecipe.engineType == EngineType.FAST || SpectralEngine.isVulkanAvailable)
+        ) {
+            activeEngine = constrainedRecipe.engineType
             darkroomUiState = darkroomUiState.copy(activeEngine = activeEngine)
         }
-        currentRecipe = recipe
+        currentRecipe = constrainedRecipe
         if (resultPhoto != null) {
             scheduleReprocess()
         }

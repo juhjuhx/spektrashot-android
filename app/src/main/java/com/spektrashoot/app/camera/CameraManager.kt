@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import android.util.Size
@@ -42,11 +43,13 @@ import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.render.FilmPreviewEffect
 import com.spektrashoot.app.render.GpuPreviewPolicy
 import com.spektrashoot.app.render.GpuPreviewStatus
+import com.spektrashoot.app.render.LivePreviewAnalysisGate
 import com.spektrashoot.app.ui.state.ControlStatus
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 enum class CameraState {
@@ -248,6 +251,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     @Volatile
     private var analysisAttempt: Long = 0L
 
+    /** 即時分析幀上次轉成 Bitmap 的時間（elapsedRealtime）；節流用。 */
+    @Volatile
+    private var lastConvertMs: Long = -1L
+
     /** 已確認的像素尺寸（未旋轉的感測器方向）；0 = 尚未確認。 */
     val previewFrameWidth: Int get() = previewGeometry.width
     val previewFrameHeight: Int get() = previewGeometry.height
@@ -315,6 +322,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     private var gpuPreviewEffect: FilmPreviewEffect? = null
     private var gpuEffectGeneration: Long = 0L
     private var gpuPendingRebindOwner: LifecycleOwner? = null
+    private val lifecycleRebindState = AtomicBoolean(false)
     /**
      * P0 #43：一次候選嘗試實際建立並交給 CameraX binder 的 use cases。
      * PreviewBindRunner 以它為 opaque use cases，失敗／取消時呼叫 cleanupOnce()
@@ -572,6 +580,9 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuWatchdogObserver = null
         gpuWatchdogObserverOwner = null
         stageEscalation.clear()
+        gpuPendingRebindOwner = null
+        lastConvertMs = -1L
+        lifecycleRebindState.set(false)
         // P0 STEER：先讓在途 analyzer 世代過期，再放下分析。
         analysisAttempt++
         resetPreviewGeometry()
@@ -845,7 +856,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuPreviewFailed = false
         analysisEscalationFailed = false
         gpuEscalationFailed = false
-        if (gpuPreviewStatus == GpuPreviewStatus.FAILED) gpuPreviewStatus = GpuPreviewStatus.IDLE
+        if (gpuPreviewStatus == GpuPreviewStatus.FAILED) emitGpuStatus(GpuPreviewStatus.IDLE)
         previewDegradedReason = null
         lastBindError = null
         if (cameraProvider == null) startCamera(owner) else bindPreviewAndCapture(owner)
@@ -1424,7 +1435,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuPreviewEffect = null
         gpuEffectGeneration++
         // P0 STEER：分析 attempt 世代——舊 analyzer 在途的影格一律丟棄。
-        gpuPreviewStatus = GpuPreviewStatus.IDLE
+        emitGpuStatus(GpuPreviewStatus.IDLE)
         streaming = false
         frameReceivedEmitted = false
         analysisFirstFrameEpoch = -1L
@@ -1718,7 +1729,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         }
 
                         // C1-LIVE-PREVIEW：同一個 bindToLifecycle 掛低解析度 ImageAnalysis。
-                        if (candidate.includesAnalysis) {
+                        if (candidate.includesAnalysis && PreviewStagePolicy.includesAnalysis(requestedStage)) {
                             val analysis = try {
                                 val aspectStrategy = if (nativeAspect == 1) {
                                     AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
@@ -1758,61 +1769,71 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                                 }
                                 builtExecutor = exec
                                 analysis.setAnalyzer(exec) { proxy ->
-                                    var frame: Bitmap? = null
-                                    var degrees = 0
-                                    var width = 0
-                                    var height = 0
                                     try {
-                                        degrees = proxy.imageInfo.rotationDegrees
-                                        width = proxy.width
-                                        height = proxy.height
-                                        frame = proxy.toBitmap()
+                                        val epoch = bindEpoch
+                                        val attempt = analysisAttempt
+                                        val gateSink = onLivePreviewFrame
+                                        val nowMs = SystemClock.elapsedRealtime()
+                                        val decision = LivePreviewAnalysisGate.decide(
+                                            epochMatches = epoch == bindEpoch,
+                                            attemptMatches = attempt == analysisAttempt,
+                                            stageIncludesAnalysis = PreviewStagePolicy.includesAnalysis(requestedStage),
+                                            gpuActive = gpuPreviewStatus == GpuPreviewStatus.ACTIVE,
+                                            sinkPresent = onLivePreviewFrame != null,
+                                            nowMs = nowMs,
+                                            lastMs = lastConvertMs
+                                        )
+                                        if (decision != LivePreviewAnalysisGate.Decision.CONVERT) return@setAnalyzer
+                                        lastConvertMs = nowMs
+                                        val degrees = proxy.imageInfo.rotationDegrees
+                                        val width = proxy.width
+                                        val height = proxy.height
+                                        val bmp = proxy.toBitmap()
+                                        // 舊 bind 或已被放下／降級的那個 analyzer 的在途影格一律丟棄。
+                                        if (epoch != bindEpoch || attempt != analysisAttempt) {
+                                            if (!bmp.isRecycled) bmp.recycle()
+                                            return@setAnalyzer
+                                        }
+                                        markPreviewGeometry(width, height, PreviewGeometryPolicy.Source.ANALYSIS_FRAME, epoch)
+                                        // 分析幀是 CPU 即時預覽的真實像素證據；串流狀態不算。
+                                        if (analysisFirstFrameEpoch != epoch) {
+                                            analysisFirstFrameEpoch = epoch
+                                            if (firstAppliedFrameEpoch != epoch) {
+                                                firstAppliedFrameEpoch = epoch
+                                                firstAppliedFrameSource = "analysis"
+                                            }
+                                            if (!frameReceivedEmitted) {
+                                                frameReceivedEmitted = true
+                                                mainHandler.post {
+                                                    if (epoch == bindEpoch && attempt == analysisAttempt) {
+                                                        logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收（分析影格證據）")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (!livePreviewActive) {
+                                            livePreviewActive = true
+                                            mainHandler.post {
+                                                if (epoch == bindEpoch && attempt == analysisAttempt) {
+                                                    onStateChanged?.invoke(currentState)
+                                                }
+                                            }
+                                        }
+                                        val sink = onLivePreviewFrame ?: gateSink
+                                        if (sink == null || epoch != bindEpoch || attempt != analysisAttempt) {
+                                            if (!bmp.isRecycled) bmp.recycle()
+                                        } else {
+                                            try {
+                                                sink.invoke(bmp, degrees, epoch)
+                                            } catch (e: Throwable) {
+                                                Log.w(TAG, "即時預覽 sink 失敗，回收影格: ${e.message}")
+                                                if (!bmp.isRecycled) bmp.recycle()
+                                            }
+                                        }
                                     } catch (e: Throwable) {
                                         Log.w(TAG, "即時預覽影格轉換失敗: ${e.message}")
                                     } finally {
                                         proxy.close()
-                                    }
-                                    val bmp = frame ?: return@setAnalyzer
-                                    // 舊 bind 或已被放下／降級的那個 analyzer 的在途影格一律丟棄。
-                                    if (epoch != bindEpoch || attempt != analysisAttempt) {
-                                        if (!bmp.isRecycled) bmp.recycle()
-                                        return@setAnalyzer
-                                    }
-                                    markPreviewGeometry(width, height, PreviewGeometryPolicy.Source.ANALYSIS_FRAME, epoch)
-                                    // 分析幀是 CPU 即時預覽的真實像素證據；串流狀態不算。
-                                    if (analysisFirstFrameEpoch != epoch) {
-                                        analysisFirstFrameEpoch = epoch
-                                        if (firstAppliedFrameEpoch != epoch) {
-                                            firstAppliedFrameEpoch = epoch
-                                            firstAppliedFrameSource = "analysis"
-                                        }
-                                        if (!frameReceivedEmitted) {
-                                            frameReceivedEmitted = true
-                                            mainHandler.post {
-                                                if (epoch == bindEpoch && attempt == analysisAttempt) {
-                                                    logState(CameraState.FRAME_RECEIVED, message = "首幀影格已接收（分析影格證據）")
-                                                }
-                                            }
-                                        }
-                                    }
-                                    if (!livePreviewActive) {
-                                        livePreviewActive = true
-                                        mainHandler.post {
-                                            if (epoch == bindEpoch && attempt == analysisAttempt) {
-                                                onStateChanged?.invoke(currentState)
-                                            }
-                                        }
-                                    }
-                                    val sink = onLivePreviewFrame
-                                    if (sink == null || epoch != bindEpoch || attempt != analysisAttempt) {
-                                        if (!bmp.isRecycled) bmp.recycle()
-                                    } else {
-                                        try {
-                                            sink.invoke(bmp, degrees, epoch)
-                                        } catch (e: Throwable) {
-                                            Log.w(TAG, "即時預覽 sink 失敗，回收影格: ${e.message}")
-                                            if (!bmp.isRecycled) bmp.recycle()
-                                        }
                                     }
                                 }
                                 builtAnalysis = analysis
@@ -2003,8 +2024,30 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             val watchdogObserver = LifecycleEventObserver { _, event ->
                 if (epoch != bindEpoch) return@LifecycleEventObserver
                 when (event) {
-                    Lifecycle.Event.ON_STOP -> gpuWatchdog.pause()
-                    Lifecycle.Event.ON_START -> gpuWatchdog.resumeInForeground(epoch)
+                    Lifecycle.Event.ON_STOP -> {
+                        gpuWatchdog.pause()
+                        liveAnalysis?.clearAnalyzer()
+                        liveAnalysis = null
+                        liveAnalysisExecutor?.shutdownNow()
+                        liveAnalysisExecutor = null
+                        gpuEffectGeneration++
+                        gpuPreviewEffect?.let { it.close() }
+                        gpuPreviewEffect = null
+                        gpuPendingRebindOwner = null
+                        lastConvertMs = -1L
+                        emitGpuStatus(GpuPreviewStatus.IDLE)
+                        lifecycleRebindState.set(true)
+                    }
+                    Lifecycle.Event.ON_START -> {
+                        gpuWatchdog.resumeInForeground(epoch)
+                        if (lifecycleRebindState.compareAndSet(true, false)) {
+                            val owner = boundOwner
+                            if (owner != null) {
+                                if (epoch != bindEpoch || boundOwner !== owner) return@LifecycleEventObserver
+                                bindPreviewAndCapture(owner)
+                            }
+                        }
+                    }
                     else -> Unit
                 }
             }
@@ -3980,6 +4023,25 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuWatchdog.arm(epoch) { expiredEpoch -> handleGpuFirstFrameTimeout(expiredEpoch, effect) }
     }
 
+    private fun emitGpuStatus(
+        status: GpuPreviewStatus,
+        epoch: Long = bindEpoch,
+        generation: Long = gpuEffectGeneration
+    ) {
+        fun apply() {
+            if (generation != gpuEffectGeneration) return
+            if (epoch != bindEpoch) return
+            if (gpuPreviewStatus == status) return
+            gpuPreviewStatus = status
+            onGpuPreviewStatus?.invoke(status)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            apply()
+        } else {
+            mainHandler.post { apply() }
+        }
+    }
+
     private fun handleGpuFirstFrameTimeout(epoch: Long, effect: FilmPreviewEffect) {
         val action = PreviewStagePolicy.watchdogAction(
             active = gpuPreviewStatus == GpuPreviewStatus.ACTIVE,
@@ -3991,9 +4053,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuPreviewFailed = true
         gpuEscalationFailed = true
         previewStage = PreviewStagePolicy.afterGpuTimeout()
-        gpuPreviewStatus = GpuPreviewStatus.FAILED
         previewDegradedReason = PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT
-        onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+        emitGpuStatus(GpuPreviewStatus.FAILED)
         gpuPreviewEffect?.close()
         gpuPreviewEffect = null
         val owner = boundOwner
@@ -4019,11 +4080,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             return null
         }
         if (gpuPreviewFailed || !GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)) {
-            if (gpuPreviewStatus != GpuPreviewStatus.UNAVAILABLE) gpuPreviewStatus = GpuPreviewStatus.IDLE
+            if (gpuPreviewStatus != GpuPreviewStatus.UNAVAILABLE) emitGpuStatus(GpuPreviewStatus.IDLE)
             return null
         }
         val preset = gpuPreviewPreset
-        val ownerRef = lifecycleOwner
+        val owner = lifecycleOwner
         val effectEpoch = bindEpoch
         val effect = FilmPreviewEffect.create(object : FilmPreviewEffect.Listener {
             override fun onGpuPreviewActive() {
@@ -4035,8 +4096,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         Log.i(TAG, "首幀套用: source=gpu epoch=$effectEpoch stage=$previewStage")
                     }
                     if (gpuPreviewStatus != GpuPreviewStatus.ACTIVE) {
-                        gpuPreviewStatus = GpuPreviewStatus.ACTIVE
-                        onGpuPreviewStatus?.invoke(GpuPreviewStatus.ACTIVE)
+                        emitGpuStatus(GpuPreviewStatus.ACTIVE)
                     }
                     if (!frameReceivedEmitted) {
                         frameReceivedEmitted = true
@@ -4051,8 +4111,15 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (gpuPreviewStatus != GpuPreviewStatus.FAILED) {
                         gpuPreviewFailed = true
                         previewDegradedReason = GpuPreviewPolicy.REASON_GL_UNAVAILABLE
-                        gpuPreviewStatus = GpuPreviewStatus.FAILED
-                        onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+                        emitGpuStatus(GpuPreviewStatus.FAILED)
+                        gpuPreviewEffect?.close()
+                        gpuPreviewEffect = null
+                        if (boundOwner !== owner) return@post
+                        if (pendingCaptures > 0) {
+                            gpuPendingRebindOwner = owner
+                        } else {
+                            bindPreviewAndCapture(owner)
+                        }
                     }
                 }
             }
@@ -4063,19 +4130,17 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     if (gpuPreviewStatus == GpuPreviewStatus.FAILED) return@post
                     gpuPreviewFailed = true
                     previewDegradedReason = GpuPreviewPolicy.REASON_PROCESSOR_FAILED
-                    gpuPreviewStatus = GpuPreviewStatus.FAILED
-                    onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+                    emitGpuStatus(GpuPreviewStatus.FAILED)
                     gpuPreviewEffect?.close()
                     gpuPreviewEffect = null
                     // 以同一 owner 重新綁定（不再帶 effect）→ CPU 即時預覽路徑。
                     // vc47: 若快門仍在途（pendingCaptures>0），延後到 slot 釋放後
                     // 再重綁，避免打斷正在寫入的 RAW/JPEG。
-                    if (boundOwner === ownerRef) {
-                        if (pendingCaptures > 0) {
-                            gpuPendingRebindOwner = ownerRef
-                        } else {
-                            bindPreviewAndCapture(ownerRef)
-                        }
+                    if (boundOwner !== owner) return@post
+                    if (pendingCaptures > 0) {
+                        gpuPendingRebindOwner = owner
+                    } else {
+                        bindPreviewAndCapture(owner)
                     }
                 }
             }
@@ -4087,8 +4152,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             // image rotation and bindEpoch.
         } else {
             gpuPreviewFailed = true
-            gpuPreviewStatus = GpuPreviewStatus.FAILED
-            onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)
+            emitGpuStatus(GpuPreviewStatus.FAILED)
         }
         return effect
     }
@@ -4100,7 +4164,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         gpuPendingRebindOwner = null
         gpuPreviewEffect?.close()
         gpuPreviewEffect = null
-        gpuPreviewStatus = GpuPreviewStatus.IDLE
+        emitGpuStatus(GpuPreviewStatus.IDLE)
         try {
             cameraProvider?.unbindAll()
             camera = null

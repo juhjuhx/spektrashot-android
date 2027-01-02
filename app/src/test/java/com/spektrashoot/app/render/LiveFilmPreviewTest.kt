@@ -344,4 +344,260 @@ class LiveFilmPreviewTest {
             oc.contains("AspectRatioPolicy.centerCropForAspect")
         )
     }
+
+    // ------------------------------------------------------------------
+    // G3 — preview lifecycle / gate contracts
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `LivePreviewAnalysisGate skips stale native gpu no-sink and throttled frames`() {
+        fun decide(
+            epochMatches: Boolean = true,
+            attemptMatches: Boolean = true,
+            stageIncludesAnalysis: Boolean = true,
+            gpuActive: Boolean = false,
+            sinkPresent: Boolean = true,
+            nowMs: Long = 1_000L,
+            lastMs: Long = -1L,
+            minIntervalMs: Long = LivePreviewAnalysisGate.DEFAULT_MIN_INTERVAL_MS
+        ) = LivePreviewAnalysisGate.decide(
+            epochMatches, attemptMatches, stageIncludesAnalysis, gpuActive, sinkPresent, nowMs, lastMs, minIntervalMs
+        )
+        assertEquals(LivePreviewAnalysisGate.Decision.SKIP_STALE, decide(epochMatches = false))
+        assertEquals(LivePreviewAnalysisGate.Decision.SKIP_STALE, decide(attemptMatches = false))
+        assertEquals(LivePreviewAnalysisGate.Decision.SKIP_NATIVE_ONLY, decide(stageIncludesAnalysis = false))
+        assertEquals(LivePreviewAnalysisGate.Decision.SKIP_GPU_ACTIVE, decide(gpuActive = true))
+        assertEquals("no sink means no frame delivery", LivePreviewAnalysisGate.Decision.SKIP_NO_SINK, decide(sinkPresent = false))
+        assertEquals(LivePreviewAnalysisGate.Decision.CONVERT, decide())
+        assertEquals(
+            "just under the 66ms interval is throttled",
+            LivePreviewAnalysisGate.Decision.SKIP_THROTTLED,
+            decide(nowMs = 1_065L, lastMs = 1_000L, minIntervalMs = 66L)
+        )
+        assertEquals(
+            "exact interval boundary converts",
+            LivePreviewAnalysisGate.Decision.CONVERT,
+            decide(nowMs = 1_066L, lastMs = 1_000L, minIntervalMs = 66L)
+        )
+        assertEquals(
+            "zero interval disables throttling",
+            LivePreviewAnalysisGate.Decision.CONVERT,
+            decide(nowMs = 1_000L, lastMs = 1_000L, minIntervalMs = 0L)
+        )
+        assertEquals(66L, LivePreviewAnalysisGate.DEFAULT_MIN_INTERVAL_MS)
+        assertEquals(
+            "stale beats every later gate",
+            LivePreviewAnalysisGate.Decision.SKIP_STALE,
+            decide(epochMatches = false, stageIncludesAnalysis = false, gpuActive = true, sinkPresent = false)
+        )
+        assertEquals(
+            "native-only beats gpu/no-sink/throttle",
+            LivePreviewAnalysisGate.Decision.SKIP_NATIVE_ONLY,
+            decide(stageIncludesAnalysis = false, gpuActive = true, sinkPresent = false, nowMs = 1_001L, lastMs = 1_000L)
+        )
+        assertEquals(
+            "gpu-active beats no-sink and throttle",
+            LivePreviewAnalysisGate.Decision.SKIP_GPU_ACTIVE,
+            decide(gpuActive = true, sinkPresent = false, nowMs = 1_001L, lastMs = 1_000L)
+        )
+        assertEquals(
+            "no-sink beats throttle",
+            LivePreviewAnalysisGate.Decision.SKIP_NO_SINK,
+            decide(sinkPresent = false, nowMs = 1_001L, lastMs = 1_000L)
+        )
+    }
+
+    @Test
+    fun `deliveryDecision rejects stale bind epoch generation and cleared frames`() {
+        val key = PreviewFrameKey(bindEpoch = 3L, filmGeneration = 9L, rotationDegrees = 90, cropToken = "rot=90;crop=none")
+        val expected = key.copy(filmGeneration = 10L)
+        assertEquals(
+            LiveFilmPreview.DeliveryDecision.ACCEPT,
+            LiveFilmPreview.deliveryDecision(expected, expected, currentBindEpoch = 3L, cleared = false, previewEnabled = true)
+        )
+        assertEquals(
+            LiveFilmPreview.DeliveryDecision.STALE_GENERATION,
+            LiveFilmPreview.deliveryDecision(key, expected, currentBindEpoch = 3L, cleared = false, previewEnabled = true)
+        )
+        assertEquals(
+            LiveFilmPreview.DeliveryDecision.STALE_BIND_EPOCH,
+            LiveFilmPreview.deliveryDecision(expected, expected, currentBindEpoch = 4L, cleared = false, previewEnabled = true)
+        )
+        assertEquals(
+            LiveFilmPreview.DeliveryDecision.CLEARED,
+            LiveFilmPreview.deliveryDecision(expected, expected, currentBindEpoch = 3L, cleared = true, previewEnabled = true)
+        )
+        assertEquals(
+            LiveFilmPreview.DeliveryDecision.DISABLED,
+            LiveFilmPreview.deliveryDecision(expected, expected, currentBindEpoch = 3L, cleared = false, previewEnabled = false)
+        )
+    }
+
+    @Test
+    fun `analyzer applies the gate before toBitmap and closes proxy once in finally`() {
+        val cam = source("app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt")
+        val analyzerStart = cam.indexOf("analysis.setAnalyzer(exec)")
+        assertTrue("analyzer present", analyzerStart >= 0)
+        val analyzerEnd = cam.indexOf("builtAnalysis = analysis", analyzerStart)
+        assertTrue("analyzer block delimited", analyzerEnd > analyzerStart)
+        val block = cam.substring(analyzerStart, analyzerEnd)
+        assertTrue("gate used in analyzer", block.contains("LivePreviewAnalysisGate.decide("))
+        assertTrue("requested stage captured", block.contains("PreviewStagePolicy.includesAnalysis(requestedStage)"))
+        assertTrue("gpu active checked through gate", block.contains("GpuPreviewStatus.ACTIVE"))
+        assertTrue("sink presence checked before conversion", block.contains("onLivePreviewFrame != null"))
+        assertTrue("throttle uses elapsedRealtime", block.contains("SystemClock.elapsedRealtime()"))
+        assertTrue("per-analyzer last convert timestamp", block.contains("lastConvertMs"))
+        val gateIndex = block.indexOf("LivePreviewAnalysisGate.decide(")
+        val toBitmapIndex = block.indexOf("proxy.toBitmap()")
+        assertTrue("gate runs before toBitmap", gateIndex in 0 until toBitmapIndex)
+        assertEquals("proxy.close() exactly once in analyzer", 1, Regex("proxy\\.close\\(\\)").findAll(block).count())
+        assertTrue(
+            "proxy close lives in one finally",
+            Regex("finally\\s*\\{\\s*proxy\\.close\\(\\)\\s*\\}").containsMatchIn(block)
+        )
+        assertTrue(
+            "epoch/attempt rechecked after toBitmap",
+            Regex("proxy\\.toBitmap\\(\\)[\\s\\S]*epoch != bindEpoch \\|\\| attempt != analysisAttempt").containsMatchIn(block)
+        )
+        assertTrue(
+            "NATIVE_ONLY does not build analyzer",
+            cam.contains("if (candidate.includesAnalysis && PreviewStagePolicy.includesAnalysis(requestedStage))")
+        )
+    }
+
+    @Test
+    fun `GPU preview status is reported on main only on change with generation and epoch guards`() {
+        val cam = source("app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt")
+        assertTrue("unified emitter exists", cam.contains("private fun emitGpuStatus("))
+        val emitterStart = cam.indexOf("private fun emitGpuStatus(")
+        val emitterEnd = cam.indexOf("\n    private ", emitterStart + 10).let { if (it < 0) cam.length else it }
+        val emitter = cam.substring(emitterStart, emitterEnd)
+        assertTrue("emitter posts to main", emitter.contains("mainHandler.post"))
+        assertTrue("generation guard", emitter.contains("generation != gpuEffectGeneration"))
+        assertTrue("epoch guard", emitter.contains("epoch != bindEpoch"))
+        assertTrue("only reports changes", emitter.contains("gpuPreviewStatus == status"))
+        assertTrue("emitter invokes callback", emitter.contains("onGpuPreviewStatus?.invoke(status)"))
+        assertEquals(
+            "all GPU status callbacks go through emitGpuStatus",
+            1,
+            Regex("onGpuPreviewStatus\\?\\.invoke").findAll(cam).count()
+        )
+        assertFalse("no direct FAILED state write", cam.contains("gpuPreviewStatus = GpuPreviewStatus.FAILED"))
+        assertFalse("no direct ACTIVE state write", cam.contains("gpuPreviewStatus = GpuPreviewStatus.ACTIVE"))
+        assertFalse("no direct IDLE state write", Regex("gpuPreviewStatus = GpuPreviewStatus\\.IDLE").containsMatchIn(cam))
+
+        val bindStart = cam.indexOf("private fun bindPreviewAndCapture(")
+        val bindBody = cam.substring(bindStart, cam.indexOf("fun switchCamera", bindStart))
+        assertTrue("bind start emits IDLE", bindBody.contains("emitGpuStatus(GpuPreviewStatus.IDLE)"))
+        val releaseStart = cam.indexOf("fun release()")
+        val releaseBody = cam.substring(releaseStart)
+        assertTrue("release emits IDLE", releaseBody.contains("emitGpuStatus(GpuPreviewStatus.IDLE)"))
+        val watchdogBody = cam.substring(
+            cam.indexOf("private fun handleGpuFirstFrameTimeout"),
+            cam.indexOf("private fun createGpuPreviewEffect")
+        )
+        assertTrue("watchdog timeout emits FAILED", watchdogBody.contains("emitGpuStatus(GpuPreviewStatus.FAILED)"))
+        val createBody = cam.substring(cam.indexOf("private fun createGpuPreviewEffect"), releaseStart)
+        assertTrue("unavailable emits FAILED", createBody.contains("emitGpuStatus(GpuPreviewStatus.FAILED)"))
+        assertTrue("null branch emits FAILED", createBody.contains("emitGpuStatus(GpuPreviewStatus.FAILED)"))
+    }
+
+    @Test
+    fun `GPU fallback defers rebind while captures are pending and release clears it`() {
+        val cam = source("app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt")
+        assertTrue("deferred rebind owner consumed on slot release", cam.contains("val deferredOwner = gpuPendingRebindOwner"))
+        assertTrue(
+            "pending set when captures in flight",
+            Regex("pendingCaptures > 0\\)\\s*\\{\\s*gpuPendingRebindOwner = \\w+").containsMatchIn(cam)
+        )
+        assertTrue("bound owner must still match before fallback", cam.contains("if (boundOwner !== owner) return"))
+        val stopStart = cam.indexOf("private fun stopLivePreview()")
+        val stopBody = cam.substring(stopStart, cam.indexOf("private fun scanCapabilities()", stopStart))
+        assertTrue("stop clears analyzer", stopBody.contains("clearAnalyzer()"))
+        assertTrue("stop shuts executor", stopBody.contains("shutdownNow()"))
+        assertTrue("stop clears pending rebind", stopBody.contains("gpuPendingRebindOwner = null"))
+        val bindStart = cam.indexOf("private fun bindPreviewAndCapture(")
+        val bindBody = cam.substring(bindStart, cam.indexOf("fun switchCamera", bindStart))
+        assertTrue("bind start clears pending rebind", bindBody.contains("gpuPendingRebindOwner = null"))
+        val releaseBody = cam.substring(cam.indexOf("fun release()"))
+        assertTrue("release clears pending rebind", releaseBody.contains("gpuPendingRebindOwner = null"))
+    }
+
+    @Test
+    fun `lifecycle stop releases analyzer and GL effect and start rebinds with guards`() {
+        val cam = source("app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt")
+        val observerStart = cam.indexOf("val watchdogObserver = LifecycleEventObserver")
+        assertTrue("watchdog observer present", observerStart >= 0)
+        val observerEnd = cam.indexOf("lifecycleOwner.lifecycle.addObserver(watchdogObserver)", observerStart)
+        val observer = cam.substring(observerStart, observerEnd)
+        val stopBranch = observer.substring(
+            observer.indexOf("Lifecycle.Event.ON_STOP"),
+            observer.indexOf("Lifecycle.Event.ON_START")
+        )
+        assertTrue("ON_STOP pauses watchdog", stopBranch.contains("gpuWatchdog.pause()"))
+        assertTrue("ON_STOP clears analyzer", stopBranch.contains("clearAnalyzer()"))
+        assertTrue("ON_STOP shuts analyzer executor", stopBranch.contains("shutdownNow()"))
+        assertTrue("ON_STOP closes GPU effect", stopBranch.contains("it.close()"))
+        assertTrue("ON_STOP reports IDLE", stopBranch.contains("emitGpuStatus(GpuPreviewStatus.IDLE)"))
+        val startBranch = observer.substring(observer.indexOf("Lifecycle.Event.ON_START"))
+        assertTrue("ON_START resumes watchdog", startBranch.contains("gpuWatchdog.resumeInForeground(epoch)"))
+        assertTrue("ON_START uses boundOwner", startBranch.contains("val owner = boundOwner"))
+        assertTrue("ON_START checks epoch and owner before rebind", startBranch.contains("epoch != bindEpoch || boundOwner !== owner"))
+        assertTrue("ON_START rebinds", startBranch.contains("bindPreviewAndCapture(owner)"))
+    }
+
+    @Test
+    fun `FilmPreviewEffect owns its GL thread and releases idempotently`() {
+        val fx = source("app/src/main/java/com/spektrashoot/app/render/FilmPreviewEffect.kt")
+        assertTrue("create remembers GL thread", fx.contains("glThread"))
+        assertTrue("create failure quits thread safely", fx.contains("thread?.quitSafely()"))
+        assertTrue("close quits GL thread safely", fx.contains("glThread.quitSafely()"))
+        assertFalse("close never drops pending cleanup with quit()", Regex("glThread\\??\\.quit\\(\\)").containsMatchIn(fx))
+        val closeStart = fx.indexOf("override fun close()")
+        val closeBody = fx.substring(closeStart, fx.indexOf("interface Listener", closeStart))
+        assertTrue("close is CAS idempotent", closeBody.contains("compareAndSet(false, true)"))
+        assertTrue("close releases processor before quitting", closeBody.indexOf("processor.release()") < closeBody.indexOf("glThread.quitSafely()"))
+        assertTrue(
+            "setFilm/setPreviewCropSpec no-op after close",
+            Regex("if \\(closed\\.get\\(\\)\\) return").findAll(fx).count() >= 2
+        )
+        val inputStart = fx.indexOf("override fun onInputSurface")
+        assertTrue("input checks released before work", fx.substring(inputStart, inputStart + 220).contains("if (released.get())"))
+        val outputStart = fx.indexOf("override fun onOutputSurface")
+        assertTrue("output checks released before work", fx.substring(outputStart, outputStart + 220).contains("if (released.get())"))
+        val releaseStart = fx.indexOf("fun release()")
+        val releaseBody = fx.substring(releaseStart, fx.indexOf("// ---- internals", releaseStart))
+        assertTrue("release invalidates request first", releaseBody.indexOf("invalidate()") in 0 until releaseBody.indexOf("releaseInput()"))
+        assertTrue(
+            "release cleanup order",
+            releaseBody.indexOf("releaseInput()") < releaseBody.indexOf("releaseOutput()") &&
+                releaseBody.indexOf("releaseOutput()") < releaseBody.indexOf("releaseGl()") &&
+                releaseBody.indexOf("releaseGl()") < releaseBody.indexOf("destroyEgl()")
+        )
+        val releaseInputStart = fx.indexOf("private fun releaseInput()")
+        val releaseInputBody = fx.substring(releaseInputStart, fx.indexOf("private fun releaseOutput()", releaseInputStart))
+        assertTrue("releaseInput invalidates current request", releaseInputBody.contains("invalidate()"))
+        assertTrue("provideSurface callback releases once", fx.contains("releasedOnce.compareAndSet(false, true)"))
+        assertEquals(
+            "failure dedupe lives in one shared CAS",
+            1,
+            Regex("reportedFailure\\.compareAndSet\\(false, true\\)").findAll(fx).count()
+        )
+        assertTrue("errorListener goes through shared dedupe", fx.contains("processor.reportFailure("))
+        assertTrue("ensureEgl cleans partial EGL resources", fx.substring(fx.indexOf("private fun ensureEgl()")).contains("eglDestroyContext"))
+    }
+
+    @Test
+    fun `pipeline drain catches onFrame exceptions recycles and continues`() {
+        val src = source("app/src/main/java/com/spektrashoot/app/render/LiveFilmPreview.kt")
+        assertTrue("delivery exception reason recorded", src.contains("\"DELIVERY_THREW\""))
+        assertTrue("onFrame invocation is guarded", Regex("try\\s*\\{\\s*onFrame\\(v, req\\.key\\)").containsMatchIn(src))
+        assertTrue(
+            "delivery failure recycles bitmap",
+            Regex("catch \\([^)]*\\)\\s*\\{\\s*lastVerdictReason = \"DELIVERY_THREW\"[\\s\\S]*?v\\.bitmap\\.recycle\\(\\)").containsMatchIn(src)
+        )
+        for (token in listOf("SKIP_STALE", "SKIP_NATIVE_ONLY", "SKIP_GPU_ACTIVE", "SKIP_NO_SINK", "SKIP_THROTTLED", "CONVERT")) {
+            assertTrue("gate token $token present", src.contains(token))
+        }
+    }
 }

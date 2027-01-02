@@ -8,6 +8,7 @@ import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.exifinterface.media.ExifInterface
 import android.util.Size
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.core.Camera
@@ -41,6 +42,7 @@ import com.spektrashoot.app.model.FilmPreset
 import com.spektrashoot.app.render.FilmPreviewEffect
 import com.spektrashoot.app.render.GpuPreviewPolicy
 import com.spektrashoot.app.render.GpuPreviewStatus
+import com.spektrashoot.app.ui.state.ControlStatus
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -788,6 +790,30 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
     var previewStage: PreviewStagePolicy.Stage = PreviewStagePolicy.Stage.NATIVE_ONLY
         private set
 
+    /** 上一次 bind 要求的層級；與實際回報的 boundCandidate／previewStage 分開。 */
+    @Volatile
+    var previewRequestedStage: PreviewStagePolicy.Stage = PreviewStagePolicy.Stage.NATIVE_ONLY
+        private set
+
+    /** 最近一次成功綁定的候選種類（null = 尚未綁定）。 */
+    @Volatile
+    var boundCandidateKind: PreviewBindCandidatePolicy.Kind? = null
+        private set
+
+    /** 最近一次綁定嘗試的有限候選摘要（kind:ok / kind:fail），不循環重綁。 */
+    @Volatile
+    var lastBindAttemptSummary: String = ""
+        private set
+
+    /** 當次 bind epoch 第一個套用成功的影格來源與 epoch；-1 = 尚無。 */
+    @Volatile
+    var firstAppliedFrameEpoch: Long = -1L
+        private set
+
+    @Volatile
+    var firstAppliedFrameSource: String? = null
+        private set
+
     /**
      * P0 #107 lane A 第 2 項：當次 bind epoch 是否已有「分析影格」真實像素證據。
      * 只在分析器交付當次 epoch 的影格時寫入；新綁定重置。
@@ -879,6 +905,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         torchFailed = false
         torchFailureReason = null
         syncTorchReadback()
+        applyFlashModeToCurrentUseCase("torch_request")
         controlNote = "補光請求中"
         onStateChanged?.invoke(currentState)
         try {
@@ -898,6 +925,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     controlNote = "補光更新"
                 }
                 syncTorchReadback()
+                applyFlashModeToCurrentUseCase("torch_future")
                 logState(currentState, message = controlNote)
                 onStateChanged?.invoke(currentState)
             }, ContextCompat.getMainExecutor(context))
@@ -908,6 +936,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             requestedTorchOn = confirmedTorchOn
             controlNote = "補光不可用"
             syncTorchReadback()
+            applyFlashModeToCurrentUseCase("torch_catch")
             logState(currentState, message = controlNote)
             onStateChanged?.invoke(currentState)
         }
@@ -968,6 +997,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         manualCaptureRequest = ManualCaptureRequest.NONE
         manualCapabilities = null
         currentFlashMode = ImageCapture.FLASH_MODE_OFF
+        flashConfirmedMode = -1
+        flashUseCaseMode = -1
+        flashStatus = ControlStatus.IDLE
+        flashFailureReason = null
+        flashFeedbackEpoch = bindEpoch
         previewCropRebindPending = false
         manualExposureSerial++
         manualExposureDivergences = 0
@@ -1005,6 +1039,44 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         private set
 
     var currentFlashMode: Int = ImageCapture.FLASH_MODE_AUTO
+        private set
+
+    /** 使用者要求的閃燈模式（OFF/AUTO/ON）；與 torch 要求分開。 */
+    val flashRequestedMode: Int get() = currentFlashMode
+
+    /** 最近一次 use-case／拍攝結果確認的閃燈模式；-1 = 尚未確認。 */
+    @Volatile
+    var flashConfirmedMode: Int = -1
+        private set
+
+    @Volatile
+    var flashStatus: ControlStatus = ControlStatus.IDLE
+        private set
+
+    @Volatile
+    var flashFailureReason: String? = null
+        private set
+
+    /** 實際寫進 ImageCapture 的 use-case 模式（真讀回），供診斷與 UI 區分要求/確認。 */
+    @Volatile
+    var flashUseCaseMode: Int = -1
+        private set
+
+    @Volatile
+    var flashFeedbackEpoch: Long = -1L
+        private set
+
+    /** vc91：最近一張 JPEG 的 EXIF FLASH 實拍回讀（真機欄位可能缺失，如實記 -1）。 */
+    @Volatile
+    var flashLastShotMode: Int = -1
+        private set
+
+    @Volatile
+    var flashLastShotExif: Int = -1
+        private set
+
+    @Volatile
+    var flashLastShotMismatch: String? = null
         private set
 
     var currentState: CameraState = CameraState.INITIALIZING
@@ -1157,6 +1229,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         private set
 
     @Volatile var evRequestFailed: Boolean = false
+        private set
+
+    /** EV 未套用的具體原因（被 AE_MODE_OFF 阻擋、未支援、future 失敗、回讀未對上）。 */
+    @Volatile var evFailureReason: String? = null
         private set
     private var evSerial = 0L
 
@@ -1322,6 +1398,18 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         if (pendingCaptures > 0) return
         val provider = cameraProvider ?: return
         val epoch = ++bindEpoch
+        // P0 STEER：新綁定先失效上一顆鏡頭／上一個畫幅算出的 ROI（必須緊跟 epoch）。
+        lastPreviewCropSpec = null
+        previewRequestedStage = requestedStage
+        boundCandidateKind = null
+        lastBindAttemptSummary = ""
+        firstAppliedFrameEpoch = -1L
+        firstAppliedFrameSource = null
+        flashConfirmedMode = -1
+        flashUseCaseMode = -1
+        flashStatus = ControlStatus.IDLE
+        flashFailureReason = null
+        flashFeedbackEpoch = epoch
         gpuPendingRebindOwner = null
         stageEscalation.clear()
         previewCropRebindPending = false
@@ -1329,9 +1417,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // （bind 開頭清 null 會把它吞成 PROCESSOR_FAILED）；retryPreview() 會先清掉。
         if (previewDegradedReason != PreviewStagePolicy.REASON_GPU_FIRST_FRAME_TIMEOUT) previewDegradedReason = null
         lastBindError = null
-        // P0 STEER：新綁定失效上一顆鏡頭／上一個畫幅算出的 ROI；等這次的幾何確認後
-        // 由 ViewModel 重算並 syncPreviewCrop 才 commit。
-        lastPreviewCropSpec = null
+        // 等這次的幾何確認後由 ViewModel 重算並 syncPreviewCrop 才 commit。
         stopLivePreview()
         // 新一輪綁定先讓舊 GPU effect 失效；候選 1 會重新建立一個全新 effect。
         gpuPreviewEffect?.let { runCatching { it.close() } }
@@ -1360,7 +1446,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         focusStatus = CameraControlPolicy.FocusStatus.IDLE
         zoomMin = 1f; zoomMax = 1f; confirmedZoomRatio = 1f; requestedZoomRatio = 1f
         zoomRequestFailed = false; zoomSerial++
-        evState = null; evRequestFailed = false; evSerial++
+        evState = null; evRequestFailed = false; evFailureReason = null; evSerial++
         controlSerial++
         requestedTorchOn = false; confirmedTorchOn = false
         torchRequestPending = false; torchFailed = false; torchFailureReason = null
@@ -1639,22 +1725,29 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                                 } else {
                                     AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
                                 }
-                                ImageAnalysis.Builder()
+                                val analysisBuilder = ImageAnalysis.Builder()
                                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                                     .setTargetRotation(displayRotation)
-                                    .setResolutionSelector(
-                                        ResolutionSelector.Builder()
-                                            .setAspectRatioStrategy(aspectStrategy)
-                                            .setResolutionStrategy(
-                                                ResolutionStrategy(
-                                                    if (nativeAspect == 1) Size(640, 360) else Size(640, 480),
-                                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                if (candidate.standardJpeg) {
+                                    // 標準候選：不要自訂 640×360/640×480 ResolutionSelector，
+                                    // 讓 CameraX 用標準 surface combination 協商，避免再次掉 analysis。
+                                    analysisBuilder.build()
+                                } else {
+                                    analysisBuilder
+                                        .setResolutionSelector(
+                                            ResolutionSelector.Builder()
+                                                .setAspectRatioStrategy(aspectStrategy)
+                                                .setResolutionStrategy(
+                                                    ResolutionStrategy(
+                                                        if (nativeAspect == 1) Size(640, 360) else Size(640, 480),
+                                                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER
+                                                    )
                                                 )
-                                            )
-                                            .build()
-                                    )
-                                    .build()
+                                                .build()
+                                        )
+                                        .build()
+                                }
                             } catch (e: Exception) {
                                 Log.w(TAG, "即時預覽 ImageAnalysis 建立失敗，降級原生預覽: ${e.message}")
                                 null
@@ -1689,6 +1782,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                                     // 分析幀是 CPU 即時預覽的真實像素證據；串流狀態不算。
                                     if (analysisFirstFrameEpoch != epoch) {
                                         analysisFirstFrameEpoch = epoch
+                                        if (firstAppliedFrameEpoch != epoch) {
+                                            firstAppliedFrameEpoch = epoch
+                                            firstAppliedFrameSource = "analysis"
+                                        }
                                         if (!frameReceivedEmitted) {
                                             frameReceivedEmitted = true
                                             mainHandler.post {
@@ -1724,10 +1821,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
 
                         val captureBuilder: ImageCapture
                         if (candidate.standardJpeg) {
-                            // 候選 3：全新 ImageCapture.Builder() 的標準 JPEG；不套 RAW / Ultra HDR /
-                            // 強制比例 / 手動 Camera2 interop，只保留裝置方向。
+                            // 標準候選：全新 ImageCapture.Builder() 的標準 JPEG；不套 RAW / Ultra HDR /
+                            // 強制比例 / 手動 Camera2 interop，只保留裝置方向與使用者閃燈要求。
                             captureBuilder = ImageCapture.Builder()
                                 .setTargetRotation(displayRotation)
+                                .setFlashMode(currentFlashMode)
                                 .build()
                         } else {
                             val builder = ImageCapture.Builder()
@@ -1865,8 +1963,10 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             }
             Log.i(
                 TAG,
-                "候選綁定成功: kind=${selectedCandidate.kind} attempts=$attemptCount " +
-                    "degraded=${previewDegradedReason ?: "none"} stage=$previewStage"
+                "候選綁定成功: requested=$requestedStage actual=$previewStage " +
+                    "candidate=${selectedCandidate.kind} attempts=$attemptCount " +
+                    "degraded=${previewDegradedReason ?: "none"} " +
+                    "bind=${boundRound.attempts.joinToString("|") { "${it.kind}:${if (it.succeeded) "ok" else "fail"}" }}"
             )
 
             // A02-R: the bound stream's own public rotation (resolutionInfo)
@@ -1921,10 +2021,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 supportsDaylight = wb != null && android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_DAYLIGHT in wb &&
                     android.hardware.camera2.CaptureRequest.CONTROL_AWB_MODE_AUTO in wb
             }
-            if (!hasFlash || chosenPreviewPlan.applyExposure) {
-                currentFlashMode = ImageCapture.FLASH_MODE_OFF
-                imageCapture?.flashMode = currentFlashMode
-            }
+            applyFlashModeToCurrentUseCase("bind")
             camera?.cameraInfo?.torchState?.observe(lifecycleOwner) {
                 if (epoch == bindEpoch) {
                     confirmedTorchOn = camera?.cameraInfo?.torchState?.value ==
@@ -1936,6 +2033,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         torchFailureReason = null
                     }
                     syncTorchReadback()
+                    applyFlashModeToCurrentUseCase("torch_readback")
                     onStateChanged?.invoke(currentState)
                 }
             }
@@ -1955,7 +2053,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 options = chosenManualOptions,
                 cameraId = actualId
             )
-            if (selectedCandidate.kind == PreviewBindCandidatePolicy.Kind.STANDARD_JPEG &&
+            boundCandidateKind = selectedCandidate.kind
+            lastBindAttemptSummary = boundRound.attempts.joinToString("|") { a ->
+                "${a.kind}:${if (a.succeeded) "ok" else "fail"}"
+            }
+            if (selectedCandidate.standardJpeg &&
                 boundManualState.requestedRevision > boundManualState.appliedRevision
             ) {
                 // 標準 JPEG 候選沒有掛手動 Camera2 interop：不能讓手動要求停在
@@ -1991,6 +2093,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             executor.execute { probeRawCapabilities() }
             refreshCameraControls()
             applyManualExposureToCamera(epoch)
+            applyFlashModeToCurrentUseCase("post_bind")
             if (chosenDecision.downgradeReason != null) {
                 logState(
                     CameraState.SESSION_CONFIGURED,
@@ -2097,24 +2200,123 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         executor.execute { probeRawCapabilities() }
     }
 
-    fun cycleFlashMode(): Int {
-        // R99 Feature State: the cycle order now has a single tested authority
-        // (FlashModePolicy) shared with the UI icon/tint mapping, instead of a
-        // duplicated when-branch that could drift from what CameraScreen shows.
+    fun cycleFlashMode(): Int =
+        setFlashMode(FlashModePolicy.nextCameraXValue(currentFlashMode))
+
+    /**
+     * vc91：直接指定閃燈模式（OFF / AUTO / ON），與常亮 torch 分離。
+     * 目標值先經 FlashModePolicy 正規化；任何互斥或失敗都只記錄原因，
+     * 不把 requested 悄悄改成其他模式。
+     */
+    fun setFlashMode(target: Int): Int {
+        // 只接受三個合法 CameraX 值；不合法時退回既有 cycle，不靜默改成其他模式。
+        val valid = target == ImageCapture.FLASH_MODE_OFF ||
+            target == ImageCapture.FLASH_MODE_AUTO ||
+            target == ImageCapture.FLASH_MODE_ON
+        val next = if (valid) target else FlashModePolicy.nextCameraXValue(currentFlashMode)
+        val manualExposure = previewManualPlan.applyExposure ||
+            manualExposureActive || manualExposureAeOffActive
         val blocked = ControlRequestPolicy.flashBlockedReason(
             hasFlash = hasFlash,
-            torchOn = isTorchOn,
-            manualExposure = previewManualPlan.applyExposure
+            torchOn = isTorchOn || requestedTorchOn,
+            manualExposure = manualExposure
         )
         if (blocked != null) {
             controlNote = blocked
+            flashStatus = ControlStatus.FAILED
+            flashFailureReason = blocked
+            flashFeedbackEpoch = bindEpoch
             logState(currentState, message = blocked)
+            onStateChanged?.invoke(currentState)
             return currentFlashMode
         }
-        currentFlashMode = FlashModePolicy.nextCameraXValue(currentFlashMode)
-        imageCapture?.flashMode = currentFlashMode
+        currentFlashMode = next
+        flashStatus = ControlStatus.PENDING
+        flashFailureReason = null
+        flashFeedbackEpoch = bindEpoch
+        applyFlashModeToCurrentUseCase("set")
         onStateChanged?.invoke(currentState)
         return currentFlashMode
+    }
+
+    /**
+     * vc91：把 requested 閃燈模式套到 ImageCapture，並用 use-case 真回讀確認。
+     * 無燈→UNSUPPORTED、手動 AE→FAILED(互斥)、torch 開啟→FAILED(互斥)，
+     * 都只暫時把實際 use-case 設 OFF，不改掉使用者要求的 currentFlashMode；
+     * 解除互斥後會再套回 requested。
+     */
+    private fun applyFlashModeToCurrentUseCase(trigger: String): Int {
+        flashFeedbackEpoch = bindEpoch
+        val manualExposure = manualExposureActive || manualExposureAeOffActive ||
+            previewManualPlan.applyExposure
+        val torchActive = isTorchOn || requestedTorchOn
+        val blocked = ControlRequestPolicy.flashBlockedReason(
+            hasFlash = hasFlash,
+            torchOn = torchActive,
+            manualExposure = manualExposure
+        )
+        val requested = currentFlashMode
+        val effective = when {
+            !hasFlash -> ImageCapture.FLASH_MODE_OFF
+            blocked != null -> ImageCapture.FLASH_MODE_OFF
+            else -> requested
+        }
+        val capture = imageCapture
+        if (capture == null) {
+            flashUseCaseMode = -1
+            flashConfirmedMode = -1
+            flashStatus = when {
+                !hasFlash -> ControlStatus.UNSUPPORTED
+                blocked != null -> ControlStatus.FAILED
+                else -> ControlStatus.PENDING
+            }
+            flashFailureReason = when {
+                !hasFlash -> ControlRequestPolicy.FLASH_NO_FLASH
+                blocked != null -> blocked
+                else -> "FLASH:NOT_BOUND"
+            }
+            return effective
+        }
+        return try {
+            capture.flashMode = effective
+            val readback = capture.flashMode
+            flashUseCaseMode = readback
+            when {
+                !hasFlash -> {
+                    flashConfirmedMode = -1
+                    flashStatus = ControlStatus.UNSUPPORTED
+                    flashFailureReason = ControlRequestPolicy.FLASH_NO_FLASH
+                }
+                blocked != null -> {
+                    flashConfirmedMode = readback
+                    flashStatus = ControlStatus.FAILED
+                    flashFailureReason = blocked
+                }
+                readback == effective -> {
+                    flashConfirmedMode = readback
+                    flashStatus = ControlStatus.CONFIRMED
+                    flashFailureReason = null
+                }
+                else -> {
+                    flashConfirmedMode = -1
+                    flashStatus = ControlStatus.FAILED
+                    flashFailureReason = "FLASH:USE_CASE_READBACK_MISMATCH"
+                }
+            }
+            Log.i(
+                TAG,
+                "閃燈回讀($trigger): requested=$requested effective=$effective " +
+                    "readback=$readback status=$flashStatus reason=${flashFailureReason ?: "none"}"
+            )
+            effective
+        } catch (e: Throwable) {
+            flashUseCaseMode = -1
+            flashConfirmedMode = -1
+            flashStatus = ControlStatus.FAILED
+            flashFailureReason = "FLASH:APPLY_FAILED:${e.javaClass.simpleName}"
+            Log.w(TAG, "閃燈套用失敗: ${e.message}")
+            effective
+        }
     }
 
     /**
@@ -2353,19 +2555,27 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
         val state = evState
         if (state == null) {
-            controlNote = "EV 未套用：尚未讀到曝光能力"
+            evRequestFailed = true
+            evFailureReason = "EV 未套用：尚未讀到曝光能力"
+            controlNote = evFailureReason ?: "EV 未套用"
             logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
             return
         }
         if (!CameraControlPolicy.isEvUsable(state)) {
+            evRequestFailed = true
+            evFailureReason = "EV 未支援：裝置回報不支援曝光補償"
             controlNote = "EV 未支援：裝置回報不支援曝光補償"
             logState(currentState, message = controlNote)
+            onStateChanged?.invoke(currentState)
             return
         }
         // C2：AE_MODE_OFF（手動曝光）期間 EV 互斥；切回自動清掉手動要求後才放行。
         Camera2ControlPolicy.evBlockedReason(
             manualExposureActive || manualExposureAeOffActive || previewManualPlan.applyExposure
         )?.let { blocked ->
+            evRequestFailed = true
+            evFailureReason = blocked
             controlNote = blocked
             logState(currentState, message = blocked)
             onStateChanged?.invoke(currentState)
@@ -2375,13 +2585,13 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // R97-07：只記錄要求值；確認值等 ExposureState 回寫。
         requestedEvIndex = idx
         evRequestFailed = false
+        evFailureReason = null
         val serial = ++evSerial
         try {
             val epoch = bindEpoch
             val future = camera?.cameraControl?.setExposureCompensationIndex(idx)
             // RG-R99: ExposureState is not a LiveData, so nobody re-reads the
-            // confirmed EV index after a request. Without this the honest-state
-            // UI would show "調整中…" forever. On completion, read the ACTUAL
+            // confirmed EV index after a request. On completion, read the ACTUAL
             // exposureCompensationIndex back from hardware (never trust the
             // requested idx) and notify so the label reaches CONFIRMED/FAILED.
             future?.addListener({
@@ -2394,10 +2604,18 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                 } catch (_: Throwable) { null }
                 if (confirmed != null) {
                     evIndex = confirmed
+                    if (confirmed == idx) {
+                        evRequestFailed = false
+                        evFailureReason = null
+                    } else {
+                        evRequestFailed = true
+                        evFailureReason = "EV 回讀不一致：要求 $idx 實際 $confirmed"
+                        controlNote = evFailureReason ?: "EV 未套用"
+                    }
                 } else {
                     evRequestFailed = true
-                    requestedEvIndex = evIndex
-                    controlNote = "EV 未套用"
+                    evFailureReason = "EV 請求失敗或無硬體回讀"
+                    controlNote = evFailureReason ?: "EV 未套用"
                 }
                 mainHandler.post { onStateChanged?.invoke(currentState) }
             }, ContextCompat.getMainExecutor(context))
@@ -2405,7 +2623,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         } catch (e: Throwable) {
             Log.w(TAG, "設定曝光補償失敗: ${e.message}")
             evRequestFailed = true
-            requestedEvIndex = evIndex
+            evFailureReason = "EV 失敗：${e.message ?: "未知"}"
             controlNote = "EV 失敗"
             logState(currentState, message = controlNote)
             onStateChanged?.invoke(currentState)
@@ -2424,7 +2642,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             val blocked = dngControlState.requestEv(offsetEv, manualExposureActive = true)
             val reason = blocked.reason ?: Camera2ControlPolicy.evBlockedReason(true)
             evRequestFailed = true
-            requestedEvIndex = evIndex
+            evFailureReason = reason
             controlNote = "RAW/DNG EV 未套用：$reason"
             logState(currentState, message = controlNote)
             onStateChanged?.invoke(currentState)
@@ -2434,8 +2652,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val facts = cameraId?.let { RawCameraControlReader.read(context, it) }
         if (cameraId == null || facts == null) {
             evRequestFailed = true
-            requestedEvIndex = evIndex
-            controlNote = "RAW/DNG EV 未套用：camera facts unavailable (camera=$cameraId) / DEVICE_PENDING"
+            evFailureReason = "RAW/DNG EV 未套用：camera facts unavailable (camera=$cameraId) / DEVICE_PENDING"
+            controlNote = evFailureReason ?: "RAW/DNG EV 未套用"
             logState(currentState, message = controlNote)
             onStateChanged?.invoke(currentState)
             return
@@ -2444,7 +2662,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         val result = dngControlState.requestEv(offsetEv, manualExposureActive = false)
         if (!result.accepted) {
             evRequestFailed = true
-            requestedEvIndex = evIndex
+            evFailureReason = result.reason ?: RawDngControlPolicy.EV_UNSUPPORTED
             controlNote = "RAW/DNG EV 未套用：${result.reason ?: RawDngControlPolicy.EV_UNSUPPORTED}"
             logState(currentState, message = controlNote)
             onStateChanged?.invoke(currentState)
@@ -2452,6 +2670,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
         val plan = dngControlState.plannedEv
         evRequestFailed = false
+        evFailureReason = null
         if (plan != null) {
             requestedEvIndex = plan.index
             // 顯示用 range/step 來自同一個 camera ID；confirmed 仍等 CaptureResult。
@@ -2497,8 +2716,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             evIndex = es.exposureCompensationIndex
             requestedEvIndex = es.exposureCompensationIndex
             evRequestFailed = false
+            evFailureReason = null
         } catch (e: Throwable) {
             evState = null
+            evRequestFailed = true
+            evFailureReason = "EV 能力讀取失敗：${e.message ?: "未知"}"
             Log.w(TAG, "ExposureState 讀取失敗: ${e.message}")
         }
         try {
@@ -2573,7 +2795,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             lowerIndex = state?.lower ?: 0,
             upperIndex = state?.upper ?: 0,
             supported = (state?.supported ?: false) && !blockedByAeOff,
-            failed = evRequestFailed
+            failed = evRequestFailed,
+            reason = if (blockedByAeOff) Camera2ControlPolicy.EV_BLOCKED_BY_AE_OFF else evFailureReason
         )
     }
 
@@ -2763,15 +2986,18 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // CameraX 1.6.2 的 takePicture 沒有 CaptureRequestOptions 重載（四參數
         // 版本是兩個 OutputFileOptions）。手動鍵在 bind 時就已掛在
         // ImageCapture.Builder 上，這裡只負責記錄實際生效的是哪一組。
+        val flashRequestedAtShot = currentFlashMode
         try {
             capture.takePicture(
             outputOptions,
             executor,
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                    recordJpegFlashExif(outputFile, flashRequestedAtShot)
                     mainHandler.post {
                         setCaptureFeedback(CaptureQueuePolicy.Feedback.SAVING)
                         releaseCaptureSlot()
+                        onStateChanged?.invoke(currentState)
                         logState(
                             CameraState.CAPTURE_SUCCEEDED,
                             message = "拍照成功: ${outputFile.name} (${outputFile.length()} bytes)" +
@@ -2816,6 +3042,34 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             return null
         }
         return frozenContext
+    }
+
+    /**
+     * vc91：以拍攝結果（JPEG EXIF FLASH）核對 requested 閃燈；只記錄真實欄位，
+     * 缺失或不相符時明示，不以 UI 文字假裝已觸發。
+     */
+    private fun recordJpegFlashExif(file: File, requestedMode: Int) {
+        val tag = runCatching {
+            ExifInterface(file.absolutePath).getAttributeInt(ExifInterface.TAG_FLASH, -1)
+        }.getOrElse { -1 }
+        val fired: Boolean? = if (tag >= 0) (tag and 0x1) != 0 else null
+        val mismatch = when {
+            fired == null && requestedMode == ImageCapture.FLASH_MODE_ON -> "FLASH:EXIF_MISSING"
+            fired != null && requestedMode == ImageCapture.FLASH_MODE_ON && !fired -> "FLASH:EXIF_NOT_FIRED"
+            fired != null && requestedMode == ImageCapture.FLASH_MODE_OFF && fired -> "FLASH:EXIF_FIRED_WHEN_OFF"
+            else -> null
+        }
+        flashLastShotMode = requestedMode
+        flashLastShotExif = tag
+        flashLastShotMismatch = mismatch
+        if (mismatch != null) {
+            flashStatus = ControlStatus.FAILED
+            flashFailureReason = mismatch
+        }
+        Log.i(
+            TAG,
+            "閃燈拍攝回讀: requested=$requestedMode exifFlash=$tag fired=$fired mismatch=${mismatch ?: "none"}"
+        )
     }
 
     /**
@@ -3099,8 +3353,8 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         ) {
             val cleared = dngControlState.requestEv(0f, manualExposureActive = true)
             evRequestFailed = true
-            requestedEvIndex = evIndex
-            controlNote = "RAW/DNG EV 互斥：${cleared.reason ?: RawDngControlPolicy.EV_BLOCKED_BY_AE_OFF}"
+            evFailureReason = cleared.reason ?: RawDngControlPolicy.EV_BLOCKED_BY_AE_OFF
+            controlNote = "RAW/DNG EV 互斥：$evFailureReason"
             logState(currentState, message = controlNote)
         }
 
@@ -3118,6 +3372,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         // C2：先讓 Camera2CameraControl 套用/清除目前 session 的手動選項；
         // 重綁完成後 bindPreviewAndCapture 會再套一次（Camera2Control 跟著新相機）。
         applyManualExposureToCamera(bindEpoch)
+        applyFlashModeToCurrentUseCase("manual_request")
         // 拖滑杆時值一直在動，夾限之後卻可能完全相同 —— 那種情況重綁只是
         // 讓預覽閃一下，不需要做。
         if (nextOptions == appliedManualOptions &&
@@ -3769,10 +4024,16 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         }
         val preset = gpuPreviewPreset
         val ownerRef = lifecycleOwner
+        val effectEpoch = bindEpoch
         val effect = FilmPreviewEffect.create(object : FilmPreviewEffect.Listener {
             override fun onGpuPreviewActive() {
                 mainHandler.post {
                     if (effectToken != gpuEffectGeneration) return@post
+                    if (bindEpoch == effectEpoch && firstAppliedFrameSource != "gpu") {
+                        firstAppliedFrameEpoch = effectEpoch
+                        firstAppliedFrameSource = "gpu"
+                        Log.i(TAG, "首幀套用: source=gpu epoch=$effectEpoch stage=$previewStage")
+                    }
                     if (gpuPreviewStatus != GpuPreviewStatus.ACTIVE) {
                         gpuPreviewStatus = GpuPreviewStatus.ACTIVE
                         onGpuPreviewStatus?.invoke(GpuPreviewStatus.ACTIVE)

@@ -2,6 +2,7 @@ package com.spektrashoot.app.camera
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -129,20 +130,26 @@ class PreviewBindCandidateFlowTest {
     @Test
     fun candidatePolicyIsFiniteAndStandardJpegStripsAllCustomConfig() {
         val all = PreviewBindCandidatePolicy.candidates(hasEffect = true, hasAnalysis = true)
-        assertEquals(3, all.size)
+        assertEquals(4, all.size)
         assertEquals(
             listOf(
                 PreviewBindCandidatePolicy.Kind.CURRENT_CONFIG,
-                PreviewBindCandidatePolicy.Kind.NO_OPTIONAL,
+                PreviewBindCandidatePolicy.Kind.STANDARD_FEATURES,
+                PreviewBindCandidatePolicy.Kind.STANDARD_ANALYSIS,
                 PreviewBindCandidatePolicy.Kind.STANDARD_JPEG
             ),
             all.map { it.kind }
         )
         assertTrue(all[0].includesEffect && all[0].includesAnalysis)
         assertNull(all[0].reason)
-        assertFalse(all[1].includesEffect || all[1].includesAnalysis)
-        assertEquals(PreviewBindCandidatePolicy.REASON_OPTIONAL_FEATURES_DROPPED, all[1].reason)
-        val standard = all[2]
+        assertTrue(all[1].standardJpeg)
+        assertTrue(all[1].includesEffect && all[1].includesAnalysis)
+        assertNull(all[1].reason)
+        assertTrue(all[2].standardJpeg)
+        assertTrue(all[2].includesAnalysis)
+        assertFalse(all[2].includesEffect)
+        assertEquals(PreviewBindDegradationPolicy.REASON_GPU_PREVIEW_BIND_FAILED, all[2].reason)
+        val standard = all[3]
         assertTrue(standard.standardJpeg)
         assertEquals(PreviewBindCandidatePolicy.REASON_STANDARD_JPEG_FALLBACK, standard.reason)
         assertFalse(standard.includesEffect || standard.includesAnalysis)
@@ -157,6 +164,21 @@ class PreviewBindCandidateFlowTest {
         assertEquals(3, native.size)
         assertNull(native[1].reason)
         assertEquals(PreviewBindCandidatePolicy.REASON_STANDARD_JPEG_FALLBACK, native[2].reason)
+
+        // WITH_ANALYSIS：自訂設定失敗後先換標準 builder 保留分析，最後才純 JPEG。
+        val analysisOnly = PreviewBindCandidatePolicy.candidates(hasEffect = false, hasAnalysis = true)
+        assertEquals(
+            listOf(
+                PreviewBindCandidatePolicy.Kind.CURRENT_CONFIG,
+                PreviewBindCandidatePolicy.Kind.STANDARD_ANALYSIS,
+                PreviewBindCandidatePolicy.Kind.STANDARD_JPEG
+            ),
+            analysisOnly.map { it.kind }
+        )
+        assertTrue(analysisOnly[1].standardJpeg && analysisOnly[1].includesAnalysis)
+        assertFalse(analysisOnly[1].includesEffect)
+        assertNull(analysisOnly[1].reason)
+        assertFalse(analysisOnly[2].includesAnalysis)
     }
 
     @Test
@@ -164,7 +186,8 @@ class PreviewBindCandidateFlowTest {
         val binder = FakeBinder(
             failingKinds = setOf(
                 PreviewBindCandidatePolicy.Kind.CURRENT_CONFIG,
-                PreviewBindCandidatePolicy.Kind.NO_OPTIONAL
+                PreviewBindCandidatePolicy.Kind.STANDARD_FEATURES,
+                PreviewBindCandidatePolicy.Kind.STANDARD_ANALYSIS
             )
         )
         val (result, factory) = run(binder = binder)
@@ -172,26 +195,28 @@ class PreviewBindCandidateFlowTest {
         assertTrue(result is PreviewBindRoundResult.Bound)
         val bound = result as PreviewBindRoundResult.Bound
         assertEquals(PreviewBindCandidatePolicy.Kind.STANDARD_JPEG, bound.candidate.kind)
-        assertEquals(3, bound.attempts.size)
-        assertEquals(3, factory.created.size)
-        assertEquals(3, binder.boundUseCases.size)
+        assertEquals(4, bound.attempts.size)
+        assertEquals(4, factory.created.size)
+        assertEquals(4, binder.boundUseCases.size)
 
         // 每次重試都是全新物件，絕不重用已失敗的 use cases。
         val previews = factory.created.map { it.preview }
         val captures = factory.created.map { it.imageCapture }
-        assertEquals(3, previews.map { it.id }.toSet().size)
-        assertEquals(3, captures.map { it.id }.toSet().size)
+        assertEquals(4, previews.map { it.id }.toSet().size)
+        assertEquals(4, captures.map { it.id }.toSet().size)
         assertNotSame(previews[0], previews[1])
         assertNotSame(captures[0], captures[1])
         assertNotSame(previews[1], previews[2])
         assertNotSame(captures[1], captures[2])
+        assertNotSame(previews[2], previews[3])
+        assertNotSame(captures[2], captures[3])
 
         // binder 收到的是 factory 實際建立的那三個物件（不是字串/描述）。
         assertEquals(factory.created, binder.boundUseCases)
 
         // 前兩個失敗的候選都有清理；成功候選不清理。
-        assertEquals(listOf(factory.created[0], factory.created[1]), factory.cleaned)
-        assertEquals(2, binder.unbindCalls)
+        assertEquals(listOf(factory.created[0], factory.created[1], factory.created[2]), factory.cleaned)
+        assertEquals(3, binder.unbindCalls)
 
         // 標準 JPEG 候選真的沒有自訂 filter、強制尺寸、RAW/Ultra HDR、手動 interop、分析、GPU。
         val success = bound.useCases
@@ -212,23 +237,24 @@ class PreviewBindCandidateFlowTest {
     fun allCandidatesFailExitsFiniteAndReturnsRetryableError() {
         val binder = FakeBinder(failAll = true)
         val runs = 100
-        // 同一輪最多 3 次；即使重複呼叫，每次也都有限退出，不會背景循環。
+        // 同一輪最多 4 次；即使重複呼叫，每次也都有限退出，不會背景循環。
         repeat(runs) {
             val binderLocal = FakeBinder(failAll = true)
             val (result, factory) = run(binder = binderLocal)
             assertTrue(result is PreviewBindRoundResult.Exhausted)
             val exhausted = result as PreviewBindRoundResult.Exhausted
-            assertEquals(3, exhausted.attempts.size)
-            assertEquals(3, exhausted.errors.size)
-            assertEquals(3, factory.created.size)
-            assertEquals(3, binderLocal.bindCalls)
-            assertEquals(3, factory.cleaned.size)
-            assertEquals(3, binderLocal.unbindCalls)
+            assertEquals(4, exhausted.attempts.size)
+            assertEquals(4, exhausted.errors.size)
+            assertEquals(4, factory.created.size)
+            assertEquals(4, binderLocal.bindCalls)
+            assertEquals(4, factory.cleaned.size)
+            assertEquals(4, binderLocal.unbindCalls)
             assertTrue(exhausted.lastError.message!!.contains("No supported surface combination"))
             assertEquals(
                 listOf(
                     PreviewBindCandidatePolicy.Kind.CURRENT_CONFIG,
-                    PreviewBindCandidatePolicy.Kind.NO_OPTIONAL,
+                    PreviewBindCandidatePolicy.Kind.STANDARD_FEATURES,
+                    PreviewBindCandidatePolicy.Kind.STANDARD_ANALYSIS,
                     PreviewBindCandidatePolicy.Kind.STANDARD_JPEG
                 ),
                 exhausted.attempts.map { it.kind }
@@ -246,19 +272,19 @@ class PreviewBindCandidateFlowTest {
 
         assertTrue(result is PreviewBindRoundResult.Bound)
         val bound = result as PreviewBindRoundResult.Bound
-        assertEquals(PreviewBindCandidatePolicy.Kind.NO_OPTIONAL, bound.candidate.kind)
+        assertEquals(PreviewBindCandidatePolicy.Kind.STANDARD_FEATURES, bound.candidate.kind)
         assertEquals(2, bound.attempts.size)
         assertEquals(2, factory.created.size)
-        // 不再嘗試第三個候選（既已可拍）。
         assertEquals(2, binder.bindCalls)
         assertEquals(1, factory.cleaned.size)
 
-        // GPU 升層失敗後保留的組合：Preview + ImageCapture 可拍，沒有 GPU/分析。
+        // 自訂配置失敗後，標準 builder 仍帶著 GPU/分析恢復取景，同時保留可拍。
         assertNotNullUseCases(bound.useCases)
-        assertNull(bound.useCases.effect)
-        assertNull(bound.useCases.analysis)
-        assertTrue(bound.useCases.candidate.usesCurrentUseCaseConfig)
-        assertFalse(bound.useCases.candidate.standardJpeg)
+        assertNotNull(bound.useCases.effect)
+        assertNotNull(bound.useCases.analysis)
+        assertTrue(bound.useCases.candidate.standardJpeg)
+        assertTrue(bound.useCases.candidate.includesEffect)
+        assertTrue(bound.useCases.candidate.includesAnalysis)
     }
 
     @Test
@@ -332,7 +358,7 @@ class PreviewBindCandidateFlowTest {
         )
         assertTrue(
             "standard candidate uses plain JPEG capture builder with rotation only",
-            Regex("captureBuilder = ImageCapture\\.Builder\\(\\)\\s*\\n\\s*\\.setTargetRotation\\(displayRotation\\)\\s*\\n\\s*\\.build\\(\\)").containsMatchIn(runnerBody)
+            Regex("captureBuilder = ImageCapture\\.Builder\\(\\)\\s*\\n\\s*\\.setTargetRotation\\(displayRotation\\)\\s*\\n\\s*\\.setFlashMode\\(currentFlashMode\\)\\s*\\n\\s*\\.build\\(\\)").containsMatchIn(runnerBody)
         )
         assertTrue("standard candidate skips custom preview config", runnerBody.contains("if (candidate.standardJpeg) {"))
         assertTrue("failure cleanup shuts executor", runnerBody.contains("builtExecutor?.shutdownNow()"))
@@ -348,7 +374,7 @@ class PreviewBindCandidateFlowTest {
         assertTrue(
             "standard JPEG fallback must not leave a manual request pending forever",
             source.contains(
-                "selectedCandidate.kind == PreviewBindCandidatePolicy.Kind.STANDARD_JPEG &&\n" +
+                "selectedCandidate.standardJpeg &&\n" +
                     "                boundManualState.requestedRevision > boundManualState.appliedRevision"
             )
         )

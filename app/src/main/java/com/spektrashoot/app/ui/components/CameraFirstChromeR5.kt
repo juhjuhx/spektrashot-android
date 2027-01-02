@@ -6,9 +6,12 @@ package com.spektrashoot.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.spektrashoot.app.camera.FlashMode
 import com.spektrashoot.app.ui.theme.R5Palette
 
 private val R5Bg = R5Palette.bg
@@ -71,7 +76,50 @@ data class R5ChromeState(
     // P0 #107 lane D：取景層 + 像素證據（誠實狀態，不是像素保證）。
     val previewStatusLine: String? = null,
     // P0 #107 C/D：控制被拒／未支援的明示原因（ui.controlNote，非空時顯示）。
-    val controlNote: String? = null
+    val controlNote: String? = null,
+    // vc91：取景單一短狀態列（降級只給短狀態，長文收在可展開詳情／重試）。
+    val finderStatus: R5FinderStatus? = null,
+    // vc91：預覽開關改由「要求 enabled + busy」決定，不再被 hasFastPreview 卡死。
+    val previewToggleEnabled: Boolean = true,
+    // vc91：底片選擇狀態（選中／套用中／已套用／原生降級）。
+    val filmStateLabel: String? = null,
+    // vc91：EV 滑桿／重置／點測光（與 EV 數值分開）。
+    val evControl: R5EvControl? = null,
+    // vc91：閃燈 OFF/AUTO/ON 與常亮 torch ON/OFF，各自獨立按鈕。
+    val flashTorch: R5FlashTorchControl? = null
+)
+
+data class R5FinderStatus(
+    val line: String,
+    val detail: String? = null,
+    val retryEnabled: Boolean = false
+)
+
+data class R5EvControl(
+    val label: String,
+    val sliderValue: Float,
+    val min: Float,
+    val max: Float,
+    val step: Float,
+    val enabled: Boolean,
+    val resetEnabled: Boolean,
+    val failed: Boolean,
+    val meteringLabel: String,
+    val meteringEnabled: Boolean,
+    val meteringLocked: Boolean,
+    val blockedReason: String? = null
+)
+
+data class R5FlashTorchControl(
+    val flashLabel: String,
+    val flashEnabled: Boolean,
+    val flashModeLabel: String,
+    val flashConfirmed: Boolean,
+    val torchLabel: String,
+    val torchEnabled: Boolean,
+    val torchOn: Boolean,
+    val flashRequestedMode: Int = -1,
+    val flashConfirmedMode: Int = -1
 )
 data class R5ChromeActions(
     val openPanel: (R5Panel) -> Unit,
@@ -81,7 +129,15 @@ data class R5ChromeActions(
     val togglePreview: () -> Unit,
     val shoot: () -> Unit,
     val review: () -> Unit,
-    val flip: () -> Unit
+    val flip: () -> Unit,
+    // vc91：EV／點測光／閃燈／常亮各自獨立入口；重試走既有 cameraManager.retryPreview()。
+    val requestEv: (Float) -> Unit = {},
+    val resetEv: () -> Unit = {},
+    val toggleAeLock: () -> Unit = {},
+    val toggleFlash: () -> Unit = {},
+    val setFlashMode: (Int) -> Unit = {},
+    val toggleTorch: () -> Unit = {},
+    val retryPreview: () -> Unit = {}
 )
 
 @Composable
@@ -99,17 +155,80 @@ fun CameraFirstChromeR5(
         val landscape = maxWidth > maxHeight
         val panelMax = if (landscape) maxHeight * 0.82f else maxHeight * 0.40f
         val finderSlot: @Composable (Modifier) -> Unit = { slot ->
+            var detailExpanded by rememberSaveable { mutableStateOf(false) }
             Box(slot.background(Color.Black).clip(RoundedCornerShape(0.dp))) {
                 finder(Modifier.fillMaxSize())
-                TextButton(
-                    onClick = actions.togglePreview,
-                    enabled = !state.busy && state.hasFastPreview,
-                    colors = ButtonDefaults.textButtonColors(contentColor = R5Jade),
-                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                        .heightIn(min = 48.dp)
-                        .background(R5Bg.copy(alpha = 0.82f), RoundedCornerShape(5.dp))
-                        .semantics { contentDescription = "即時取景：${state.previewLabel}" }
-                ) { Text(state.previewLabel, maxLines = 1, fontSize = 11.sp) }
+                // vc91：取景只留「一個預覽開關 + 一條短狀態列」。開關只受 busy 影響，
+                // 關掉或尚無首幀時仍可再開；實際效果狀態獨立顯示在按鈕文字上。
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(6.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    TextButton(
+                        onClick = actions.togglePreview,
+                        enabled = state.previewToggleEnabled && !state.busy,
+                        colors = ButtonDefaults.textButtonColors(contentColor = R5Jade),
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .background(R5Bg.copy(alpha = 0.82f), RoundedCornerShape(5.dp))
+                            .semantics { contentDescription = "即時取景開關：${state.previewLabel}" }
+                    ) { Text(state.previewLabel, maxLines = 1, fontSize = 11.sp) }
+                    state.finderStatus?.let { st ->
+                        Row(
+                            Modifier.weight(1f, fill = false)
+                                .background(R5Bg.copy(alpha = 0.82f), RoundedCornerShape(5.dp))
+                                .semantics { contentDescription = st.line },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                st.line,
+                                color = R5Amber,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false).padding(horizontal = 8.dp)
+                            )
+                            if (st.detail != null) {
+                                TextButton(
+                                    onClick = { detailExpanded = !detailExpanded },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                        .semantics {
+                                            contentDescription = if (detailExpanded) "收起取景狀態詳情" else "展開取景狀態詳情"
+                                        }
+                                ) { Text(if (detailExpanded) "收起" else "詳情", fontSize = 11.sp, color = R5Jade) }
+                            }
+                        }
+                    }
+                }
+                // 降級／綁定失敗的展開詳情＋重試：使用者主動展開才出現，
+                // 高度受限並可滾動，不覆蓋取景主體與快門。
+                if (detailExpanded) {
+                    state.finderStatus?.detail?.let { detail ->
+                        Surface(
+                            modifier = Modifier.align(Alignment.TopStart).padding(top = 54.dp, start = 6.dp, end = 6.dp)
+                                .fillMaxWidth().heightIn(max = panelMax * 0.6f),
+                            shape = RoundedCornerShape(6.dp),
+                            color = R5Surface
+                        ) {
+                            Column(
+                                Modifier.verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(detail, color = R5Ink, fontSize = 11.sp)
+                                state.controlNote?.let { note ->
+                                    Text(note, color = R5Amber, fontSize = 11.sp)
+                                }
+                                if (state.finderStatus.retryEnabled) {
+                                    TextButton(
+                                        onClick = actions.retryPreview,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                            .semantics { contentDescription = "重試預覽綁定" }
+                                    ) { Text("重試", color = R5Jade) }
+                                }
+                            }
+                        }
+                    }
+                }
                 // This occupies the finder only. It never pushes/overlaps the shutter,
                 // status bar or another setting panel; use a single scrolling content.
                 state.panel?.let { selected ->
@@ -209,17 +328,8 @@ private fun panelTitle(p: R5Panel) = when (p) {
             }
         }
         HorizontalDivider(color = R5Line)
-        if (s.shootReason != null) {
+        if (s.shootReason != null && s.shootReason != s.finderStatus?.line) {
             Text(s.shootReason, color = R5Muted, fontSize = 10.sp, maxLines = 2,
-                overflow = TextOverflow.Ellipsis)
-        }
-        if (s.controlNote != null) {
-            Text(s.controlNote, color = R5Amber, fontSize = 10.sp, maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.semantics { contentDescription = "控制未套用：${s.controlNote}" })
-        }
-        if (s.previewStatusLine != null) {
-            Text(s.previewStatusLine, color = R5Muted, fontSize = 10.sp, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -227,6 +337,123 @@ private fun panelTitle(p: R5Panel) = when (p) {
             R5Field("EV", s.evLabel, !s.busy, { a.openPanel(R5Panel.EXPOSURE) }, Modifier.weight(1f))
             R5Field("ISO", s.isoLabel, !s.busy, { a.openPanel(R5Panel.ISO) }, Modifier.weight(1f))
             R5Field("快門", s.shutterLabel, !s.busy, { a.openPanel(R5Panel.SHUTTER) }, Modifier.weight(1f))
+        }
+        // vc91：曝光入口——EV 滑桿／歸零與點測光明確分開，不把測光當成已確認 EV。
+        s.evControl?.let { ev ->
+            Column(Modifier.fillMaxWidth()) {
+                Text(
+                    ev.label,
+                    color = if (ev.failed) R5Amber else R5Muted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.semantics { contentDescription = "曝光補償：${ev.label}" }
+                )
+                ev.blockedReason?.let { blocked ->
+                    Text(blocked, color = R5Amber, fontSize = 10.sp, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        onClick = { a.requestEv(ev.sliderValue - ev.step) },
+                        enabled = ev.enabled && ev.sliderValue > ev.min + 0.001f,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics { contentDescription = "降低曝光補償" }
+                    ) { Text("−") }
+                    Slider(
+                        value = ev.sliderValue.coerceIn(ev.min, ev.max),
+                        onValueChange = { a.requestEv(it) },
+                        valueRange = ev.min..ev.max,
+                        enabled = ev.enabled,
+                        modifier = Modifier.weight(1f)
+                            .semantics { contentDescription = "曝光補償滑桿，要求 ${ev.sliderValue} EV" }
+                    )
+                    TextButton(
+                        onClick = { a.requestEv(ev.sliderValue + ev.step) },
+                        enabled = ev.enabled && ev.sliderValue < ev.max - 0.001f,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics { contentDescription = "提高曝光補償" }
+                    ) { Text("+") }
+                    TextButton(
+                        onClick = a.resetEv,
+                        enabled = ev.resetEnabled,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics { contentDescription = "曝光補償歸零" }
+                    ) { Text("歸零", fontSize = 11.sp) }
+                }
+                TextButton(
+                    onClick = a.toggleAeLock,
+                    enabled = ev.meteringEnabled,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .semantics { contentDescription = ev.meteringLabel }
+                ) {
+                    Text(
+                        ev.meteringLabel,
+                        color = if (ev.meteringLocked) R5Jade else R5Muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        // vc91：閃燈 OFF/AUTO/ON 與常亮 ON/OFF 是兩個獨立按鈕，不藏在 EV 文字面板。
+        s.flashTorch?.let { ft ->
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // vc91：OFF / AUTO / ON 三顆直接按鈕，各自指定目標模式；
+                // 是否真的確認仍只由 flashConfirmedMode 回讀決定。
+                listOf(
+                    FlashMode.OFF to "關",
+                    FlashMode.AUTO to "自動",
+                    FlashMode.ON to "開"
+                ).forEach { (mode, label) ->
+                    val selected = if (ft.flashConfirmedMode >= 0)
+                        ft.flashConfirmedMode == mode.toCameraXValue()
+                    else
+                        ft.flashRequestedMode == mode.toCameraXValue()
+                    TextButton(
+                        onClick = { a.setFlashMode(mode.toCameraXValue()) },
+                        enabled = ft.flashEnabled,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = if (selected) "閃燈 $label，已選" else "閃燈 $label"
+                            }
+                    ) {
+                        Text(
+                            label,
+                            color = if (selected) R5Jade else R5Muted,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+                Text(
+                    ft.flashLabel,
+                    color = if (ft.flashConfirmed) R5Jade else R5Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                TextButton(
+                    onClick = a.toggleTorch,
+                    enabled = ft.torchEnabled,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                        .semantics { contentDescription = "常亮補光：${ft.torchLabel}" }
+                ) {
+                    Text(
+                        ft.torchLabel,
+                        color = if (ft.torchOn) R5Jade else R5Muted,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
         HorizontalDivider(color = R5Line)
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {

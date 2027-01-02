@@ -120,16 +120,43 @@ object LiveFilmPreview {
         plan(engine, liveActive, effectApplied).previewLabel
 
     /**
-     * 底片世代指紋：preset、強度、引擎、底片卷任一變更就會產生不同的鍵。
+     * 底片世代指紋：preset、強度、引擎、底片卷與選中配方任一變更就會產生不同的鍵。
      * 舊世代的在途影格在交付前因鍵不符而被丟棄。
      */
-    fun filmGeneration(preset: FilmPreset, strength: Float, engine: EngineType, rollToken: String?): Long {
+    fun filmGeneration(
+        preset: FilmPreset,
+        strength: Float,
+        engine: EngineType,
+        rollToken: String?,
+        recipeToken: String? = null
+    ): Long {
         var h = 17L
         h = h * 31 + preset.id.hashCode()
         h = h * 31 + strength.toBits().toLong()
         h = h * 31 + engine.ordinal.toLong()
         h = h * 31 + (rollToken?.hashCode() ?: 0)
+        h = h * 31 + (recipeToken?.hashCode() ?: 0)
         return h
+    }
+
+    enum class DeliveryDecision { ACCEPT, CLEARED, DISABLED, STALE_BIND_EPOCH, STALE_GENERATION }
+
+    /**
+     * 交付閘門的純判定：取消/停用/rebind/世代切換後，舊回呼一律不得覆蓋目前影格。
+     * ViewModel 與像素測試共用此判定，避免把原圖或舊世代當成新幀成功。
+     */
+    fun deliveryDecision(
+        deliveredKey: PreviewFrameKey,
+        expectedKey: PreviewFrameKey,
+        currentBindEpoch: Long,
+        cleared: Boolean,
+        previewEnabled: Boolean
+    ): DeliveryDecision = when {
+        cleared -> DeliveryDecision.CLEARED
+        !previewEnabled -> DeliveryDecision.DISABLED
+        deliveredKey.bindEpoch != currentBindEpoch -> DeliveryDecision.STALE_BIND_EPOCH
+        deliveredKey != expectedKey -> DeliveryDecision.STALE_GENERATION
+        else -> DeliveryDecision.ACCEPT
     }
 
     /** 幾何鍵：旋轉角度 + 前鏡 mirror + 共用 CropSpec 的來源尺寸與裁切矩形。 */
@@ -144,12 +171,16 @@ object LiveFilmPreview {
             "crop=${r.left},${r.top},${r.width},${r.height}"
     }
 
-    fun scaleToMaxEdge(source: Bitmap, maxLongEdge: Int): Bitmap {
-        val longEdge = max(source.width, source.height)
-        if (maxLongEdge <= 0 || longEdge <= maxLongEdge) return source
+    /** 預覽縮圖尺寸（純 JVM，供測試與 scaleToMaxEdge 共用）：長邊不超過 maxLongEdge。 */
+    fun scaledDimensions(width: Int, height: Int, maxLongEdge: Int): Pair<Int, Int> {
+        val longEdge = max(width, height)
+        if (maxLongEdge <= 0 || longEdge <= maxLongEdge) return width to height
         val scale = maxLongEdge.toFloat() / longEdge.toFloat()
-        val w = max(1, (source.width * scale).roundToInt())
-        val h = max(1, (source.height * scale).roundToInt())
+        return max(1, (width * scale).roundToInt()) to max(1, (height * scale).roundToInt())
+    }
+    fun scaleToMaxEdge(source: Bitmap, maxLongEdge: Int): Bitmap {
+        val (w, h) = scaledDimensions(source.width, source.height, maxLongEdge)
+        if (w == source.width && h == source.height) return source
         return Bitmap.createScaledBitmap(source, w, h, true)
     }
 
@@ -311,6 +342,16 @@ class LiveFilmPreviewPipeline(
     @Volatile
     private var currentKey: PreviewFrameKey? = null
 
+    /** 最近一次在 pipeline 執行緒實際耗時，供 UI 顯示真實預覽成本。 */
+    @Volatile
+    var lastRenderMs: Long = 0L
+        private set
+
+    /** 最近一次判定的結果原因（NativeOnly / Failed）；Applied 清為 null。 */
+    @Volatile
+    var lastVerdictReason: String? = null
+        private set
+
     /** 提交一幀。所有權轉移給本管線：被丟棄或處理後會 recycle。 */
     fun submit(
         bitmap: Bitmap,
@@ -355,6 +396,7 @@ class LiveFilmPreviewPipeline(
         try {
             while (!closed.get()) {
                 val req = gate.poll() ?: break
+                val startedMs = System.currentTimeMillis()
                 val verdict = if (req.key != currentKey) {
                     LiveFrameVerdict.Failed("STALE_KEY")
                 } else {
@@ -365,6 +407,12 @@ class LiveFilmPreviewPipeline(
                     } catch (_: Throwable) {
                         LiveFrameVerdict.Failed("RENDER_THREW")
                     }
+                }
+                lastRenderMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(0L)
+                lastVerdictReason = when (verdict) {
+                    is LiveFrameVerdict.Applied -> null
+                    is LiveFrameVerdict.NativeOnly -> verdict.reason
+                    is LiveFrameVerdict.Failed -> verdict.reason
                 }
                 when (val v = verdict) {
                     is LiveFrameVerdict.Failed -> {

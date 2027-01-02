@@ -70,7 +70,13 @@ object CameraSnapshotPolicy {
         /** P0 #107 A：分層取景所在層。 */
         previewStage: String = previous.previewStage,
         /** P0 #107 A：取景證據分級（串流／分析幀／GPU 首幀）。 */
-        previewEvidence: com.spektrashoot.app.camera.PreviewEvidencePolicy.Evidence = previous.previewEvidence
+        previewEvidence: com.spektrashoot.app.camera.PreviewEvidencePolicy.Evidence = previous.previewEvidence,
+        /** vc91：requested stage / 成功候選 / 首幀套用來源 / 嘗試摘要。 */
+        previewRequestedStage: String = previous.previewRequestedStage,
+        previewCandidate: String? = previous.previewCandidate,
+        previewFirstAppliedFrame: String? = previous.previewFirstAppliedFrame,
+        previewBindAttempts: String = previous.previewBindAttempts,
+        manualExposureActive: Boolean = previous.manualExposureActive
     ): CameraUiState = previous.copy(
         zoom = zoom,
         exposure = exposure,
@@ -90,6 +96,11 @@ object CameraSnapshotPolicy {
         bindError = bindError,
         controlNote = controlNote,
         previewStage = previewStage,
-        previewEvidence = previewEvidence
+        previewEvidence = previewEvidence,
+        previewRequestedStage = previewRequestedStage,
+        previewCandidate = previewCandidate,
+        previewFirstAppliedFrame = previewFirstAppliedFrame,
+        previewBindAttempts = previewBindAttempts,
+        manualExposureActive = manualExposureActive
     )
 }

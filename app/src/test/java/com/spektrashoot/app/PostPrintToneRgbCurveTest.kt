@@ -79,7 +79,7 @@ class PostPrintToneRgbCurveTest {
         val t = PostPrintTone.fromJsonString(restored.postPrintToneJson)
         assertEquals(listOf(0f, 0.35f, 0.8f, 1f), t.redCurvePoints)
         assertEquals(listOf(0.05f, 0.25f, 0.75f, 1f), t.blueCurvePoints)
-        assertEquals("SCHEMA_VERSION 不得因 tone 欄位改變", 6, FilmRecipe.SCHEMA_VERSION)
+        assertEquals("SCHEMA_VERSION 應因 vc91 filmStrength 欄位提升，不得因 tone 欄位改變", 7, FilmRecipe.SCHEMA_VERSION)
     }
 
     @Test

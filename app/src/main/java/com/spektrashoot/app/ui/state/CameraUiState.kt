@@ -53,7 +53,9 @@ data class EvState(
     val step: Float = 0.33333334f,
     val lowerIndex: Int = 0,
     val upperIndex: Int = 0,
-    val status: ControlStatus = ControlStatus.IDLE
+    val status: ControlStatus = ControlStatus.IDLE,
+    /** vc91：EV 被拒／失敗的明示原因（null = 無）；requested 不因失敗冒充 confirmed。 */
+    val reason: String? = null
 ) {
     val isUsable: Boolean get() = lowerIndex != upperIndex
     val minEv: Float get() = lowerIndex * step
@@ -105,7 +107,12 @@ data class FinderReadback(
     val locked: Boolean? = null,
     val daylightSupported: Boolean = false,
     val daylight: Boolean? = null,
-    val note: String = ""
+    val note: String = "",
+    /** vc91：拍照閃燈的 requested / confirmed / status / reason（與常亮 torch 分開）。 */
+    val flashRequestedMode: Int = 0,
+    val flashConfirmedMode: Int = -1,
+    val flashStatus: ControlStatus = ControlStatus.IDLE,
+    val flashReason: String? = null
 )
 
 data class CameraUiState(
@@ -158,5 +165,13 @@ data class CameraUiState(
      */
     val previewDegradedReason: String? = null,
     /** P0 急修：最近一次綁定失敗訊息（null = 沒有失敗）；畫面據此顯示錯誤與重試。 */
-    val bindError: String? = null
+    val bindError: String? = null,
+    /** vc91：本次綁定要求的 stage 與實際成功候選（diagnostics / UI 短狀態）。 */
+    val previewRequestedStage: String = "NATIVE_ONLY",
+    val previewCandidate: String? = null,
+    /** vc91：首幀實際套用來源（analysis / gpu）與本輪候選嘗試摘要。 */
+    val previewFirstAppliedFrame: String? = null,
+    val previewBindAttempts: String = "",
+    /** vc91：手動曝光（AE_MODE_OFF）是否生效中；EV / 閃燈與其互斥。 */
+    val manualExposureActive: Boolean = false
 )

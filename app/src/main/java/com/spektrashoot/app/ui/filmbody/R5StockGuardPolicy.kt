@@ -17,10 +17,16 @@ object R5StockGuardPolicy {
         rollLoaded: Boolean,
         loadedFilmStock: String?,
         requestedPresetId: String
-    ): StockChangeDecision = when {
-        !rollLoaded -> StockChangeDecision.ALLOW
-        loadedFilmStock == null -> StockChangeDecision.ALLOW
-        loadedFilmStock == requestedPresetId -> StockChangeDecision.ALLOW
-        else -> StockChangeDecision.BLOCK_ROLL_LOCKED
+    ): StockChangeDecision {
+        if (!rollLoaded) return StockChangeDecision.ALLOW
+        if (loadedFilmStock == null) return StockChangeDecision.ALLOW
+        // 舊卷可能存 legacy id；只把已核對的等價 alias 正規化後視為同款。
+        val loaded = com.spektrashoot.app.model.FilmStockCatalogue.canonicalIdOrSelf(loadedFilmStock)
+        val requested = com.spektrashoot.app.model.FilmStockCatalogue.canonicalIdOrSelf(requestedPresetId)
+        return if (loaded == requested) {
+            StockChangeDecision.ALLOW
+        } else {
+            StockChangeDecision.BLOCK_ROLL_LOCKED
+        }
     }
 }

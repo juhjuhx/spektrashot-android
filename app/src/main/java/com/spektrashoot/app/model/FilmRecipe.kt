@@ -1,5 +1,6 @@
 package com.spektrashoot.app.model
 
+import com.spektrashoot.app.render.FilmPresetResolver
 import com.spektrashoot.app.render.SourceEncoding
 import org.json.JSONObject
 
@@ -75,14 +76,14 @@ data class FilmRecipe(
     fun toSpektraLabParamsJson(sourceEncoding: SourceEncoding = SourceEncoding.DEFAULT): String {
         val root = JSONObject()
 
-        root.put("film_stock", filmProfileId)
-        val paper = if (paperProfileId == "scan_direct" || paperProfileId.isEmpty()) {
-            val stock = FilmStockCatalogue.byId(filmProfileId)
-            stock?.defaultPrintMedium ?: "kodak_portra_endura"
-        } else {
-            paperProfileId
-        }
-        root.put("print_stock", paper)
+        // canonical resolver：等價舊 id → canonical；未知/不可用 id 保留原樣，
+        // 讓 native 回報可診斷的缺表錯誤，絕不靜默替換成預設或他款。
+        val resolution = FilmPresetResolver.resolveCanonical(filmProfileId)
+        val canonicalFilmId = resolution.canonicalId
+        root.put("film_stock", canonicalFilmId)
+        // scan_direct 是內部掃描目標、不是 profile 檔；recipe 仍保留 scan_direct 語意，
+        // 只在送往 native 時映射到可載入印紙（明選的其他紙張保持原樣）。
+        root.put("print_stock", FilmStockCatalogue.nativePaperFor(canonicalFilmId, paperProfileId))
 
         root.put("exposure_compensation_ev", filmExposureEV.coerceIn(-8.0f, 8.0f).toDouble())
         root.put("auto_exposure", false)
@@ -122,8 +123,7 @@ data class FilmRecipe(
         root.put("output_color_space", outputColorSpace)
         root.put("output_cctf_encoding", true)
 
-        val stock = FilmStockCatalogue.byId(filmProfileId)
-        if (stock?.category == FilmCategory.COLOR_REVERSAL || paperProfileId == "scan_direct") {
+        if (resolution.isReversal || paperProfileId == FilmStockCatalogue.INTERNAL_SCAN_DIRECT) {
             root.put("scan_film", true)
         } else {
             root.put("scan_film", false)
@@ -252,7 +252,9 @@ data class FilmRecipe(
                     EngineType.valueOf(obj.optString("engineType", EngineType.SPECTRAL.name))
                 }.getOrDefault(EngineType.SPECTRAL),
                 engineVersion = obj.optString("engineVersion", "1.0.0"),
-                filmProfileId = obj.optString("filmProfileId", default.filmProfileId),
+                filmProfileId = FilmPresetResolver.canonicalRecipeFilmId(
+                    obj.optString("filmProfileId", default.filmProfileId)
+                ),
                 paperProfileId = obj.optString("paperProfileId", default.paperProfileId),
                 filmFormat = obj.optString("filmFormat", default.filmFormat),
                 filmFormatMm = obj.optDouble("filmFormatMm", default.filmFormatMm.toDouble()).toFloat(),
@@ -319,7 +321,7 @@ data class FilmRecipe(
                 halationStrength = 1.0f,
                 glareActive = true,
                 glareStrength = 0.8f,
-                filmStrength = FilmPresets.byId(stock.id)?.strength ?: 1.0f
+                filmStrength = stock.fastStrength
             )
         }
 

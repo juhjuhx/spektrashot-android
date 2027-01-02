@@ -35,6 +35,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.material3.*
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -54,7 +56,10 @@ import com.spektrashoot.app.camera.FinderPolicy
 import com.spektrashoot.app.finish.AspectRatioPolicy
 import com.spektrashoot.app.library.PhotoEntity
 import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.model.FilmStock
+import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.FilmPresets
+import com.spektrashoot.app.render.FilmPresetResolver
 import com.spektrashoot.app.render.LiveFilmPreview
 import com.spektrashoot.app.ui.CaptureMode
 import com.spektrashoot.app.ui.CameraRouteController
@@ -72,6 +77,7 @@ import com.spektrashoot.app.camera.R5LensApplyPolicy
 import com.spektrashoot.app.ui.components.CameraFirstChromeR5
 import com.spektrashoot.app.ui.components.R5ChromeActions
 import com.spektrashoot.app.ui.components.R5ChromeState
+import com.spektrashoot.app.ui.components.R5ExposureStrip
 import com.spektrashoot.app.ui.components.R5EvControl
 import com.spektrashoot.app.ui.components.R5FinderStatus
 import com.spektrashoot.app.ui.components.R5FlashTorchControl
@@ -84,6 +90,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.spektrashoot.app.ui.components.AspectRatioPicker
 import com.spektrashoot.app.ui.components.FilmPicker
+import com.spektrashoot.app.ui.components.FilmStockSheet
 import com.spektrashoot.app.ui.components.LensSelector
 import com.spektrashoot.app.ui.components.ManualControlPanel
 import com.spektrashoot.app.ui.components.ViewfinderOverlay
@@ -163,8 +170,6 @@ fun FilmBodyCameraScreen(
     // F04: 120 中片幅裝片儀式狀態（純暫態，重啟回 Closed；不持久化裝片中狀態）。
     var mfState by remember { mutableStateOf(Mf120State()) }
 
-    var showConfig by rememberSaveable { mutableStateOf(false) }
-    var showQuickPicker by rememberSaveable { mutableStateOf(false) } // 直出：膠卷/畫幅/鏡頭快捷小型選擇帶
     // R11 C：預覽開關由 ViewModel 單一持有；不在此存第二份本地狀態。
     val showLivePreview = viewModel.previewEnabled
     // P0 #107 lane D / R11 C：取景層 + 像素證據誠實呈現（NONE / STREAM_ONLY 不得宣稱即時底片；
@@ -550,6 +555,15 @@ fun FilmBodyCameraScreen(
         // ── R5 CAMERA-FIRST chrome（Owner R5 契約；一級：機身／底片／直出整卷／快門／檢視）──
         var r5PanelName by rememberSaveable { mutableStateOf<String?>(null) }
         val r5Panel = r5PanelName?.let { runCatching { R5Panel.valueOf(it) }.getOrNull() }
+        // G2：底片「全部」清單在 STOCK 面板內展開（單層），收起時清空搜尋字。
+        var stockSheetOpen by rememberSaveable { mutableStateOf(false) }
+        var stockQuery by rememberSaveable { mutableStateOf("") }
+        LaunchedEffect(r5PanelName) {
+            if (r5PanelName != R5Panel.STOCK.name) {
+                stockSheetOpen = false
+                stockQuery = ""
+            }
+        }
         val me = viewModel.manualState.exposure
         val streaming = ui.cameraState == CameraState.PREVIEW_STREAMING ||
             ui.cameraState == CameraState.FRAME_RECEIVED ||
@@ -819,6 +833,22 @@ fun FilmBodyCameraScreen(
                 torchOn = ui.finder.torch,
                 flashRequestedMode = ui.finder.flashRequestedMode,
                 flashConfirmedMode = ui.finder.flashConfirmedMode
+            ),
+            // G2：引擎 requested/actual/fallback 與渲染狀態（載入/FAILED/逾時/未套用）。
+            engineStatus = ChromeStatusPolicy.engineLine(
+                requestedEngine = viewModel.lastRenderRequestedEngine,
+                actualEngine = viewModel.lastRenderEngine,
+                fallbackReason = viewModel.lastRenderFallbackReason,
+                applyStatus = viewModel.lastRenderApplyStatus,
+                applyReason = viewModel.lastRenderApplyReason,
+                tier = viewModel.lastRenderTier.name
+            ),
+            renderState = ChromeStatusPolicy.renderStateLine(
+                busy = busy,
+                errorMessage = viewModel.errorMessage,
+                applyStatus = viewModel.lastRenderApplyStatus,
+                applyReason = viewModel.lastRenderApplyReason,
+                degradedReason = ui.previewDegradedReason
             )
         )
         var lastBackCameraId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -902,24 +932,69 @@ fun FilmBodyCameraScreen(
                                     modifier = Modifier.semantics { contentDescription = label }
                                 )
                             }
-                            FilmPicker(
-                            presets = FilmPresets.all,
-                            selectedId = ui.activePreset.id,
-                            onSelect = { preset ->
-                                when (
-                                    R5StockGuardPolicy.decide(
-                                        rollLoaded = rollMode && loaded != null,
+                            val rollLoaded = rollMode && loaded != null
+                            // G2：已裝卷時整列停用並顯示鎖定原因，避免靜默換卷。
+                            if (rollLoaded) {
+                                Text(
+                                    R5StockGuardPolicy.ROLL_LOCKED_MESSAGE,
+                                    color = skin.errorColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                            // G1 canonical：清單來源是 FilmStockCatalogue.verifiedStocks，
+                            // 與 FilmPresets.all 同一份來源；可用性／原因用 planStockSelection 真實結果。
+                            val verifiedStocks = FilmStockCatalogue.verifiedStocks
+                            val pickStock: (FilmStock) -> Unit = { stock ->
+                                val plan = FilmPresetResolver.planStockSelection(
+                                    requestedId = stock.id,
+                                    currentRecipe = viewModel.currentRecipe,
+                                    activeEngine = viewModel.activeEngine,
+                                    currentStock = viewModel.currentStock
+                                )
+                                when {
+                                    !plan.accepted || plan.stock == null -> viewModel.errorMessage =
+                                        plan.reason ?: FilmStockGuardPolicy.STOCK_LOCKED_MESSAGE
+                                    FilmStockGuardPolicy.stockChangeDecision(
+                                        rollLoaded = rollLoaded,
                                         loadedFilmStock = loaded?.filmStock,
-                                        requestedPresetId = preset.id
-                                    )
-                                ) {
-                                    StockChangeDecision.ALLOW -> viewModel.selectPreset(preset)
-                                    StockChangeDecision.BLOCK_ROLL_LOCKED ->
+                                        requestedPresetId = stock.id
+                                    ) == FilmStockGuardPolicy.GuardDecision.BLOCK ->
                                         viewModel.errorMessage = R5StockGuardPolicy.ROLL_LOCKED_MESSAGE
+                                    else -> {
+                                        viewModel.selectFilmStock(plan.stock)
+                                        stockSheetOpen = false
+                                        stockQuery = ""
+                                        r5PanelName = null
+                                    }
                                 }
-                            },
-                            onOpenAll = { r5PanelName = null }
-                        )
+                            }
+                            if (stockSheetOpen) {
+                                FilmStockSheet(
+                                    stocks = verifiedStocks,
+                                    selectedId = ui.activePreset.id,
+                                    query = stockQuery,
+                                    onQueryChange = { stockQuery = it },
+                                    onSelect = pickStock,
+                                    onDismiss = { stockSheetOpen = false; stockQuery = "" },
+                                    activeEngine = viewModel.activeEngine
+                                )
+                            } else {
+                                FilmPicker(
+                                    // G1 canonical：FilmPresets.all 已由 verifiedStocks 推導，與上表同源。
+                                    presets = FilmPresets.all,
+                                    selectedId = ui.activePreset.id,
+                                    onSelect = { preset ->
+                                        when (R5StockGuardPolicy.decide(rollLoaded, loaded?.filmStock, preset.id)) {
+                                            StockChangeDecision.ALLOW -> viewModel.selectPreset(preset)
+                                            StockChangeDecision.BLOCK_ROLL_LOCKED ->
+                                                viewModel.errorMessage = R5StockGuardPolicy.ROLL_LOCKED_MESSAGE
+                                        }
+                                    },
+                                    // G2：全部 → 在面板內展開全列表（單層，不開第二層）。
+                                    onOpenAll = { stockSheetOpen = true; stockQuery = "" }
+                                )
+                            }
                         }
                         R5Panel.ROLL -> {
                             if (viewModel.rollList.isEmpty()) {
@@ -940,92 +1015,45 @@ fun FilmBodyCameraScreen(
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) { Text("建立／管理底片卷") }
                         }
-                        R5Panel.ASPECT -> AspectRatioPicker(
-                            selectedOption = ui.selectedAspectRatio,
-                            onSelect = { option ->
-                                viewModel.setOutputAspectRatio(option.id)
-                                cameraManager.applyAspectRatio(option.id)
-                                r5PanelName = null
+                        R5Panel.ASPECT -> Column {
+                            // G2：畫幅與機身同屬「已裝卷凍結」，不再靜默改寫。
+                            val aspectRollLoaded = rollMode && loaded != null
+                            if (aspectRollLoaded) {
+                                Text(
+                                    FilmStockGuardPolicy.ASPECT_LOCKED_MESSAGE,
+                                    color = skin.errorColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
-                        )
-                        R5Panel.EXPOSURE -> {
+                            AspectRatioPicker(
+                                selectedOption = ui.selectedAspectRatio,
+                                onSelect = { option ->
+                                    if (FilmStockGuardPolicy.aspectChangeDecision(aspectRollLoaded) ==
+                                        FilmStockGuardPolicy.GuardDecision.ALLOW
+                                    ) {
+                                        viewModel.setOutputAspectRatio(option.id)
+                                        cameraManager.applyAspectRatio(option.id)
+                                        r5PanelName = null
+                                    }
+                                },
+                                enabled = !aspectRollLoaded
+                            )
+                        }
+                        R5Panel.EXPOSURE -> Column {
                             val ev = ui.exposure
-                            if (ev.isUsable) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    IconButton(
-                                        onClick = {
-                                            ev.offsetForStop(ev.requestedIndex - 1f)?.let(cameraController::requestEvOffset)
-                                        },
-                                        enabled = !busy && ev.requestedIndex > ev.lowerIndex,
-                                        modifier = Modifier.size(48.dp)
-                                    ) { Text("−") }
-                                    Text(
-                                        CameraControlDisplayPolicy.evValueText(ev),
-                                        color = skin.primaryColor,
-                                        modifier = Modifier.weight(1f),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                    IconButton(
-                                        onClick = {
-                                            ev.offsetForStop(ev.requestedIndex + 1f)?.let(cameraController::requestEvOffset)
-                                        },
-                                        enabled = !busy && ev.requestedIndex < ev.upperIndex,
-                                        modifier = Modifier.size(48.dp)
-                                    ) { Text("+") }
-                                }
-                                TextButton(
-                                    onClick = { cameraController.requestEvOffset(0f) },
-                                    enabled = FinderControlUiPolicy.evResetEnabled(busy, ev),
-                                    modifier = Modifier.heightIn(min = 48.dp)
-                                ) { Text("歸零") }
-                            } else {
+                            // G2：EV 滑桿／歸零／點測光 與 閃燈 OFF/AUTO/ON／常亮 已由
+                            // R5ExposureStrip 統一提供（取景器不再放這些列）。
+                            if (!ev.isUsable) {
                                 Text(CameraControlDisplayPolicy.evUnavailableText(), color = skin.primaryColor)
                             }
-                            Text(
-                                FinderControlUiPolicy.evReadbackLine(ev),
-                                color = if (FinderControlUiPolicy.evFailed(ev)) skin.errorColor else skin.primaryColor,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall
-                            )
+                            R5ExposureStrip(state = r5State, actions = r5Actions)
                             Text(
                                 ExposureControlPolicy.evCapability(ev),
                                 color = skin.primaryColor,
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.labelSmall
                             )
-                            // vc91：點測光（AE 鎖）與 EV 補償分開；不把測光當成已確認 EV。
-                            Text(
-                                FinderControlUiPolicy.meteringLine(
-                                    ui.finder.lockSupported, ui.finder.locked,
-                                    ui.qualityDecision?.requiresDngPath == true
-                                ),
-                                color = skin.primaryColor,
-                                fontFamily = FontFamily.Monospace,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                            TextButton(
-                                onClick = {
-                                    cameraManager.requestAutoOptions(lock = ui.finder.locked != true)
-                                },
-                                enabled = FinderControlUiPolicy.meteringEnabled(
-                                    busy, ui.finder.lockSupported, ui.qualityDecision?.requiresDngPath == true
-                                ),
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(if (ui.finder.locked == true) "AE 已鎖 · 解除" else "鎖定 AE")
-                            }
-                            FinderControlUiPolicy.manualAeBlockReason(
-                                ui.manualExposureActive,
-                                ExposureControlPolicy.manualOverrideNote(viewModel.manualState.previewPlan.applyExposure)
-                            )?.let { note ->
-                                Text(
-                                    note,
-                                    color = skin.primaryColor,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.labelSmall
-                                )
-                            }
-                            // vc91：閃燈與常亮已移到 R5Controls 的獨立按鈕，不再藏在 EV 文字面板。
                             Text(
                                 ExposureControlPolicy.faceShutterLine(supported = false),
                                 color = skin.primaryColor,
@@ -1052,6 +1080,37 @@ fun FilmBodyCameraScreen(
                             )
                         }
                         R5Panel.SETTINGS -> {
+                            // G2：引擎 requested/actual/fallback 與不支援原因（可讀、不吞錯）。
+                            r5State.engineStatus?.let { line ->
+                                Text(
+                                    line,
+                                    color = skin.primaryColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    modifier = Modifier.semantics { contentDescription = line }
+                                )
+                            }
+                            ChromeStatusPolicy.unsupportedLine(
+                                ChromeStatusPolicy.unsupportedReasons(
+                                    controlNote = ui.controlNote,
+                                    evReason = ui.exposure.reason,
+                                    flashReason = ui.finder.flashReason,
+                                    torchReason = ui.finder.torchReason,
+                                    lensReason = r5State.lensStatus,
+                                    engineReason = EngineChoicePolicy.choices(
+                                        viewModel.activeEngine,
+                                        SpectralEngine.isVulkanAvailable,
+                                        SpectralEngine.initError
+                                    ).firstOrNull { it.reason != null }?.reason
+                                )
+                            )?.let { line ->
+                                Text(
+                                    line,
+                                    color = skin.errorColor,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
                             // 引擎切換必須先出現（面板高度上限 40%，不能被 manual 面板推出去）。
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 EngineChoicePolicy.choices(
@@ -1227,6 +1286,10 @@ private fun R5RowOption(label: String, selected: Boolean, enabled: Boolean, onCl
         onClick = onClick,
         enabled = enabled,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .semantics {
+                this.selected = selected
+                stateDescription = if (selected) "已選" else "未選"
+            }
     ) {
         Text(
             (if (selected) "● " else "○ ") + label,

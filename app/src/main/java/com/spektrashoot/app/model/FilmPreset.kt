@@ -2,7 +2,7 @@ package com.spektrashoot.app.model
 
 /**
  * 底片風格預設。每個預設包含：
- * - id: 獨立識別碼
+ * - id: canonical 識別碼（與 FilmStockCatalogue 對齊）
  * - name: 顯示名稱
  * - lutName: 資產目錄下的 LUT 檔案名稱（若無則使用內建矩陣）
  * - matrix: 3x3 色彩轉換矩陣（內建後備，確保離線可運作）
@@ -22,131 +22,19 @@ data class FilmPreset(
     val iso: Int = 400
 )
 
-/** 預設底片風格清單（全部離線可用） */
+/**
+ * 相機/暗房共用底片預設。清單由 [FilmStockCatalogue] 的 verified canonical 清單推導，
+ * 不再維護第二份 legacy id 清單；等價舊 id 透過 canonical resolver 解析。
+ */
 object FilmPresets {
-    val all: List<FilmPreset> = listOf(
-        FilmPreset(
-            id = "kodak_portra_400",
-            name = "Portra 400",
-            matrix = floatArrayOf(
-                1.05f, 0.02f, -0.02f,
-                -0.02f, 1.03f, 0.01f,
-                -0.01f, -0.01f, 1.02f
-            ),
-            strength = 0.9f,
-            iso = 400
-        ),
-        FilmPreset(
-            id = "kodak_gold_200",
-            name = "Gold 200",
-            matrix = floatArrayOf(
-                1.08f, 0.04f, -0.04f,
-                -0.01f, 1.04f, 0.01f,
-                -0.03f, -0.02f, 0.98f
-            ),
-            strength = 0.92f,
-            iso = 200
-        ),
-        FilmPreset(
-            id = "fuji_c200",
-            name = "Fuji C200",
-            matrix = floatArrayOf(
-                1.02f, -0.01f, 0.03f,
-                0.02f, 1.03f, -0.02f,
-                0.01f, -0.01f, 1.02f
-            ),
-            strength = 0.88f,
-            iso = 200
-        ),
-        FilmPreset(
-            id = "fuji_superia_xtra_400",
-            name = "Superia 400",
-            matrix = floatArrayOf(
-                1.03f, -0.01f, 0.02f,
-                0.01f, 1.02f, -0.02f,
-                0.02f, -0.01f, 1.01f
-            ),
-            strength = 0.9f,
-            iso = 400
-        ),
-        FilmPreset(
-            id = "fuji_provia_100f",
-            name = "Provia 100F",
-            matrix = floatArrayOf(
-                1.04f, 0.01f, -0.01f,
-                -0.01f, 1.05f, 0.01f,
-                -0.01f, 0.01f, 1.03f
-            ),
-            strength = 0.9f,
-            iso = 100
-        ),
-        FilmPreset(
-            id = "fuji_velvia_50",
-            name = "Velvia 50",
-            matrix = floatArrayOf(
-                1.12f, 0.02f, -0.02f,
-                -0.01f, 1.10f, 0.02f,
-                0.02f, -0.02f, 1.08f
-            ),
-            strength = 0.95f,
-            iso = 50
-        ),
-        FilmPreset(
-            id = "kodak_ektar_100",
-            name = "Ektar 100",
-            matrix = floatArrayOf(
-                1.08f, -0.02f, 0.01f,
-                -0.01f, 1.06f, -0.01f,
-                0.01f, 0.01f, 1.04f
-            ),
-            strength = 0.95f,
-            iso = 100
-        ),
-        FilmPreset(
-            id = "ilford_hp5_plus",
-            name = "HP5+ B&W",
-            matrix = floatArrayOf(
-                0.30f, 0.59f, 0.11f,
-                0.30f, 0.59f, 0.11f,
-                0.30f, 0.59f, 0.11f
-            ),
-            strength = 1.0f,
-            iso = 400
-        ),
-        FilmPreset(
-            id = "kodak_trix_400",
-            name = "Tri-X 400 B&W",
-            matrix = floatArrayOf(
-                0.25f, 0.65f, 0.10f,
-                0.25f, 0.65f, 0.10f,
-                0.25f, 0.65f, 0.10f
-            ),
-            strength = 1.0f,
-            iso = 400
-        ),
-        FilmPreset(
-            id = "warm_vintage",
-            name = "Warm Vintage",
-            matrix = floatArrayOf(
-                1.10f, 0.03f, -0.03f,
-                -0.02f, 1.02f, 0.02f,
-                -0.03f, -0.01f, 1.05f
-            ),
-            strength = 0.85f,
-            iso = 200
-        ),
-        FilmPreset(
-            id = "cool_teal",
-            name = "Cool Teal",
-            matrix = floatArrayOf(
-                0.98f, -0.02f, 0.04f,
-                -0.01f, 1.01f, -0.03f,
-                0.03f, -0.02f, 1.02f
-            ),
-            strength = 0.85f,
-            iso = 400
-        )
-    )
+    val all: List<FilmPreset> by lazy {
+        FilmStockCatalogue.verifiedStocks.map { FilmStockCatalogue.presetOf(it) }
+    }
 
-    fun byId(id: String): FilmPreset? = all.find { it.id == id }
+    /**
+     * canonical id 或明確等價的舊 id（例如 fuji_c200）解析到同一 canonical preset。
+     * FAST_ONLY 舊版裝飾底片仍可解析（供舊配方），不可用/未知 id 回 null。
+     */
+    fun byId(id: String): FilmPreset? =
+        FilmStockCatalogue.resolveCanonical(id).preset
 }

@@ -31,6 +31,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -86,7 +88,11 @@ data class R5ChromeState(
     // vc91：EV 滑桿／重置／點測光（與 EV 數值分開）。
     val evControl: R5EvControl? = null,
     // vc91：閃燈 OFF/AUTO/ON 與常亮 torch ON/OFF，各自獨立按鈕。
-    val flashTorch: R5FlashTorchControl? = null
+    val flashTorch: R5FlashTorchControl? = null,
+    // G2：引擎 requested/actual/fallback 一行（ChromeStatusPolicy.engineLine）。
+    val engineStatus: String? = null,
+    // G2：渲染狀態一行（ChromeStatusPolicy.renderStateLine：處理中／失敗／逾時／未套用）。
+    val renderState: String? = null
 )
 
 data class R5FinderStatus(
@@ -200,6 +206,36 @@ fun CameraFirstChromeR5(
                         }
                     }
                 }
+                // G2：引擎 requested/actual/fallback 與渲染狀態各佔一行，只在有值時顯示，
+                // 不與上方短狀態列搶位置；點一下開 SETTINGS 看完整原因。
+                state.engineStatus?.let { line ->
+                    Text(
+                        line,
+                        color = R5Jade,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.TopStart)
+                            .padding(start = 6.dp, top = 54.dp, end = 6.dp)
+                            .background(R5Bg.copy(alpha = 0.82f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .semantics { contentDescription = line }
+                    )
+                }
+                state.renderState?.let { line ->
+                    Text(
+                        line,
+                        color = R5Amber,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.align(Alignment.TopStart)
+                            .padding(start = 6.dp, top = if (state.engineStatus != null) 80.dp else 54.dp, end = 6.dp)
+                            .background(R5Bg.copy(alpha = 0.82f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                            .semantics { contentDescription = line }
+                    )
+                }
                 // 降級／綁定失敗的展開詳情＋重試：使用者主動展開才出現，
                 // 高度受限並可滾動，不覆蓋取景主體與快門。
                 if (detailExpanded) {
@@ -276,9 +312,9 @@ private fun panelTitle(p: R5Panel) = when (p) {
 @Composable private fun R5Top(s: R5ChromeState, a: R5ChromeActions) {
     Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        R5Field("機身", s.bodyName, !s.busy, { a.openPanel(R5Panel.BODY) }, Modifier.weight(1f), true)
+        R5Field("機身", s.bodyName, !s.busy, { a.openPanel(R5Panel.BODY) }, Modifier.weight(1f), true, selected = s.panel == R5Panel.BODY)
         Box(Modifier.size(1.dp, 32.dp).background(R5Line))
-        R5Field("底片風格", s.filmName, !s.busy, { a.openPanel(R5Panel.STOCK) }, Modifier.weight(1.35f), true)
+        R5Field("底片風格", s.filmName, !s.busy, { a.openPanel(R5Panel.STOCK) }, Modifier.weight(1.35f), true, selected = s.panel == R5Panel.STOCK)
         IconButton(onClick = { a.openPanel(R5Panel.SETTINGS) }, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Default.Settings, "相機設定", tint = R5Ink)
         }
@@ -286,9 +322,14 @@ private fun panelTitle(p: R5Panel) = when (p) {
 }
 
 @Composable private fun R5Field(label: String, value: String, enabled: Boolean, click: () -> Unit,
-                               modifier: Modifier = Modifier, arrow: Boolean = false) {
+                               modifier: Modifier = Modifier, arrow: Boolean = false,
+                               selected: Boolean = false) {
     Surface(onClick = click, enabled = enabled,
-        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = "$label：$value" },
+        modifier = modifier.heightIn(min = 48.dp).semantics {
+            contentDescription = "$label：$value"
+            this.selected = selected
+            stateDescription = if (selected) "面板已開啟" else "面板未開啟"
+        },
         color = Color.Transparent) {
         Column(Modifier.padding(horizontal = 7.dp, vertical = 4.dp), verticalArrangement = Arrangement.Center) {
             Text(label, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = R5Muted)
@@ -312,7 +353,11 @@ private fun panelTitle(p: R5Panel) = when (p) {
             items(s.lensStops, key = { it.id }) { stop ->
                 Surface(onClick = { a.selectLens(stop.id) }, enabled = stop.enabled && !s.busy,
                     modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .semantics { contentDescription = stop.description },
+                        .semantics {
+                            contentDescription = stop.description
+                            this.selected = stop.confirmed
+                            stateDescription = if (stop.confirmed) "已選" else if (stop.pending) "切換中" else "未選"
+                        },
                     shape = CircleShape, color = if (stop.confirmed) R5Surface else Color.Transparent,
                     border = if (stop.confirmed) androidx.compose.foundation.BorderStroke(1.dp, R5Amber) else null) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 9.dp)) {
@@ -322,7 +367,7 @@ private fun panelTitle(p: R5Panel) = when (p) {
                 }
             }
             if (s.lensStatus != null) item {
-                TextButton(onClick = { a.openPanel(R5Panel.LENS) }) {
+                TextButton(onClick = { a.openPanel(R5Panel.LENS) }, modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "開啟鏡頭設定：${s.lensStatus}" }) {
                     Text(s.lensStatus, maxLines = 1, overflow = TextOverflow.Ellipsis, color = R5Muted, fontSize = 10.sp)
                 }
             }
@@ -333,11 +378,85 @@ private fun panelTitle(p: R5Panel) = when (p) {
                 overflow = TextOverflow.Ellipsis)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            R5Field("畫幅", s.aspectLabel, !s.busy, { a.openPanel(R5Panel.ASPECT) }, Modifier.weight(1f))
-            R5Field("EV", s.evLabel, !s.busy, { a.openPanel(R5Panel.EXPOSURE) }, Modifier.weight(1f))
-            R5Field("ISO", s.isoLabel, !s.busy, { a.openPanel(R5Panel.ISO) }, Modifier.weight(1f))
-            R5Field("快門", s.shutterLabel, !s.busy, { a.openPanel(R5Panel.SHUTTER) }, Modifier.weight(1f))
+            R5Field("畫幅", s.aspectLabel, !s.busy, { a.openPanel(R5Panel.ASPECT) }, Modifier.weight(1f), selected = s.panel == R5Panel.ASPECT)
+            R5Field("EV", s.evLabel, !s.busy, { a.openPanel(R5Panel.EXPOSURE) }, Modifier.weight(1f), selected = s.panel == R5Panel.EXPOSURE)
+            R5Field("ISO", s.isoLabel, !s.busy, { a.openPanel(R5Panel.ISO) }, Modifier.weight(1f), selected = s.panel == R5Panel.ISO)
+            R5Field("快門", s.shutterLabel, !s.busy, { a.openPanel(R5Panel.SHUTTER) }, Modifier.weight(1f), selected = s.panel == R5Panel.SHUTTER)
         }
+        HorizontalDivider(color = R5Line)
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spacer(Modifier.weight(1f))
+            listOf(R5Mode.DIRECT to "直出", R5Mode.ROLL to "整卷").forEach { (mode, title) ->
+                TextButton(onClick = { a.selectMode(mode) }, enabled = !s.busy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = if (s.mode == mode) R5Amber else R5Muted),
+                    modifier = Modifier.heightIn(min = 48.dp)
+                        .semantics { contentDescription = if (s.mode == mode) "$title，已選" else title }) {
+                    Text(title, fontWeight = if (s.mode == mode) FontWeight.Bold else FontWeight.Normal)
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                if (s.mode == R5Mode.ROLL) TextButton(
+                    onClick = { a.openPanel(R5Panel.ROLL) }, enabled = !s.busy,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = s.rollLabel ?: "選擇拍攝卷" }
+                ) { Text(s.rollCount ?: "選卷", color = R5Amber, fontSize = 11.sp, maxLines = 1) }
+            }
+        }
+        Row(Modifier.fillMaxWidth().heightIn(min = 78.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Surface(onClick = a.review, enabled = s.hasPreviousPhoto && !s.busy,
+                    modifier = Modifier.size(54.dp).semantics { contentDescription = "檢視上一張" },
+                    shape = RoundedCornerShape(9.dp), color = R5Surface,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, R5Line)) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { thumb() }
+                }
+            }
+            Surface(onClick = a.shoot, enabled = s.shootEnabled && !s.busy,
+                modifier = Modifier.size(72.dp).semantics { contentDescription = "拍攝" },
+                shape = CircleShape, color = R5Bg, border = androidx.compose.foundation.BorderStroke(2.dp, R5Ink)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(56.dp).background(if (s.shootEnabled && !s.busy) R5Ink else R5Line, CircleShape))
+                }
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                IconButton(onClick = a.flip, enabled = s.canFlip && !s.busy,
+                    modifier = Modifier.size(48.dp).border(1.dp, R5Line, CircleShape)) {
+                    Icon(Icons.Default.Refresh, "切換前後相機", tint = R5Ink)
+                }
+            }
+        }
+    }
+}
+
+@Composable fun R5DarkroomHeader(
+    engineLabel: String, busy: Boolean, back: () -> Unit, toggleEngine: () -> Unit,
+    share: () -> Unit, modifier: Modifier = Modifier
+) {
+    Row(modifier.fillMaxWidth().heightIn(min = 54.dp).background(R5Bg),
+        verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = back, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.ArrowBack, "返回取景", tint = R5Ink) }
+        Text("暗房 · 檢視", Modifier.weight(1f), maxLines = 1, softWrap = false,
+            overflow = TextOverflow.Ellipsis, fontSize = 16.sp, color = R5Ink, fontWeight = FontWeight.SemiBold)
+        TextButton(onClick = toggleEngine, enabled = !busy,
+            modifier = Modifier.heightIn(min = 48.dp)) {
+            Text(engineLabel, maxLines = 1, fontSize = 11.sp, color = R5Jade)
+        }
+        IconButton(onClick = share, enabled = !busy, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Default.Share, "分享或匯出", tint = R5Ink)
+        }
+    }
+}
+
+// G2：EV 滑桿／歸零／點測光 與 閃燈 OFF/AUTO/ON／常亮 從 R5Controls 抽出，
+// 改由 R5Panel.EXPOSURE 面板呼叫；取景器只剩鏡頭 rail、必要控制與快門。
+@Composable
+fun R5ExposureStrip(
+    state: R5ChromeState,
+    actions: R5ChromeActions,
+    modifier: Modifier = Modifier
+) {
+    val s = state
+    val a = actions
+    Column(modifier.fillMaxWidth()) {
         // vc91：曝光入口——EV 滑桿／歸零與點測光明確分開，不把測光當成已確認 EV。
         s.evControl?.let { ev ->
             Column(Modifier.fillMaxWidth()) {
@@ -454,66 +573,6 @@ private fun panelTitle(p: R5Panel) = when (p) {
                     )
                 }
             }
-        }
-        HorizontalDivider(color = R5Line)
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Spacer(Modifier.weight(1f))
-            listOf(R5Mode.DIRECT to "直出", R5Mode.ROLL to "整卷").forEach { (mode, title) ->
-                TextButton(onClick = { a.selectMode(mode) }, enabled = !s.busy,
-                    colors = ButtonDefaults.textButtonColors(contentColor = if (s.mode == mode) R5Amber else R5Muted),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = if (s.mode == mode) "$title，已選" else title }) {
-                    Text(title, fontWeight = if (s.mode == mode) FontWeight.Bold else FontWeight.Normal)
-                }
-            }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                if (s.mode == R5Mode.ROLL) TextButton(
-                    onClick = { a.openPanel(R5Panel.ROLL) }, enabled = !s.busy,
-                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = s.rollLabel ?: "選擇拍攝卷" }
-                ) { Text(s.rollCount ?: "選卷", color = R5Amber, fontSize = 11.sp, maxLines = 1) }
-            }
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = 78.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                Surface(onClick = a.review, enabled = s.hasPreviousPhoto && !s.busy,
-                    modifier = Modifier.size(54.dp).semantics { contentDescription = "檢視上一張" },
-                    shape = RoundedCornerShape(9.dp), color = R5Surface,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, R5Line)) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { thumb() }
-                }
-            }
-            Surface(onClick = a.shoot, enabled = s.shootEnabled && !s.busy,
-                modifier = Modifier.size(72.dp).semantics { contentDescription = "拍攝" },
-                shape = CircleShape, color = R5Bg, border = androidx.compose.foundation.BorderStroke(2.dp, R5Ink)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(56.dp).background(if (s.shootEnabled && !s.busy) R5Ink else R5Line, CircleShape))
-                }
-            }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                IconButton(onClick = a.flip, enabled = s.canFlip && !s.busy,
-                    modifier = Modifier.size(48.dp).border(1.dp, R5Line, CircleShape)) {
-                    Icon(Icons.Default.Refresh, "切換前後相機", tint = R5Ink)
-                }
-            }
-        }
-    }
-}
-
-@Composable fun R5DarkroomHeader(
-    engineLabel: String, busy: Boolean, back: () -> Unit, toggleEngine: () -> Unit,
-    share: () -> Unit, modifier: Modifier = Modifier
-) {
-    Row(modifier.fillMaxWidth().heightIn(min = 54.dp).background(R5Bg),
-        verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = back, modifier = Modifier.size(48.dp)) { Icon(Icons.Default.ArrowBack, "返回取景", tint = R5Ink) }
-        Text("暗房 · 檢視", Modifier.weight(1f), maxLines = 1, softWrap = false,
-            overflow = TextOverflow.Ellipsis, fontSize = 16.sp, color = R5Ink, fontWeight = FontWeight.SemiBold)
-        TextButton(onClick = toggleEngine, enabled = !busy,
-            modifier = Modifier.heightIn(min = 48.dp)) {
-            Text(engineLabel, maxLines = 1, fontSize = 11.sp, color = R5Jade)
-        }
-        IconButton(onClick = share, enabled = !busy, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Default.Share, "分享或匯出", tint = R5Ink)
         }
     }
 }

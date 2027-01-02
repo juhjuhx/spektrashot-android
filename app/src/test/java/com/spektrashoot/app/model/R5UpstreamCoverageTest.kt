@@ -252,8 +252,13 @@ class R5UpstreamCoverageTest {
         val cat = coverage().getJSONObject("catalogue")
         val stocks = cat.getJSONObject("film_stocks_in_app_catalogue")
         val ids = stocks.getJSONArray("ids").let { a -> (0 until a.length()).map { a.getString(it) } }
-        assertEquals(ids, FilmStockCatalogue.all.map { it.id })
         assertEquals(12, ids.size)
+        // U01 baseline 12 檔保持原順序；G1 追加已對帳打包的 fujifilm_xtra_400，暗房選單與 FilmPresets 一致。
+        val catalogueIds = FilmStockCatalogue.all.map { it.id }
+        assertEquals(13, catalogueIds.size)
+        assertEquals(ids, catalogueIds.take(12))
+        assertEquals(listOf("fujifilm_xtra_400"), catalogueIds.drop(12))
+        assertEquals(catalogueIds, FilmPresets.all.map { it.id })
         val papers = cat.getJSONObject("papers_in_app_catalogue")
         val paperIds = papers.getJSONArray("ids").let { a -> (0 until a.length()).map { a.getString(it) } }
         assertEquals(paperIds, PaperCatalogue.allPapers.map { it.id })

@@ -1,0 +1,28 @@
+{
+  "schema": "ptc-workpack/2.0",
+  "packet_id": "camera-first-r5",
+  "revision": 6,
+  "status": "READY_FOR_AGENT_PICKUP",
+  "mode": "guided",
+  "baseline": {
+    "repo": "juhjuhx/spektrashot-android",
+    "branch": "main",
+    "sha": "6b6425dd5cec7a9906990a9783cfee280d40cc0d",
+    "active_pr": {
+      "number": 134,
+      "head": "1bdd65e7383d339346dc76b68ca3d82c269095d0"
+    }
+  },
+  "files": {
+    "START.md": "c729f7ef976b5ccc9caa6481ca54abb4299e6cb4407fdb0e72674dc4abf35b53",
+    "PROJECT.md": "8bc5e6f4f5dd9ae2f935f14cf66e9d21e7d0c3a455c9d766eee8b3284f76ac2c",
+    "queue.json": "c2b08f34edb79fb92297814b3bb3bce50025d7bda5e483fac551c77f9bb27f67",
+    "tasks/G0.md": "7f749fcacdfb285067313b8aaf4d93eea47081ee0655a7e1846225f71ef1a4a0",
+    "tasks/G1.md": "ea355b6a2d34137000dc70844d56817029eea990e8a61db0f3cf557c35436fea",
+    "tasks/G2.md": "d2b83fd039c3a76ecc13bfd97f3acef59bea0c9331bee75d0603966becdbe773",
+    "tasks/G3.md": "d281a3d4726aaf8447aa327793affd23d3c478ba5868b10386413860a9a9665d",
+    "tasks/G4.md": "78fa386bb6a8a9e4c38af432be51d7a5be91ba72f8c89851182b442256b96052",
+    "sources.md": "9f40c546ca8450ffdf8fcf7f1234e60490e75894d87a5d3e74ccd8da69076645",
+    "checks/acceptance.md": "01c63897e2e3e1c51ca7657fefbae07cc50f03556b87f1e1b819fc2db1491e22"
+  }
+}

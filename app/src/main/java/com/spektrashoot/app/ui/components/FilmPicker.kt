@@ -26,9 +26,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.spektrashoot.app.model.FilmPreset
+import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.ui.LocalCameraSkin
 
 /**
@@ -36,7 +41,8 @@ import com.spektrashoot.app.ui.LocalCameraSkin
  *
  * 規格不變式：
  * 1. 單行水平穩定排列，選中項目自動平滑置中顯示。
- * 2. 具有「全部底片」操作入口，可在小視窗空間開啟 ModalBottomSheet 挑選。
+ * 2. 具有「全部底片」操作入口；由呼叫端在 R5Panel.STOCK 內展開同層全列表（不開第二層）。
+ * 3b. 每個項目帶 selected / stateDescription 語義，TalkBack 可讀出已選狀態。
  * 3. 觸控區域至少 48dp，遵守無障礙規範。
  */
 @Composable
@@ -51,8 +57,9 @@ fun FilmPicker(
     val listState = rememberLazyListState()
 
     // 選中項目變更時自動平滑滾動至可見區域
-    LaunchedEffect(selectedId) {
-        val index = presets.indexOfFirst { it.id == selectedId }
+    val canonicalSelectedId = FilmStockCatalogue.canonicalIdOrSelf(selectedId)
+    LaunchedEffect(canonicalSelectedId) {
+        val index = presets.indexOfFirst { FilmStockCatalogue.canonicalIdOrSelf(it.id) == canonicalSelectedId }
         if (index >= 0) {
             listState.animateScrollToItem(index)
         }
@@ -73,6 +80,7 @@ fun FilmPicker(
                 color = skin.surfaceHighlightColor,
                 border = BorderStroke(1.dp, skin.secondaryTextColor.copy(alpha = 0.3f)),
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    .semantics { contentDescription = "全部底片：在面板內展開完整清單" }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -96,7 +104,7 @@ fun FilmPicker(
         }
 
         items(presets, key = { it.id }) { preset ->
-            val isSelected = preset.id == selectedId
+            val isSelected = FilmStockCatalogue.canonicalIdOrSelf(preset.id) == canonicalSelectedId
             Surface(
                 onClick = { onSelect(preset) },
                 shape = RoundedCornerShape(12.dp),
@@ -106,6 +114,11 @@ fun FilmPicker(
                     if (isSelected) skin.accentColor else skin.surfaceHighlightColor
                 ),
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                    .semantics {
+                        contentDescription = preset.name
+                        this.selected = isSelected
+                        stateDescription = if (isSelected) "已選" else "未選"
+                    }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),

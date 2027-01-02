@@ -13,6 +13,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.spektrashoot.app.finish.AspectRatioPolicy
@@ -28,7 +31,9 @@ import com.spektrashoot.app.ui.LocalCameraSkin
 fun AspectRatioPicker(
     selectedOption: AspectRatioPolicy.Option,
     onSelect: (AspectRatioPolicy.Option) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    // G2：已裝卷時畫幅凍結，由呼叫端傳 false 並顯示鎖定原因。
+    enabled: Boolean = true
 ) {
     val skin = LocalCameraSkin.current
     val options = listOf(
@@ -51,6 +56,7 @@ fun AspectRatioPicker(
             val label = if (option == AspectRatioPolicy.Option.STOCK) "原始" else option.label
             Surface(
                 onClick = { onSelect(option) },
+                enabled = enabled,
                 shape = RoundedCornerShape(8.dp),
                 color = if (isSelected) skin.primaryColor else skin.surfaceHighlightColor,
                 border = BorderStroke(
@@ -60,6 +66,10 @@ fun AspectRatioPicker(
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 48.dp)
+                    .semantics {
+                        this.selected = isSelected
+                        stateDescription = if (isSelected) "已選" else "未選"
+                    }
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),

@@ -31,10 +31,42 @@ class ExportExifPolicyTest {
     @Test
     fun renderedJpegGetsExifWhitelistWithNormalOrientation() {
         val rc = source("render/RenderCoordinator.kt")
-        assertTrue(rc.contains("if (success) attachExportExif(sourceFile, outputFile)"))
+
+        // 新正式路徑：FAST renderExport 透過 FastExportFileRenderer.render 的
+        // postProcess 在原子提交前套 EXIF；SPECTRAL native 路徑同樣在提交前套用。
+        val fastIdx = rc.indexOf("FastExportFileRenderer.render(")
+        assertTrue("FAST production path must call FastExportFileRenderer.render", fastIdx >= 0)
+        val fastCall = rc.substring(fastIdx, minOf(rc.length, fastIdx + 1400))
+        assertTrue(
+            "FAST render must attach EXIF before commit via postProcess",
+            fastCall.contains("postProcess = { temp -> postProcessExport(sourceFile, temp) }")
+        )
+        val postProcessFn = rc.substringAfter("private fun postProcessExport(")
+            .substringBefore("private fun validateExportOutput(")
+        assertTrue(postProcessFn.contains("io.postProcess(sourceFile, outputFile)"))
+        assertTrue(postProcessFn.contains("attachExportExif(sourceFile, outputFile)"))
+
+        val spectralCommitIdx = rc.indexOf("ExportAtomicWriter.commitExistingTemp(")
+        assertTrue("SPECTRAL full export must commit via atomic writer", spectralCommitIdx > 0)
+        val spectralCall = rc.substring(
+            maxOf(0, spectralCommitIdx - 700),
+            minOf(rc.length, spectralCommitIdx + 700)
+        )
+        assertTrue(
+            "SPECTRAL export must attach EXIF before commit",
+            spectralCall.contains("postProcess = { f -> attachExportExif(sourceFile, f) }")
+        )
+        assertTrue(
+            "post-commit EXIF rewrite path must be gone",
+            !rc.contains("if (success) attachExportExif(sourceFile, outputFile)")
+        )
+
         val fn = rc.substringAfter("private fun attachExportExif(").substringBefore("private fun applyExifOrientation(")
         assertTrue(fn.contains("ExifInterface(sourceFile.absolutePath)"))
         assertTrue(fn.contains("DateTimeOriginal"))
+        assertTrue(fn.contains("ISOSpeedRatings"))
+        assertTrue(fn.contains("FNumber"))
+        assertTrue(fn.contains("Orientation") || fn.contains("TAG_ORIENTATION, \"1\""))
         assertTrue(fn.contains("TAG_ORIENTATION, \"1\""))
         assertTrue(fn.contains("saveAttributes()"))
     }

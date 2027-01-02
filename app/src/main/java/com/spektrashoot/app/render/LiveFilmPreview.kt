@@ -262,6 +262,41 @@ object LiveFilmPreview {
 }
 
 /**
+ * G3 純 Kotlin analyzer 前置閘門（JVM 可測）。
+ * 決策順序固定：stale → native-only → gpu-active → no-sink → throttled → convert。
+ */
+object LivePreviewAnalysisGate {
+    const val DEFAULT_MIN_INTERVAL_MS = 66L
+
+    enum class Decision {
+        SKIP_STALE,
+        SKIP_NATIVE_ONLY,
+        SKIP_GPU_ACTIVE,
+        SKIP_NO_SINK,
+        SKIP_THROTTLED,
+        CONVERT
+    }
+
+    fun decide(
+        epochMatches: Boolean,
+        attemptMatches: Boolean,
+        stageIncludesAnalysis: Boolean,
+        gpuActive: Boolean,
+        sinkPresent: Boolean,
+        nowMs: Long,
+        lastMs: Long,
+        minIntervalMs: Long = DEFAULT_MIN_INTERVAL_MS
+    ): Decision = when {
+        !epochMatches || !attemptMatches -> Decision.SKIP_STALE
+        !stageIncludesAnalysis -> Decision.SKIP_NATIVE_ONLY
+        gpuActive -> Decision.SKIP_GPU_ACTIVE
+        !sinkPresent -> Decision.SKIP_NO_SINK
+        lastMs >= 0L && minIntervalMs > 0L && nowMs - lastMs < minIntervalMs -> Decision.SKIP_THROTTLED
+        else -> Decision.CONVERT
+    }
+}
+
+/**
  * 只保留最新一格的閘門（單消費者）。
  *
  * `offer()` 回傳被取代的舊項目，呼叫端負責釋放它（影格則 recycle）。
@@ -425,7 +460,12 @@ class LiveFilmPreviewPipeline(
                             if (v.bitmap !== req.bitmap && !req.bitmap.isRecycled) req.bitmap.recycle()
                         } else {
                             if (!req.bitmap.isRecycled) req.bitmap.recycle()
-                            onFrame(v, req.key)
+                            try {
+                                onFrame(v, req.key)
+                            } catch (_: Throwable) {
+                                lastVerdictReason = "DELIVERY_THREW"
+                                if (!v.bitmap.isRecycled) v.bitmap.recycle()
+                            }
                         }
                     }
                     is LiveFrameVerdict.NativeOnly -> {
@@ -434,7 +474,12 @@ class LiveFilmPreviewPipeline(
                             if (v.bitmap !== req.bitmap && !req.bitmap.isRecycled) req.bitmap.recycle()
                         } else {
                             if (!req.bitmap.isRecycled) req.bitmap.recycle()
-                            onFrame(v, req.key)
+                            try {
+                                onFrame(v, req.key)
+                            } catch (_: Throwable) {
+                                lastVerdictReason = "DELIVERY_THREW"
+                                if (!v.bitmap.isRecycled) v.bitmap.recycle()
+                            }
                         }
                     }
                 }

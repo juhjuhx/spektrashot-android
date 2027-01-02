@@ -94,8 +94,20 @@ class DOTS14ExportShareContractTest {
         // None -> toast, no share.
         assertTrue(route.contains("沒有可分享的影像"))
         assertTrue(route.contains("ShareSourceType.NONE"))
-        // Temp file lifecycle: own temp only, named by opId.
-        assertTrue(route.contains("share_"))
+        // G0: share no longer re-encodes preview into a cache temp (share_<opId>);
+        // both renditions share the published SavedExportRef content URI/MIME.
+        assertFalse(
+            "share must not re-encode preview via cache temp",
+            route.contains("share_")
+        )
+        assertFalse(
+            "share must not derive source from live preview bitmap",
+            route.contains("previewBitmap")
+        )
+        assertTrue(
+            "SAVED_EXPORT branch must share frozen ref URI + MIME",
+            route.contains("shareMediaUri(context, uri, ref.mime)")
+        )
         // shareMediaUri uses frozen ref.mime, not hardcoded JPEG.
         assertTrue(route.contains("private fun shareMediaUri("))
         assertTrue(route.contains("type = mime"))
@@ -189,6 +201,23 @@ class DOTS14ExportShareContractTest {
         assertTrue("openFrame must invalidate share identity on photo switch", openFrame.contains("invalidateSavedExport()"))
         assertTrue("openFrame must detach in-flight export on photo switch", openFrame.contains("detachActiveExport()"))
 
+        fun fullFunctionBody(signature: String): String {
+            val idx = viewModel.indexOf(signature)
+            assertTrue("$signature missing", idx >= 0)
+            val open = viewModel.indexOf('{', idx)
+            assertTrue("$signature body open brace missing", open >= 0)
+            var depth = 0
+            for (i in open until viewModel.length) {
+                when (viewModel[i]) {
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return viewModel.substring(open, i)
+                    }
+                }
+            }
+            throw AssertionError("unterminated $signature")
+        }
         for (sig in listOf(
             "fun updateRecipe(recipe: FilmRecipe) {",
             "fun updatePostPrintTone(tone: com.spektrashoot.app.finish.PostPrintTone) {",
@@ -196,15 +225,16 @@ class DOTS14ExportShareContractTest {
             "fun selectPreset(preset: FilmPreset) {",
             "fun reprocessCurrentPhoto() {",
         )) {
-            val body = bodyOf(sig, 400)
+            val body = fullFunctionBody(sig)
             assertTrue("$sig must invalidate saved export", body.contains("invalidateSavedExport()"))
             assertTrue("$sig must detach in-flight export", body.contains("detachActiveExport()"))
         }
         val showOriginalIdx = viewModel.indexOf("var showOriginal: Boolean")
         assertTrue(showOriginalIdx >= 0)
         val showOriginalBlock = viewModel.substring(showOriginalIdx, minOf(viewModel.length, showOriginalIdx + 600))
-        assertTrue("showOriginal switch must invalidate saved export", showOriginalBlock.contains("invalidateSavedExport()"))
-        assertTrue("showOriginal switch must detach in-flight export", showOriginalBlock.contains("detachActiveExport()"))
+        // R9.9-G0：legacy showOriginal 是顯示旗標，不得清掉 completed ref 或 detach 飛行中匯出。
+        assertFalse("G0: showOriginal switch must not invalidate saved export", showOriginalBlock.contains("invalidateSavedExport()"))
+        assertFalse("G0: showOriginal switch must not detach in-flight export", showOriginalBlock.contains("detachActiveExport()"))
     }
 
     @Test

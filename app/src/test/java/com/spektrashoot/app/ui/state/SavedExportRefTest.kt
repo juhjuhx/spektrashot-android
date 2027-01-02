@@ -214,4 +214,23 @@ class SavedExportRefTest {
         assertTrue("canonical JSON 必須仍含光學欄位", canonical.contains("\"filmProfileId\""))
         assertTrue("canonical JSON 必須仍含輸出合成欄位", canonical.contains("\"borderStyle\""))
     }
+
+    @Test
+    fun publishedShareIdentityIgnoresTransientShowOriginalForBothRenditions() {
+        val renderedRef = rendered(photoId = "p1", sourceKey = "s1", digest = "d1")
+        val originalRef = original(photoId = "p1", sourceKey = "s1")
+
+        // compareOriginal/showOriginal 是暫態顯示旗標，不參與 published ref 分享判定。
+        assertTrue(renderedRef.matchesPublishedShare("p1", "s1", "d1"))
+        assertFalse("rendered recipe digest 漂移不得分享舊成片", renderedRef.matchesPublishedShare("p1", "s1", "d2"))
+        assertFalse("rendered 換圖不得沿用", renderedRef.matchesPublishedShare("p2", "s1", "d1"))
+        assertFalse("rendered sourceKey 不符不得沿用", renderedRef.matchesPublishedShare("p1", "s2", "d1"))
+
+        // ORIGINAL published ref 不依賴 recipe digest，供 exportOriginal=true 原片分享。
+        assertTrue(originalRef.matchesPublishedShare("p1", "s1", "any-digest"))
+        assertFalse(originalRef.matchesPublishedShare("p2", "s1", "any-digest"))
+        assertFalse(originalRef.matchesPublishedShare("p1", "s2", "any-digest"))
+        assertFalse(originalRef.matchesPublishedShare(null, "s1", "any-digest"))
+        assertFalse(originalRef.matchesPublishedShare("p1", null, "any-digest"))
+    }
 }

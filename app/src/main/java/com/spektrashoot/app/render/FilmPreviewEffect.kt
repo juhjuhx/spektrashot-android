@@ -39,10 +39,14 @@ import kotlin.math.roundToInt
 class FilmPreviewEffect private constructor(
     private val processor: FilmPreviewSurfaceProcessor,
     executor: Executor,
-    errorListener: Consumer<Throwable>
+    errorListener: Consumer<Throwable>,
+    private val glThread: HandlerThread
 ) : CameraEffect(CameraEffect.PREVIEW, executor, processor, errorListener), AutoCloseable {
 
+    private val closed = AtomicBoolean(false)
+
     fun setFilm(preset: FilmPreset?, strength: Float) {
+        if (closed.get()) return
         processor.setFilm(preset, strength)
     }
 
@@ -55,11 +59,14 @@ class FilmPreviewEffect private constructor(
         rotationDegrees: Int,
         isMirrored: Boolean
     ) {
+        if (closed.get()) return
         processor.setPreviewCropSpec(cropSpec, rotationDegrees, isMirrored)
     }
 
     override fun close() {
+        if (!closed.compareAndSet(false, true)) return
         processor.release()
+        glThread.quitSafely()
     }
 
     /** GPU 預覽生命週期回報；實作端負責切回主執行緒。 */
@@ -78,18 +85,20 @@ class FilmPreviewEffect private constructor(
          */
         @JvmStatic
         fun create(listener: Listener): FilmPreviewEffect? {
+            var thread: HandlerThread? = null
             return try {
-                val thread = HandlerThread("spk-gpu-preview-gl")
+                thread = HandlerThread("spk-gpu-preview-gl")
                 thread.start()
                 val handler = Handler(thread.looper)
                 val executor = Executor { r -> handler.post(r) }
                 val processor = FilmPreviewSurfaceProcessor(executor, handler, listener)
                 val errorListener = Consumer<Throwable> { t ->
-                    listener.onGpuPreviewError(t?.message ?: GpuPreviewPolicy.REASON_PROCESSOR_FAILED)
+                    processor.reportFailure(t?.message ?: GpuPreviewPolicy.REASON_PROCESSOR_FAILED)
                 }
-                FilmPreviewEffect(processor, executor, errorListener)
+                FilmPreviewEffect(processor, executor, errorListener, thread)
             } catch (t: Throwable) {
                 Log.w(TAG, "GPU preview effect create failed: ${t.message}")
+                thread?.quitSafely()
                 listener.onGpuPreviewUnavailable(GpuPreviewPolicy.REASON_GL_UNAVAILABLE)
                 null
             }
@@ -178,6 +187,7 @@ internal class FilmPreviewSurfaceProcessor(
 
     @Throws(ProcessingException::class)
     override fun onInputSurface(request: SurfaceRequest) {
+        if (released.get()) throw ProcessingException()
         try {
             ensureEgl()
             releaseInput()
@@ -189,16 +199,19 @@ internal class FilmPreviewSurfaceProcessor(
             textureId = tex
             inputSurfaceTexture = st
             inputSurface = surface
+            val releasedOnce = AtomicBoolean(false)
             request.provideSurface(surface, glExecutor) { _ ->
-                // CameraX 說 surface 可安全釋放：停止收幀並釋放。
-                st.setOnFrameAvailableListener(null)
-                if (inputSurfaceTexture === st) {
-                    inputSurfaceTexture = null
-                    inputSurface = null
-                    currentRequest = null
+                // CameraX 說 surface 可安全釋放：停止收幀並單次釋放。
+                if (releasedOnce.compareAndSet(false, true)) {
+                    st.setOnFrameAvailableListener(null)
+                    if (inputSurfaceTexture === st) {
+                        inputSurfaceTexture = null
+                        inputSurface = null
+                        currentRequest = null
+                    }
+                    runCatching { st.release() }
+                    runCatching { surface.release() }
                 }
-                runCatching { st.release() }
-                runCatching { surface.release() }
             }
             st.setOnFrameAvailableListener(this, glHandler)
         } catch (e: ProcessingException) {
@@ -211,6 +224,7 @@ internal class FilmPreviewSurfaceProcessor(
 
     @Throws(ProcessingException::class)
     override fun onOutputSurface(output: SurfaceOutput) {
+        if (released.get()) throw ProcessingException()
         try {
             ensureEgl()
             releaseOutput()
@@ -229,7 +243,7 @@ internal class FilmPreviewSurfaceProcessor(
             surfaceOutput = output
             outputSize = output.size
         } catch (t: Throwable) {
-            failInput(t)
+            reportFailure()
             releaseOutput()
             throw ProcessingException()
         }
@@ -333,6 +347,9 @@ internal class FilmPreviewSurfaceProcessor(
         if (!released.compareAndSet(false, true)) return
         runCatching {
             glExecutor.execute {
+                val req = currentRequest
+                currentRequest = null
+                runCatching { req?.invalidate() }
                 releaseInput()
                 releaseOutput()
                 releaseGl()
@@ -362,39 +379,52 @@ internal class FilmPreviewSurfaceProcessor(
         if (!EGL14.eglInitialize(display, version, 0, version, 1)) {
             throw IllegalStateException("eglInitialize failed")
         }
-        val attributes = intArrayOf(
-            EGL14.EGL_RED_SIZE, 8,
-            EGL14.EGL_GREEN_SIZE, 8,
-            EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_ALPHA_SIZE, 8,
-            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
-            EGL14.EGL_NONE
-        )
-        val configs = arrayOfNulls<EGLConfig>(1)
-        val numConfigs = IntArray(1)
-        if (!EGL14.eglChooseConfig(display, attributes, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] <= 0) {
-            throw IllegalStateException("no EGL config")
+        var context: EGLContext = EGL14.EGL_NO_CONTEXT
+        var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
+        try {
+            val attributes = intArrayOf(
+                EGL14.EGL_RED_SIZE, 8,
+                EGL14.EGL_GREEN_SIZE, 8,
+                EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_ALPHA_SIZE, 8,
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_NONE
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val numConfigs = IntArray(1)
+            if (!EGL14.eglChooseConfig(display, attributes, 0, configs, 0, 1, numConfigs, 0) || numConfigs[0] <= 0) {
+                throw IllegalStateException("no EGL config")
+            }
+            val config = configs[0] ?: throw IllegalStateException("null EGL config")
+            context = EGL14.eglCreateContext(
+                display, config, EGL14.EGL_NO_CONTEXT,
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0
+            )
+            if (context == EGL14.EGL_NO_CONTEXT) throw IllegalStateException("eglCreateContext failed")
+            pbuffer = EGL14.eglCreatePbufferSurface(
+                display, config,
+                intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0
+            )
+            if (pbuffer == EGL14.EGL_NO_SURFACE) throw IllegalStateException("pbuffer failed")
+            if (!EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)) {
+                throw IllegalStateException("eglMakeCurrent(pbuffer) failed")
+            }
+            eglDisplay = display
+            eglConfig = config
+            eglContext = context
+            eglPbuffer = pbuffer
+            createProgram()
+        } catch (t: Throwable) {
+            if (pbuffer != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, pbuffer) }
+            if (context != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, context) }
+            runCatching { EGL14.eglTerminate(display) }
+            eglDisplay = EGL14.EGL_NO_DISPLAY
+            eglConfig = null
+            eglContext = EGL14.EGL_NO_CONTEXT
+            eglPbuffer = EGL14.EGL_NO_SURFACE
+            throw t
         }
-        val config = configs[0] ?: throw IllegalStateException("null EGL config")
-        val context = EGL14.eglCreateContext(
-            display, config, EGL14.EGL_NO_CONTEXT,
-            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0
-        )
-        if (context == EGL14.EGL_NO_CONTEXT) throw IllegalStateException("eglCreateContext failed")
-        val pbuffer = EGL14.eglCreatePbufferSurface(
-            display, config,
-            intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0
-        )
-        if (pbuffer == EGL14.EGL_NO_SURFACE) throw IllegalStateException("pbuffer failed")
-        if (!EGL14.eglMakeCurrent(display, pbuffer, pbuffer, context)) {
-            throw IllegalStateException("eglMakeCurrent(pbuffer) failed")
-        }
-        eglDisplay = display
-        eglConfig = config
-        eglContext = context
-        eglPbuffer = pbuffer
-        createProgram()
     }
 
     private fun createProgram() {
@@ -449,13 +479,15 @@ internal class FilmPreviewSurfaceProcessor(
     }
 
     private fun releaseInput() {
+        val req = currentRequest
+        currentRequest = null
+        runCatching { req?.invalidate() }
         val st = inputSurfaceTexture
         inputSurfaceTexture = null
         inputSurface = null
-        currentRequest = null
         if (st != null) {
             runCatching { st.setOnFrameAvailableListener(null) }
-            // Surface 實際釋放交由 provideSurface callback（CameraX 契約）。
+            // Surface 實際釋放交由 provideSurface callback（CameraX 契約，單次）。
             runCatching { st.release() }
         }
         if (textureId != 0) {
@@ -512,13 +544,18 @@ internal class FilmPreviewSurfaceProcessor(
         eglConfig = null
     }
 
-    private fun failInput(t: Throwable) {
-        Log.w(tag, "GPU preview frame failed: ${t.message}")
+    fun reportFailure(reason: String = GpuPreviewPolicy.REASON_PROCESSOR_FAILED) {
         if (reportedFailure.compareAndSet(false, true)) {
+            if (reason != GpuPreviewPolicy.REASON_PROCESSOR_FAILED) {
+                Log.w(tag, "GPU preview failure: $reason")
+            }
             listener.onGpuPreviewError(GpuPreviewPolicy.REASON_PROCESSOR_FAILED)
         }
-        val req = currentRequest
-        runCatching { req?.invalidate() }
+    }
+
+    private fun failInput(t: Throwable) {
+        Log.w(tag, "GPU preview frame failed: ${t.message}")
+        reportFailure()
         releaseInput()
     }
 

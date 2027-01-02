@@ -56,14 +56,14 @@ class ViewModelRenderSeparationTest {
 
         val stock = vm.substringAfter("fun selectFilmStock(stock: FilmStock) {")
             .substringBefore("\n    fun selectPreset(")
-        assertTrue(stock.contains("filmStrength = preset.strength"))
+        assertTrue(stock.contains("filmStrength = selection.recipe.filmStrength"))
         assertTrue(stock.contains("customStrength = preset.strength"))
         assertTrue(stock.contains("invalidateLivePreviewFrames()"))
 
         val load = vm.substringAfter("fun loadRecipe(recipe: FilmRecipe) {")
             .substringBefore("fun renameRecipe(")
         assertTrue(load.contains("customStrength = loadedPreset.strength"))
-        assertTrue(load.contains("customStrength = recipe.filmStrength"))
+        assertTrue(load.contains("customStrength = canonicalRecipe.filmStrength"))
         assertTrue(load.contains("invalidateLivePreviewFrames()"))
     }
 

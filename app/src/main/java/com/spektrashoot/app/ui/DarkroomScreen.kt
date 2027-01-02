@@ -57,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -755,13 +756,18 @@ private fun PreviewPane(
     skin: CameraSkin,
     modifier: Modifier = Modifier
 ) {
+    // r2 P0：比較手勢只影響顯示；頁面離去或照片切換時必定復位，殘留不會帶進匯出。
+    DisposableEffect(photo.id) {
+        onDispose { viewModel.compareOriginal = false }
+    }
     Box(
         modifier = modifier,
         contentAlignment = Alignment.Center
     ) {
+            val showingOriginal = viewModel.compareOriginal || viewModel.showOriginal
             val preview = viewModel.previewBitmap
             when {
-                viewModel.showOriginal && photo.originalFile != null -> {
+                showingOriginal && photo.originalFile != null -> {
                     AsyncImage(
                         model = photo.originalFile,
                         contentDescription = "原圖",
@@ -830,9 +836,13 @@ private fun PreviewPane(
                     .pointerInput(Unit) {
                         detectTapGestures(
                             onPress = {
-                                viewModel.showOriginal = true
-                                tryAwaitRelease()
-                                viewModel.showOriginal = false
+                                viewModel.compareOriginal = true
+                                try {
+                                    tryAwaitRelease()
+                                } finally {
+                                    // 取消/離頁/焦點遺失都必須歸零，不能殘留成匯出意圖。
+                                    viewModel.compareOriginal = false
+                                }
                             }
                         )
                     },
@@ -846,12 +856,12 @@ private fun PreviewPane(
                     Icon(
                         Icons.Default.Compare,
                         contentDescription = "比較",
-                        tint = if (viewModel.showOriginal) skin.accentColor else Color.White,
+                        tint = if (showingOriginal) skin.accentColor else Color.White,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (viewModel.showOriginal) "原圖" else "按住看原圖",
+                        text = if (showingOriginal) "原圖" else "按住看原圖",
                         color = Color.White,
                         style = MaterialTheme.typography.labelSmall
                     )
@@ -1006,10 +1016,31 @@ private fun ControlPanel(
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (viewModel.showOriginal) "匯出原片" else "匯出成片",
+                        text = "匯出成片",
                         color = skin.backgroundColor,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
+                    )
+                }
+
+                // r2 P0：匯出原片是獨立且明確的操作，不與成片匯出或比較手勢混用。
+                TextButton(
+                    onClick = {
+                        viewModel.exportOriginalPhotoToGallery(context, cameraManager) { success ->
+                            if (success) {
+                                onExportSaved()
+                            } else {
+                                Toast.makeText(context, "儲存失敗", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    enabled = !viewModel.isProcessing,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = "匯出原片",
+                        color = skin.onSurfaceColor,
+                        style = MaterialTheme.typography.labelSmall
                     )
                 }
             }

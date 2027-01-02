@@ -1337,7 +1337,14 @@ class RenderCoordinator(private val context: Context) {
                 return@task
             }
 
-            if (recipe.engineType == EngineType.SPECTRAL) {
+            // r2 P0：先做純 Kotlin 配方預檢；缺 profile / identity / 無效矩陣不得送去
+            // SPECTRAL（原生對未知 film_stock 可能退回預設底片），而是明確失敗或標記降級。
+            val exportPreflight = FilmExportPreflight.evaluate(recipe.filmProfileId, recipe.filmStrength)
+            if (!exportPreflight.allowed) {
+                fallbackReason = exportPreflight.failureReason ?: "FILM_PRESET_UNAVAILABLE"
+                errorMsg = fallbackReason
+            }
+            if (recipe.engineType == EngineType.SPECTRAL && exportPreflight.allowed) {
                 val backendRoute = ExportBackendRoutePolicy.decide(
                     nativeEngineStatus = SpectralEngine.nativeEngineLoadedStatus,
                     vulkanAvailable = SpectralEngine.isVulkanAvailable,

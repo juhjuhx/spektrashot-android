@@ -87,10 +87,14 @@ import com.spektrashoot.app.ui.state.ZoomState
 import com.spektrashoot.app.ui.filmbody.PreviewEnginePolicy
 import com.spektrashoot.app.ui.state.canonicalRecipeDigest
 import com.spektrashoot.app.ui.state.baseRecipeDigest
+import com.spektrashoot.app.finish.MediaStorePublishCore
+import com.spektrashoot.app.finish.MediaStoreSink
+import com.spektrashoot.app.finish.PublishResult
 import java.io.DataInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlinx.coroutines.CoroutineScope
@@ -816,7 +820,9 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             activeExportId = activeExportId,
             currentPhotoId = resultPhoto?.id,
             currentSourceKey = resultPhoto?.sourceKey,
-            showOriginal = showOriginal,
+            // r2 P0：匯出身份取 snapshot 凍結的 rendition，不讀暫態顯示旗標；
+            // 比較手勢/顯示狀態翻轉不得讓飛行中的成片回呼失效，也不得改存原片。
+            showOriginal = snapshot.rendition == Rendition.ORIGINAL,
             currentRecipeDigest = currentCanonicalRecipeDigest,
         )
 
@@ -836,6 +842,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                 detachActiveExport()
             }
         }
+
+    /**
+     * r2 P0：暗房「按住看原圖」只用這個暫態顯示旗標，不碰 showOriginal。
+     * 比較手勢被取消或頁面離去時必須復位，且它永遠不影響匯出意圖/身份。
+     */
+    var compareOriginal: Boolean by mutableStateOf(false)
     var recentPhotoFile: File? by mutableStateOf(loadLastCapturedPhoto())
     var showSettingsDialog: Boolean by mutableStateOf(false)
 
@@ -2403,6 +2415,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
      *  - 失敗時保留未合成的成片並記錄原因，不讓存檔整體失敗——
      *    使用者寧可拿到沒有邊框的照片，也不要「存檔失敗」。
      *
+     * r2 P0：回傳 typed Boolean；解碼/合成/壓縮/驗證/原子替換任一失敗都回傳 false，
+     * 呼叫端（MediaStorePublishCore）據此不發布任何 entry，絕不靜默存成未後製或原片。
      * 必須在背景執行緒呼叫（由 saveFileToMediaStore 的 transform 掛點保證）。
      */
     @VisibleForTesting
@@ -2410,7 +2424,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         file: File,
         recipe: FilmRecipe,
         frameNumber: Int
-    ) {
+    ): Boolean {
         // 完全沒有合成需求時不碰檔案（零成本路徑）。
         val aspectOption = com.spektrashoot.app.finish.AspectRatioPolicy.fromId(recipe.outputAspectRatio)
         val needsAspectCrop = aspectOption != com.spektrashoot.app.finish.AspectRatioPolicy.Option.STOCK &&
@@ -2423,13 +2437,20 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             com.spektrashoot.app.finish.OutputComposition.presetForRecipe(recipe) ==
                 com.spektrashoot.app.finish.OutputComposition.FilmFormatPreset.STOCK
         ) {
-            return
+            return true
         }
         var src: Bitmap? = null
         var toned: Bitmap? = null
         var composed: Bitmap? = null
+        var replaceOk = true
         try {
-            src = BitmapFactory.decodeFile(file.absolutePath) ?: return
+            val decoded = BitmapFactory.decodeFile(file.absolutePath)
+            if (decoded == null) {
+                Log.e("SpektraShotVM", "合成解碼失敗，不發布未後製成片")
+                mainHandler.post { errorMessage = "成片後製合成失敗（解碼失敗），未發布成片" }
+                return false
+            }
+            src = decoded
             // R9.2：先套 Post-Print Tone（顯示域），再做邊框/日期/裁切。
             // 合併成「單次解碼 → 單次編碼」，避免二次 JPEG 品質損失。
             toned = com.spektrashoot.app.finish.PostPrintToneRenderer.apply(src, tone)
@@ -2441,7 +2462,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             )
             if (composed !== null && composed !== src) {
                 // 同目錄 temp + 原子寫入：先寫 temp、驗證 compress Boolean 與 JPEG 完整性，
-                // 成功才替換原成片；失敗保留原檔並清理暫存與 Bitmap。
+                // 成功才替換原成片；失敗回傳 false，呼叫端不發布。
                 var tempFile: File? = null
                 try {
                     tempFile = File(file.parentFile, ".compose_tmp_${System.nanoTime()}.jpg")
@@ -2452,19 +2473,28 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
                     } catch (_: Throwable) {
                         false
                     }
-                    if (compressed && tempFile!!.exists() && tempFile!!.length() > 0) {
-                        atomicReplaceComposed(tempFile!!, file)
+                    if (compressed && tempFile.exists() && tempFile.length() > 0) {
+                        replaceOk = atomicReplaceComposed(tempFile, file)
+                        if (!replaceOk) {
+                            mainHandler.post {
+                                errorMessage = "成片後製合成失敗（驗證／替換失敗），未發布成片"
+                            }
+                        }
                     } else {
-                        tempFile?.delete()
-                        Log.e("SpektraShotVM", "合成 compress 失敗，保留原成片")
+                        replaceOk = false
+                        Log.e("SpektraShotVM", "合成 compress 失敗，不發布成片")
+                        mainHandler.post {
+                            errorMessage = "成片後製合成失敗（編碼失敗），未發布成片"
+                        }
                     }
                 } finally {
                     tempFile?.delete()
                 }
             }
         } catch (e: Throwable) {
-            Log.e("SpektraShotVM", "輸出編排失敗（保留未合成成片）: ${e.message}", e)
-            mainHandler.post { errorMessage = "邊框／日期合成失敗，已儲存未合成成片" }
+            replaceOk = false
+            Log.e("SpektraShotVM", "輸出編排失敗（不發布成片）: ${e.message}", e)
+            mainHandler.post { errorMessage = "邊框／日期合成失敗，未發布成片" }
         } finally {
             if (composed !== null && composed !== toned && composed !== src) {
                 composed?.recycle()
@@ -2474,6 +2504,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             }
             src?.recycle()
         }
+        return replaceOk
     }
 
     /**
@@ -2767,14 +2798,25 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun savePhotoToGallery(context: Context, cameraManager: CameraManager, onDone: (Boolean) -> Unit) {
+    /**
+     * r2 P0：明確區分「匯出成片（RENDERED，凍結配方）」與「匯出原片（ORIGINAL）」。
+     * 預設永遠匯出成片；只有使用者明選原片匯出（exportOriginal=true）才可走原片分支。
+     * 比較手勢/暫態顯示狀態 (compareOriginal / showOriginal) 不得改變此處的匯出意圖。
+     */
+    fun savePhotoToGallery(
+        context: Context,
+        cameraManager: CameraManager,
+        exportOriginal: Boolean = false,
+        onDone: (Boolean) -> Unit
+    ) {
         val photo = resultPhoto ?: run { onDone(false); return }
         val original = photo.originalFile ?: run { onDone(false); return }
+        // 若 80ms debounce 的配方重算正要跑，先取消；否則它會在匯出途中呼叫
+        // detachActiveExport()，把已凍結的 snapshot 殺掉或以新配方覆蓋舊結果。
+        pendingReprocess?.let { mainHandler.removeCallbacks(it) }
+        pendingReprocess = null
 
-        // R06-R99-02: refuse a second export while one is in flight. The save
-        // button normally cannot be pressed (isProcessing disables it), but the
-        // retake path resets isProcessing and a preview completion can land at
-        // any moment — admission must not depend on UI state alone.
+        // Refuse a second export while one is in flight (admission is not UI-only).
         val exportId = exportIdSequence.incrementAndGet()
         if (!com.spektrashoot.app.ui.state.ExportOperationGuard.canAdmit(activeExportId)) {
             onDone(false)
@@ -2786,13 +2828,12 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         lastSavedMediaMimeType = null
         lastSavedExportRef = null
 
-        val showOriginalAtSubmit = showOriginal
         val recipeDigestAtSubmit = currentCanonicalRecipeDigest
         val snapshot = ExportCallbackPolicy.snapshotFor(
             exportId = exportId,
             photoId = photo.id,
             sourceKey = photo.sourceKey,
-            showOriginal = showOriginalAtSubmit,
+            showOriginal = exportOriginal,
             currentRecipeDigest = recipeDigestAtSubmit,
         )
 
@@ -2800,12 +2841,8 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
 
         val frozenFrameNo = darkroomFrameRef?.takeIf { it.photoId == photo.id }?.frameNumber
             ?: currentRollPhotos.firstOrNull { it.photoId == photo.id }?.frameNumber ?: 0
-        if (showOriginalAtSubmit) {
-            // Issue #35 / RollOriginalExportPolicy: derive the real extension + MIME
-            // from the frozen source instead of hardcoding .jpg/image/jpeg. DNG
-            // originals must not be mislabeled as JPEG in the gallery, and private
-            // path fragments must not leak into the display name. Read all inputs
-            // once here (submit time) so an async source switch cannot change them.
+        if (exportOriginal) {
+            // Derive extension/MIME from the frozen source and read all inputs at submit.
             val ext = com.spektrashoot.app.library.RollOriginalExportPolicy.extension(
                 photo.originalUri?.toString() ?: original.absolutePath,
                 null // PhotoResult stores no MIME field; derive from the asset path/extension
@@ -2848,9 +2885,7 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
-        // RG-R99-01: 在提交瞬間凍結所有會影響輸出身份/命名/合成的資料。
-        // 回呼抵達時不得再讀 currentRecipe / currentRollPhotos /
-        // darkroomFrameRef，否則等待期間切換照片或改配方會把 A 的成片誤標成 B。
+        // 提交瞬間凍結輸出身份/命名/合成資料，回呼不讀 currentRecipe 等可變狀態。
         val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
         val exportFile = File(exportDir, "export_${exportId}.jpg")
         val request = com.spektrashoot.app.finish.ExportRequest.freeze(
@@ -2946,6 +2981,15 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     /**
+     * 明確的原片匯出操作（與成片匯出分離；只有此入口會存原檔）。
+     */
+    fun exportOriginalPhotoToGallery(
+        context: Context,
+        cameraManager: CameraManager,
+        onDone: (Boolean) -> Unit
+    ) = savePhotoToGallery(context, cameraManager, exportOriginal = true, onDone = onDone)
+
+    /**
      * 儲存照片至 MediaStore (相簿)。
      *
      * P0-A (R7-F01) 修正：
@@ -3014,147 +3058,57 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         context: Context,
         sourceFile: File,
         displayName: String,
-        transform: (() -> Unit)? = null,
+        transform: (() -> Boolean)? = null,
         mimeType: String = "image/jpeg",
         isActive: () -> Boolean = { true },
         onDone: (Boolean, Uri?) -> Unit
     ) {
         ioExecutor.execute {
-            // transform 移入受控 try：合成失敗不讓存檔整體崩潰，保留原成片。
-            var transformFailed = false
-            try {
-                transform?.invoke()
-            } catch (e: Throwable) {
-                transformFailed = true
-                Log.e("SpektraShotVM", "transform 失敗（保留原成片）: ${e.message}", e)
-                mainHandler.post { if (isActive()) errorMessage = "輸出編組失敗，已儲存原始成片" }
+            val isDng = mimeType.equals("image/x-adobe-dng", ignoreCase = true)
+            val supportsPending = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+            val sink = ContentResolverMediaStoreSink(context.contentResolver, supportsPending)
+            val result: PublishResult = try {
+                // r2 P0：真正的 transform（後製合成）→ 暫存驗證 → MediaStore 寫入 → 發布
+                // 都走純 JVM 可測的 MediaStorePublishCore；transform 失敗或任何階段失敗
+                // 都不 insert / 不發布，並清除已建立的 entry。
+                MediaStorePublishCore.publish(
+                    sourceFile = sourceFile,
+                    displayName = displayName,
+                    mimeType = mimeType,
+                    cacheDir = context.cacheDir,
+                    sink = sink,
+                    transform = transform,
+                    isActive = isActive,
+                    isDng = isDng,
+                    supportsPendingPublish = supportsPending
+                )
+            } catch (e: Exception) {
+                Log.e("SpektraShotVM", "MediaStore 發布異常: ${e.message}", e)
+                PublishResult(false, "PUBLISH_EXCEPTION", null)
             }
-            if (transformFailed) {
+            if (!result.success) {
+                if (result.reason == "TRANSFORM_FAILED") {
+                    Log.e("SpektraShotVM", "transform 失敗，不發布成片")
+                    mainHandler.post {
+                        if (isActive()) errorMessage = "成片後製合成失敗，未發布成片"
+                    }
+                } else {
+                    Log.e("SpektraShotVM", "MediaStore 發布失敗: ${result.reason}")
+                }
                 mainHandler.post { onDone(false, null) }
                 return@execute
             }
-
-            val isDng = mimeType.equals("image/x-adobe-dng", ignoreCase = true)
-            var savedUri: Uri? = null
-            val success = try {
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Images.Media.MIME_TYPE, mimeType)
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/SpektraShot")
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        put(MediaStore.Images.Media.IS_PENDING, 1)
-                    }
-                }
-                val resolver = context.contentResolver
-                savedUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                // P0-A: insert() 或 openOutputStream() 任一步失敗都必須是「失敗」。
-                val target = savedUri
-                if (target == null) {
-                    false
-                } else {
-                    // 先將 sourceFile 寫入私有 temp（同目錄），驗證後再複製進 MediaStore。
-                    // DNG：保持原始位元組，不做 JpegIntegrity.validate。
-                    // JPEG：使用檔頭與檔尾檢查（validateHeaderAndTail），避免整份 readBytes。
-                    val tmpDir = File(context.cacheDir, "mediastore_tmp").apply { mkdirs() }
-                    val tmpSuffix = if (isDng) ".dng" else ".jpg"
-                    val tmpFile = File(
-                        tmpDir,
-                        ".tmp_${System.nanoTime()}_${java.util.UUID.randomUUID()}$tmpSuffix"
-                    )
-                    val stageOk = try {
-                        sourceFile.copyTo(tmpFile)
-                        if (isDng) {
-                            true // DNG 保持原始 MIME/extension/完整位元組，不做 JPEG 驗證
-                        } else {
-                            // JPEG：只讀檔頭與檔尾，不讀整個檔案進記憶體。
-                            val totalLen = tmpFile.length()
-                            if (totalLen < 3L) false
-                            else {
-                                val header = ByteArray(3)
-                                val tailSize = (4096L.coerceAtMost(totalLen - 3)).toInt()
-                                var tail = ByteArray(if (tailSize > 0) tailSize else 0)
-                                DataInputStream(FileInputStream(tmpFile)).use { dis ->
-                                    dis.readFully(header)
-                                    if (tailSize > 0) {
-                                        dis.skipBytes(((totalLen - tailSize).coerceAtLeast(3) - 3).toInt())
-                                        dis.readFully(tail)
-                                    } else {
-                                        tail = ByteArray(0)
-                                    }
-                                }
-                                val verdict = com.spektrashoot.app.library.JpegIntegrity.validateHeaderAndTail(header, tail, totalLen)
-                                verdict == com.spektrashoot.app.library.JpegIntegrity.Verdict.VALID
-                            }
-                        }
-                    } catch (_: Exception) {
-                        false
-                    }
-                    if (!stageOk) {
-                        tmpFile.delete()
-                        cleanupMediaStoreEntry(resolver, target)
-                        false
-                    } else {
-                        // DNG：要求 staged 檔案長度 > 0，否則視為失敗
-                        if (isDng && tmpFile.length() <= 0L) {
-                            tmpFile.delete()
-                            cleanupMediaStoreEntry(resolver, target)
-                            Log.e("SpektraShotVM", "DNG staged 檔案為空，拒絕發布")
-                            false
-                        } else {
-                            val out = resolver.openOutputStream(target)
-                            if (out == null) {
-                                tmpFile.delete()
-                                cleanupMediaStoreEntry(resolver, target)
-                                false
-                            } else {
-                                val writeOk = try {
-                                    out.use { os ->
-                                        tmpFile.inputStream().use { inp -> inp.copyTo(os) }
-                                    }
-                                    true
-                                } catch (_: Exception) {
-                                    false
-                                }
-                                tmpFile.delete()
-                                if (writeOk) {
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                        val publish = ContentValues()
-                                        publish.put(MediaStore.Images.Media.IS_PENDING, 0)
-                                        val publishCount = resolver.update(target, publish, null, null)
-                                        if (publishCount <= 0) {
-                                            cleanupMediaStoreEntry(resolver, target)
-                                            Log.e("SpektraShotVM", "MediaStore 發布失敗（update 計數 $publishCount），清理並回報失敗")
-                                            false
-                                        } else {
-                                            true
-                                        }
-                                    } else {
-                                        true
-                                    }
-                                } else {
-                                    cleanupMediaStoreEntry(resolver, target)
-                                    false
-                                }
-                            }
-                        }
-                    }
-                }
-            } catch (e: Exception) {
-                savedUri?.let { cleanupMediaStoreEntry(context.contentResolver, it) }
-                false
+            val savedUri = result.publishedHandle as? Uri
+            if (savedUri == null) {
+                result.publishedHandle?.let { sink.delete(it) }
+                mainHandler.post { onDone(false, null) }
+                return@execute
             }
+            val success = true
             mainHandler.post { onDone(success, if (success) savedUri else null) }
         }
     }
 
-    /** 刪除尚未完成的 MediaStore 項目，避免相簿中留下損壞/空白項目。 */
-    private fun cleanupMediaStoreEntry(resolver: ContentResolver, uri: Uri) {
-        try {
-            resolver.delete(uri, null, null)
-        } catch (_: Exception) {
-            // 忽略清理失敗，項目已無法復原
-        }
-    }
 
     // -----------------------------------------------------------------------
     // Lifecycle
@@ -3551,5 +3505,56 @@ class SpektraShotViewModel(application: Application) : AndroidViewModel(applicat
         batchProgress.value = null
         viewingRollId = null
         detailTracker.closeDetail()
+    }
+}
+
+/**
+ * MediaStoreSink 的 Android 實作：insert 時設 IS_PENDING=1（Q+），寫入完成後
+ * publish 才把 IS_PENDING 設回 0；任何階段失敗由 MediaStorePublishCore 呼叫 delete。
+ */
+private class ContentResolverMediaStoreSink(
+    private val resolver: ContentResolver,
+    private val supportsPendingPublish: Boolean
+) : MediaStoreSink {
+    override fun insert(displayName: String, mimeType: String, relativePath: String): Any? {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+            put(MediaStore.Images.Media.RELATIVE_PATH, relativePath)
+            if (supportsPendingPublish) {
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        return try {
+            resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    override fun openOutputStream(handle: Any): OutputStream? = try {
+        resolver.openOutputStream(handle as Uri)
+    } catch (_: Exception) {
+        null
+    }
+
+    override fun publish(handle: Any): Boolean {
+        if (!supportsPendingPublish) return true
+        return try {
+            val publish = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            resolver.update(handle as Uri, publish, null, null) > 0
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    override fun delete(handle: Any) {
+        try {
+            resolver.delete(handle as Uri, null, null)
+        } catch (_: Exception) {
+            // 忽略清理失敗，項目已無法復原
+        }
     }
 }

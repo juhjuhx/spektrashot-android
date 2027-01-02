@@ -50,17 +50,10 @@ object GlesFilmRenderer {
             val canvas = Canvas(output)
             val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
-            val m = preset.matrix
             val s = strength.coerceIn(0f, 1f)
-            val invS = 1f - s
 
             // 4x5 ColorMatrix 色彩矩陣，線性插值原色與風格矩陣
-            val cmArray = floatArrayOf(
-                invS + s * m[0], s * m[1], s * m[2], 0f, 0f,
-                s * m[3], invS + s * m[4], s * m[5], 0f, 0f,
-                s * m[6], s * m[7], invS + s * m[8], 0f, 0f,
-                0f, 0f, 0f, 1f, 0f
-            )
+            val cmArray = FilmPreviewMatrix.colorMatrix4x5(preset.matrix, s)
 
             val colorMatrix = ColorMatrix(cmArray)
             paint.colorFilter = ColorMatrixColorFilter(colorMatrix)

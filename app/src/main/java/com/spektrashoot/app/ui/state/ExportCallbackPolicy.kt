@@ -15,7 +15,25 @@ data class ExportSnapshot(
     val recipeDigest: String,
 )
 
+/**
+ * R9.9-G0：曝光給 ioExecutor 的冷凍 active stamp。
+ *
+ * MediaStore 發布在背景執行緒執行；該處不得讀 Compose state（resultPhoto /
+ * currentRecipe）。提交時在主執行緒凍結 exportId 與 state epoch，背景只讀
+ * @Volatile 的原始值，狀態切換/配方漂移/取消都會遞增 epoch 或清掉 activeExportId。
+ */
+data class ExportActiveStamp(
+    val exportId: Long,
+    val stateEpoch: Long,
+) {
+    fun isStillActive(activeExportId: Long, currentStateEpoch: Long): Boolean =
+        exportId != 0L && activeExportId == exportId && currentStateEpoch == stateEpoch
+}
+
 object ExportCallbackPolicy {
+
+    fun stamp(exportId: Long, stateEpoch: Long): ExportActiveStamp =
+        ExportActiveStamp(exportId = exportId, stateEpoch = stateEpoch)
 
     fun snapshotFor(
         exportId: Long,

@@ -203,8 +203,9 @@ class DOTS14ExportShareContractTest {
         val showOriginalIdx = viewModel.indexOf("var showOriginal: Boolean")
         assertTrue(showOriginalIdx >= 0)
         val showOriginalBlock = viewModel.substring(showOriginalIdx, minOf(viewModel.length, showOriginalIdx + 600))
-        assertTrue("showOriginal switch must invalidate saved export", showOriginalBlock.contains("invalidateSavedExport()"))
-        assertTrue("showOriginal switch must detach in-flight export", showOriginalBlock.contains("detachActiveExport()"))
+        // R9.9-G0：legacy showOriginal 是顯示旗標，不得清掉 completed ref 或 detach 飛行中匯出。
+        assertFalse("G0: showOriginal switch must not invalidate saved export", showOriginalBlock.contains("invalidateSavedExport()"))
+        assertFalse("G0: showOriginal switch must not detach in-flight export", showOriginalBlock.contains("detachActiveExport()"))
     }
 
     @Test

@@ -47,6 +47,28 @@ data class SavedExportRef(
             true
         }
     }
+
+    /**
+     * R9.9-G0：分享只認本次已發布的 SavedExportRef（URI/MIME/rendition/photoId/
+     * exportId），不再由 live showOriginal/preview 推導。
+     *
+     * - ORIGINAL：只要 photoId + sourceKey 相符即可分享（不依賴當下 recipe digest）。
+     * - RENDERED：還要求凍結的 canonical recipe digest 與當前相同。
+     * - compareOriginal / showOriginal 等暫態顯示旗標完全不參與判定。
+     */
+    fun matchesPublishedShare(
+        photoId: String?,
+        sourceKey: String?,
+        currentRecipeDigest: String,
+    ): Boolean {
+        if (photoId == null || this.photoId != photoId) return false
+        if (sourceKey == null || this.sourceKey != sourceKey) return false
+        return if (rendition == Rendition.RENDERED) {
+            frozenRecipeDigest == currentRecipeDigest
+        } else {
+            true
+        }
+    }
 }
 
 /** 匯出成片的兩種呈現形式。 */

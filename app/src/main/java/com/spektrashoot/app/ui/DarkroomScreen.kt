@@ -794,17 +794,25 @@ private fun PreviewPane(
                 else -> CircularProgressIndicator(color = skin.primaryColor)
             }
 
-            // 狀態徽章：實際執行引擎 + 渲染路徑
+            // 狀態徽章：requested/actual engine+tier、渲染路徑、fallback/error
             Surface(
                 modifier = Modifier.align(Alignment.TopStart).padding(8.dp),
                 shape = RoundedCornerShape(12.dp),
                 color = Color(0xBB000000)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)) {
+                    val requestedEngine = viewModel.lastRenderRequestedEngine
+                    val requestedTier = viewModel.lastRenderRequestedTier
                     Text(
-                        text = "${viewModel.lastRenderEngine.name} • ${viewModel.lastRenderElapsedMs}ms",
+                        text = "actual ${viewModel.lastRenderEngine.name}/${viewModel.lastRenderTier.name} • ${viewModel.lastRenderElapsedMs}ms",
                         color = if (viewModel.lastRenderEngine == EngineType.SPECTRAL) Color(0xFF81C784) else skin.accentColor,
                         style = MaterialTheme.typography.labelSmall
+                    )
+                    Text(
+                        text = "requested ${requestedEngine?.name ?: "-"}/${requestedTier?.name ?: "-"} → actual ${viewModel.lastRenderTier.name}",
+                        color = Color(0xFFE0E0E0),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.sp
                     )
                     Text(
                         text = routeLabel(viewModel.lastRenderRoute),
@@ -812,8 +820,43 @@ private fun PreviewPane(
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 9.sp
                     )
+                    viewModel.lastRenderFallbackReason?.takeIf { it.isNotBlank() }?.let { reason ->
+                        Text(
+                            text = "fallback: $reason",
+                            color = Color(0xFFFFB74D),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 8.sp
+                        )
+                    }
+                    viewModel.lastRenderErrorMsg?.takeIf { it.isNotBlank() }?.let { message ->
+                        Text(
+                            text = "error: $message",
+                            color = Color(0xFFFF8A80),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 8.sp
+                        )
+                    }
                 }
             }
+
+            // 失敗訊息必須在暗房畫面可見（不只在 logcat）。
+            (viewModel.errorMessage ?: viewModel.lastRenderErrorMsg)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { message ->
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xCC8B1A1A)
+                    ) {
+                        Text(
+                            text = message,
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
 
             if (viewModel.isProcessing) {
                 Box(
@@ -883,6 +926,14 @@ private fun ControlPanel(
     onExportSaved: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val originalFile = viewModel.resultPhoto?.originalFile
+    val originalExtension = originalFile?.name?.substringAfterLast('.', "")?.lowercase().orEmpty()
+    val originalExportUnsupportedReason = when {
+        originalFile == null -> "沒有可匯出的原片"
+        !originalFile.isFile -> "找不到原始檔"
+        originalExtension !in setOf("dng", "jpg", "jpeg") -> "不支援的原片格式"
+        else -> null
+    }
     Column(modifier = modifier) {
             // 底片膠捲
             LazyRow(
@@ -1024,8 +1075,13 @@ private fun ControlPanel(
                 }
 
                 // r2 P0：匯出原片是獨立且明確的操作，不與成片匯出或比較手勢混用。
+                // G0：originalFile 缺失或格式不支援時停用並明示原因，不再可點擊。
                 TextButton(
                     onClick = {
+                        if (originalExportUnsupportedReason != null) {
+                            Toast.makeText(context, originalExportUnsupportedReason, Toast.LENGTH_SHORT).show()
+                            return@TextButton
+                        }
                         viewModel.exportOriginalPhotoToGallery(context, cameraManager) { success ->
                             if (success) {
                                 onExportSaved()
@@ -1034,14 +1090,24 @@ private fun ControlPanel(
                             }
                         }
                     },
-                    enabled = !viewModel.isProcessing,
+                    enabled = !viewModel.isProcessing && originalExportUnsupportedReason == null,
                     modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(
-                        text = "匯出原片",
-                        color = skin.onSurfaceColor,
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "匯出原片",
+                            color = skin.onSurfaceColor,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        if (originalExportUnsupportedReason != null) {
+                            Text(
+                                text = originalExportUnsupportedReason,
+                                color = skin.secondaryTextColor,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 8.sp
+                            )
+                        }
+                    }
                 }
             }
     }

@@ -40,6 +40,12 @@ internal data class ExportDecodeResult(
     val reason: String?
 )
 
+/** 預檢失敗（單一明確 errorMsg；不與其他後端錯誤串接）。 */
+private class ExportPreflightException(
+    val failureReason: String,
+    val status: FilmApplyStatus?
+) : Exception(failureReason)
+
 /**
  * 雙層底片渲染協調器 (FAST / SPECTRAL_PREVIEW / SPECTRAL_FULL)：
  *
@@ -57,7 +63,34 @@ internal data class ExportDecodeResult(
  * 正在渲染的 Session。Native result 是全域槽，Render→Copy→End 必須是
  * 完整交易，因此整個交易都在這個 worker 上執行。
  */
-class RenderCoordinator(private val context: Context) {
+class RenderCoordinator private constructor(
+    private val context: Context?,
+    private val exportIo: RenderExportIo?
+) {
+    constructor(context: Context) : this(context, null)
+    internal constructor(exportIo: RenderExportIo) : this(null, exportIo)
+
+    /** Android Log stub 在 JVM 測試會拋例外；正式路徑行為不變。 */
+    private fun logWarn(message: String, error: Throwable? = null) {
+        try {
+            if (error == null) Log.w(TAG, message) else Log.w(TAG, message, error)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun logInfo(message: String) {
+        try {
+            Log.i(TAG, message)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun logError(message: String, error: Throwable? = null) {
+        try {
+            if (error == null) Log.e(TAG, message) else Log.e(TAG, message, error)
+        } catch (_: Throwable) {
+        }
+    }
 
     /**
      * P01: scoped 12-stage contract trace. Only allocates when PerfLog is
@@ -309,7 +342,12 @@ class RenderCoordinator(private val context: Context) {
     }
 
     private val renderExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+
+    private fun postMain(block: () -> Unit) {
+        val io = exportIo
+        if (io != null) io.deliver(block) else mainHandler.post(block)
+    }
 
     private val requestCounter = AtomicLong(0L)
     private var currentTask: Future<*>? = null
@@ -323,9 +361,31 @@ class RenderCoordinator(private val context: Context) {
      */
     fun policy(): RenderBackendPolicy {
         cachedPolicy?.let { return it }
-        val p = RenderBackendPolicy(DeviceCapabilityProfile.collect(context))
+        val ctx = context
+        val p = if (ctx != null) {
+            RenderBackendPolicy(DeviceCapabilityProfile.collect(ctx))
+        } else {
+            // JVM 匯出測試沒有 Android context：SPECTRAL 不可用，走明確 FAST fallback。
+            RenderBackendPolicy(
+                DeviceCapabilityProfile(
+                    apiLevel = 0,
+                    abi = "jvm",
+                    is64Bit = true,
+                    totalMemMb = 8192,
+                    isLowRamDevice = false,
+                    vulkanAvailable = false,
+                    vulkanDeviceName = null,
+                    vulkanApiVersion = null,
+                    maxStorageBufferRange = 0L,
+                    maxComputeWorkGroupInvocations = 0,
+                    deviceLocalHeapBytes = 0L,
+                    cameraHasRaw = false,
+                    cameraMaxJpegPixels = 0L
+                )
+            )
+        }
         cachedPolicy = p
-        Log.i(TAG, "RenderBackendPolicy: ${p.describe()}")
+        logInfo("RenderBackendPolicy: ${p.describe()}")
         return p
     }
 
@@ -680,7 +740,7 @@ class RenderCoordinator(private val context: Context) {
             dst.setAttribute(ExifInterface.TAG_ORIENTATION, "1")
             dst.saveAttributes()
         } catch (t: Throwable) {
-            Log.w(TAG, "匯出 EXIF 寫入失敗: ${t.message}")
+            logWarn("匯出 EXIF 寫入失敗: ${t.message}")
         }
     }
 
@@ -700,6 +760,74 @@ class RenderCoordinator(private val context: Context) {
     private fun applyExifOrientation(file: File, bitmap: Bitmap): Bitmap =
         ExifBitmapOrientation.apply(file, bitmap)
 
+    private fun defaultDecodePixels(file: File): ExportPixelDecode {
+        val decoded = decodeForExport(file)
+        val bmp = decoded.bitmap
+            ?: return ExportPixelDecode(
+                width = 0,
+                height = 0,
+                pixels = null,
+                sourceWidth = decoded.sourceWidth,
+                sourceHeight = decoded.sourceHeight,
+                downsampled = decoded.downsampled,
+                reason = decoded.reason
+            )
+        val w = bmp.width
+        val h = bmp.height
+        val pixels = IntArray(w * h)
+        bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+        return ExportPixelDecode(
+            width = w,
+            height = h,
+            pixels = pixels,
+            sourceWidth = decoded.sourceWidth,
+            sourceHeight = decoded.sourceHeight,
+            downsampled = decoded.downsampled,
+            reason = decoded.reason
+        )
+    }
+
+    private fun decodeExportPixels(file: File): ExportPixelDecode =
+        exportIo?.decodePixels(file) ?: defaultDecodePixels(file)
+
+    private fun defaultEncodeJpeg(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        file: File
+    ): Boolean {
+        val bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        return try {
+            FileOutputStream(file).use { out ->
+                // 檢查 Bitmap.compress Boolean 回傳：false 不得被當成成功提交。
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 95, out)
+            }
+        } finally {
+            try {
+                bitmap.recycle()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun encodeExportJpeg(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        file: File
+    ): Boolean = exportIo?.encodeJpeg(pixels, width, height, file)
+        ?: defaultEncodeJpeg(pixels, width, height, file)
+
+    private fun postProcessExport(sourceFile: File, outputFile: File) {
+        val io = exportIo
+        if (io != null) io.postProcess(sourceFile, outputFile) else attachExportExif(sourceFile, outputFile)
+    }
+
+    private fun validateExportOutput(file: File, width: Int, height: Int): String? {
+        val io = exportIo
+        return if (io != null) io.validate(file, width, height) else validateExportJpeg(file, width, height)
+    }
+
     /** 回傳輸出用 bitmap 實際會用到的像素預算描述，供診斷與 UI 顯示。 */
     fun exportBudgetDescription(): String {
         val p = policy()
@@ -709,11 +837,14 @@ class RenderCoordinator(private val context: Context) {
     }
 
     init {
-        renderExecutor.execute {
-            try {
-                SpectralEngine.initialize(context)
-            } catch (t: Throwable) {
-                Log.w(TAG, "SpectralEngine 背景預載入異常: ${t.message}")
+        val ctx = context
+        if (ctx != null) {
+            renderExecutor.execute {
+                try {
+                    SpectralEngine.initialize(ctx)
+                } catch (t: Throwable) {
+                    logWarn("SpectralEngine 背景預載入異常: ${t.message}")
+                }
             }
         }
     }
@@ -1329,7 +1460,7 @@ class RenderCoordinator(private val context: Context) {
                 PerfLog.markStage("queue_wait", exportCtx(), (System.nanoTime() - submitNanos) / 1_000_000L)
             }
             if (isCancelled()) {
-                mainHandler.post {
+                postMain {
                     if (requestId == requestCounter.get()) {
                         onComplete(false, usedEngine, 0L, "CANCELLED", usedTier)
                     }
@@ -1337,14 +1468,25 @@ class RenderCoordinator(private val context: Context) {
                 return@task
             }
 
-            // r2 P0：先做純 Kotlin 配方預檢；缺 profile / identity / 無效矩陣不得送去
-            // SPECTRAL（原生對未知 film_stock 可能退回預設底片），而是明確失敗或標記降級。
-            val exportPreflight = FilmExportPreflight.evaluate(recipe.filmProfileId, recipe.filmStrength)
-            if (!exportPreflight.allowed) {
-                fallbackReason = exportPreflight.failureReason ?: "FILM_PRESET_UNAVAILABLE"
-                errorMsg = fallbackReason
+            // r2 P0 / R9.9-G0：依 requested engine 分流預檢。
+            // SPECTRAL 只驗 native profile/資產存在且支援（filmStrength 為 FAST-only，允許 0，
+            // 不被 FAST matrix/identity 擋）；FAST（含 SPECTRAL 退回）才跑矩陣/強度檢查。
+            val requestedEngine = recipe.engineType
+            var preflightFailed = false
+            if (requestedEngine == EngineType.SPECTRAL) {
+                val spectralPreflight = FilmExportPreflight.evaluateForEngine(
+                    EngineType.SPECTRAL, recipe.filmProfileId, recipe.filmStrength
+                )
+                if (!spectralPreflight.allowed) {
+                    preflightFailed = true
+                    val reason = spectralPreflight.failureReason ?: "NATIVE_PROFILE_UNAVAILABLE"
+                    fallbackReason = reason
+                    errorMsg = reason
+                    stats.lastApplyStatus = spectralPreflight.applyStatus ?: FilmApplyStatus.FAILED
+                    stats.lastApplyReason = spectralPreflight.failureReason
+                }
             }
-            if (recipe.engineType == EngineType.SPECTRAL && exportPreflight.allowed) {
+            if (requestedEngine == EngineType.SPECTRAL && !preflightFailed) {
                 val backendRoute = ExportBackendRoutePolicy.decide(
                     nativeEngineStatus = SpectralEngine.nativeEngineLoadedStatus,
                     vulkanAvailable = SpectralEngine.isVulkanAvailable,
@@ -1374,8 +1516,7 @@ class RenderCoordinator(private val context: Context) {
                                     if (!decision.admitted) {
                                         rawAdmissionReason = decision.reason
                                         fallbackReason = decision.reason
-                                        Log.w(
-                                            TAG,
+                                        logWarn(
                                             "匯出 RAW 解碼前准入拒絕: ${decision.reason} ${geom.width}x${geom.height} " +
                                                 "est=${decision.estimatedBytes}B ceiling=${MemoryBudgetController.effectiveCeilingBytes()}B"
                                         )
@@ -1582,7 +1723,7 @@ class RenderCoordinator(private val context: Context) {
             }
 
             // FAST 模式或 SPECTRAL 退回路徑
-            if (!success) {
+            if (!success && !preflightFailed) {
                 if (recipe.engineType == EngineType.SPECTRAL && fallbackReason == null) {
                     fallbackReason = "SPECTRAL_EXPORT_FAILED:" +
                         (errorMsg ?: "unknown").replace(' ', '_')
@@ -1592,14 +1733,21 @@ class RenderCoordinator(private val context: Context) {
                     usedEngine = EngineType.FAST
                     usedTier = RenderTier.FAST
                     if (isCancelled()) throw IllegalStateException("CANCELLED")
-                    val presetResolution = FilmPresetResolver.resolve(recipe.filmProfileId)
-                    val preset = presetResolution.preset
-                        ?: throw IllegalStateException(
-                            "ORIGINAL:${presetResolution.failureReason ?: "UNKNOWN_FILM_PRESET"}"
+                    val fastPreflight = FilmExportPreflight.evaluateForEngine(
+                        EngineType.FAST, recipe.filmProfileId, recipe.filmStrength
+                    )
+                    if (!fastPreflight.allowed) {
+                        throw ExportPreflightException(
+                            fastPreflight.failureReason ?: "FILM_PRESET_UNAVAILABLE",
+                            fastPreflight.applyStatus
                         )
+                    }
+                    val preset = fastPreflight.preset
+                        ?: FilmPresetResolver.resolve(recipe.filmProfileId).preset
+                        ?: throw ExportPreflightException("FILM_PRESET_UNAVAILABLE", FilmApplyStatus.FAILED)
                     val isDng = sourceFile.extension.equals("dng", ignoreCase = true)
                     var rawFastPixels: RawFastPixels? = null
-                    var decodedInfo: ExportDecodeResult? = null
+                    var decodedPixels: ExportPixelDecode? = null
                     if (isDng) {
                         // 重用 SPECTRAL 階段已載入的 RAW；若之前未載入（Vulkan 不可用 / 准入拒絕）
                         // 先做同樣的幾何＋預算准入，拒絕就明確失敗保留原檔，不重載全尺寸 RAW。
@@ -1674,28 +1822,29 @@ class RenderCoordinator(private val context: Context) {
                             if (rawExportRetained === raw) rawExportRetained = null
                         }
                     } else {
-                        val decoded = decodeForExport(sourceFile)
-                        decodedInfo = decoded
-                        val decodedBitmap = decoded.bitmap
-                            ?: throw IllegalStateException(
+                        val decoded = decodeExportPixels(sourceFile)
+                        decodedPixels = decoded
+                        if (decoded.pixels == null) {
+                            throw IllegalStateException(
                                 "無法讀取原始影像檔案: ${decoded.reason ?: "DECODE_FAILED"}"
                             )
+                        }
                         stats.lastExportSizeStatus = if (decoded.downsampled) {
                             ExportSizeStatus.DEGRADED
                         } else {
                             ExportSizeStatus.FULL
                         }
                         stats.lastExportSize = "${decoded.sourceWidth}x${decoded.sourceHeight}->" +
-                            "${decoded.outputWidth}x${decoded.outputHeight}" +
+                            "${decoded.width}x${decoded.height}" +
                             (decoded.reason?.let { ":$it" } ?: "")
-                        traceResolution = "${decodedBitmap.width}x${decodedBitmap.height}"
+                        traceResolution = "${decoded.width}x${decoded.height}"
                         if (decoded.downsampled) {
                             appendError(
-                                "DEGRADED_SIZE:${decoded.outputWidth}x${decoded.outputHeight} " +
+                                "DEGRADED_SIZE:${decoded.width}x${decoded.height} " +
                                     "(source ${decoded.sourceWidth}x${decoded.sourceHeight}, ${decoded.reason})"
                             )
                             fallbackReason = ((fallbackReason?.let { "$it;" } ?: "") +
-                                "EXPORT_SIZE_DEGRADED:${decoded.outputWidth}x${decoded.outputHeight}")
+                                "EXPORT_SIZE_DEGRADED:${decoded.width}x${decoded.height}")
                         }
                     }
 
@@ -1712,44 +1861,35 @@ class RenderCoordinator(private val context: Context) {
                         sourcePixels = converted.pixels
                             ?: throw IllegalStateException("RAW FAST 像素轉換失敗")
                     } else {
-                        val bmp = decodedInfo?.bitmap
+                        val decoded = decodedPixels
                             ?: throw IllegalStateException("無法讀取原始影像檔案")
-                        sourceWidth = bmp.width
-                        sourceHeight = bmp.height
-                        val pixels = IntArray(sourceWidth * sourceHeight)
-                        bmp.getPixels(pixels, 0, sourceWidth, 0, 0, sourceWidth, sourceHeight)
-                        sourcePixels = pixels
+                        sourceWidth = decoded.width
+                        sourceHeight = decoded.height
+                        sourcePixels = decoded.pixels
+                            ?: throw IllegalStateException("無法讀取原始影像檔案: ${decoded.reason ?: "DECODE_FAILED"}")
                     }
-                    val processedResult = FastFilmProcessor.process(
+                    // G0：正式 FAST 呼叫鏈直接走 FastExportFileRenderer.render，
+                    // 不再由 RenderCoordinator 直接 FastFilmProcessor.process 繞過。
+                    // render 內部共用 FastFilmProcessor.process(...) 像素矩陣與
+                    // FastExportFileRenderer.writeProcessed(...)（ExportAtomicWriter.writeAtomically(
+                    // 編碼 Boolean、尺寸/EXIF、原子提交）邊界。
+                    val fastResult = FastExportFileRenderer.render(
                         pixels = sourcePixels,
                         width = sourceWidth,
                         height = sourceHeight,
                         preset = preset,
-                        customStrength = recipe.filmStrength
+                        customStrength = recipe.filmStrength,
+                        outputFile = outputFile,
+                        cancelled = isCancelled,
+                        postProcess = { temp -> postProcessExport(sourceFile, temp) },
+                        validate = { f -> validateExportOutput(f, sourceWidth, sourceHeight) },
+                        encode = { px, w, h, temp -> encodeExportJpeg(px, w, h, temp) }
                     )
-                    stats.lastApplyStatus = processedResult.status
-                    stats.lastApplyReason = processedResult.reason
-                    when (processedResult.status) {
+                    stats.lastApplyStatus = fastResult.status
+                    stats.lastApplyReason = fastResult.reason
+                    when (fastResult.status) {
                         FilmApplyStatus.APPLIED -> {
-                            val outPixels = processedResult.pixels
-                                ?: throw IllegalStateException("FAST 渲染結果像素為空")
-                            val processed = Bitmap.createBitmap(
-                                outPixels, sourceWidth, sourceHeight, Bitmap.Config.ARGB_8888
-                            )
-                            val writeOutcome = ExportAtomicWriter.writeAtomically(
-                                target = outputFile,
-                                cancelled = isCancelled,
-                                expectedWidth = sourceWidth,
-                                expectedHeight = sourceHeight,
-                                postProcess = { temp -> attachExportExif(sourceFile, temp) },
-                                validate = { f -> validateExportJpeg(f, sourceWidth, sourceHeight) },
-                                encode = { temp ->
-                                    FileOutputStream(temp).use { out ->
-                                        processed.compress(Bitmap.CompressFormat.JPEG, 95, out)
-                                    }
-                                }
-                            )
-                            if (writeOutcome.committed) {
+                            if (fastResult.success) {
                                 success = true
                                 if (PerfLog.enabled) {
                                     PerfLog.markStage(
@@ -1758,22 +1898,41 @@ class RenderCoordinator(private val context: Context) {
                                     )
                                 }
                             } else {
-                                appendError("FAST 輸出失敗（未提交）: ${writeOutcome.error}")
+                                appendError("FAST 輸出失敗（未提交）: ${fastResult.reason}")
                             }
                         }
                         FilmApplyStatus.IDENTITY -> {
-                            appendError("IDENTITY:${processedResult.reason ?: "IDENTITY"}")
+                            appendError("IDENTITY:${fastResult.reason ?: "IDENTITY"}")
                             fallbackReason = ((fallbackReason?.let { "$it;" } ?: "") +
-                                "FILM_IDENTITY:${processedResult.reason ?: "IDENTITY"}")
+                                "FILM_IDENTITY:${fastResult.reason ?: "IDENTITY"}")
                         }
                         FilmApplyStatus.FAILED -> {
-                            appendError("ORIGINAL:${processedResult.reason ?: "RENDER_FAILED"}")
-                            fallbackReason = ((fallbackReason?.let { "$it;" } ?: "") +
-                                "FILM_RENDER_FAILED:${processedResult.reason ?: "UNKNOWN"}")
+                            if (fastResult.writeOutcome != null) {
+                                appendError("FAST 輸出失敗（未提交）: ${fastResult.reason}")
+                            } else {
+                                appendError("ORIGINAL:${fastResult.reason ?: "RENDER_FAILED"}")
+                                fallbackReason = ((fallbackReason?.let { "$it;" } ?: "") +
+                                    "FILM_RENDER_FAILED:${fastResult.reason ?: "UNKNOWN"}")
+                            }
                         }
                     }
+                } catch (pre: ExportPreflightException) {
+                    errorMsg = pre.failureReason
+                    fallbackReason = if (recipe.engineType == EngineType.SPECTRAL) {
+                        ((fallbackReason?.let { "$it;" } ?: "") + pre.failureReason)
+                    } else {
+                        pre.failureReason
+                    }
+                    stats.lastApplyStatus = pre.status ?: FilmApplyStatus.FAILED
+                    stats.lastApplyReason = pre.failureReason
+                    if (PerfLog.enabled) {
+                        PerfLog.markStage(
+                            "encode", exportCtx(), (System.nanoTime() - fastT0) / 1_000_000L,
+                            RenderBenchmarkFixture.SampleState.FAILED, "fast_fallback"
+                        )
+                    }
                 } catch (t: Throwable) {
-                    Log.e(TAG, "FAST 輸出亦發生錯誤: ${t.message}", t)
+                    logError("FAST 輸出亦發生錯誤: ${t.message}", t)
                     val msg = t.message ?: t.javaClass.simpleName
                     when {
                         msg.contains("ORIGINAL:") || msg.contains("IDENTITY:") ||
@@ -1791,8 +1950,8 @@ class RenderCoordinator(private val context: Context) {
             rawExportRetained?.let { RawLinearInput.releaseAll(it) }
             rawExportRetained = null
 
-            // r10 B-3：匯出成片補回 EXIF 白名單（方向固定 1，像素已轉正）。
-            if (success) attachExportExif(sourceFile, outputFile)
+            // r10 B-3：匯出成片 EXIF 白名單（方向固定 1，像素已轉正）已在原子提交前
+            // 由 postProcess 套用；不在提交後重寫，避免破壞原子性與重複 I/O。
 
             // R9.8-C4-01: 匯出結束後把用不到的裝置記憶體還回去。
             //
@@ -1817,7 +1976,10 @@ class RenderCoordinator(private val context: Context) {
                 is NativePoolTrimPolicy.Decision.Trim ->
                     SpectralEngine.trimIdleMemory(trimDecision.keepBytes)
                 is NativePoolTrimPolicy.Decision.Skip -> {
-                    Log.d(TAG, "跳過池回收: ${trimDecision.reason}")
+                    try {
+                        Log.d(TAG, "跳過池回收: ${trimDecision.reason}")
+                    } catch (_: Throwable) {
+                    }
                     0L
                 }
             }
@@ -1856,7 +2018,7 @@ class RenderCoordinator(private val context: Context) {
                         (if (trimmedBytes > 0L) " trimmed=${trimmedBytes}B" else "")
                 )
             }
-            mainHandler.post {
+            postMain {
                 // 已取消或被新請求取代時不得回呼：否則舊回呼會清掉新請求的 busy/
                 // 狀態，讓較新的匯出被舊結果覆寫。
                 if (requestId == requestCounter.get()) {

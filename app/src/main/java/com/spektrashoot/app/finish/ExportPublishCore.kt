@@ -152,6 +152,11 @@ object MediaStorePublishCore {
             return PublishResult(true, null, handle)
         } finally {
             tempFile.delete()
+            // 清掉空的 mediastore_tmp 目錄（若非空 delete 會安全失敗，不影響其他併發）。
+            try {
+                tempDir.delete()
+            } catch (_: Throwable) {
+            }
         }
     }
 

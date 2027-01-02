@@ -156,4 +156,14 @@ class ExportCallbackPolicyTest {
             )
         )
     }
+
+    @Test
+    fun frozenActiveStampOnlyReadsPrimitiveValuesForIoExecutor() {
+        val stamp = ExportCallbackPolicy.stamp(exportId = 12L, stateEpoch = 3L)
+        assertTrue(stamp.isStillActive(activeExportId = 12L, currentStateEpoch = 3L))
+        assertFalse("新匯出取代舊 exportId → stale", stamp.isStillActive(13L, 3L))
+        assertFalse("active 已清 → stale", stamp.isStillActive(0L, 3L))
+        assertFalse("換圖/改配方/取消遞增 epoch → stale", stamp.isStillActive(12L, 4L))
+        assertFalse("exportId=0 的 stamp 不得 active", ExportCallbackPolicy.stamp(0L, 3L).isStillActive(0L, 3L))
+    }
 }

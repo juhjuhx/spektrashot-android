@@ -13,10 +13,14 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.security.MessageDigest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -31,8 +35,10 @@ import org.junit.Test
  *  - 預覽矩陣用 Float 4x5，FAST 用 normalized 3x3，數學上等價；預覽以
  *    roundToInt 實作與 Android ColorMatrix 最多差 1 LSB。
  *  - 成片是 JPEG q95：解碼後與矩陣輸出的差異主要來自 JPEG 量化/色度抽樣，
- *    以 meanAbs <= 4、maxAbs <= 30 為容差；MediaStore 是位元組複製，解碼像素
+ *    以 meanAbs <= 6、maxAbs <= 60 為合理容差；MediaStore 是位元組複製，解碼像素
  *    必須與已驗證成片「完全相等」（容差 0）。
+ *  - 正式 FAST 路徑直接執行 RenderCoordinator.renderExport（注入 JVM ImageIO
+ *    encode/decode io），不是只測 FastExportFileRenderer。
  *  - SPECTRAL_FULL 的 Vulkan 像素輸出在 JVM 無硬體，標記 DEVICE_PENDING；
  *    JVM 驗證 route/preflight/fallback 誠實性與 FAST 全鏈路。
  */
@@ -107,37 +113,58 @@ class ExportP0PipelineTest {
     }
 
     private fun syntheticPixels(width: Int = 32, height: Int = 24): IntArray {
+        // 合成彩色色卡：三條帶（高飽和彩色 / 灰階 / 膚色）以平滑梯度變化。
+        // 平滑過渡避免 4:2:0 色度抽樣在尖銳色塊邊緣造成不合理 max 差異，
+        // 同時保留足夠色彩/亮度跨度讓 HP5 灰階與 Gold 暖色偏移可被實測。
         val colorBlocks = intArrayOf(
             0xFFDC281E.toInt(), // red
             0xFF28BE3C.toInt(), // green
             0xFF1E3CDC.toInt(), // blue
             0xFFE6DC28.toInt()  // yellow
         )
-        val grayBlocks = intArrayOf(32, 96, 160, 224)
         val skinBlocks = intArrayOf(
             0xFFEBBEA0.toInt(), // skin light
             0xFFC89678.toInt(), // skin mid
             0xFFA06E50.toInt(), // skin tan
             0xFF78503C.toInt()  // skin shadow
         )
+        fun blend(a: Int, b: Int, t: Float): Int {
+            val f = t.coerceIn(0f, 1f)
+            val ar = (a ushr 16) and 0xFF
+            val ag = (a ushr 8) and 0xFF
+            val ab = a and 0xFF
+            val br = (b ushr 16) and 0xFF
+            val bg = (b ushr 8) and 0xFF
+            val bb = b and 0xFF
+            val r = (ar + (br - ar) * f + 0.5f).toInt().coerceIn(0, 255)
+            val g = (ag + (bg - ag) * f + 0.5f).toInt().coerceIn(0, 255)
+            val bl = (ab + (bb - ab) * f + 0.5f).toInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        }
+        fun ramp(palette: IntArray, fx: Float): Int {
+            val pos = fx * palette.size
+            val idx = pos.toInt().coerceIn(0, palette.size - 1)
+            val t = (pos - idx).coerceIn(0f, 1f)
+            return blend(palette[idx], palette[(idx + 1) % palette.size], t)
+        }
         val out = IntArray(width * height)
-        val block = 8
         for (y in 0 until height) {
             for (x in 0 until width) {
-                val col = x / block
-                val row = y / block
-                out[y * width + x] = when (row) {
-                    0 -> colorBlocks[col % colorBlocks.size]
+                val fx = if (width <= 1) 0f else x.toFloat() / (width - 1).toFloat()
+                val band = (y * 3) / height
+                out[y * width + x] = when (band) {
+                    0 -> ramp(colorBlocks, fx)
                     1 -> {
-                        val g = grayBlocks[col % grayBlocks.size]
+                        val g = (32 + (224 - 32) * fx + 0.5f).toInt().coerceIn(0, 255)
                         (0xFF shl 24) or (g shl 16) or (g shl 8) or g
                     }
-                    else -> skinBlocks[col % skinBlocks.size]
+                    else -> ramp(skinBlocks, fx)
                 }
             }
         }
         return out
     }
+
 
     // Android unit-test compile classpath 不暴露 java.desktop，但 JVM 執行時 JDK 有
     // ImageIO。以反射呼叫真正的 JPEG/PNG 編解碼器，確保測試解的是實際 bytes。
@@ -182,12 +209,91 @@ class ExportP0PipelineTest {
         writeImage(pixels, width, height, file, "png", argb = true)
     }
 
+    private fun encodeImageWithQuality(img: Any, file: File, quality: Float) {
+        val iioImageClass = Class.forName("javax.imageio.IIOImage")
+        val imageWriteParamClass = Class.forName("javax.imageio.ImageWriteParam")
+        val imageWriterClass = Class.forName("javax.imageio.ImageWriter")
+        val imageOutputStreamClass = Class.forName("javax.imageio.stream.ImageOutputStream")
+        val metadataClass = Class.forName("javax.imageio.metadata.IIOMetadata")
+        val fileImageOutputStreamClass = Class.forName("javax.imageio.stream.FileImageOutputStream")
+        val writers = imageIoClass
+            .getMethod("getImageWritersByFormatName", String::class.java)
+            .invoke(null, "jpeg") as Iterator<*>
+        val writer = writers.next() ?: throw AssertionError("no JPEG ImageWriter")
+        val param = imageWriterClass.getMethod("getDefaultWriteParam").invoke(writer)
+        imageWriteParamClass.getMethod("setCompressionMode", Int::class.javaPrimitiveType)
+            .invoke(param, 2) // ImageWriteParam.MODE_EXPLICIT
+        imageWriteParamClass.getMethod("setCompressionQuality", Float::class.javaPrimitiveType)
+            .invoke(param, quality)
+        val iioImage = iioImageClass.getConstructor(
+            renderedImageClass, java.util.List::class.java, metadataClass
+        ).newInstance(img, null, null)
+        val out = fileImageOutputStreamClass.getConstructor(File::class.java).newInstance(file)
+        try {
+            imageWriterClass.getMethod("setOutput", Any::class.java).invoke(writer, out)
+            imageWriterClass.getMethod("write", metadataClass, iioImageClass, imageWriteParamClass)
+                .invoke(writer, null, iioImage, param)
+        } finally {
+            try {
+                imageWriterClass.getMethod("dispose").invoke(writer)
+            } catch (_: Throwable) {
+            }
+            try {
+                out.javaClass.getMethod("close").invoke(out)
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun setImageRgb(img: Any, pixels: IntArray, width: Int, height: Int) {
+        val setRgb = bufferedImageClass.getMethod(
+            "setRGB",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            IntArray::class.java,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        )
+        setRgb.invoke(img, 0, 0, width, height, pixels, 0, width)
+    }
+
     private fun writeJpeg(pixels: IntArray, width: Int, height: Int, file: File, quality: Float = 0.95f) {
-        // JPEG 用 ImageIO 預設品質編碼；解碼像素容差在測試常數中明示。
-        writeImage(pixels, width, height, file, "jpg", argb = false)
+        val img = newImage(width, height, argb = false)
+        setImageRgb(img, pixels, width, height)
+        encodeImageWithQuality(img, file, quality)
+    }
+
+    private data class DecodedImage(val width: Int, val height: Int, val pixels: IntArray)
+
+    private fun decodeImage(file: File): DecodedImage? {
+        val read = imageIoClass.getMethod("read", File::class.java)
+        val img = read.invoke(null, file) ?: return null
+        val w = bufferedImageClass.getMethod("getWidth").invoke(img) as Int
+        val h = bufferedImageClass.getMethod("getHeight").invoke(img) as Int
+        val out = IntArray(w * h)
+        val getRgb = bufferedImageClass.getMethod(
+            "getRGB",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            IntArray::class.java,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        )
+        getRgb.invoke(img, 0, 0, w, h, out, 0, w)
+        return DecodedImage(w, h, out)
     }
 
     private fun decodeArgb(file: File): IntArray {
+        val decoded = decodeImage(file)
+        assertNotNull("ImageIO must decode ${file.absolutePath}", decoded)
+        return decoded!!.pixels
+    }
+
+    private fun legacyDecodeArgb(file: File): IntArray {
         val read = imageIoClass.getMethod("read", File::class.java)
         val img = read.invoke(null, file)
         assertNotNull("ImageIO must decode ${file.absolutePath}", img)
@@ -206,6 +312,92 @@ class ExportP0PipelineTest {
         )
         getRgb.invoke(img, 0, 0, w, h, out, 0, w)
         return out
+    }
+
+    private inner class JvmExportIo(
+        private val onEncode: ((IntArray, Int, Int, File) -> Boolean)? = null,
+        private val validateOverride: ((File, Int, Int) -> String?)? = null
+    ) : RenderExportIo {
+        var decodeCalls = 0
+        var encodeCalls = 0
+        var postProcessCalls = 0
+        var validateCalls = 0
+        var postProcessedFile: File? = null
+
+        override fun decodePixels(sourceFile: File): ExportPixelDecode {
+            decodeCalls++
+            return try {
+                val decoded = decodeImage(sourceFile)
+                    ?: return ExportPixelDecode(0, 0, null, 0, 0, false, "DECODE_FAILED")
+                ExportPixelDecode(
+                    width = decoded.width,
+                    height = decoded.height,
+                    pixels = decoded.pixels,
+                    sourceWidth = decoded.width,
+                    sourceHeight = decoded.height,
+                    downsampled = false,
+                    reason = null
+                )
+            } catch (t: Throwable) {
+                ExportPixelDecode(0, 0, null, 0, 0, false, "DECODE_EXCEPTION:${t.javaClass.simpleName}")
+            }
+        }
+
+        override fun encodeJpeg(pixels: IntArray, width: Int, height: Int, file: File): Boolean {
+            encodeCalls++
+            onEncode?.let { return it(pixels, width, height, file) }
+            return try {
+                val img = newImage(width, height, argb = false)
+                setImageRgb(img, pixels, width, height)
+                encodeImageWithQuality(img, file, 0.95f)
+                file.isFile && file.length() > 0L
+            } catch (_: Throwable) {
+                false
+            }
+        }
+
+        override fun postProcess(sourceFile: File, outputFile: File) {
+            postProcessCalls++
+            postProcessedFile = outputFile
+        }
+
+        override fun validate(file: File, width: Int, height: Int): String? {
+            validateCalls++
+            validateOverride?.let { return it(file, width, height) }
+            return JpegOutputValidator.validate(file, width, height)
+        }
+
+        override fun deliver(block: () -> Unit) {
+            block()
+        }
+    }
+
+    private data class ExportCallback(
+        val success: Boolean,
+        val engine: EngineType,
+        val error: String?,
+        val tier: RenderCoordinator.RenderTier,
+        val elapsedMs: Long
+    )
+
+    private fun runProductionExport(
+        sourceFile: File,
+        recipe: FilmRecipe,
+        outputFile: File,
+        io: JvmExportIo
+    ): Pair<ExportCallback, RenderCoordinator> {
+        val coordinator = RenderCoordinator(io)
+        val latch = CountDownLatch(1)
+        var callback: ExportCallback? = null
+        coordinator.renderExport(sourceFile, recipe, outputFile) { success, engine, elapsed, error, tier ->
+            callback = ExportCallback(success, engine, error, tier, elapsed)
+            latch.countDown()
+        }
+        val completed = latch.await(20, TimeUnit.SECONDS)
+        coordinator.shutdown()
+        coordinator.awaitTermination(5000)
+        assertTrue("renderExport callback timeout", completed)
+        return callback!! to coordinator
     }
 
     private fun meanAbsDiff(a: IntArray, b: IntArray): Double {
@@ -303,27 +495,37 @@ class ExportP0PipelineTest {
         val previewMatrix = FilmPreviewMatrix.colorMatrix4x5(preset.matrix, strength)
         val previewPixels = FilmPreviewMatrix.applyColorMatrix4x5ToArgb(originalDecoded, previewMatrix)
 
-        // 生產 FAST 匯出管線：FastFilmProcessor → JPEG encode → ExportAtomicWriter
+        // 正式生產 FAST 匯出 caller：RenderCoordinator.renderExport → 共用
+        // writeProcessed（FastFilmProcessor pixels + encode Boolean + 原子提交）。
         val exportFile = File(root, "${photoId}_${stockId}_export.jpg")
-        var encodeCalls = 0
-        val fastResult = FastExportFileRenderer.render(
-            pixels = originalDecoded,
-            width = width,
-            height = height,
-            preset = preset,
-            customStrength = strength,
-            outputFile = exportFile,
-            encode = { outPixels, w, h, temp ->
-                encodeCalls++
-                writeJpeg(outPixels, w, h, temp, 0.95f)
-                true
-            }
+        val io = JvmExportIo()
+        val (callback, coordinator) = runProductionExport(originalFile, recipe, exportFile, io)
+        assertTrue("FAST export must succeed: ${callback.error}", callback.success)
+        assertEquals(EngineType.FAST, callback.engine)
+        assertEquals(RenderCoordinator.RenderTier.FAST, callback.tier)
+        assertNull(callback.error)
+        assertEquals(1, io.decodeCalls)
+        assertEquals(1, io.encodeCalls)
+        assertEquals(1, io.postProcessCalls)
+        assertTrue("production validate hook must run", io.validateCalls >= 1)
+        assertNotNull("postProcess must run before commit", io.postProcessedFile)
+        assertEquals(exportFile.parentFile.absoluteFile, io.postProcessedFile?.parentFile?.absoluteFile)
+        assertTrue(
+            "postProcess must receive same-directory temp before atomic move",
+            io.postProcessedFile!!.name.startsWith(".${exportFile.name}.")
         )
-        assertTrue("FAST export must succeed: ${fastResult.reason}", fastResult.success)
-        assertEquals(FilmApplyStatus.APPLIED, fastResult.status)
-        assertEquals(1, encodeCalls)
+        assertEquals(EngineType.FAST, coordinator.stats.lastEngine)
+        assertEquals(RenderCoordinator.RenderTier.FAST, coordinator.stats.lastTier)
         assertTrue(exportFile.isFile && exportFile.length() > 0)
-        val exportDecoded = decodeArgb(exportFile)
+        assertNull(
+            "atomic writer must validate dimensions",
+            JpegOutputValidator.validate(exportFile, width, height)
+        )
+        val decodedExport = decodeImage(exportFile)
+        assertNotNull("export bytes must decode", decodedExport)
+        assertEquals(width, decodedExport!!.width)
+        assertEquals(height, decodedExport.height)
+        val exportDecoded = decodedExport.pixels
 
         val expectedExport = FastFilmProcessor.process(
             originalDecoded, width, height, preset, strength
@@ -340,18 +542,20 @@ class ExportP0PipelineTest {
         assertTrue("$stockId preview must differ from original (diff=$previewDiff)", previewDiff > 1.5)
         assertTrue("$stockId export must differ from original (diff=$exportDiff)", exportDiff > 1.5)
 
-        // 預覽矩陣與 FAST 矩陣理論一致；JPEG q95 解碼誤差在宣告容差內
+        // 預覽矩陣與 FAST 矩陣理論一致；JPEG q95 解碼誤差在合理容差內。
         val previewVsExportMean = meanAbsDiff(previewPixels, exportDecoded)
         val previewVsExportMax = maxAbsDiff(previewPixels, exportDecoded)
         val expectedVsExportMean = meanAbsDiff(expectedPixels, exportDecoded)
         val expectedVsExportMax = maxAbsDiff(expectedPixels, exportDecoded)
-        // 格式容差：ImageIO 預設 JPEG 品質（約 q0.75）在合成圖的銳利色塊邊緣
-        // 產生 ringing；mean ≤ 8、單通道 max ≤ 130（實測 HP5 max=0、Gold max=112）。
-        // MediaStore 讀回則要求未經第二次編碼的位元組/像素完全一致（見下方 max=0）。
-        assertTrue("preview/export mean diff $previewVsExportMean", previewVsExportMean <= 8.0)
-        assertTrue("preview/export max diff $previewVsExportMax", previewVsExportMax <= 130)
-        assertTrue("expected/export mean diff $expectedVsExportMean", expectedVsExportMean <= 8.0)
-        assertTrue("expected/export max diff $expectedVsExportMax", expectedVsExportMax <= 130)
+        assertTrue("preview/export mean diff $previewVsExportMean", previewVsExportMean <= 6.0)
+        assertTrue("preview/export max diff $previewVsExportMax", previewVsExportMax <= 60)
+        assertTrue("expected/export mean diff $expectedVsExportMean", expectedVsExportMean <= 6.0)
+        assertTrue("expected/export max diff $expectedVsExportMax", expectedVsExportMax <= 60)
+        // 原片與成片像素必須真的不同（HP5 近灰階 / Gold 亮度色彩差）
+        assertTrue(
+            "$stockId exported pixels must differ from original",
+            maxAbsDiff(exportDecoded, originalDecoded) > 12
+        )
 
         // 配方特性：HP5 為黑白、Gold 為暖色偏
         if (stockId == "ilford_hp5_plus_400") {
@@ -594,10 +798,12 @@ class ExportP0PipelineTest {
         // SPECTRAL_FULL 的 Vulkan 像素輸出需要 X200 Pro 實機 → DEVICE_PENDING。
         // JVM 覆蓋：缺 profile 預檢、SPECTRAL→FAST 降級標記、不冒充 FULL。
         val rc = repoFile("app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt")
-        val preflightIdx = rc.indexOf("FilmExportPreflight.evaluate(recipe.filmProfileId, recipe.filmStrength)")
-        assertTrue("renderExport must preflight film preset before SPECTRAL", preflightIdx > 0)
         val renderExportIdx = rc.indexOf("fun renderExport(")
-        assertTrue(renderExportIdx >= 0 && preflightIdx > renderExportIdx)
+        val spectralPreflightIdx = rc.indexOf("evaluateForEngine(")
+        assertTrue("renderExport must split preflight by requested engine", spectralPreflightIdx > renderExportIdx)
+        assertTrue(rc.contains("EngineType.SPECTRAL, recipe.filmProfileId, recipe.filmStrength"))
+        assertTrue(rc.contains("EngineType.FAST, recipe.filmProfileId, recipe.filmStrength"))
+        assertTrue(rc.contains("FastExportFileRenderer.render("))
         assertTrue(rc.contains("FILM_PRESET_UNAVAILABLE:"))
         // R11 合約：預檢不得移除既有 FAST fallback 誠實字串
         listOf(
@@ -635,6 +841,168 @@ class ExportP0PipelineTest {
                 actuallySpectralFull = false
             )
         )
+    }
+
+    @Test
+    fun productionFastCallerRejectsMissingInvalidAndIdentityPreflightWithoutOutput() {
+        val root = File(System.getProperty("java.io.tmpdir"), "export_p0_prod_fail_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val width = 32
+            val height = 24
+            val originalFile = File(root, "original.png")
+            writePng(syntheticPixels(width, height), width, height, originalFile)
+            val originalSha = sha256(originalFile)
+            val outputFile = File(root, "out.jpg")
+
+            // FAST 缺 profile：單一明確 errorMsg、不編碼、不建立輸出
+            val missingFast = recipeFor("kodak_gold_200", 1f).copy(
+                filmProfileId = "no_such_film_profile_xyz",
+                engineType = EngineType.FAST
+            )
+            val io1 = JvmExportIo()
+            val (cb1, _) = runProductionExport(originalFile, missingFast, outputFile, io1)
+            assertFalse(cb1.success)
+            assertTrue(cb1.error!!.startsWith("FILM_PRESET_UNAVAILABLE:"))
+            assertFalse("errorMsg must be single clear reason: ${cb1.error}", cb1.error!!.contains(";"))
+            assertEquals(0, io1.encodeCalls)
+            assertFalse(outputFile.exists())
+
+            // SPECTRAL 缺 native profile：不得退回 FAST、不得靜默輸出原圖
+            val missingSpectral = recipeFor("kodak_gold_200", 1f).copy(
+                filmProfileId = "no_such_native_profile_xyz",
+                engineType = EngineType.SPECTRAL
+            )
+            val io2 = JvmExportIo()
+            val (cb2, rc2) = runProductionExport(originalFile, missingSpectral, outputFile, io2)
+            assertFalse(cb2.success)
+            assertTrue(cb2.error!!.startsWith("NATIVE_PROFILE_UNAVAILABLE:"))
+            assertFalse(cb2.error!!.contains(";"))
+            assertEquals(0, io2.decodeCalls)
+            assertEquals(0, io2.encodeCalls)
+            assertFalse(outputFile.exists())
+            assertEquals(EngineType.SPECTRAL, rc2.stats.lastEngine)
+
+            // 零強度/中性：FAST 明確失敗，不輸出原圖
+            val zeroStrength = recipeFor("kodak_gold_200", 0f).copy(engineType = EngineType.FAST)
+            val io3 = JvmExportIo()
+            val (cb3, _) = runProductionExport(originalFile, zeroStrength, outputFile, io3)
+            assertFalse(cb3.success)
+            assertEquals("FILM_IDENTITY:STRENGTH_ZERO", cb3.error)
+            assertEquals(0, io3.encodeCalls)
+            assertFalse(outputFile.exists())
+
+            // 原片不變
+            assertEquals(originalSha, sha256(originalFile))
+
+            // 缺 profile 不發布任何 MediaStore entry
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val sink = FileSink(File(root, "store").apply { mkdirs() })
+            val publish = MediaStorePublishCore.publish(
+                sourceFile = outputFile,
+                displayName = "never.jpg",
+                mimeType = "image/jpeg",
+                cacheDir = cacheDir,
+                sink = sink,
+                isActive = { true },
+                supportsPendingPublish = true
+            )
+            assertFalse(publish.success)
+            assertEquals("SOURCE_MISSING", publish.reason)
+            assertEquals(0, sink.insertCalls)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun productionFastCallerCancelNeverCommitsOrMutatesOriginal() {
+        val root = File(System.getProperty("java.io.tmpdir"), "export_p0_cancel_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val width = 16
+            val height = 12
+            val originalFile = File(root, "original.png")
+            writePng(syntheticPixels(width, height), width, height, originalFile)
+            val originalSha = sha256(originalFile)
+            val target = File(root, "cancel.jpg")
+            val oldBytes = "OLD-COMMITTED-EXPORT".toByteArray()
+            target.writeBytes(oldBytes)
+
+            val encodeStarted = CountDownLatch(1)
+            val releaseEncode = CountDownLatch(1)
+            val cancelSeen = AtomicBoolean(false)
+            val io = JvmExportIo(onEncode = { pixels, w, h, temp ->
+                encodeStarted.countDown()
+                try {
+                    releaseEncode.await(5, TimeUnit.SECONDS)
+                } catch (_: InterruptedException) {
+                    // cancel() interrupts the render worker
+                }
+                try {
+                    val img = newImage(w, h, argb = false)
+                    setImageRgb(img, pixels, w, h)
+                    encodeImageWithQuality(img, temp, 0.95f)
+                } catch (_: Throwable) {
+                }
+                true
+            })
+            val coordinator = RenderCoordinator(io)
+            val recipe = recipeFor("kodak_gold_200", 1f).copy(engineType = EngineType.FAST)
+            var callbackInvoked = false
+            coordinator.renderExport(originalFile, recipe, target) { _, _, _, _, _ ->
+                callbackInvoked = true
+            }
+            assertTrue("encode must start", encodeStarted.await(10, TimeUnit.SECONDS))
+            coordinator.cancel()
+            cancelSeen.set(true)
+            releaseEncode.countDown()
+            coordinator.shutdown()
+            assertTrue("render task must finish after cancel", coordinator.awaitTermination(5000))
+            assertTrue(cancelSeen.get())
+            // 取消：不提交、不覆盖既有檔、不發布、原片不變
+            assertTrue(target.readBytes().contentEquals(oldBytes))
+            assertEquals(originalSha, sha256(originalFile))
+            assertFalse(callbackInvoked)
+            assertTrue(io.validateCalls == 0)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun spectralNativeOnlyProfilePassesPreflightButJvmFallbackFailsHonestFastPreflight() {
+        // JVM 無 Vulkan/native：SPECTRAL native-only profile 通過 SPECTRAL 預檢，
+        // 依真實 backend route 退回 FAST，但 FAST 無此 preset → 明確失敗，不冒充成功。
+        val root = File(System.getProperty("java.io.tmpdir"), "export_p0_spectral_fallback_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val width = 16
+            val height = 12
+            val originalFile = File(root, "original.png")
+            writePng(syntheticPixels(width, height), width, height, originalFile)
+            val outputFile = File(root, "out.jpg")
+            val recipe = FilmRecipe.defaultFor(FilmStockCatalogue.byId("kodak_gold_200")!!).copy(
+                filmProfileId = "kodak_portra_800",
+                filmStrength = 0f,
+                engineType = EngineType.SPECTRAL
+            )
+            val preflight = FilmExportPreflight.evaluateForEngine(
+                EngineType.SPECTRAL, recipe.filmProfileId, recipe.filmStrength
+            )
+            assertTrue("SPECTRAL native-only profile must pass preflight", preflight.allowed)
+            val io = JvmExportIo()
+            val (cb, rc) = runProductionExport(originalFile, recipe, outputFile, io)
+            assertFalse(cb.success)
+            assertEquals(EngineType.FAST, cb.engine)
+            assertEquals(RenderCoordinator.RenderTier.FAST, cb.tier)
+            assertTrue(cb.error!!.startsWith("FILM_PRESET_UNAVAILABLE:"))
+            assertTrue(
+                "fallback reason must reach stats/UI: ${rc.stats.lastFallbackReason}",
+                rc.stats.lastFallbackReason?.contains("NATIVE_ENGINE_MISSING") == true
+            )
+            assertEquals(0, io.encodeCalls)
+            assertFalse(outputFile.exists())
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     @Test
@@ -743,5 +1111,157 @@ class ExportP0PipelineTest {
                 currentSourceKey = "src-a", showOriginal = false, currentRecipeDigest = digest
             )
         )
+    }
+
+    @Test
+    fun productionFastCallerEncodeFalseNeverCommitsOrLeavesCacheOutput() {
+        val root = File(System.getProperty("java.io.tmpdir"), "export_p0_encodefalse_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val width = 16
+            val height = 12
+            val originalFile = File(root, "original.png")
+            writePng(syntheticPixels(width, height), width, height, originalFile)
+            val originalSha = sha256(originalFile)
+            val outputFile = File(root, "out.jpg")
+            val io = JvmExportIo(onEncode = { _, _, _, _ -> false })
+            val recipe = recipeFor("kodak_gold_200", 1f).copy(engineType = EngineType.FAST)
+            val (cb, _) = runProductionExport(originalFile, recipe, outputFile, io)
+            assertFalse("Bitmap/encode Boolean false must not commit", cb.success)
+            assertTrue("error must mention FAST output failure: ${cb.error}", cb.error!!.contains("FAST 輸出失敗"))
+            assertEquals(1, io.encodeCalls)
+            assertFalse("failed encode must not leave target output", outputFile.exists())
+            assertTrue("failed atomic write must leave no temp files: ${root.listFiles()?.map { it.name }}",
+                root.listFiles()?.none { it.name.startsWith(".out.jpg.") || it.name.startsWith(".") } ?: true)
+            assertEquals(originalSha, sha256(originalFile))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun originalPublishInvalidatedMidFlightNeverInsertsOrPublishesAndCleansTmp() {
+        val root = File(System.getProperty("java.io.tmpdir"), "export_p0_orig_inactive_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val width = 16
+            val height = 12
+            val source = File(root, "original.jpg")
+            writeJpeg(syntheticPixels(width, height), width, height, source, 0.95f)
+            val cacheDir = File(root, "cache").apply { mkdirs() }
+            val sink = FileSink(File(root, "store").apply { mkdirs() })
+
+            // 1) 原片匯出在 insert 前被取消（例如換圖/離頁）→ 完全不 insert。
+            var checks = 0
+            val beforeInsertInactive = MediaStorePublishCore.publish(
+                sourceFile = source,
+                displayName = "orig_cancel.jpg",
+                mimeType = "image/jpeg",
+                cacheDir = cacheDir,
+                sink = sink,
+                transform = null,
+                isActive = { checks++; checks <= 2 },
+                supportsPendingPublish = true
+            )
+            assertFalse(beforeInsertInactive.success)
+            assertEquals("INACTIVE", beforeInsertInactive.reason)
+            assertEquals(0, sink.insertCalls)
+            assertTrue(sink.entries.isEmpty())
+            assertFalse("mediastore_tmp must be cleaned", File(cacheDir, "mediastore_tmp").exists())
+
+            // 2) insert 後（寫入中）失效 → 刪除 entry、不 publish。
+            var active = true
+            val invalidatingSink = object : MediaStoreSink {
+                override fun insert(displayName: String, mimeType: String, relativePath: String): Any? =
+                    sink.insert(displayName, mimeType, relativePath)
+                override fun openOutputStream(handle: Any): OutputStream? {
+                    active = false
+                    return sink.openOutputStream(handle)
+                }
+                override fun publish(handle: Any): Boolean = sink.publish(handle)
+                override fun delete(handle: Any) = sink.delete(handle)
+            }
+            val afterInsertInactive = MediaStorePublishCore.publish(
+                sourceFile = source,
+                displayName = "orig_cancel_after_insert.jpg",
+                mimeType = "image/jpeg",
+                cacheDir = cacheDir,
+                sink = invalidatingSink,
+                transform = null,
+                isActive = { active },
+                supportsPendingPublish = true
+            )
+            assertFalse(afterInsertInactive.success)
+            assertEquals("INACTIVE", afterInsertInactive.reason)
+            assertEquals(1, sink.insertCalls)
+            assertTrue("inserted entry must be deleted on mid-flight invalidation", sink.entries.isEmpty())
+            assertFalse("temporary file/dir must be cleaned", File(cacheDir, "mediastore_tmp").exists())
+
+            // 3) 成功發布後 mediastore_tmp 也已清理。
+            val ok = MediaStorePublishCore.publish(
+                sourceFile = source,
+                displayName = "orig_ok.jpg",
+                mimeType = "image/jpeg",
+                cacheDir = cacheDir,
+                sink = sink,
+                transform = null,
+                isActive = { true },
+                supportsPendingPublish = true
+            )
+            assertTrue(ok.success)
+            assertFalse(File(cacheDir, "mediastore_tmp").exists())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun g0ContractsCoverPublishedSharePendingReprocessUiAndProductionBoundary() {
+        val vm = repoFile("app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt")
+        val route = repoFile("app/src/main/java/com/spektrashoot/app/ui/DarkroomRoute.kt")
+        val screen = repoFile("app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt")
+        val rc = repoFile("app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt")
+
+        // 正式 FAST 呼叫鏈走 FastExportFileRenderer.render（共用像素+編碼+原子邊界）
+        assertTrue(rc.contains("FastExportFileRenderer.render("))
+        // 原片匯出也要傳 isActive（凍結 stamp），背景不讀 Compose state
+        val saveIdx = vm.indexOf("fun savePhotoToGallery(")
+        val saveWindow = vm.substring(saveIdx, minOf(vm.length, saveIdx + 12000))
+        assertTrue(saveWindow.contains("isActive = frozenActiveCheck"))
+        assertTrue(
+            "both original and rendered save must pass frozen active check",
+            saveWindow.split("isActive = frozenActiveCheck").size - 1 >= 2
+        )
+        assertTrue(vm.contains("ExportCallbackPolicy.stamp("))
+        assertTrue(vm.contains("rescheduleDeferredReprocess("))
+        assertTrue(
+            "three export end paths must reschedule deferred reprocess",
+            vm.split("rescheduleDeferredReprocess(reprocessTicket, hadPendingReprocessAtSubmit)").size - 1 >= 4
+        )
+        assertTrue(vm.contains("cleanupExportCacheFile("))
+        // legacy showOriginal setter 不再 detach/invalidate
+        val setterIdx = vm.indexOf("var showOriginal: Boolean")
+        val setterEnd = vm.indexOf("var compareOriginal", setterIdx)
+        val setterBody = vm.substring(setterIdx, setterEnd)
+        assertFalse(setterBody.contains("invalidateSavedExport()"))
+        assertFalse(setterBody.contains("detachActiveExport()"))
+        // reprocessCurrentPhoto 只在 activeExportId == 0 時才 detach，不拆飛行中 export
+        val reprocessIdx = vm.indexOf("fun reprocessCurrentPhoto()")
+        val reprocessBody = vm.substring(reprocessIdx, reprocessIdx + 1200)
+        val guardIdx = reprocessBody.indexOf("activeExportId == 0L")
+        val detachIdx = reprocessBody.indexOf("detachActiveExport()")
+        assertTrue("reprocess must guard against active export", guardIdx >= 0)
+        assertTrue("detach only inside inactive guard", detachIdx > guardIdx)
+
+        // 分享只用 published SavedExportRef，不用 live showOriginal/preview
+        assertFalse(route.contains("viewModel.showOriginal"))
+        assertFalse(route.contains("viewModel.previewBitmap"))
+        assertTrue(route.contains("snapshot.savedExport"))
+        assertTrue(route.contains("shareMediaUri(context,"))
+
+        // Darkroom UI 顯示 requested/actual tier 與 fallback/error
+        assertTrue(screen.contains("lastRenderRequestedTier"))
+        assertTrue(screen.contains("lastRenderFallbackReason"))
+        assertTrue(screen.contains("viewModel.errorMessage"))
+        assertTrue(screen.contains("requested "))
+        assertTrue(screen.contains("actual "))
     }
 }

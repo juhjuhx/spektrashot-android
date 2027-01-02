@@ -105,32 +105,6 @@
       "validationResult": "PASS: Verified physical model (SpektraLab product data)"
     },
     {
-      "profileId": "kodak_2383",
-      "name": "Kodak Vision 2383",
-      "assetPath": "resources/profiles/kodak_2383.json",
-      "sourceRepo": "https://github.com/andreavolpato/spektrafilm",
-      "sourceCommit": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
-      "contentHashSha256": "273eda5e3c9f4a624c1ce65a8249e343fb227d49bcf9bab54167415ac6fd5540",
-      "license": "CC BY-SA 4.0",
-      "nativeCompatibility": "BOTH",
-      "loadStatus": "LOADED_VALID",
-      "classification": "VERIFIED_PROFILE",
-      "validationResult": "PASS: Verified physical model (CC BY-SA 4.0 spektrafilm profile)"
-    },
-    {
-      "profileId": "kodak_2393",
-      "name": "Kodak Vision Premier 2393",
-      "assetPath": "resources/profiles/kodak_2393.json",
-      "sourceRepo": "https://github.com/andreavolpato/spektrafilm",
-      "sourceCommit": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
-      "contentHashSha256": "11fc419921ac81bde811305c46c4bc25a833373e5378a06f3c88929b55d16b33",
-      "license": "CC BY-SA 4.0",
-      "nativeCompatibility": "BOTH",
-      "loadStatus": "LOADED_VALID",
-      "classification": "VERIFIED_PROFILE",
-      "validationResult": "PASS: Verified physical model (CC BY-SA 4.0 spektrafilm profile)"
-    },
-    {
       "profileId": "kodak_ektachrome_100",
       "name": "Kodak Ektachrome 100",
       "assetPath": "resources/profiles/kodak_ektachrome_100.json",
@@ -456,6 +430,32 @@
       "classification": "VERIFIED_PROFILE",
       "validationResult": "PASS: Direct positive slide scan target without print paper",
       "name": "Direct Slide / Reversal Scan"
+    },
+    {
+      "profileId": "kodak_2383",
+      "name": "Kodak Vision 2383",
+      "assetPath": "resources/profiles/kodak_2383.json",
+      "sourceRepo": "https://github.com/andreavolpato/spektrafilm",
+      "sourceCommit": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "contentHashSha256": "273eda5e3c9f4a624c1ce65a8249e343fb227d49bcf9bab54167415ac6fd5540",
+      "license": "CC BY-SA 4.0",
+      "nativeCompatibility": "BOTH",
+      "loadStatus": "LOADED_VALID",
+      "classification": "VERIFIED_PROFILE",
+      "validationResult": "PASS: Verified physical model (CC BY-SA 4.0 spektrafilm profile)"
+    },
+    {
+      "profileId": "kodak_2393",
+      "name": "Kodak Vision Premier 2393",
+      "assetPath": "resources/profiles/kodak_2393.json",
+      "sourceRepo": "https://github.com/andreavolpato/spektrafilm",
+      "sourceCommit": "3bb2c2d2801ff68b92019cf1dbcbb133d60832bc",
+      "contentHashSha256": "11fc419921ac81bde811305c46c4bc25a833373e5378a06f3c88929b55d16b33",
+      "license": "CC BY-SA 4.0",
+      "nativeCompatibility": "BOTH",
+      "loadStatus": "LOADED_VALID",
+      "classification": "VERIFIED_PROFILE",
+      "validationResult": "PASS: Verified physical model (CC BY-SA 4.0 spektrafilm profile)"
     }
   ]
 }

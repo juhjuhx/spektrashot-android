@@ -1,9 +1,14 @@
 package com.spektrashoot.app.render
 
 import android.graphics.Bitmap
+import com.spektrashoot.app.model.EngineType
+import com.spektrashoot.app.model.FilmAssetStatus
+import com.spektrashoot.app.model.FilmCanonicalResolution
 import com.spektrashoot.app.model.FilmPreset
-import com.spektrashoot.app.model.FilmPresets
+import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.FilmStock
 import com.spektrashoot.app.model.FilmStockCatalogue
+import com.spektrashoot.app.model.PrintTargetResolution
 import kotlin.math.roundToInt
 
 /**
@@ -104,37 +109,136 @@ data class FilmPresetResolution(
     val failureReason: String?
 )
 
+/**
+ * 一次選卷事件的純契約：選卷、預設紙、配方、preset 與 preview generation 一起更新，
+ * 且不覆寫獨立的機身片幅/畫幅。
+ */
+data class StockSelectionPlan(
+    val accepted: Boolean,
+    val resolution: FilmCanonicalResolution,
+    val stock: FilmStock?,
+    val preset: FilmPreset?,
+    val recipe: FilmRecipe,
+    val previewGenerationDelta: Int,
+    val reason: String?,
+)
+
+/**
+ * 既有唯一 resolver：canonical ID / availability / print target 都由此查詢。
+ * 內部資料在 FilmStockCatalogue（既有 catalog），不建立第二套 catalog/resolver。
+ */
 object FilmPresetResolver {
+
+    fun resolveCanonical(filmProfileId: String): FilmCanonicalResolution =
+        FilmStockCatalogue.resolveCanonical(filmProfileId)
+
+    fun resolvePrintTarget(filmProfileId: String, paperProfileId: String): PrintTargetResolution =
+        FilmStockCatalogue.resolvePrintTarget(filmProfileId, paperProfileId)
+
+    fun canonicalId(rawId: String): String = FilmStockCatalogue.canonicalIdOrSelf(rawId)
+
+    fun canonicalRecipeFilmId(rawId: String): String =
+        FilmStockCatalogue.canonicalIdForRecipe(rawId)
+
+    fun legacyAliasesFor(canonicalId: String): List<String> =
+        FilmStockCatalogue.legacyAliasesFor(canonicalId)
+
     fun resolve(filmProfileId: String): FilmPresetResolution {
-        if (filmProfileId.isBlank()) {
-            return FilmPresetResolution(null, "UNKNOWN_FILM_PRESET:<blank>")
-        }
-        val stock = FilmStockCatalogue.byId(filmProfileId)
-        val preset: FilmPreset? = if (stock != null) {
-            FilmPreset(
-                id = filmProfileId,
-                name = stock.displayName,
-                matrix = stock.fastMatrix,
-                strength = 1.0f,
-                iso = stock.boxIso
-            )
-        } else {
-            // 舊配方 id 可能只存在於 FilmPresets（例如 fuji_c200）；仍必須真實存在。
-            FilmPresets.byId(filmProfileId)?.let { found ->
-                found.copy(strength = 1.0f)
-            }
-        }
+        val resolution = FilmStockCatalogue.resolveCanonical(filmProfileId)
+        val preset = resolution.preset
         if (preset == null) {
-            return FilmPresetResolution(null, "UNKNOWN_FILM_PRESET:$filmProfileId")
+            return FilmPresetResolution(null, failureReason(resolution))
         }
         val decision = FilmMatrixMath.classify(preset.matrix, preset.strength)
         if (decision.status == FilmApplyStatus.FAILED) {
             return FilmPresetResolution(
                 null,
-                "INVALID_FILM_PRESET:$filmProfileId:${decision.reason}"
+                "INVALID_FILM_PRESET:${resolution.canonicalId}:${decision.reason}"
             )
         }
         return FilmPresetResolution(preset, null)
+    }
+
+    private fun failureReason(resolution: FilmCanonicalResolution): String {
+        val id = resolution.canonicalId
+        val raw = resolution.requestedId
+        val reason = resolution.reason.orEmpty()
+        return when {
+            raw.isBlank() -> "UNKNOWN_FILM_PRESET:<blank>"
+            resolution.status == FilmAssetStatus.INTERNAL -> "NOT_A_FILM:$id"
+            reason.startsWith("LICENSE_PENDING") -> "FILM_UNAVAILABLE_LICENSE:$id"
+            reason.startsWith("UNAVAILABLE_LEGACY") -> "FILM_UNAVAILABLE_DISTINCT_STOCK:$id"
+            reason.startsWith("PAPER_NOT_FILM") -> "FILM_UNAVAILABLE_PAPER:$id"
+            resolution.status == FilmAssetStatus.VERIFIED ->
+                "FILM_FAST_UNAVAILABLE:NO_FAST_MATRIX:$id"
+            else -> "UNKNOWN_FILM_PRESET:$id"
+        }
+    }
+
+    /**
+     * 純選卷計畫：不可用/未知 id 不更新任何狀態；可用 id 一次更新 canonical id、
+     * 預設紙、filmStrength、preset、stock 與 preview generation（delta=1）。
+     * filmFormat / filmFormatMm / outputAspectRatio 屬獨立機身與畫幅，不覆寫。
+     */
+    fun planStockSelection(
+        requestedId: String,
+        currentRecipe: FilmRecipe,
+        activeEngine: EngineType,
+        currentStock: FilmStock? = null,
+    ): StockSelectionPlan {
+        val resolution = FilmStockCatalogue.resolveCanonical(requestedId)
+        if (!resolution.isAvailable) {
+            return StockSelectionPlan(
+                accepted = false,
+                resolution = resolution,
+                stock = currentStock,
+                preset = null,
+                recipe = currentRecipe,
+                previewGenerationDelta = 0,
+                reason = resolution.reason,
+            )
+        }
+        val stock = resolution.stock
+        if (stock == null) {
+            return StockSelectionPlan(
+                accepted = false,
+                resolution = resolution,
+                stock = currentStock,
+                preset = resolution.preset,
+                recipe = currentRecipe,
+                previewGenerationDelta = 0,
+                reason = "NO_STOCK_METADATA:${resolution.canonicalId}",
+            )
+        }
+        val preset = resolution.preset
+        val engine = if (!resolution.supportsFull && activeEngine == EngineType.SPECTRAL) {
+            EngineType.FAST
+        } else {
+            activeEngine
+        }
+        val keepFormat = FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }
+        val nextRecipe = currentRecipe.copy(
+            filmProfileId = resolution.canonicalId,
+            paperProfileId = stock.defaultPrintMedium.ifBlank { currentRecipe.paperProfileId },
+            filmFormat = if (keepFormat) currentRecipe.filmFormat else stock.defaultFilmFormat,
+            filmFormatMm = if (keepFormat) {
+                currentRecipe.filmFormatMm
+            } else {
+                FilmRecipe.filmFormats.firstOrNull { it.first == stock.defaultFilmFormat }?.second ?: 35.0f
+            },
+            outputAspectRatio = currentRecipe.outputAspectRatio,
+            engineType = engine,
+            filmStrength = preset?.strength ?: currentRecipe.filmStrength,
+        )
+        return StockSelectionPlan(
+            accepted = true,
+            resolution = resolution,
+            stock = stock,
+            preset = preset,
+            recipe = nextRecipe,
+            previewGenerationDelta = 1,
+            reason = null,
+        )
     }
 }
 

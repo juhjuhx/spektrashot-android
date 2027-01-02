@@ -1,0 +1,242 @@
+{
+  "schema": "ptc-workpack/2.0",
+  "packet_id": "camera-first-r5",
+  "revision": 7,
+  "mode": "guided",
+  "baseline": {
+    "repo": "juhjuhx/spektrashot-android",
+    "branch": "main",
+    "sha": "6b6425dd5cec7a9906990a9783cfee280d40cc0d",
+    "active_pr": {
+      "number": 134,
+      "head": "1bdd65e7383d339346dc76b68ca3d82c269095d0"
+    }
+  },
+  "max_parallel_writers": 2,
+  "tasks": [
+    {
+      "id": "G0",
+      "priority": "P0",
+      "owner": "產品研發／原 #134 writer",
+      "kind": "BUILD",
+      "depends_on": [],
+      "objective": "G0",
+      "instruction": "tasks/G0.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/render/RenderCoordinator.kt",
+        "app/src/main/java/com/spektrashoot/app/render/FilmExportPreflight.kt",
+        "app/src/main/java/com/spektrashoot/app/render/FastExportFileRenderer.kt",
+        "app/src/main/java/com/spektrashoot/app/render/FilmPreviewMatrix.kt",
+        "app/src/main/java/com/spektrashoot/app/render/GlesFilmRenderer.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/ExportPublishCore.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt",
+        "app/src/test/java/com/spektrashoot/app/render/ExportP0PipelineTest.kt",
+        "app/src/test/java/com/spektrashoot/app/render/FilmExportPreflightTest.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/state/ExportCallbackPolicyTest.kt",
+        "app/src/androidTest/java/com/spektrashoot/app/ExportP0InstrumentedTest.kt",
+        "app/src/main/java/com/spektrashoot/app/render/ExportAtomicWriter.kt",
+        "app/src/main/java/com/spektrashoot/app/finish/ExportRequest.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/ExportCallbackPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/state/SavedExportRef.kt",
+        "app/src/test/java/com/spektrashoot/app/finish/ExportRequestPolicyTest.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/state/SavedExportRefTest.kt",
+        "app/src/test/java/com/spektrashoot/app/render/R11ExportAtomicWriterTest.kt"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*ExportP0PipelineTest",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "targeted tests pass; first create or update test if absent",
+          "phase": "post",
+          "timeout_sec": 1200
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "clean diff",
+          "phase": "post",
+          "timeout_sec": 120
+        }
+      ]
+    },
+    {
+      "id": "G1",
+      "priority": "P1",
+      "owner": "產品研發／膠卷",
+      "kind": "BUILD",
+      "depends_on": [
+        "G0"
+      ],
+      "objective": "G1",
+      "instruction": "tasks/G1.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/model/FilmPreset.kt",
+        "app/src/main/java/com/spektrashoot/app/model/FilmStockCatalogue.kt",
+        "app/src/main/java/com/spektrashoot/app/model/ProfileManifest.kt",
+        "app/src/main/java/com/spektrashoot/app/model/FilmRecipe.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/SpektraShotViewModel.kt",
+        "app/src/test/java/com/spektrashoot/app/model/FilmCanonicalSelectionTest.kt",
+        "app/src/test/java/com/spektrashoot/app/render/FastFilmPresetMatrixTest.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/filmbody/FilmBodyState.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/filmbody/R5StockGuardPolicy.kt"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*FilmCanonicalSelectionTest",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "targeted tests pass; first create or update test if absent",
+          "phase": "post",
+          "timeout_sec": 1200
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "clean diff",
+          "phase": "post",
+          "timeout_sec": 120
+        }
+      ]
+    },
+    {
+      "id": "G2",
+      "priority": "P1",
+      "owner": "研發實習生／UI",
+      "kind": "BUILD",
+      "depends_on": [
+        "G1"
+      ],
+      "objective": "G2",
+      "instruction": "tasks/G2.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/ui/filmbody/FilmBodyCameraScreen.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/components/CameraFirstChromeR5.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/DarkroomScreen.kt",
+        "app/src/test/java/com/spektrashoot/app/ui/CameraChromeSelectionTest.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/filmbody/PreviewStatusPolicy.kt",
+        "app/src/main/java/com/spektrashoot/app/ui/theme/R5DesignTokens.kt"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*CameraChromeSelectionTest",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "targeted tests pass; first create or update test if absent",
+          "phase": "post",
+          "timeout_sec": 1200
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "clean diff",
+          "phase": "post",
+          "timeout_sec": 120
+        }
+      ]
+    },
+    {
+      "id": "G3",
+      "priority": "P1",
+      "owner": "研發／預覽效能",
+      "kind": "BUILD",
+      "depends_on": [
+        "G1"
+      ],
+      "objective": "G3",
+      "instruction": "tasks/G3.md",
+      "write_allowlist": [
+        "app/src/main/java/com/spektrashoot/app/render/LiveFilmPreview.kt",
+        "app/src/main/java/com/spektrashoot/app/camera/CameraManager.kt",
+        "app/src/test/java/com/spektrashoot/app/render/LiveFilmPreviewTest.kt",
+        "app/src/main/java/com/spektrashoot/app/render/FilmPreviewEffect.kt"
+      ],
+      "checks": [
+        {
+          "id": "focused",
+          "argv": [
+            "./gradlew",
+            ":app:testDebugUnitTest",
+            "--tests",
+            "*LiveFilmPreviewTest",
+            "--no-daemon"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "targeted tests pass; first create or update test if absent",
+          "phase": "post",
+          "timeout_sec": 1200
+        },
+        {
+          "id": "diff",
+          "argv": [
+            "git",
+            "diff",
+            "--check"
+          ],
+          "cwd": ".",
+          "expected_exit": 0,
+          "expected": "clean diff",
+          "phase": "post",
+          "timeout_sec": 120
+        }
+      ]
+    },
+    {
+      "id": "G4",
+      "priority": "P0",
+      "owner": "研發審查助理／獨立",
+      "kind": "READ_ONLY",
+      "depends_on": [
+        "G0",
+        "G1",
+        "G2",
+        "G3"
+      ],
+      "objective": "G4",
+      "instruction": "tasks/G4.md",
+      "write_allowlist": [],
+      "checks": []
+    }
+  ]
+}

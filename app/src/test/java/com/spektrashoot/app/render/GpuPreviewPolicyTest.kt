@@ -123,10 +123,16 @@ class GpuPreviewPolicyTest {
         )
         assertTrue(cm.contains("gpuPreviewFailed"))
         assertTrue(cm.contains("bindPreviewAndCapture(ownerRef)"))
-        assertTrue(cm.contains("onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)"))
+        assertTrue(cm.contains("emitGpuStatus(GpuPreviewStatus.FAILED)"))
+        assertTrue(cm.contains("onGpuPreviewStatus?.invoke(status)"))
+        assertEquals(
+            "UI status callback must stay centralized in the main-thread-safe emitter",
+            1,
+            Regex("onGpuPreviewStatus\\?\\.invoke\\(").findAll(cm).count()
+        )
         assertTrue(cm.contains("fun setGpuPreviewFilm(preset: FilmPreset?, strength: Float)"))
         assertTrue(cm.contains("gpuPreviewEffect?.close()"))
-        assertTrue(cm.contains("gpuPreviewStatus = GpuPreviewStatus.IDLE"))
+        assertTrue(cm.contains("emitGpuStatus(GpuPreviewStatus.IDLE)"))
         assertTrue(cm.contains("GpuPreviewPolicy.shouldAttach(gpuPreviewStatus)"))
     }
 

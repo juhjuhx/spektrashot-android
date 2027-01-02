@@ -510,7 +510,7 @@ class LiveFilmPreviewTest {
             "pending set when captures in flight",
             Regex("pendingCaptures > 0\\)\\s*\\{\\s*gpuPendingRebindOwner = \\w+").containsMatchIn(cam)
         )
-        assertTrue("bound owner must still match before fallback", cam.contains("if (boundOwner !== owner) return"))
+        assertTrue("bound owner must still match before fallback", cam.contains("if (boundOwner !== ownerRef) return"))
         val stopStart = cam.indexOf("private fun stopLivePreview()")
         val stopBody = cam.substring(stopStart, cam.indexOf("private fun scanCapabilities()", stopStart))
         assertTrue("stop clears analyzer", stopBody.contains("clearAnalyzer()"))

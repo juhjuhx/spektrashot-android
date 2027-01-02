@@ -186,8 +186,8 @@ class PreviewStagePolicyTest {
     @Test
     fun cameraManagerPausesWatchdogInBackgroundAndRearmsOnlyWhenStreamResumes() {
         val cm = cameraManagerSource()
-        assertTrue(cm.contains("Lifecycle.Event.ON_STOP -> gpuWatchdog.pause()"))
-        assertTrue(cm.contains("Lifecycle.Event.ON_START -> gpuWatchdog.resumeInForeground(epoch)"))
+        assertTrue(Regex("Lifecycle\\.Event\\.ON_STOP -> \\{\\s*gpuWatchdog\\.pause\\(\\)").containsMatchIn(cm))
+        assertTrue(Regex("Lifecycle\\.Event\\.ON_START -> \\{\\s*gpuWatchdog\\.resumeInForeground\\(epoch\\)").containsMatchIn(cm))
         assertTrue(cm.contains("gpuWatchdog.resume(epoch, streaming = true)"))
         assertTrue(cm.contains("gpuWatchdog.disarm()"))
         assertTrue("watchdog must be armed through the pure state machine", cm.contains("gpuWatchdog.arm(epoch) { expiredEpoch -> handleGpuFirstFrameTimeout(expiredEpoch, effect) }"))

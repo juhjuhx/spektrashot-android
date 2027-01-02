@@ -216,8 +216,8 @@ class PreviewLifecycleP0Test {
         assertTrue("#43: finite candidate list drives bind", cm.contains("PreviewBindCandidatePolicy.candidates(wantsEffect, wantsAnalysis)"))
         assertTrue(cm.contains("PreviewBindCandidatePolicy.Kind.STANDARD_JPEG"))
         assertTrue(cm.contains("previewDegradedReason = PreviewBindCandidatePolicy.REASON_STANDARD_JPEG_FALLBACK"))
-        assertTrue(cm.contains("gpuPreviewStatus = GpuPreviewStatus.FAILED"))
-        assertTrue(cm.contains("onGpuPreviewStatus?.invoke(GpuPreviewStatus.FAILED)"))
+        assertTrue(cm.contains("emitGpuStatus(GpuPreviewStatus.FAILED)"))
+        assertTrue(cm.contains("onGpuPreviewStatus?.invoke(status)"))
         assertTrue(cm.contains("runCatching { builtAnalysis?.clearAnalyzer() }"))
         assertTrue(cm.contains("builtExecutor?.shutdownNow()"))
         assertTrue(

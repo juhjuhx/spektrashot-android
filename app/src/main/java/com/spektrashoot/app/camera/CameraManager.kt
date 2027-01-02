@@ -4084,7 +4084,7 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             return null
         }
         val preset = gpuPreviewPreset
-        val owner = lifecycleOwner
+        val ownerRef = lifecycleOwner
         val effectEpoch = bindEpoch
         val effect = FilmPreviewEffect.create(object : FilmPreviewEffect.Listener {
             override fun onGpuPreviewActive() {
@@ -4114,11 +4114,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                         emitGpuStatus(GpuPreviewStatus.FAILED)
                         gpuPreviewEffect?.close()
                         gpuPreviewEffect = null
-                        if (boundOwner !== owner) return@post
+                        if (boundOwner !== ownerRef) return@post
                         if (pendingCaptures > 0) {
-                            gpuPendingRebindOwner = owner
+                            gpuPendingRebindOwner = ownerRef
                         } else {
-                            bindPreviewAndCapture(owner)
+                            bindPreviewAndCapture(ownerRef)
                         }
                     }
                 }
@@ -4136,11 +4136,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
                     // 以同一 owner 重新綁定（不再帶 effect）→ CPU 即時預覽路徑。
                     // vc47: 若快門仍在途（pendingCaptures>0），延後到 slot 釋放後
                     // 再重綁，避免打斷正在寫入的 RAW/JPEG。
-                    if (boundOwner !== owner) return@post
+                    if (boundOwner !== ownerRef) return@post
                     if (pendingCaptures > 0) {
-                        gpuPendingRebindOwner = owner
+                        gpuPendingRebindOwner = ownerRef
                     } else {
-                        bindPreviewAndCapture(owner)
+                        bindPreviewAndCapture(ownerRef)
                     }
                 }
             }

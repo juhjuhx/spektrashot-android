@@ -546,7 +546,10 @@ internal class FilmPreviewSurfaceProcessor(
 
     fun reportFailure(reason: String = GpuPreviewPolicy.REASON_PROCESSOR_FAILED) {
         if (reportedFailure.compareAndSet(false, true)) {
-            listener.onGpuPreviewError(reason)
+            if (reason != GpuPreviewPolicy.REASON_PROCESSOR_FAILED) {
+                Log.w(tag, "GPU preview failure: $reason")
+            }
+            listener.onGpuPreviewError(GpuPreviewPolicy.REASON_PROCESSOR_FAILED)
         }
     }
 

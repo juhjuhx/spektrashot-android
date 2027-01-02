@@ -44,8 +44,8 @@ fun ViewfinderOverlay(
     modifier: Modifier = Modifier,
     /** C1：直握時把 normalizedCropRect 轉到螢幕座標（旋轉 90 度）。 */
     portrait: Boolean = false,
-    /** C1：即時底片預覽的誠實標籤（null 用預設文字）。 */
-    livePreviewLabel: String? = null
+    /** C1：即時底片預覽的誠實標籤；vc91 起狀態已合併到 chrome 單一短狀態列，不再於底部重複顯示。 */
+    @Suppress("UNUSED_PARAMETER") livePreviewLabel: String? = null
 ) {
     val skin = LocalCameraSkin.current
     val aspectLabel = if (aspectOption == AspectRatioPolicy.Option.STOCK) "原始比例" else aspectOption.label
@@ -109,8 +109,9 @@ fun ViewfinderOverlay(
         // 頂部標籤：比例與確認倍率
         Row(
             modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp),
+                // vc91：避開 chrome 位於 TopStart 的 48dp 預覽開關／單一狀態列。
+                .align(Alignment.TopEnd)
+                .padding(top = 54.dp, end = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -134,18 +135,6 @@ fun ViewfinderOverlay(
                 )
             }
         }
-
-        // 底部說明標籤（C1：改為即時底片預覽的誠實標籤）
-        Text(
-            text = livePreviewLabel ?: "即時取景 · 拍攝後成片",
-            color = skin.primaryColor,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp)
-                .background(Color(0x88000000), RoundedCornerShape(4.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-        )
 
         // 點擊對焦動畫標記
         tapFocusOffset?.let { pos ->

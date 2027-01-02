@@ -110,13 +110,13 @@ object FinderControlUiPolicy {
 
     /** EV 歸零按鈕是否可用。 */
     fun evResetEnabled(busy: Boolean, ev: EvState): Boolean =
-        !busy && ev.isUsable && ev.requestedIndex != 0
+        !busy && ev.isUsable && (ev.requestedIndex != 0 || ev.confirmedIndex != 0)
 
     /** 點測光（AE 鎖）的說明；與 EV 補償明確分開。 */
     fun meteringLine(lockSupported: Boolean, locked: Boolean?, dngPath: Boolean): String = when {
         dngPath -> "點測光：RAW/DNG 路徑停用"
         !lockSupported -> "點測光：本鏡頭不支援 AE 鎖"
-        locked == true -> "點測光：AE 已鎖（點按取景解除）"
+        locked == true -> "點測光：AE 已鎖（點按按鈕解除）"
         else -> "點測光：點按取景測光 · 不等於 EV"
     }
 
@@ -175,6 +175,9 @@ object FinderControlUiPolicy {
 
     /** 閃燈下一模式（三態循環的單一權威仍是 FlashModePolicy）。 */
     fun nextFlashMode(current: Int): Int = FlashModePolicy.nextCameraXValue(current)
+
+    /** 直接指定 FlashMode 對應的 CameraX 值（OFF/AUTO/ON 三顆獨立入口）。 */
+    fun flashModeValue(mode: FlashMode): Int = mode.toCameraXValue()
 
     /** 常亮 torch 是否開啟（真回讀）；控制按鈕獨立於閃燈。 */
     fun torchControlEnabled(busy: Boolean, hasFlash: Boolean, torchOn: Boolean): Boolean =

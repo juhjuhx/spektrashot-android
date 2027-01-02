@@ -2200,10 +2200,20 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
         executor.execute { probeRawCapabilities() }
     }
 
-    fun cycleFlashMode(): Int {
-        // R99 Feature State: the cycle order now has a single tested authority
-        // (FlashModePolicy) shared with the UI icon/tint mapping, instead of a
-        // duplicated when-branch that could drift from what CameraScreen shows.
+    fun cycleFlashMode(): Int =
+        setFlashMode(FlashModePolicy.nextCameraXValue(currentFlashMode))
+
+    /**
+     * vc91：直接指定閃燈模式（OFF / AUTO / ON），與常亮 torch 分離。
+     * 目標值先經 FlashModePolicy 正規化；任何互斥或失敗都只記錄原因，
+     * 不把 requested 悄悄改成其他模式。
+     */
+    fun setFlashMode(target: Int): Int {
+        // 只接受三個合法 CameraX 值；不合法時退回既有 cycle，不靜默改成其他模式。
+        val valid = target == ImageCapture.FLASH_MODE_OFF ||
+            target == ImageCapture.FLASH_MODE_AUTO ||
+            target == ImageCapture.FLASH_MODE_ON
+        val next = if (valid) target else FlashModePolicy.nextCameraXValue(currentFlashMode)
         val manualExposure = previewManualPlan.applyExposure ||
             manualExposureActive || manualExposureAeOffActive
         val blocked = ControlRequestPolicy.flashBlockedReason(
@@ -2220,11 +2230,11 @@ class CameraManager(private val context: Context) : CameraCallbackHost {
             onStateChanged?.invoke(currentState)
             return currentFlashMode
         }
-        currentFlashMode = FlashModePolicy.nextCameraXValue(currentFlashMode)
+        currentFlashMode = next
         flashStatus = ControlStatus.PENDING
         flashFailureReason = null
         flashFeedbackEpoch = bindEpoch
-        applyFlashModeToCurrentUseCase("cycle")
+        applyFlashModeToCurrentUseCase("set")
         onStateChanged?.invoke(currentState)
         return currentFlashMode
     }

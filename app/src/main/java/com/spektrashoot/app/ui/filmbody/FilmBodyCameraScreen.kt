@@ -816,7 +816,9 @@ fun FilmBodyCameraScreen(
                     reason = ui.finder.torchReason
                 ),
                 torchEnabled = PreviewStatusPolicy.torchEnabled(busy, ui.finder.flash, ui.finder.torch),
-                torchOn = ui.finder.torch
+                torchOn = ui.finder.torch,
+                flashRequestedMode = ui.finder.flashRequestedMode,
+                flashConfirmedMode = ui.finder.flashConfirmedMode
             )
         )
         var lastBackCameraId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -854,12 +856,18 @@ fun FilmBodyCameraScreen(
             resetEv = { cameraController.requestEvOffset(0f) },
             toggleAeLock = { cameraManager.requestAutoOptions(lock = ui.finder.locked != true) },
             toggleFlash = {
-                // 三態循環（OFF→AUTO→ON→OFF）仍由 CameraManager 單一權威持有；
+                // 兼容入口：仍由 CameraManager 單一權威循環；
                 // 不在 UI 另存平行狀態，確認值只讀 ui.finder.flashConfirmedMode。
                 if (FinderControlUiPolicy.flashControlEnabled(
                         busy, ui.finder.flash, ui.manualExposureActive, ui.finder.torch
                     )
                 ) cameraManager.cycleFlashMode()
+            },
+            setFlashMode = { target ->
+                if (FinderControlUiPolicy.flashControlEnabled(
+                        busy, ui.finder.flash, ui.manualExposureActive, ui.finder.torch
+                    )
+                ) cameraManager.setFlashMode(target)
             },
             toggleTorch = { cameraManager.toggleTorch() },
             retryPreview = { cameraManager.retryPreview() }
@@ -975,7 +983,7 @@ fun FilmBodyCameraScreen(
                             }
                             Text(
                                 FinderControlUiPolicy.evReadbackLine(ev),
-                                color = if (FinderControlUiPolicy.evFailed(ev)) skin.primaryColor else skin.primaryColor,
+                                color = if (FinderControlUiPolicy.evFailed(ev)) skin.errorColor else skin.primaryColor,
                                 fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.labelSmall
                             )

@@ -188,7 +188,7 @@ class FinderControlUiPolicyTest {
         )
         assertEquals(
             "鎖定中",
-            "點測光：AE 已鎖（點按取景解除）",
+            "點測光：AE 已鎖（點按按鈕解除）",
             FinderControlUiPolicy.meteringLine(true, locked = true, dngPath = false)
         )
         assertFalse(
@@ -204,9 +204,12 @@ class FinderControlUiPolicyTest {
         assertTrue("偏離 0 時可歸零", FinderControlUiPolicy.evResetEnabled(
             busy = false, EvState(requestedIndex = 2, lowerIndex = -3, upperIndex = 3)
         ))
+        assertTrue("requested=0 但 confirmed 非 0 仍可歸零", FinderControlUiPolicy.evResetEnabled(
+            busy = false, EvState(requestedIndex = 0, confirmedIndex = 2, lowerIndex = -3, upperIndex = 3)
+        ))
         assertFalse("busy 時停用", FinderControlUiPolicy.evResetEnabled(
             busy = true, EvState(requestedIndex = 2, lowerIndex = -3, upperIndex = 3)
-        ))
+        )) 
     }
 
     @Test

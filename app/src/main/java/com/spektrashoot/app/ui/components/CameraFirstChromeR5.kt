@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.spektrashoot.app.camera.FlashMode
 import com.spektrashoot.app.ui.theme.R5Palette
 
 private val R5Bg = R5Palette.bg
@@ -116,7 +117,9 @@ data class R5FlashTorchControl(
     val flashConfirmed: Boolean,
     val torchLabel: String,
     val torchEnabled: Boolean,
-    val torchOn: Boolean
+    val torchOn: Boolean,
+    val flashRequestedMode: Int = -1,
+    val flashConfirmedMode: Int = -1
 )
 data class R5ChromeActions(
     val openPanel: (R5Panel) -> Unit,
@@ -132,6 +135,7 @@ data class R5ChromeActions(
     val resetEv: () -> Unit = {},
     val toggleAeLock: () -> Unit = {},
     val toggleFlash: () -> Unit = {},
+    val setFlashMode: (Int) -> Unit = {},
     val toggleTorch: () -> Unit = {},
     val retryPreview: () -> Unit = {}
 )
@@ -401,20 +405,40 @@ private fun panelTitle(p: R5Panel) = when (p) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                TextButton(
-                    onClick = a.toggleFlash,
-                    enabled = ft.flashEnabled,
-                    modifier = Modifier.heightIn(min = 48.dp)
-                        .semantics { contentDescription = "閃燈：${ft.flashLabel}" }
-                ) {
-                    Text(
-                        ft.flashLabel,
-                        color = if (ft.flashConfirmed) R5Jade else R5Muted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                // vc91：OFF / AUTO / ON 三顆直接按鈕，各自指定目標模式；
+                // 是否真的確認仍只由 flashConfirmedMode 回讀決定。
+                listOf(
+                    FlashMode.OFF to "關",
+                    FlashMode.AUTO to "自動",
+                    FlashMode.ON to "開"
+                ).forEach { (mode, label) ->
+                    val selected = if (ft.flashConfirmedMode >= 0)
+                        ft.flashConfirmedMode == mode.toCameraXValue()
+                    else
+                        ft.flashRequestedMode == mode.toCameraXValue()
+                    TextButton(
+                        onClick = { a.setFlashMode(mode.toCameraXValue()) },
+                        enabled = ft.flashEnabled,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = if (selected) "閃燈 $label，已選" else "閃燈 $label"
+                            }
+                    ) {
+                        Text(
+                            label,
+                            color = if (selected) R5Jade else R5Muted,
+                            fontSize = 11.sp,
+                            maxLines = 1
+                        )
+                    }
                 }
+                Text(
+                    ft.flashLabel,
+                    color = if (ft.flashConfirmed) R5Jade else R5Muted,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 TextButton(
                     onClick = a.toggleTorch,
                     enabled = ft.torchEnabled,

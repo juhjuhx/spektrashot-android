@@ -43,7 +43,7 @@ object FilmExportPreflight {
      */
     fun canonicalProfileId(raw: String?): String? {
         if (raw == null) return null
-        val id = raw.trim()
+        val id = FilmPresetResolver.canonicalId(raw.trim())
         if (id.isEmpty() || id.length > 96) return null
         if (!id.all { c ->
                 (c in 'a'..'z') || (c in 'A'..'Z') || (c in '0'..'9') || c == '_' || c == '-'

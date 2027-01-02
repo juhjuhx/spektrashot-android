@@ -201,6 +201,23 @@ class DOTS14ExportShareContractTest {
         assertTrue("openFrame must invalidate share identity on photo switch", openFrame.contains("invalidateSavedExport()"))
         assertTrue("openFrame must detach in-flight export on photo switch", openFrame.contains("detachActiveExport()"))
 
+        fun fullFunctionBody(signature: String): String {
+            val idx = viewModel.indexOf(signature)
+            assertTrue("$signature missing", idx >= 0)
+            val open = viewModel.indexOf('{', idx)
+            assertTrue("$signature body open brace missing", open >= 0)
+            var depth = 0
+            for (i in open until viewModel.length) {
+                when (viewModel[i]) {
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return viewModel.substring(open, i)
+                    }
+                }
+            }
+            throw AssertionError("unterminated $signature")
+        }
         for (sig in listOf(
             "fun updateRecipe(recipe: FilmRecipe) {",
             "fun updatePostPrintTone(tone: com.spektrashoot.app.finish.PostPrintTone) {",
@@ -208,7 +225,7 @@ class DOTS14ExportShareContractTest {
             "fun selectPreset(preset: FilmPreset) {",
             "fun reprocessCurrentPhoto() {",
         )) {
-            val body = bodyOf(sig, 400)
+            val body = fullFunctionBody(sig)
             assertTrue("$sig must invalidate saved export", body.contains("invalidateSavedExport()"))
             assertTrue("$sig must detach in-flight export", body.contains("detachActiveExport()"))
         }

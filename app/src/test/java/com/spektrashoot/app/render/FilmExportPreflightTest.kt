@@ -2,6 +2,7 @@ package com.spektrashoot.app.render
 
 import com.spektrashoot.app.model.EngineType
 import com.spektrashoot.app.model.FilmRecipe
+import com.spektrashoot.app.model.FilmStockCatalogue
 import com.spektrashoot.app.model.ProfileManifestCatalogue
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -143,6 +144,44 @@ class FilmExportPreflightTest {
         )
         assertFalse(fastNan.allowed)
         assertTrue(fastNan.failureReason!!.startsWith("FILM_RENDER_FAILED:NON_FINITE_STRENGTH"))
+    }
+
+    @Test
+    fun legacyAliasesResolveThroughCanonicalManifestStatus() {
+        val aliases = FilmStockCatalogue.LEGACY_EQUIVALENT_ALIASES
+        assertTrue("expected legacy aliases", aliases.isNotEmpty())
+        assertTrue("fuji_c200 must be covered", "fuji_c200" in aliases)
+        for ((alias, canonical) in aliases) {
+            val entry = ProfileManifestCatalogue.filmEntry(canonical)
+            val decision = FilmExportPreflight.evaluateForEngine(EngineType.SPECTRAL, alias, 1f)
+            assertEquals(canonical, FilmExportPreflight.canonicalProfileId(alias))
+            if (entry?.loadStatus == "LOADED_VALID" &&
+                entry.assetPath == "resources/profiles/$canonical.json"
+            ) {
+                assertTrue(
+                    "alias $alias -> $canonical must be allowed: ${decision.failureReason}",
+                    decision.allowed
+                )
+                assertEquals(canonical, decision.canonicalProfileId)
+                assertEquals(canonical, decision.nativeProfileId)
+            } else {
+                assertFalse("alias $alias -> $canonical must be rejected", decision.allowed)
+            }
+        }
+        val c200 = FilmExportPreflight.evaluateForEngine(EngineType.SPECTRAL, "fuji_c200", 0f)
+        assertTrue("fuji_c200 alias must resolve to LOADED_VALID fujifilm_c200: ${c200.failureReason}", c200.allowed)
+        assertEquals("fujifilm_c200", c200.canonicalProfileId)
+
+        val excluded = FilmExportPreflight.evaluateForEngine(
+            EngineType.SPECTRAL, "fujifilm_neopan_acros_100_ii", 1f
+        )
+        assertFalse(excluded.allowed)
+        assertTrue(
+            excluded.failureReason!!.startsWith("NATIVE_PROFILE_EXCLUDED:fujifilm_neopan_acros_100_ii:")
+        )
+        val unknownAlias = FilmExportPreflight.evaluateForEngine(EngineType.SPECTRAL, "fuji_unknown_alias", 1f)
+        assertFalse(unknownAlias.allowed)
+        assertEquals("NATIVE_PROFILE_UNAVAILABLE:fuji_unknown_alias", unknownAlias.failureReason)
     }
 
     @Test

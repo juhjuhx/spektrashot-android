@@ -403,13 +403,25 @@ class PreviewLifecycleP0Test {
             vm.contains("cameraManager.applyAspectRatio(currentRecipe.outputAspectRatio)")
         )
         val loadIdx = vm.indexOf("fun loadRecipe(recipe: FilmRecipe) {")
-        val loadBody = vm.substring(loadIdx, loadIdx + 1200)
-        assertTrue("loading a recipe must sync the FAST preview preset", loadBody.contains("val loadedPreset = FilmPresets.byId(recipe.filmProfileId)"))
+        val loadBody = vm.substring(loadIdx, loadIdx + 2600)
+        assertTrue(
+            "loading a recipe must sync the FAST preview preset from the canonical resolver",
+            loadBody.contains("val loadedPreset = FilmPresetResolver.resolve(canonicalId).preset")
+        )
         assertTrue(loadBody.contains("currentPreset = loadedPreset"))
         assertTrue(loadBody.contains("customStrength = loadedPreset.strength"))
         val stockIdx = vm.indexOf("fun selectFilmStock(stock: FilmStock) {")
-        val stockBody = vm.substring(stockIdx, stockIdx + 1600)
-        assertTrue("changing film stock must keep the body-chosen film format", stockBody.contains("if (FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }) {"))
+        val stockBody = vm.substring(stockIdx, stockIdx + 2400)
+        assertTrue(
+            "changing film stock must keep the body-chosen film format via the canonical plan",
+            stockBody.contains("filmFormat = selection.recipe.filmFormat") &&
+                stockBody.contains("planStockSelection(")
+        )
+        val policy = source("app/src/main/java/com/spektrashoot/app/render/FilmRenderPolicy.kt")
+        assertTrue(
+            "planStockSelection must preserve an existing valid body film format",
+            policy.contains("val keepFormat = FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }")
+        )
         assertTrue(stockBody.contains("invalidateSavedExport()"))
         assertTrue(stockBody.contains("detachActiveExport()"))
     }

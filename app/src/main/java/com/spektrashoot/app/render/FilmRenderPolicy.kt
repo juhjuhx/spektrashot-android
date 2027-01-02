@@ -121,6 +121,7 @@ data class StockSelectionPlan(
     val recipe: FilmRecipe,
     val previewGenerationDelta: Int,
     val reason: String?,
+    val fallbackReason: String? = null,
 )
 
 /**
@@ -139,6 +140,15 @@ object FilmPresetResolver {
 
     fun canonicalRecipeFilmId(rawId: String): String =
         FilmStockCatalogue.canonicalIdForRecipe(rawId)
+
+    fun resolveStoredFilmId(
+        rawId: String?,
+        defaultId: String = "kodak_portra_400",
+    ): com.spektrashoot.app.model.StoredFilmIdResolution =
+        FilmStockCatalogue.resolveStoredFilmId(rawId, defaultId)
+
+    fun compatiblePapersFor(filmProfileId: String): Set<String> =
+        FilmStockCatalogue.compatiblePapersFor(filmProfileId)
 
     fun legacyAliasesFor(canonicalId: String): List<String> =
         FilmStockCatalogue.legacyAliasesFor(canonicalId)
@@ -211,10 +221,12 @@ object FilmPresetResolver {
             )
         }
         val preset = resolution.preset
-        val engine = if (!resolution.supportsFull && activeEngine == EngineType.SPECTRAL) {
-            EngineType.FAST
+        val engineFallback = !resolution.supportsFull && activeEngine == EngineType.SPECTRAL
+        val engine = if (engineFallback) EngineType.FAST else activeEngine
+        val fallbackReason = if (engineFallback) {
+            "FAST_ONLY_FALLBACK:${resolution.canonicalId} 無 native profile，SPECTRAL 不可用，已改用 FAST（${resolution.reason ?: "FAST_ONLY"}）"
         } else {
-            activeEngine
+            null
         }
         val keepFormat = FilmRecipe.filmFormats.any { it.first == currentRecipe.filmFormat }
         val nextRecipe = currentRecipe.copy(
@@ -237,7 +249,8 @@ object FilmPresetResolver {
             preset = preset,
             recipe = nextRecipe,
             previewGenerationDelta = 1,
-            reason = null,
+            reason = fallbackReason,
+            fallbackReason = fallbackReason,
         )
     }
 }
